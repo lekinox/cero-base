@@ -54,8 +54,11 @@ gateway per app: it carries the app's Firebase project and iOS bundle id.
 2. Copy `gateway/config.example.json` to `gateway/config.json`, set `apnsTopic` to the iOS bundle
    id and the title and body iOS falls back to when the worklet does not answer in time, and put
    the key at `gateway/service-account.json`.
-3. Deploy. In the gateway's logs, copy its public key into the mirror's `PUSH_GATEWAY_KEY` and
-   redeploy the mirror. Without the key the mirror forwards nothing.
+3. Deploy with the `push` profile, which starts the gateway beside the mirror: set
+   `COMPOSE_PROFILES=push` in the environment, or run `docker compose --profile push up -d`.
+   Without the profile only the mirror starts.
+4. In the gateway's logs, copy its public key into the mirror's `PUSH_GATEWAY_KEY` and redeploy
+   the mirror. Without the key the mirror forwards nothing.
 
 The app side is `connect(ipc, spec, { push: firebase(messaging()) })` and the push worklet: see
 [Push while the app is dead](../../docs/network.md#push-while-the-app-is-dead).
