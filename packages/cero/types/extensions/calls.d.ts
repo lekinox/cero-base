@@ -40,6 +40,8 @@ export declare class Calls {
     _seen;
     /** @private @type {Map<string, Promise<void>>} */
     _hangups;
+    /** @private @type {Map<string, import('../handle/index.js').Context>} */
+    _kept;
     /** @private */
     _onhandle;
     /**
@@ -47,6 +49,10 @@ export declare class Calls {
      * @param {string[]} types  The handle types with calls.
      */
     constructor(me: import('../handle/index.js').Context, types: string[]);
+    /** @private */
+    private _resume;
+    /** @private */
+    private _mark;
     /**
      * @param {import('../handle/index.js').Context} room
      * @param {{ to?: string[] | null, stream?: MediaStream | null }} [opts]

@@ -65,7 +65,7 @@ function groupMessages(messages, myId) {
   return groups
 }
 
-export function Room({ onClose }) {
+export function Room({ join, onClose }) {
   const me = useCero()
   const room = useRoom()
   const { data: messages } = useQuery(room.messages)
@@ -108,6 +108,10 @@ export function Room({ onClose }) {
   }
 
   const names = Object.fromEntries(members.map((m) => [m.id, m.name]))
+  useEffect(() => {
+    if (join) dial().catch((err) => toast.show(err.message))
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   const dial = async () => {
     // a simulator has no camera: the call goes on with the microphone alone
     const camera = await mediaDevices

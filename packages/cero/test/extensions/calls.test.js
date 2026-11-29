@@ -967,6 +967,78 @@ test('dial: a device back from a crash joins again on its row, beats a stale one
   t.absent(line.closed)
 })
 
+test('lines: local.lines names the rooms this device holds a seat in, through a crash, and follows the call with the room closed', async (t) => {
+  const testnet = await makeTestnet(t)
+  const dir = await t.tmp()
+  const errors = []
+  const opts = { bootstrap: testnet.bootstrap, extensions, onerror: (err) => errors.push(err) }
+  let a = await cero(dir, spec, opts)
+  t.teardown(() => a.close().catch(() => {}), { order: 5 })
+  const room = await cero.open(a.room, { name: 'ward' })
+  const b = await device(t, testnet)
+  const theirs = await cero.open(b.room, await cero.invite(room))
+  await waitUntil(() => theirs.store.writable)
+  await waitUntil(async () => (await cero.get(room.members, b.id)).data)
+  const listed = async () => {
+    const { data } = await cero.get(a.local.lines)
+    return data.map(({ id, type, name }) => ({ id, type, name }))
+  }
+  const count = (n) => waitUntil(async () => (await listed()).length === n)
+  const here = [{ id: room.id, type: room.type, name: 'ward' }]
+  // the app dies with its line open: no leave reaches the log
+  const crash = async () => {
+    a._calls.hangup = async () => {
+      for (const opening of a._calls.lines.values()) await (await opening)._drop()
+    }
+    await a.close()
+    a = await cero(dir, spec, opts)
+  }
+
+  t.alike(await listed(), [], 'none off a call')
+  const line = await cero.dial(room)
+  const two = await cero.dial(theirs)
+  await count(1)
+  t.alike(await listed(), here, 'the room of its call')
+  await cero.close(line)
+  await count(0)
+  t.pass('gone once it left')
+
+  await cero.dial(room)
+  await count(1)
+  await crash()
+  t.alike(await listed(), here, 'still listed after a crash, with no room opened')
+  let back = await cero.open(a.room, { id: room.id })
+  await cero.dial(back)
+  t.alike(await listed(), here, 'and while it is back on the call')
+
+  await crash()
+  back = await cero.open(a.room, { id: room.id })
+  await cero.call(back.callLeave)
+  await count(0)
+  t.pass('a leave of the seat it left unlists it')
+  await peersOf(two, 0)
+
+  await cero.dial(back)
+  await count(1)
+  await crash()
+  await cero.end(two)
+  await count(0)
+  t.pass('a call that ended while it was away is unlisted, though the app opened no room')
+  await waitUntil(() => a._calls._kept.size === 0)
+  t.pass('and the room held open for it is let go')
+
+  const service = a._calls
+  await a.close()
+  // a read under way as the app closes finds its store closed
+  service._queue(() => Promise.reject(new Error('Hyperdb is closed')))
+  await service._rings
+  t.alike(
+    errors.map((err) => err.message),
+    [],
+    'a step that runs as the app closes reports nothing'
+  )
+})
+
 test('rings: a redial after a crash rings again', async (t) => {
   shorten(t, { ring: 1000 })
   const testnet = await makeTestnet(t)
