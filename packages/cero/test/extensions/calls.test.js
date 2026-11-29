@@ -234,10 +234,11 @@ test('calls: an action that breaks a rule is refused, one a race made moot is no
     'a lane is audio, video or screen, no other field of the row'
   )
   t.is((await cero.get(room.participants, line._device)).data.member, me.id)
-  await t.exception(
-    () => cero.call(room.callStart, { over: call.id }),
-    /REFUSED: INVALID: the call is going/,
-    'a call is ended over only once every device on it is silent for the ghost time'
+  await cero.call(room.callStart, { over: call.id })
+  t.alike(
+    (await going(room)).map((row) => row.id),
+    [call.id],
+    'a start over a call that is going joins it: one ends over only once every device on it is silent for the ghost time'
   )
   await t.exception(() => cero.mute(line.screen), /INVALID/)
   await t.exception(() => cero.mute(room.messages), /INVALID/)
@@ -293,6 +294,33 @@ test('dial: the same room gives the same line, two rooms two lines, a closed one
   await cero.close(two)
   await waitUntil(() => me._calls.lines.size === 0)
   t.pass('closed lines are let go')
+})
+
+test('join: one that names a start folded into another joins the call going, one that names a call that ended is refused', async (t) => {
+  const { people } = await ward(t)
+  const [a, b] = people
+  const one = await cero.dial(a.room)
+  const [first] = await waitUntil(async () => {
+    const calls = await going(b.room)
+    return calls.length === 1 && calls
+  })
+  // what a device saw start, and joined, before a start made at once took its place
+  await cero.call(b.room.callJoin, { call: 'folded' })
+  const device = hid.encode(b.room.store.writerKey)
+  t.is((await cero.get(b.room.participants, device)).data.call, first.id, 'on the call going')
+  await peersOf(one, 1)
+
+  await cero.call(b.room.callLeave)
+  await cero.close(one)
+  const two = await cero.dial(a.room)
+  await waitUntil(async () => (await going(b.room))[0]?.id !== first.id && (await going(b.room))[0])
+  await t.exception(
+    () => cero.call(b.room.callJoin, { call: first.id }),
+    /REFUSED: INVALID: the call ended/,
+    'an answer to a call that ended joins no other'
+  )
+  await cero.close(two)
+  quiet(t, people)
 })
 
 test('dial: two devices that start at once end on one call', async (t) => {

@@ -109,8 +109,9 @@ export function Room({ onClose }) {
   const [call, setCall] = useState(null)
   const ref = useRef(null)
 
-  // leaving the room leaves its call
+  // leaving the room leaves its call, and a person decides that: going back asks first
   useEffect(() => () => call && cero.close(call.line).catch(() => {}), [call])
+  const back = () => (!call || window.confirm('Leave the call?')) && onClose()
 
   useEffect(() => {
     ref.current?.scrollTo(0, ref.current.scrollHeight)
@@ -139,7 +140,7 @@ export function Room({ onClose }) {
   return (
     <div className='h-screen flex flex-col'>
       <div className='px-3 py-2 bg-card border-b border-border flex items-center gap-3 text-xs'>
-        <Button onClick={onClose} variant='ghost'>
+        <Button onClick={back} variant='ghost'>
           ←
         </Button>
         {naming ? (

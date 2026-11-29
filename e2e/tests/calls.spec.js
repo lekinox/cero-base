@@ -104,6 +104,41 @@ test('three people on one call each see the two others, the call goes on as one 
   }
 })
 
+test('going back from a room with a call asks first: left, the other stays on it, a call in a second room is its own, and the first is joined again', async ({
+  launch
+}) => {
+  const [alice, bob] = await clinic(launch, ['Alice', 'Bob'])
+  await call(alice.page)
+  await call(bob.page)
+  for (const { page } of [alice, bob]) await expect.poll(() => playing(page)).toBe(2)
+
+  const asked = []
+  alice.page.once('dialog', (dialog) => asked.push(dialog.message()) && dialog.dismiss())
+  await alice.page.getByRole('button', { name: '←' }).click()
+  expect(asked).toEqual(['Leave the call?'])
+  await expect(alice.page.getByRole('button', { name: 'Hang up' })).toBeVisible()
+  await expect.poll(() => playing(bob.page)).toBe(2)
+
+  alice.page.once('dialog', (dialog) => dialog.accept())
+  await alice.page.getByRole('button', { name: '←' }).click()
+  await expect.poll(() => playing(bob.page)).toBe(1)
+  await expect(bob.page.getByRole('button', { name: 'Hang up' })).toBeVisible()
+
+  await alice.page.getByPlaceholder('Room name').fill('lobby')
+  await alice.page.getByRole('button', { name: 'New' }).click()
+  await call(alice.page)
+  await expect.poll(() => playing(alice.page)).toBe(1)
+  await expect.poll(() => playing(bob.page)).toBe(1)
+
+  await alice.page.getByRole('button', { name: 'Hang up' }).click()
+  // off the call, going back asks nothing
+  await expect(alice.page.getByRole('button', { name: 'Call', exact: true })).toBeVisible()
+  await alice.page.getByRole('button', { name: '←' }).click()
+  await alice.page.getByText('clinic', { exact: true }).click()
+  await call(alice.page)
+  for (const { page } of [alice, bob]) await expect.poll(() => playing(page)).toBe(2)
+})
+
 test('a screen shared on a call shows on the other side, and goes when it stops', async ({
   launch
 }) => {

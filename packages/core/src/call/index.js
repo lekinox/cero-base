@@ -96,11 +96,18 @@ export class Call extends ReadyResource {
     const bridge = new Bridge(stream, { id: this.id, udx: this.dht.udx })
     this._bridges.set(bridge, id)
     bridge.on('open', () => this._announce(id))
-    bridge.on('signal', (data) => this.emit('signal', id, data))
+    bridge.on('signal', (data) => this._heard(bridge, id, data))
     bridge.on('close', () => {
       this._bridges.delete(bridge)
       this._announce(id)
     })
+  }
+
+  // a connection another took over from carries nothing more: what comes on it late is for the
+  // WebRTC made over it, which both sides let go
+  /** @private */
+  _heard(bridge, id, data) {
+    if (this.peers.get(id) === bridge.port) this.emit('signal', id, data)
   }
 
   /** @private */

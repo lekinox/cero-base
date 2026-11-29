@@ -79,6 +79,8 @@ export declare class Call extends ReadyResource {
     /** @private */
     private _bridge;
     /** @private */
+    private _heard;
+    /** @private */
     private _current;
     /** @private */
     private _newest;
