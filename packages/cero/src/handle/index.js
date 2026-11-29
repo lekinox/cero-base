@@ -25,7 +25,6 @@ import { FileServer } from '@cero-base/core/blobs/server'
 import { KEEP_OPEN, LOOKS, NS, PASSES, REFUSALS, SPENT, TIMEOUT } from '../lib/constants.js'
 
 import { Ref } from '../lib/refs.js'
-import { box } from '../local/index.js'
 import { extensionsOf } from '../extensions/index.js'
 
 export { Ref } from '../lib/refs.js'
@@ -43,6 +42,7 @@ export { Ref } from '../lib/refs.js'
  * @property {import('corestore')} [store]    Pre-existing Corestore. Falls back to `parent.store.store`.
  * @property {Spec} [spec]                     Built cero spec.
  * @property {Local} [local]                   Root only, and required there: the device store for handle keypairs and mail.
+ * @property {Mailbox} [mailbox]               Root only: the device's mailbox, its boxes in `local`, open before the network.
  * @property {import('hypercore-storage')} [storage]  Owned HypercoreStorage to close on shutdown.
  * @property {{ destroy(): Promise<void> }} [discovery]  Owned identity discovery to destroy on shutdown.
  * @property {string} [dir]                    Data directory (root handles only).
@@ -99,15 +99,9 @@ export class Handle extends ReadyResource {
     this.parent = parent
 
     this.local = opts.local || null
-    // one per device: the root's, its boxes in the local store
+    // one per device: the root's
     /** @type {Mailbox} */
-    this.mailbox = parent
-      ? parent.root.mailbox
-      : new Mailbox(network, {
-          inbox: box(this.local.store, 'inbox'),
-          outbox: box(this.local.store, 'outbox'),
-          onerror: (err) => this._onerror(err)
-        })
+    this.mailbox = parent ? parent.root.mailbox : opts.mailbox
     /** @private */
     this._storage = opts.storage || null
     /** @private */

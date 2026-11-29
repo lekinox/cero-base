@@ -97,6 +97,8 @@ export declare class Mailbox extends ReadyResource {
     onerror: (err: Error) => void;
     /** @private */
     _resources;
+    /** @private */
+    _erasing;
     /**
      * @param {import('../network/index.js').Network} network  Messages travel as cores in its store.
      * @param {MailboxOpts} [opts]

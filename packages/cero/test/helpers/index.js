@@ -13,10 +13,11 @@ import PulseServer from 'hypertracker/server'
 import { Network } from '@cero-base/core/network'
 import { Database } from '@cero-base/core/database'
 import { Identity } from '@cero-base/core/identity'
+import { Mailbox } from '@cero-base/core/mailbox'
 
 import { cero, get } from '../../src/index.js'
 import { Handle } from '../../src/handle/index.js'
-import { Local } from '../../src/local/index.js'
+import { Local, box } from '../../src/local/index.js'
 import { spec } from '../fixtures/spec/index.js'
 
 export async function makeStore(t) {
@@ -287,7 +288,12 @@ export async function openHandle(t, opts = {}) {
   await discovery.flush()
   const local = new Local(null, spec, { store })
   await local.ready()
-  const me = new Handle({ store, identity, network: net, spec, local, ...opts })
+  const mailbox = new Mailbox(net, {
+    inbox: box(local.store, 'inbox'),
+    outbox: box(local.store, 'outbox'),
+    onerror: (err) => me._onerror(err)
+  })
+  const me = new Handle({ store, identity, network: net, mailbox, spec, local, ...opts })
   await me.ready()
   if (!opts.key) await me.store.bootstrap({ name: opts.name || null })
   t.teardown(

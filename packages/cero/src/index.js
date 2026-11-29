@@ -82,6 +82,7 @@ async function start(dir, spec, opts = {}) {
   let store = null
   let local = null
   let network = null
+  let mailbox = null
   let discovery = null
   let bluetooth = null
   let me = null
@@ -155,10 +156,16 @@ async function start(dir, spec, opts = {}) {
       presence: opts.presence,
       onerror
     })
-    await network.ready()
+    // it readies the network once what its inbox left to erase is erased
+    mailbox = new Mailbox(network, {
+      inbox: box(local.store, 'inbox'),
+      outbox: box(local.store, 'outbox'),
+      onerror
+    })
+    await mailbox.ready()
     // the link first: who this device is comes with the reply
     const linked = linking
-      ? await ask(local, network, spec, { ...opts, writer: keyPair, timeout }, pending)
+      ? await ask(local, mailbox, spec, { ...opts, writer: keyPair, timeout }, pending)
       : null
     const identity = linked ? linked.identity : resolved.identity
     // the radio before the pointer read: a phrase recovers from a device in range, no internet
@@ -183,6 +190,7 @@ async function start(dir, spec, opts = {}) {
       discovery,
       identity,
       network,
+      mailbox,
       spec,
       opts,
       dir,
@@ -233,6 +241,7 @@ async function start(dir, spec, opts = {}) {
       await me?.store.close().catch(safetyCatch)
       await discovery?.destroy().catch(safetyCatch)
       await bluetooth?.close().catch(safetyCatch)
+      await mailbox?.close().catch(safetyCatch)
       await network?.close().catch(safetyCatch)
       await local?.close().catch(safetyCatch)
       await store?.close().catch(safetyCatch)
@@ -378,7 +387,7 @@ async function pendingLink(local) {
 
 // the root's join: this device, bare, knocks with the invite and waits for a device of the identity
 // to let it in. What it learns is kept in its joins row, so a killed launch resumes it
-async function ask(local, network, spec, { invite, writer, onrequest, timeout, signal }, pending) {
+async function ask(local, mailbox, spec, { invite, writer, onrequest, timeout, signal }, pending) {
   const parsed = Invite.parse(invite ?? pending.invite)
   if (parsed.data?.byteLength !== 32) throw CeroError.INVALID_INVITE('not a device invite')
   const secret = pending?.device ?? Identity.randomKeyPair().secretKey
@@ -397,11 +406,7 @@ async function ask(local, network, spec, { invite, writer, onrequest, timeout, s
     ? { ...row, epochs: row.epochs ? c.decode(epochEntries, row.epochs) : [] }
     : null
   if (!reply) {
-    const { store } = network
-    const inbox = box(local.store, 'inbox')
-    const outbox = box(local.store, 'outbox')
-    const mailbox = new Mailbox(network, { inbox, outbox })
-    await mailbox.ready()
+    const { store } = mailbox.network
     try {
       const signers = [{ publicKey: writer.publicKey }]
       onrequest?.(hid.encode(Hypercore.key({ version: store.manifestVersion, signers })))
@@ -425,8 +430,6 @@ async function ask(local, network, spec, { invite, writer, onrequest, timeout, s
       // an expired invite leaves no join a later launch could resume
       if (err.code === 'EXPIRED') await local.store.del('joins', row.id)
       throw err
-    } finally {
-      await mailbox.close()
     }
   }
   // the chain the accepting device wrote ends at this device, under the identity the invite named

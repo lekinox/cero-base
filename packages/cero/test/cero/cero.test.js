@@ -16,6 +16,7 @@ import { decodeId } from '@cero-base/core/blobs/codec'
 import { Invite } from '@cero-base/core/invite'
 import { Pairing } from '@cero-base/core/pairing'
 import { Mailbox } from '@cero-base/core/mailbox'
+import { Network } from '@cero-base/core/network'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import { makeMockBluetooth } from 'ble-swarm/mock.js'
 
@@ -1095,6 +1096,41 @@ test('cero(): a relaunch with no reachable bootstrap opens as fast as one with',
   const offline = await best([{ host: '127.0.0.1', port: 9 }])
   t.comment(`online ${online} ms, offline ${offline} ms`)
   t.ok(offline < online + 300, 'no wait on a network that is not there')
+})
+
+test('cero(): what its inbox left to erase goes before the device is on the network', async (t) => {
+  const testnet = await makeTestnet(t)
+  const dir = await t.tmp()
+  const opts = { bootstrap: testnet.bootstrap }
+  const first = await cero(dir, spec, opts)
+  const core = first.network.store.get({ name: 'left' })
+  await core.append(b4a.from('read'))
+  const { key } = core
+  await core.close()
+  // as an inbox closing on a message it fetched leaves it
+  const left = { id: b4a.toHex(key), address: Identity.randomBytes(32), message: b4a.alloc(0) }
+  await first.mailbox.inbox.put({ ...left, handled: Date.now(), fetched: true })
+  await first.close()
+
+  const order = []
+  const { purge } = Corestore.prototype
+  const { _open } = Network.prototype
+  Corestore.prototype.purge = function (keys) {
+    order.push('erase')
+    return purge.call(this, keys)
+  }
+  Network.prototype._open = function () {
+    order.push('network')
+    return _open.call(this)
+  }
+  t.teardown(() => {
+    Corestore.prototype.purge = purge
+    Network.prototype._open = _open
+  })
+  const me = await cero(dir, spec, opts)
+  t.teardown(() => me.close().catch(() => {}), { order: 5 })
+  t.alike(order, ['erase', 'network'], 'erased before the network opened')
+  t.absent(await me.network.store.storage.hasCore(discoveryKey(key)), 'and gone')
 })
 
 test("cero(): the identity's secret key is not on disk", async (t) => {
