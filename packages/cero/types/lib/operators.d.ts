@@ -1,4 +1,5 @@
 export type Ref = import('./refs.js').Ref;
+export type Line = import('../extensions/calls.js').Line;
 export type HookContext = import('@cero-base/core/database').HookContext;
 export type Context = import('../handle/index.js').Context | import('../rpc/client.js').Context;
 export type Row = import('@cero-base/core/database').Row;
@@ -42,8 +43,9 @@ export declare function call(ref: Ref, d?: Row): Promise<void>;
 /**
  * Rule that runs before a write to `ref` lands, or before an action does: at apply, on every
  * peer, inside the op's transaction. Return `false` to refuse it: the writer's own call rejects
- * with `REFUSED`. `ctx` is `{ op, name, row, existing, id, memberId, role, get, put, set, del }`;
- * mutate `ctx.row` to rewrite what is stored. `op` is the op as it applies, so an upsert on a
+ * with `REFUSED`. `ctx` is
+ * `{ op, name, row, existing, id, memberId, role, device, ts, get, put, set, del }`; mutate
+ * `ctx.row` to rewrite what is stored. `op` is the op as it applies, so an upsert on a
  * collection is a `put`. The four operators on `ctx` read and write the handle as it stands at this
  * op, inside the transaction. Must be deterministic: read only `ctx`, never a clock or local
  * state. On a type ref (`me.room.notes`) it reaches every handle of the type before the handle
@@ -183,10 +185,12 @@ export declare function accept(ctx: Context, request: {
     role?: string;
 }): Promise<void>;
 /**
- * Turn away a join waiting on a `confirm` invite. The joiner's `open` rejects with `DENIED`.
+ * Turn away a join waiting on a `confirm` invite. The joiner's `open` rejects with `DENIED`. On a
+ * ring of `me.local.rings`, turn down the room's call: it stops ringing your devices, and goes on
+ * for the others unless every member it rang turned it down before anyone answered.
  *
  * @param {Context} ctx
- * @param {{ id: string }} request  A row of `ctx.requests`.
+ * @param {{ id: string }} request  A row of `ctx.requests`, or the room's ring.
  * @param {string} [reason]
  * @returns {Promise<void>}
  */
@@ -211,12 +215,65 @@ export declare function removed(ctx: Context, id: string): Promise<'removed' | '
  */
 export declare function leave(ctx: Context): Promise<void>;
 /**
- * Stop using a context on this device; everything stays. Closing the root closes it all.
+ * Stop using a context on this device; everything stays. Closing the root closes it all. On a line,
+ * this device leaves the call: it goes on for the others, and ends with the last device on it.
  *
- * @param {Context} ctx
+ * @param {Context | Line} ctx
  * @returns {Promise<void>}
  */
-export declare function close(ctx: Context): Promise<void>;
+export declare function close(ctx: Context | Line): Promise<void>;
+/**
+ * Start a call in a room, ringing the members `to` names, every other member without it, or join
+ * the call going there. The same room gives the same line until it closes. Needs the `calls()`
+ * extension in the build: without it `INVALID`. `stream`, the camera and microphone, goes to every
+ * device on the call where WebRTC runs, the UI.
+ *
+ * @param {Context} room
+ * @param {{ to?: string[], stream?: MediaStream }} [opts]
+ * @returns {Promise<Line>}
+ */
+export declare function dial(room: Context, opts?: {
+    to?: string[];
+    stream?: MediaStream;
+}): Promise<Line>;
+/**
+ * Send a stream on a line where WebRTC runs: on `line` the camera and microphone, in place of the
+ * ones before; on `line.screen` a screen, beside them. In a worker with no UI it does nothing.
+ *
+ * @param {Line | Ref} target  A line, or its `screen`.
+ * @param {MediaStream} stream
+ * @returns {Promise<void>}
+ */
+export declare function share(target: Line | Ref, stream: MediaStream): Promise<void>;
+/**
+ * Stop the stream `share` or `dial` sent on `line`, or the screen on `line.screen`. The app's tracks
+ * stay as they are.
+ *
+ * @param {Line | Ref} target
+ * @returns {Promise<void>}
+ */
+export declare function unshare(target: Line | Ref): Promise<void>;
+/**
+ * End a call for everyone on it: every line of it closes.
+ *
+ * @param {Line} line
+ * @returns {Promise<void>}
+ */
+export declare function end(line: Line): Promise<void>;
+/**
+ * Pause a lane of a line, `line.audio` or `line.video`: every device on the call sees it.
+ *
+ * @param {Ref} lane
+ * @returns {Promise<void>}
+ */
+export declare function mute(lane: Ref): Promise<void>;
+/**
+ * Turn a lane paused with `mute` back on.
+ *
+ * @param {Ref} lane
+ * @returns {Promise<void>}
+ */
+export declare function unmute(lane: Ref): Promise<void>;
 /**
  * Give up a join still waiting for an answer, for good: it is not resumed on the next boot.
  *

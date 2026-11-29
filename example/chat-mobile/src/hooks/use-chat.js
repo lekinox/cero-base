@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { RTCPeerConnection, MediaStream } from 'react-native-webrtc'
 import { connect } from 'chat-backend/client'
 import { getIPC, peek } from '../lib/ipc'
 
@@ -10,7 +11,7 @@ export function useChat() {
 
   useEffect(() => {
     let gone = false
-    const ipc = getIPC()
+    let ipc = null
     const fail = (err) => !gone && setState({ status: 'error', error: err.message || String(err) })
 
     // a phrase is recovered from another device of the profile, however long until one is online
@@ -19,6 +20,7 @@ export function useChat() {
       try {
         const me = await connect(ipc, {
           ...opts,
+          webrtc: { RTCPeerConnection, MediaStream },
           // the id the other device shows in its requests: the user compares them before approving
           onrequest: (request) => !gone && setState({ status: 'linking', request })
         })
@@ -28,17 +30,19 @@ export function useChat() {
       }
     }
 
-    peek(ipc).then((held) => {
+    const run = async () => {
+      ipc = await getIPC()
+      if (gone) return ipc.terminate()
+      const held = await peek(ipc)
       if (gone) return
       if (held) boot({}, WAITING[held])
       else setState({ status: 'setup', init: boot })
-    }, fail)
+    }
+    run().catch(fail)
 
     return () => {
       gone = true
-      try {
-        ipc.destroy()
-      } catch {}
+      ipc?.terminate().catch(() => {})
     }
   }, [])
 

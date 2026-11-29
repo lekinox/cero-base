@@ -1,5 +1,6 @@
 import { Readable } from 'streamx'
 import b4a from 'b4a'
+import AbortController from 'bare-abort-controller'
 import { RPCClient, bindCodec } from '@cero-base/core/rpc'
 import { CeroError } from '@cero-base/core/errors'
 import { checkFields, checkRequired } from '@cero-base/core/utils'
@@ -8,6 +9,8 @@ import z32 from 'z32'
 import { decodeId, servedType } from '@cero-base/core/blobs/codec'
 
 import { Ref } from '../lib/refs.js'
+import { wire } from '../lib/line.js'
+import { Media, bindings } from '../lib/media.js'
 import { follow } from './push.js'
 import * as verbs from '../lib/operators.js'
 import { t, schema } from '../lib/spec.js'
@@ -38,7 +41,13 @@ export const {
   activate,
   deactivate,
   phrase,
-  nearby
+  nearby,
+  dial,
+  end,
+  mute,
+  unmute,
+  share,
+  unshare
 } = remote
 export { t, schema }
 
@@ -64,6 +73,7 @@ export { t, schema }
  * @property {string} [phrase]  On a worker whose store is new, it recovers the identity of this phrase, as `cero(dir, spec, { phrase })`.
  * @property {string} [invite]  On a worker whose store is new, it links to the identity of this device invite, as `cero(dir, spec, { invite })`.
  * @property {(id: string) => void} [onrequest]  With `invite`: the request's id as it is sent.
+ * @property {import('../lib/media.js').Bindings} [webrtc]  The WebRTC a line's media runs on, `react-native-webrtc`; a window's own without it.
  */
 
 const blobIdEnc = {
@@ -425,6 +435,20 @@ const operators = {
     throw CeroError.INVALID('inbox runs where cero runs, not over RPC')
   },
 
+  // the worker joins the call; the stream stays with the UI, which holds the media
+  /** @private */
+  async _dial({ stream = null, ...opts }) {
+    const { id } = await this._verb('dial', opts)
+    const root = this.parent || this
+    // the worker answers with the room's open line: this side keeps the one it has, and its media
+    const open = root._lines.get(id)
+    if (open) return open
+    const line = new Line(root, id, stream, this.spec)
+    root._lines.set(id, line)
+    line.signal.addEventListener('abort', () => root._lines.delete(id))
+    return line
+  },
+
   /** @private */
   async _verb(verb, ...args) {
     const { data } = await this.rpc.verb({
@@ -514,12 +538,17 @@ export class Client extends RPCClient {
    * @param {Spec} spec  Compiled cero spec (schema + rpc + handles).
    * @param {ClientOpts} [opts]
    */
-  constructor(ipc, spec, { onerror, push, phrase, invite, onrequest } = {}) {
+  constructor(ipc, spec, { onerror, push, phrase, invite, onrequest, webrtc } = {}) {
     super(ipc, spec)
     /** @private */
     this._how = { phrase, invite, onrequest }
     /** @private */
+    this._webrtc = bindings(webrtc)
+    /** @private */
     this._push = push || null
+    // the lines open in this UI, by id
+    /** @private @type {Map<string, Line>} */
+    this._lines = new Map()
     if (spec.local?.schema && !spec.local.codec) bindCodec(spec.local)
     Object.assign(this, operators)
     /** @private */
@@ -659,6 +688,189 @@ class Handle {
 
   close() {
     return this.parent.rpc.closeHandle({ handle: this.id })
+  }
+}
+
+/**
+ * Client-side proxy for a line the worker dialed: its refs reach the worker's line by its id, and its
+ * signal fires once the worker ends the line's peers. With WebRTC in the UI, the media runs here,
+ * through the ports the worker holds to the other devices.
+ */
+class Line {
+  /**
+   * @param {Client} parent
+   * @param {string} id
+   * @param {MediaStream | null} stream
+   * @param {import('../lib/spec.js').Spec} spec  The room's.
+   */
+  constructor(parent, id, stream, spec) {
+    Object.assign(this, operators)
+    this.parent = parent
+    this.id = id
+    this.spec = wire(spec)
+    this.store = this
+    const { refs } = this.spec.meta
+    this.audio = new Ref(this, 'audio', 'lane')
+    this.video = new Ref(this, 'video', 'lane')
+    this.screen = new Ref(this, 'screen', 'lane')
+    this.peers = new Ref(this, 'peers', 'collection', refs.peers.schema)
+    /** @private */
+    this._stream = stream
+    /** @private */
+    this._ac = new AbortController()
+    /** @private */
+    this._owned = new Set()
+    /** @private */
+    this._fns = new Set()
+    /** @private @type {import('streamx').Readable[]} */
+    this._feeds = []
+    /** @private @type {Promise<unknown> | null} */
+    this._released = null
+    /** @private */
+    const lane = (name) => ({ get: () => this._on(name), watch: (fn) => this._onPeers(fn) })
+    /** @private */
+    this._live = {
+      peers: { get: () => this._peers(), watch: (fn) => this._onPeers(fn) },
+      audio: lane('audio'),
+      video: lane('video'),
+      screen: lane('screen')
+    }
+    // what the worker's side is now, for the WebRTC here
+    /** @private @type {import('../lib/media.js').Bridge} */
+    this._bridge = { self: null, peers: [] }
+    const webrtc = parent._webrtc
+    const report = (err) => this.signal.aborted || parent._onerror(err)
+    /** @private */
+    this._media = webrtc
+      ? new Media(webrtc, {
+          send: (peer, port, data) => this._verb('signal', peer, port, data).catch(report),
+          onchange: () => this._changed(),
+          onerror: report
+        })
+      : null
+    const peers = this.watch('peers')
+    peers.on('data', () => this._changed())
+    peers.on('error', () => {})
+    peers.on('close', () => this._shut())
+    // this device's lanes: what a lane reads as, and where the WebRTC here starts from
+    this._follow('_lanes', (self) => {
+      this._bridge.self = self ?? null
+      this._changed()
+    })
+    if (!this._media) return
+    this._media.share(stream)
+    this._follow('_ports', (ports) => (this._bridge.peers = ports))
+  }
+
+  /** @private */
+  _follow(name, take) {
+    const feed = this.watch(name)
+    feed.on('data', ({ data }) => {
+      take(data)
+      this._media?.update(this._bridge)
+    })
+    feed.on('error', () => {})
+    this._feeds.push(feed)
+  }
+
+  /**
+   * Tie a watch to the line: it ends when the line closes.
+   *
+   * @template {import('streamx').Readable} T
+   * @param {T} stream
+   * @returns {T}
+   */
+  own(stream) {
+    if (this.signal.aborted) {
+      stream.push(null)
+      return stream
+    }
+    this._owned.add(stream)
+    stream.once('close', () => this._owned.delete(stream))
+    return stream
+  }
+
+  /** Underlying RPC channel borrowed from the parent. */
+  get rpc() {
+    return this.parent.rpc
+  }
+
+  /** @returns {AbortSignal} fires when the line closes */
+  get signal() {
+    return this._ac.signal
+  }
+
+  close() {
+    this._media?.close()
+    return this._release()
+  }
+
+  // once: the worker keeps a line that closed until this side lets it go
+  /** @private */
+  _release() {
+    return (this._released ??= this.rpc.closeHandle({ handle: this.id }))
+  }
+
+  /** @private */
+  async _finish() {
+    if (this.signal.aborted) throw CeroError.CLOSED('Line')
+    await this._verb('end')
+  }
+
+  // the local tracks at once, then the flag every device sees
+  /** @private */
+  async _lane(lane, on) {
+    if (this.signal.aborted) throw CeroError.CLOSED('Line')
+    this._media?.lane(lane, on)
+    await this._verb('lane', lane, on)
+  }
+
+  // a stream never crosses: it stays with the WebRTC here
+  /** @private */
+  async _share(kind, stream) {
+    if (this.signal.aborted) throw CeroError.CLOSED('Line')
+    // with no WebRTC here there is nothing to show
+    if (!this._media) return
+    if (kind !== 'screen') return this._media.share(stream)
+    this._media.present(stream)
+    await this._verb('lane', 'screen', !!stream)
+  }
+
+  /** @private */
+  async _peers() {
+    if (this.signal.aborted) return { data: [], total: 0, size: 0 }
+    const res = await this.get('peers')
+    // a stream never crosses: with no WebRTC here there is none
+    const media = (row) => this._media?.entry(row.id, row.sharing) ?? { stream: null, screen: null }
+    return { ...res, data: res.data.map((row) => ({ ...row, ...media(row) })) }
+  }
+
+  // a lane reads as on or off, as this device's row shows it in the worker
+  /** @private */
+  async _on(name) {
+    if (this.signal.aborted) return { data: null }
+    return { data: (await this.get('_lanes')).data?.[name] ?? null }
+  }
+
+  /** @private */
+  _onPeers(fn) {
+    this._fns.add(fn)
+    return () => this._fns.delete(fn)
+  }
+
+  /** @private */
+  _changed() {
+    for (const fn of this._fns) fn()
+  }
+
+  /** @private */
+  _shut() {
+    this._media?.close()
+    for (const feed of this._feeds) feed.destroy()
+    this._fns.clear()
+    for (const stream of [...this._owned]) stream.push(null)
+    this._ac.abort()
+    this._release().catch(() => {})
   }
 }
 

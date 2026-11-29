@@ -1,4 +1,5 @@
 const { getDefaultConfig } = require('expo/metro-config')
+const withBareKit = require('expo-bare-kit/metro')
 const path = require('path')
 
 const monorepoRoot = path.resolve(__dirname, '..', '..')
@@ -24,4 +25,5 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   return context.resolveRequest(context, moduleName, platform)
 }
 
-module.exports = config
+// packs the worker of app.json's expo-bare-kit plugin, importable as expo-bare-kit/workers/worklets/main
+module.exports = withBareKit(config)

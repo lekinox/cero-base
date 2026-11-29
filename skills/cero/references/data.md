@@ -153,10 +153,12 @@ and take `{ signal }` as a third argument. Hooks fire on the builtins too, such 
 | `existing`                 | the stored row, or `null`                                                                                                        |
 | `id`                       | the row's id                                                                                                                     |
 | `memberId`, `role`         | who wrote it, as `owner`, `admin` or `member`; on a builtin also `reader`, or `null` until the writer is a member, as on a join  |
+| `device`                   | the device that wrote it, its id in `devices`                                                                                    |
+| `ts`                       | the time of the write, the same on every device                                                                                  |
 | `get`, `put`, `set`, `del` | read and write inside this write                                                                                                 |
 
 The `cero.` operators throw inside a hook: use the ones on ctx. `ctx.put` mints the same id on
-every device, `ctx.set` needs an id on a collection, and `ctx.get` returns `t.file` fields as bare
+every device and resolves `{ data }`, the row it stored, `ctx.set` needs an id on a collection, and `ctx.get` returns `t.file` fields as bare
 ids. A row written through ctx carries the time of the write that ran the hook. A write through ctx is judged as the writer's own, rank and `own` included, and one they may
 not make refuses the whole write: a hook that writes on every join checks `ctx.role` first, or a
 reader's join is refused. A hook reads only ctx, never a clock, random numbers or local state, or

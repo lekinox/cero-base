@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
-import { View, Text, ScrollView } from 'react-native'
+import { View, Text, ScrollView, Alert } from 'react-native'
+import { mediaDevices } from 'react-native-webrtc'
 import { cero } from '@cero-base/cero/client'
 import { useCero, useRoom } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { Button, Input } from './ui'
 import { Toast } from './toast'
+import { Call } from './call'
 import { useToast } from '../hooks/use-toast'
 import { styles, colors } from '../styles'
 
@@ -63,7 +65,7 @@ function groupMessages(messages, myId) {
   return groups
 }
 
-export function Room({ onClose }) {
+export function Room({ join, onClose }) {
   const me = useCero()
   const room = useRoom()
   const { data: messages } = useQuery(room.messages)
@@ -75,7 +77,21 @@ export function Room({ onClose }) {
   const [invite, setInvite] = useState('')
   const [open, setOpen] = useState(false)
   const [naming, setNaming] = useState(false)
+  const [call, setCall] = useState(null)
   const scroller = useRef(null)
+
+  // leaving the room leaves its call, and a person decides that: going back asks first
+  useEffect(
+    () => () => {
+      if (call) cero.close(call.line).catch(() => {})
+    },
+    [call]
+  )
+  const back = () => {
+    if (!call) return onClose()
+    const stay = { text: 'Stay', style: 'cancel' }
+    Alert.alert('Leave the call?', '', [stay, { text: 'Leave', onPress: onClose }])
+  }
 
   useEffect(() => {
     scroller.current?.scrollToEnd({ animated: true })
@@ -89,6 +105,25 @@ export function Room({ onClose }) {
     if (!t) return
     setText('')
     await cero.put(room.messages, { text: t })
+  }
+
+  const names = Object.fromEntries(members.map((m) => [m.id, m.name]))
+  useEffect(() => {
+    if (join) dial().catch((err) => toast.show(err.message))
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const dial = async () => {
+    // a simulator has no camera: the call goes on with the microphone alone
+    const camera = await mediaDevices
+      .getUserMedia({ audio: true, video: true })
+      .catch(() => mediaDevices.getUserMedia({ audio: true }))
+    const line = await cero.dial(room, { stream: camera })
+    // an end, a leave or the last one out closes the line
+    line.signal.addEventListener('abort', () => {
+      for (const track of camera.getTracks()) track.stop()
+      setCall(null)
+    })
+    setCall({ line, camera })
   }
 
   const canRemove = status.role === 'owner' || status.role === 'admin'
@@ -114,7 +149,7 @@ export function Room({ onClose }) {
           borderBottomWidth: 1
         }}
       >
-        <Button title='←' onPress={onClose} variant='ghost' />
+        <Button title='←' onPress={back} variant='ghost' />
         <Text style={styles.text} numberOfLines={1}>
           {row?.name || 'Unnamed'}
         </Text>
@@ -127,6 +162,13 @@ export function Room({ onClose }) {
           variant='ghost'
         />
         <View style={{ flex: 1 }} />
+        {status.writable && !call && (
+          <Button
+            title='Call'
+            onPress={() => dial().catch((err) => toast.show(err.message))}
+            variant='ghost'
+          />
+        )}
         {invite ? (
           <Text style={[styles.muted, { fontFamily: 'monospace' }]} numberOfLines={1}>
             {invite.slice(0, 16)}...
@@ -170,6 +212,15 @@ export function Room({ onClose }) {
             </View>
           ))}
         </View>
+      )}
+
+      {call && (
+        <Call
+          line={call.line}
+          camera={call.camera}
+          names={names}
+          onEnd={() => cero.close(call.line).catch((err) => toast.show(err.message))}
+        />
       )}
 
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>

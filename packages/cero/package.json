@@ -144,6 +144,7 @@
     "protomux": "^3.13.1",
     "ready-resource": "^1.2.0",
     "safety-catch": "^1.0.3",
+    "sdp-transform": "^3.0.0",
     "streamx": "^2.28.1",
     "suspendify": "^1.7.2",
     "z32": "^1.1.0"

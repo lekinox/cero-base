@@ -235,6 +235,31 @@ export const main = {
     by: string,
     pass: required(bytes),
     createdAt: uint
+  },
+  // another device on a call, as a line's `peers` gives it: computed on read, never stored
+  'line-peer': {
+    id: required(string),
+    member: string,
+    audio: bool,
+    video: bool,
+    sharing: bool,
+    connected: bool,
+    reconnecting: bool
+  },
+  // this device's microphone, camera and screen as its row shows them
+  'line-lanes': {
+    id: required(string),
+    audio: bool,
+    video: bool,
+    screen: bool
+  },
+  // for the UI's WebRTC: the local port a device's media crosses, and the description it sent last
+  'line-port': {
+    id: required(string),
+    port: required(uint),
+    seq: uint,
+    type: string,
+    sdp: string
   }
 }
 

@@ -81,9 +81,11 @@ Hypercore.setRecoveryPeers(recovery)
  * @property {string | null} id                         The row id for a `del`.
  * @property {string | null} memberId                   The writer's member id, null for a core no member owns yet (a join, a claim, genesis).
  * @property {string | null} role                       The writer's role, null likewise.
+ * @property {string | null} device                     The writer's device, its id as `devices` holds it.
+ * @property {number} ts                                The op's time, the same on every peer.
  * @property {boolean} [ranked]                        On removing a member or changing her rank: whether the writer's rank alone allows it. A rule answers `'grant'` to allow what rank refuses, `false` to refuse.
  * @property {(ref: string | { name: string }, query?: string | Record<string, unknown>) => Promise<{ data: unknown }>} get
- * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<void>} put
+ * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<{ data: Record<string, unknown> }>} put
  * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<void>} set
  * @property {(ref: string | { name: string }, id?: string) => Promise<void>} del
  * @typedef {(ctx: HookContext) => unknown} HookFn

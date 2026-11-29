@@ -1,10 +1,10 @@
 import { CeroError } from '@cero-base/core/errors'
 
 /**
- * @typedef {'collection' | 'single' | 'action' | 'handle'} RefKind
+ * @typedef {'collection' | 'single' | 'action' | 'handle' | 'lane'} RefKind
  * @typedef {import('./spec.js').RefInfo} RefInfo
  * @typedef {import('./spec.js').Spec} Spec
- * @typedef {import('../handle/index.js').Context | import('../local/index.js').Local} Owner
+ * @typedef {import('../handle/index.js').Context | import('../local/index.js').Local | import('../extensions/calls.js').Line} Owner
  */
 
 /**
@@ -14,7 +14,7 @@ export class Ref {
   /**
    * @param {Owner} handle  The root, a handle or the local store the ref lives on.
    * @param {string} name  Ref name as declared in the schema.
-   * @param {string} kind  Ref kind: `'collection'`, `'single'`, `'action'`, or `'handle'`.
+   * @param {string} kind  Ref kind: `'collection'`, `'single'`, `'action'`, `'handle'`, or a line's `'lane'`.
    * @param {string | null} [schema]  Fully-qualified schema id, if any.
    * @param {string | null} [type]    On a ref under a handle type (`me.room.notes`), that type.
    */

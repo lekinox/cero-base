@@ -29,8 +29,11 @@ import {
   phrase,
   nearby,
   receive,
-  send
+  send,
+  dial,
+  end
 } from '../lib/operators.js'
+import { Line } from '../extensions/calls.js'
 
 // what a UI reaches by name: these operators, never close or a handle's privates
 const VERBS = new Map(
@@ -49,9 +52,20 @@ const VERBS = new Map(
     phrase,
     nearby,
     receive,
-    send
+    send,
+    dial,
+    end,
+    // the UI's microphone, camera or screen, on or off: the worker's line writes the flag
+    lane: (line, name, on) => lined(line)._lane(name, on),
+    // the UI's WebRTC reaches the other devices through the worker's line
+    signal: (line, id, port, data) => lined(line)._signal(id, port, data)
   })
 )
+
+function lined(line) {
+  if (!(line instanceof Line)) throw CeroError.INVALID('a line verb takes a line')
+  return line
+}
 
 /**
  * @typedef {import('@cero-base/core/rpc').RPCServer} BaseRPCServer
@@ -118,6 +132,8 @@ export class Server extends RPCServer {
     this._wireInit()
     this._wireRestore()
     this._wireLink()
+    // a UI that goes away closes nothing: what it held is let go for it, its calls left
+    this.framed.once('close', () => this.closing || this._letGo().catch(safetyCatch))
   }
 
   /**
@@ -491,9 +507,20 @@ export class Server extends RPCServer {
     this._on('onVerb', async ({ handle, verb, args }) => {
       const run = VERBS.get(verb)
       if (!run) throw CeroError.UNKNOWN('verb', verb)
-      const data = await run(this._resolve(handle), ...c.decode(c.any, args))
+      const out = await run(this._resolve(handle), ...c.decode(c.any, args))
+      const data = out instanceof Line ? this._line(out) : out
       return { data: data === undefined ? null : c.encode(c.any, data) }
     })
+  }
+
+  /**
+   * A line the UI dialed is reached by its id, as a handle is, until the UI lets it go: one that
+   * closed answers as closed in between.
+   * @private
+   */
+  _line(line) {
+    if (this.handles.get(line.id) !== line) this._hold(line.id, line)
+    return { id: line.id }
   }
 
   /**

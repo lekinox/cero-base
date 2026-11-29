@@ -67,15 +67,15 @@ That is a working, encrypted, offline-first, peer-to-peer app. Your phrase, `awa
 
 ## Exports
 
-| Subpath                      | What it gives you                                                                                                                          |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@cero-base/cero`            | `cero`, `t`, `schema`, `restore`, `peek`, the 24 operators, `Handle`, `Ref`, `Local`                                                       |
-| `@cero-base/cero/build`      | `build(specDir, schema, opts)`                                                                                                             |
-| `@cero-base/cero/server`     | `serve(ipc, spec, opts)` and `Server`, the worker that owns the data                                                                       |
-| `@cero-base/cero/client`     | `cero(ipc, spec)` (also `connect`), `Client`, `restore`, `t`, `schema` and every operator but `before`, `after` and `tx`, for a UI process |
-| `@cero-base/cero/extensions` | `profileSync`, `handleSync`, `bundled`, `extensionsOf`, and a light `cero` with `t`, `schema` and the operators, for extension modules     |
+| Subpath                      | What it gives you                                                                                                                               |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@cero-base/cero`            | `cero`, `t`, `schema`, `restore`, `peek`, the 30 operators, `Handle`, `Ref`, `Local`                                                            |
+| `@cero-base/cero/build`      | `build(specDir, schema, opts)`                                                                                                                  |
+| `@cero-base/cero/server`     | `serve(ipc, spec, opts)` and `Server`, the worker that owns the data                                                                            |
+| `@cero-base/cero/client`     | `cero(ipc, spec)` (also `connect`), `Client`, `restore`, `t`, `schema` and every operator but `before`, `after` and `tx`, for a UI process      |
+| `@cero-base/cero/extensions` | `profileSync`, `handleSync`, `calls`, `bundled`, `extensionsOf`, and a light `cero` with `t`, `schema` and the operators, for extension modules |
 
-The 24 operators, each also on the facade as `cero.put` and so on: `put`, `set`, `get`, `del`, `watch`, `call`, `open`, `tx`, `invite`, `revoke`, `rotate`, `accept`, `deny`, `leave`, `close`, `cancel`, `suspend`, `resume`, `activate`, `deactivate`, `phrase`, `nearby`, `before`, `after`.
+The 30 operators, each also on the facade as `cero.put` and so on: `put`, `set`, `get`, `del`, `watch`, `call`, `open`, `tx`, `invite`, `revoke`, `rotate`, `accept`, `deny`, `leave`, `close`, `cancel`, `suspend`, `resume`, `activate`, `deactivate`, `phrase`, `nearby`, `before`, `after`, `dial`, `end`, `mute`, `unmute`, `share`, `unshare`.
 
 Built on the [Pear](https://pears.com) stack: Hypercore, Autobee, HyperDB, Hyperblobs, Hyperjoin, blind-peering and Bare. Runs on Node and Bare, with TypeScript declarations.
 

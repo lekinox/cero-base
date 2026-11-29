@@ -14,6 +14,8 @@ export function Router() {
   const [view, setView] = useState('rooms')
   const [roomId, setRoomId] = useState(null)
   const [room, setRoom] = useState(null)
+  // opened from "Join call": the room dials as it opens
+  const [join, setJoin] = useState(false)
 
   if (roomId) {
     if (!room || room.id !== roomId) {
@@ -37,7 +39,9 @@ export function Router() {
     return (
       <RoomContext.Provider value={room}>
         <RoomView
+          join={join}
           onClose={() => {
+            setJoin(false)
             setRoomId(null)
             setRoom(null)
           }}
@@ -57,5 +61,9 @@ export function Router() {
     )
   }
 
-  return <Rooms onOpen={setRoomId} onSettings={() => setView('settings')} />
+  const open = (id, call = false) => {
+    setJoin(call)
+    setRoomId(id)
+  }
+  return <Rooms onOpen={open} onSettings={() => setView('settings')} />
 }

@@ -398,10 +398,14 @@ export function makeDispatcher({
       get: (ref, query) => read(ctx.view, refName(ref), query),
       put: async (ref, row) => {
         const name = refName(ref)
-        if (single(name)) return write(name, 'set', held(name, row, stamp(row, null, ctx.ts)))
+        if (single(name)) {
+          await write(name, 'set', held(name, row, stamp(row, null, ctx.ts)))
+          return { data: await current(name) }
+        }
         const id = row.id ?? (await ctx.mint(ctx.view, col(name)))
         const stored = stamp({ ...row, id }, null, ctx.ts)
-        return write(name, 'add', held(name, row, stored))
+        await write(name, 'add', held(name, row, stored))
+        return { data: await current(name, id) }
       },
       // an upsert, as the set operator appends it
       set: async (ref, row) => {
@@ -438,7 +442,8 @@ export function makeDispatcher({
     }
     const writer = await author(ctx)
     const base = { id: null, row: null, existing: null, ...meta }
-    const hctx = { ...base, ...writer, ...operators(ctx) }
+    const device = ctx.key ? hid.encode(ctx.key) : null
+    const hctx = { ...base, ...writer, device, ts: ctx.ts ?? 0, ...operators(ctx) }
     const granted = await fire(fns.before, hctx, true)
     // a grant widens rank among the room's writers only: never for a reader, nor for someone who
     // is no member at all, whatever a rule wrote on ctx

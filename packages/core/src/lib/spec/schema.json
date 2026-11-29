@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "schema": [
     {
       "name": "link",
@@ -329,6 +329,60 @@
           "required": false,
           "type": "buffer",
           "version": 4
+        }
+      ]
+    },
+    {
+      "name": "call-hello",
+      "namespace": "cero",
+      "compact": true,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "version",
+          "required": true,
+          "type": "uint",
+          "version": 5
+        },
+        {
+          "name": "timestamp",
+          "required": true,
+          "type": "uint",
+          "version": 5
+        }
+      ]
+    },
+    {
+      "name": "call-open",
+      "namespace": "cero",
+      "compact": true,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "alias",
+          "required": true,
+          "type": "uint",
+          "version": 5
+        }
+      ]
+    },
+    {
+      "name": "call-signal",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "type",
+          "required": true,
+          "type": "uint",
+          "version": 5
+        },
+        {
+          "name": "sdp",
+          "required": true,
+          "type": "string",
+          "version": 5
         }
       ]
     }
