@@ -3475,6 +3475,8 @@ test('devices: a room this device holds no writer in is opened by its pass, whic
 
   const seen = await tally(async () => {
     await del(a.me.devices, phone.me.device.id)
+    // the removal reaches the other device first: until then its pass has nothing new to tell
+    await waitUntil(async () => !(await get(b.me.devices, phone.me.device.id)).data)
     await passed(b.me)
     await toldOf(room, phone)
   })
