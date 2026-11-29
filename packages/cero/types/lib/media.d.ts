@@ -2,26 +2,20 @@ export type Bindings = {
     RTCPeerConnection: typeof RTCPeerConnection;
     MediaStream: typeof MediaStream;
 };
-export type Peer = {
-    id: string;
-    member: string;
-    audio: boolean;
-    video: boolean;
-    sharing: boolean;
-    connected: boolean;
-    reconnecting: boolean;
-};
 export type Bridge = {
-    self: Peer | null;
+    self: {
+        id: string;
+        audio: boolean;
+        video: boolean;
+        screen: boolean;
+    } | null;
     peers: Array<{
         id: string;
         port: number;
+        seq?: number;
+        type?: Signal['type'];
+        sdp?: string;
     }>;
-    signals: Array<{
-        seq: number;
-        id: string;
-        port: number;
-    } & Signal>;
 };
 export type Signal = {
     type: 'offer' | 'answer';
@@ -49,12 +43,9 @@ export type Conn = {
  * @property {typeof RTCPeerConnection} RTCPeerConnection
  * @property {typeof MediaStream} MediaStream
  *
- * @typedef {{ id: string, member: string, audio: boolean, video: boolean, sharing: boolean, connected: boolean, reconnecting: boolean }} Peer  A device on a call.
- *
- * @typedef {object} Bridge  The worker's side of a line: this device once its row is read, the local port of each other device, what each sent.
- * @property {Peer | null} self
- * @property {Array<{ id: string, port: number }>} peers
- * @property {Array<{ seq: number, id: string, port: number } & Signal>} signals
+ * @typedef {object} Bridge  The worker's side of a line: this device's lanes once its row is read, and the local port of each other device with the description it sent last.
+ * @property {{ id: string, audio: boolean, video: boolean, screen: boolean } | null} self
+ * @property {Array<{ id: string, port: number, seq?: number, type?: Signal['type'], sdp?: string }>} peers
  *
  * @typedef {{ type: 'offer' | 'answer', sdp: string }} Signal  A WebRTC description.
  *
@@ -99,8 +90,8 @@ export declare class Media {
     _onerror;
     /** @private */
     _self;
-    /** @private */
-    _seq;
+    /** @private @type {Map<string, number>} */
+    _taken;
     /** @private */
     _settled;
     /** @private @type {Map<string, Conn>} */
@@ -116,12 +107,12 @@ export declare class Media {
     });
     /**
      * Take the worker's side as it is now: a new port rebuilds that device's connection, and the
-     * signals not taken yet are applied in order. The worker keeps only those of each current port.
+     * description a device sent last is applied once.
      *
      * @param {Bridge} bridge
      * @returns {void}
      */
-    update({ self, peers, signals }: Bridge): void;
+    update({ self, peers }: Bridge): void;
     /**
      * What a device shows: its media only while connected, its screen only while its row shares one.
      *

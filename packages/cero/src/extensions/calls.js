@@ -28,7 +28,6 @@ export const durations = {
 // how long a quitting app waits for its leaves to reach a peer
 const QUIT = 1500
 // a negotiation is a handful of signals: the newest this many of each device wait for the UI
-const SIGNALS = 32
 // what a device's row says of it: its microphone, its camera, its screen
 const FLAGS = [...LANES, 'screen']
 let dials = 0
@@ -472,7 +471,6 @@ export class Line {
     this.spec = wire(room.spec)
     const { refs } = this.spec.meta
     this.peers = new Ref(this, 'peers', 'collection', refs.peers.schema)
-    this.self = new Ref(this, 'self', 'single', refs.self.schema)
     this.closed = false
     /** @private */
     this._calls = calls
@@ -490,14 +488,24 @@ export class Line {
     this._fns = new Set()
     /** @private */
     this._feeds = new Set()
-    // what the UI's WebRTC reads: the port of each device and what it sent
+    // what a UI reads beside the peers: this device's lanes, and for its WebRTC each device's port
     /** @private */
-    this._bridge = new Ref(this, '_bridge', 'single', refs._bridge.schema)
+    this._lanes = new Ref(this, '_lanes', 'single', refs._lanes.schema)
+    /** @private */
+    this._ports = new Ref(this, '_ports', 'collection', refs._ports.schema)
+    // a lane reads as on or off, as this device's row shows it
+    const lane = (name) => ({
+      get: async () => ({ data: (await this._rows()).mine?.[name] ?? null }),
+      watch: (fn) => this._onPeers(fn)
+    })
     /** @private */
     this._live = {
       peers: { get: () => this._peers(), watch: (fn) => this._onPeers(fn) },
-      self: { get: () => this._self(), watch: (fn) => this._onPeers(fn) },
-      _bridge: { get: () => ({ data: this._state() }), watch: (fn) => this._onFeed(fn) }
+      audio: lane('audio'),
+      video: lane('video'),
+      screen: lane('screen'),
+      _lanes: { get: () => this._own(), watch: (fn) => this._onPeers(fn) },
+      _ports: { get: () => ({ data: this._feed() }), watch: (fn) => this._onFeed(fn) }
     }
     /** @private */
     this._key = hid.encode(keyPair.publicKey)
@@ -507,12 +515,13 @@ export class Line {
     // the devices this one has reached since they came on the call
     /** @private @type {Set<string>} */
     this._met = new Set()
-    /** @private @type {Array<{ seq: number, id: string, port: number, data: import('../lib/media.js').Signal }>} */
-    this._signals = []
+    // the description each device sent last, and the port it came on
+    /** @private @type {Map<string, { port: number, sent: { seq: number } & import('../lib/media.js').Signal }>} */
+    this._signals = new Map()
     /** @private */
     this._seq = 0
-    // this device as its row shows it, which a UI that starts over takes its mutes from
-    /** @private @type {import('../lib/media.js').Peer | null} */
+    // this device's lanes as its row shows them, which a UI that starts over takes its mutes from
+    /** @private @type {import('../lib/media.js').Bridge['self']} */
     this._mine = null
     const { dht, relayThrough } = room.network
     /** @private */
@@ -679,9 +688,9 @@ export class Line {
   }
 
   /** @private */
-  async _self() {
+  async _own() {
     const { mine } = await this._rows()
-    return { data: mine && own(mine) }
+    return { data: mine && lanes(mine) }
   }
 
   // with no WebRTC here, connected is the connection to it
@@ -711,20 +720,20 @@ export class Line {
     for (const fn of this._fns) fn()
   }
 
+  // the port of each device reached, with the description it sent last on it
   /** @private */
-  _state() {
-    const peers = []
+  _feed() {
+    const rows = []
     for (const [key, port] of this._call.peers) {
       const id = this._keys.get(key)
-      if (id) peers.push({ id, port })
+      if (id) rows.push({ id, port, ...this._signals.get(id)?.sent })
     }
-    const signals = this._signals.map(({ data, ...at }) => ({ ...at, ...data }))
-    return { self: this._mine, peers, signals }
+    return rows
   }
 
   /** @private */
   _tell() {
-    this._media?.update(this._state())
+    this._media?.update({ self: this._mine, peers: this._feed() })
     for (const fn of this._feeds) fn()
     this._changed()
   }
@@ -735,7 +744,7 @@ export class Line {
     const id = this._keys.get(key)
     const port = this._call.peers.get(key)
     if (id && port) this._met.add(id)
-    this._signals = this._signals.filter((s) => s.id !== id || s.port === port)
+    if (this._signals.get(id)?.port !== port) this._signals.delete(id)
     this._tell()
   }
 
@@ -744,9 +753,8 @@ export class Line {
     const id = this._keys.get(key)
     if (!id) return
     const port = this._call.peers.get(key)
-    this._signals.push({ seq: ++this._seq, id, port, data })
-    const theirs = this._signals.filter((s) => s.id === id)
-    if (theirs.length > SIGNALS) this._signals.splice(this._signals.indexOf(theirs[0]), 1)
+    // a newer offer starts that connection over, and a connection takes one answer: the last is enough
+    this._signals.set(id, { port, sent: { seq: ++this._seq, ...data } })
     this._tell()
   }
 
@@ -767,8 +775,8 @@ export class Line {
       const held = new Set(this._keys.values())
       for (const id of this._met) if (!held.has(id)) this._met.delete(id)
       // what a device sent goes with it: back on the same port, it starts from nothing
-      this._signals = this._signals.filter((s) => held.has(s.id))
-      this._mine = own(mine)
+      for (const id of this._signals.keys()) if (!held.has(id)) this._signals.delete(id)
+      this._mine = lanes(mine)
       this._call.set(live.map((r) => r.key))
       this._tell()
       // a row a sleep or a crash left stale is beaten at once
@@ -813,9 +821,8 @@ function hex(key) {
   return b4a.toString(hid.decode(key), 'hex')
 }
 
-// this device as its row shows it, in the shape of a peer
-function own({ id, member, audio, video, screen }) {
-  return { id, member, audio, video, sharing: screen, connected: true, reconnecting: false }
+function lanes({ id, audio, video, screen }) {
+  return { id, audio, video, screen }
 }
 
 function within(promises, ms) {

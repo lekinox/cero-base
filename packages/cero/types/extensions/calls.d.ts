@@ -85,7 +85,6 @@ export declare class Line {
     screen: Ref;
     spec: import("../lib/line.js").Wire;
     peers: Ref;
-    self: Ref;
     closed: boolean;
     /** @private */
     _calls;
@@ -104,7 +103,9 @@ export declare class Line {
     /** @private */
     _feeds;
     /** @private */
-    _bridge;
+    _lanes;
+    /** @private */
+    _ports;
     /** @private */
     _live;
     /** @private */
@@ -113,11 +114,11 @@ export declare class Line {
     _keys;
     /** @private @type {Set<string>} */
     _met;
-    /** @private @type {Array<{ seq: number, id: string, port: number, data: import('../lib/media.js').Signal }>} */
+    /** @private @type {Map<string, { port: number, sent: { seq: number } & import('../lib/media.js').Signal }>} */
     _signals;
     /** @private */
     _seq;
-    /** @private @type {import('../lib/media.js').Peer | null} */
+    /** @private @type {import('../lib/media.js').Bridge['self']} */
     _mine;
     /** @private */
     _call;
@@ -181,7 +182,7 @@ export declare class Line {
     /** @private */
     private _peers;
     /** @private */
-    private _self;
+    private _own;
     /** @private */
     private _entry;
     /** @private */
@@ -191,7 +192,7 @@ export declare class Line {
     /** @private */
     private _changed;
     /** @private */
-    private _state;
+    private _feed;
     /** @private */
     private _tell;
     /** @private */

@@ -26,10 +26,11 @@ function Tile({ stream, label, mirror = false, reconnecting = false }) {
 
 export function Call({ line, camera, names, onEnd }) {
   const { data: peers } = useQuery(line.peers)
-  // this device as its row shows it: what the buttons say
-  const { data: self } = useQuery(line.self)
+  // each lane as this device's row shows it: what the buttons say
+  const { data: audio } = useQuery(line.audio)
+  const { data: video } = useQuery(line.video)
 
-  const toggle = (lane) => (self[lane] === false ? cero.unmute : cero.mute)(line[lane])
+  const toggle = (lane, on) => (on === false ? cero.unmute : cero.mute)(line[lane])
 
   return (
     <View
@@ -59,16 +60,17 @@ export function Call({ line, camera, names, onEnd }) {
       </View>
       <View style={styles.row}>
         <Button
-          title={self.audio === false ? 'Unmute' : 'Mute'}
-          onPress={() => toggle('audio')}
+          title={audio === false ? 'Unmute' : 'Mute'}
+          onPress={() => toggle('audio', audio)}
           variant='secondary'
         />
         <Button
-          title={self.video === false ? 'Camera on' : 'Camera off'}
-          onPress={() => toggle('video')}
+          title={video === false ? 'Camera on' : 'Camera off'}
+          onPress={() => toggle('video', video)}
           variant='secondary'
         />
         <Button title='Hang up' onPress={onEnd} variant='danger' />
+        <Button title='End call' onPress={() => cero.end(line).catch(() => {})} variant='danger' />
       </View>
     </View>
   )
