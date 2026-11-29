@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.6.0 (2026-11-29)
+
+### Features
+
+- calls, in the handles of an app that lists them (#93)
+- pulse, a service and an extension that wake the rooms a device keeps closed (#91)
+
+### Bug Fixes
+
+- a shared screen is taken down from any side of a line (#95)
+- the push worker on react-native-bare-kit 0.17 (#94)
+- pulse on React Native, the mirror's push gateway, the mailbox erase (#92)
+- rooms past the network budget stay reachable (#90)
+
 ## 3.5.0 (2026-11-27)
 
 ### Bug Fixes
