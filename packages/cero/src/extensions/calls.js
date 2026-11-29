@@ -743,7 +743,11 @@ export class Line {
       const { mine, others } = await this._rows()
       if (!mine) return this._drop()
       const now = this._calls.now()
-      const live = others.filter((r) => !ghost(r, now) && r.key)
+      // a key two seats claim, or this device's own, is held for neither: whose it is cannot be told
+      const claims = new Map([[hex(this._key), 1]])
+      const seats = others.filter((r) => !ghost(r, now) && r.key)
+      for (const r of seats) claims.set(hex(r.key), (claims.get(hex(r.key)) ?? 0) + 1)
+      const live = seats.filter((r) => claims.get(hex(r.key)) === 1)
       this._keys = new Map(live.map((r) => [hex(r.key), r.id]))
       const held = new Set(this._keys.values())
       for (const id of this._met) if (!held.has(id)) this._met.delete(id)

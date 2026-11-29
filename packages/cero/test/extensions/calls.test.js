@@ -1040,6 +1040,31 @@ test('transport: a device that left and comes back is arriving, not reconnecting
   quiet(t, people)
 })
 
+test('transport: a key two seats claim is held for neither, so no device shows under another', async (t) => {
+  const { people } = await ward(t, 3)
+  const [a, b, c] = people
+  const one = await cero.dial(a.room)
+  const two = await cero.dial(b.room)
+  await connected(one)
+  const { key } = (await cero.get(a.room.participants, two._device)).data
+
+  // c takes a seat under b's key
+  const [{ id: call }] = await going(c.room)
+  await cero.call(c.room.callJoin, { call, key })
+  const seen = await waitUntil(async () => {
+    const { data } = await cero.get(one.peers)
+    return data.length === 2 && data.every((peer) => !peer.connected) && data
+  })
+  t.alike(seen.map((peer) => peer.member).sort(), [b.me.id, c.me.id].sort(), 'both are listed')
+  t.is(one._call._peers.keys.size, 0, 'the key is held for neither')
+
+  await cero.call(c.room.callLeave)
+  const [back] = await connected(one)
+  t.is(back.member, b.me.id, 'alone on its key again, b is reached')
+  await connected(two)
+  quiet(t, people)
+})
+
 test('transport: a seat whose key is no key is refused at apply', async (t) => {
   const { people } = await ward(t)
   const [a, b] = people
