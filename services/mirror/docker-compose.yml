@@ -16,7 +16,9 @@ services:
       - blind-peer-data:/data
 
   # push notifications: forwards the mirror's encrypted proofs to Firebase. One per app.
+  # behind the `push` profile: it cannot start without its two files in ./gateway
   push-gateway:
+    profiles: ['push']
     build: ./gateway
     restart: unless-stopped
     volumes:
