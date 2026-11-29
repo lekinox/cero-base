@@ -38,14 +38,16 @@ export declare function receive(dir: string, spec: import('../lib/spec.js').Spec
     row: object | null;
 } | null>;
 /**
- * The bare-kit push entry: on each push the OS hands this worklet, verify it and, for one about
- * new data on a handle this device holds, answer with what the show handler returns: the
- * notification, `{ title, body }`, or nothing. The request carries `storage`, `payload` (base64) and, when the
- * app encrypts its local store, `storageKey` (base64).
+ * The bare-kit push worker, a module's default export: for each push the OS hands it, one JSON
+ * message, it verifies the push and, for one about new data on a handle this device holds, answers
+ * with what the show handler returns, the notification `{ title, body }`, or `{}` for none. The
+ * message carries `payload` (base64) as the notification brings it, and what the app's notification
+ * extension adds: `storage`, the directory `cero()` opened, and `storageKey` (base64) when the app
+ * encrypts its local store.
  *
  * @param {import('../lib/spec.js').Spec} spec
  * @param {(push: { id: string, type: string, name: string | null, newer: boolean, ref: string | null, row: object | null }) => { title: string, body: string } | null | undefined | Promise<{ title: string, body: string } | null | undefined>} show  The show handler: what to show for a verified push, as `cero.receive` would give it to the app.
- * @returns {void}
+ * @returns {(ipc: import('streamx').Duplex) => void}  The worker's `start`.
  */
 export declare function push(spec: import('../lib/spec.js').Spec, show: (push: {
     id: string;
@@ -60,4 +62,4 @@ export declare function push(spec: import('../lib/spec.js').Spec, show: (push: {
 } | null | undefined | Promise<{
     title: string;
     body: string;
-} | null | undefined>): void;
+} | null | undefined>): (ipc: import('streamx').Duplex) => void;
