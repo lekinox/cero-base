@@ -186,6 +186,9 @@ export class Handle extends ReadyResource {
     this._tellers = parent ? null : []
     /** @private */
     this._retell = false
+    // the device's calls, when the calls() extension runs
+    /** @private @type {import('../extensions/calls.js').Calls | null} */
+    this._calls = null
 
     this.store = new Database({
       store: store,
@@ -356,6 +359,8 @@ export class Handle extends ReadyResource {
   async _close() {
     // a write that raced a suspend holds the close until the storage resumes, once a suspend still running settled
     if (this._sus) await this._sus.resume()
+    // a call is left while the room can still write it
+    await this.root._calls?.hangup(this).catch(this._onerror)
     this.root._coreKeys.delete(b4a.toHex(this.store.key))
     if (this._blobs?.key) this.root._coreKeys.delete(b4a.toHex(this._blobs.key))
     for (const b of this._epochBlobs?.values() || []) {
@@ -470,6 +475,8 @@ export class Handle extends ReadyResource {
   // accepting on the root links the device: this one attests its key
   /** @private */
   async _answer(id, { accept, role, reason }) {
+    // a ring is the room's own row in me.local.rings
+    if (!accept && id === this.id && this.root._calls) return this.root._calls.deny(this, reason)
     if (!accept) return this._pair.deny(id, reason)
     if (this.parent) return this._pair.accept(id, { role })
     const { data: row } = await this.store.get('requests', id)
@@ -480,6 +487,13 @@ export class Handle extends ReadyResource {
   /** @private */
   _rotate() {
     return this.store.rotate()
+  }
+
+  /** @private */
+  _dial(opts) {
+    const calls = this.root._calls
+    if (!calls) throw CeroError.INVALID('dial needs the calls() extension in the build')
+    return calls.dial(this, opts)
   }
 
   /** @private */

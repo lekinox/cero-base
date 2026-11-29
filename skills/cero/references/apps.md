@@ -130,19 +130,32 @@ export function getIPC(path) {
 
 ## Wire it into Expo
 
-`example/chat-mobile` has one hop less: a Bare worklet's IPC is a duplex on the JS thread.
+`example/chat-mobile` has one hop less: a Bare worker's IPC is a duplex on the JS thread. The
+[`expo-bare-kit`](https://github.com/holepunchto/expo-bare-kit) plugin packs the worker and links
+its runtime into the native app:
+
+```json
+{ "expo": { "plugins": [["expo-bare-kit", { "workers": ["worklets/main.js"] }]] } }
+```
+
+```js
+// metro.config.cjs
+const withBareKit = require('expo-bare-kit/metro')
+module.exports = withBareKit(config)
+```
 
 ```js
 // src/lib/ipc.js and src/hooks/use-chat.js, in short
-import { Worklet } from 'react-native-bare-kit'
-import bundle from '../../worklets/app.bundle.mjs'
+import worker from 'expo-bare-kit/workers/worklets/main'
 
-const worklet = new Worklet()
-worklet.start('/app.bundle', bundle, [storage]) // storage: a folder in the app's documents
-const me = await connect(worklet.IPC) // connect from chat-backend/client
+const { ipc } = await worker.start()
+const me = await connect(ipc) // connect from chat-backend/client
 ```
 
-The worklet, `worklets/main.js`, is `await serve(BareKit.IPC, { storage: Bare.argv[0] })`. `bare-pack` bundles it into `worklets/app.bundle.mjs` before Metro runs: rebuild after every worklet or backend change.
+The worker, `worklets/main.js`, exports `start(ipc)` and ends in `await serve(ipc, { storage })`.
+The app's first message names `storage`, a folder in its documents. Metro packs the worker as it
+starts and again when one of its modules changes; run `npx expo prebuild` again when the worker
+gains a native addon. The app depends on `bare-stow-runtime`, which the packed worker imports.
 
 ## Pause in the background
 
@@ -232,7 +245,7 @@ npm run dev -w chat-desktop -- --no-updates   # the same, once the spec is built
 
 `--no-updates` keeps the example's over-the-air updates off, so Electron runs the worker on disk.
 
-**chat-mobile** is Expo with the worklet above, on iOS.
+**chat-mobile** is Expo with the worker above, on iOS.
 
 ```sh
 npm run dev:mobile                           # from the root: builds the spec and the simulator bundle, runs it

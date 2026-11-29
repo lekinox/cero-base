@@ -1,6 +1,6 @@
 # Extensions
 
-[Docs](README.md) · Previous: [Operators](operators.md) · Next: [How it works](how-it-works.md)
+[Docs](README.md) · Previous: [Operators](operators.md) · Next: [Calls](calls.md)
 
 An extension is for what every device must do the same way: a rule on each write, the write that
 follows from another, a named action, and the schema they need. What your app does goes in your own
@@ -11,7 +11,8 @@ holds for every write.
 ## Write an extension
 
 An extension is `{ schema, setup }`, both optional. Its schema is folded into the build, and its
-setup runs with the root wherever `cero()` opens the data, on every device.
+setup runs with the root wherever `cero()` opens the data, on every device. A schema that is a
+function, `(types) => schema`, gets the names of the app's handle types, to add to each of them.
 
 ```js
 // seen.js
@@ -76,9 +77,10 @@ it is `null`.
 Both run when the build names no extensions, and neither writes when the row already matches.
 Drop one by naming a list without it, or both with `[]`.
 
-A third ships for an app to name: `pulse(key)` brings the handles closed on a device up to date as
-other devices write in them, through a service you run. See
-[Network](network.md#bring-closed-handles-up-to-date).
+Two more ship for an app to name, never in the default list. `pulse(key)` brings the handles
+closed on a device up to date as other devices write in them, through a service you run, see
+[Network](network.md#bring-closed-handles-up-to-date). `calls()` puts calls in every handle type,
+or the ones `calls({ types })` names, see [Calls](calls.md).
 
 ```js
 // extensions.js

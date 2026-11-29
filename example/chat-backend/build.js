@@ -7,5 +7,5 @@ import { schema } from './schema.js'
 const here = dirname(fileURLToPath(import.meta.url))
 const out = join(here, 'spec')
 
-await build(out, schema)
+await build(out, schema, { extensions: '../extensions.js' })
 console.log(`built spec → ${out}`)
