@@ -134,30 +134,39 @@ writes in a row are one push.
 
 ### The app while it is dead: the show handler
 
-While the app is dead the OS runs a small worklet instead. Cero verifies the push and opens the row
-it carries; the show handler, the function the app gives `push`, says what the notification reads.
-The worklet's whole code:
+While the app is dead the OS runs a small worker instead, the notifications worker of the
+[`expo-bare-kit`](https://github.com/holepunchto/expo-bare-kit) plugin. Cero verifies the push and
+opens the row it carries; the show handler, the function the app gives `push`, says what the
+notification reads. The worker's whole code:
 
 ```js
-// worklets/push.js, the bare-kit push entry; spec as the worker imports it
+// worklets/push.js, the push worker; spec as the worker imports it
 import { push } from '@cero-base/cero/push'
 import { spec } from './spec.js'
 
-push(spec, ({ name, ref, row }) => {
+export default push(spec, ({ name, ref, row }) => {
   if (ref !== 'messages') return // only messages notify
   return { title: name, body: row?.text ?? 'New message' }
 })
 ```
 
+The worker reads the store the app wrote. The app's notification extension adds where it is to the
+message it hands the worker: `storage`, the directory `cero()` opened, and `storageKey` in base64
+when the app encrypts its local store. On iOS that directory is in the app group the app and its
+extension share.
+
 The show handler gets `{ id, type, name, newer, ref, row }`, what `cero.receive` gives the running
 app: the handle, its name, the ref the write hit and `row`, the row the write put, `null` when it
 was too big to ride along. It answers one of three ways:
 
-| It returns        | The device              |
-| ----------------- | ----------------------- |
-| `{ title, body }` | shows that notification |
-| nothing           | shows nothing           |
-| throws            | shows nothing           |
+| It returns        | The worker answers | The device              |
+| ----------------- | ------------------ | ----------------------- |
+| `{ title, body }` | `{ title, body }`  | shows that notification |
+| nothing           | `{}`               | shows nothing           |
+| throws            | `{}`               | shows nothing           |
+
+An answer with no `title` is the app's extension's to drop: the plugin's own extension shows the
+notification as it came.
 
 A forged push, one about a handle this device is not in, or one from a device that may not write to
 the handle, a removed member's or a reader's, never reaches the handler. Who may write is what this

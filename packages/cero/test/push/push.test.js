@@ -811,52 +811,60 @@ test('push: a write to a ref that declares no push sends nothing', async (t) => 
   t.absent(pushed, 'nothing sent')
 })
 
-test('push: the bare-kit entry hands a verified push to show and answers what it returns', async (t) => {
+// the push worker as the OS runs it: started on a stream, one message in, one answer out
+async function asked(start, request) {
+  const [os, worker] = pair()
+  start(worker)
+  const answer = new Promise((resolve) => os.once('data', resolve))
+  os.write(Buffer.from(request))
+  return JSON.parse(String(await answer))
+}
+
+test('push: the bare-kit worker hands a verified push to show and answers what it returns', async (t) => {
   const { gateway, room, b } = await scene(t)
   await b.me.network.suspend()
   await put(room.messages, { text: 'ping' })
   await waitUntil(() => gateway.sent.length === gateway.before + 1)
   const payload = gateway.sent.at(-1).android.data.payload
 
-  const handlers = {}
-  globalThis.BareKit = { on: (event, fn) => (handlers[event] = fn) }
-  t.teardown(() => delete globalThis.BareKit)
   await t.exception(() => entry(spec), /show/, 'the app says what to show, there is no default')
 
-  const request = JSON.stringify({ storage: b.dir, payload })
-  const ask = async () => {
-    const replies = []
-    await handlers.push(request, (err, res) => replies.push([err, res]))
-    return replies
-  }
+  // as the notification brings it, with the folder the app's extension adds
+  const request = JSON.stringify({ aps: { 'mutable-content': 1 }, storage: b.dir, payload })
   const seen = []
-  entry(spec, (hit) => {
+  const start = entry(spec, (hit) => {
     seen.push(hit)
     return { title: hit.name || 'Equipo', body: `Nuevo: ${hit.ref}` }
   })
-  t.alike(await ask(), [[null, JSON.stringify({ title: 'Equipo', body: 'Nuevo: messages' })]])
+  t.alike(await asked(start, request), { title: 'Equipo', body: 'Nuevo: messages' })
   t.is(seen[0]?.row?.text, 'ping', 'show gets the row')
   t.alike(
     seen.map(({ row, ...s }) => s),
     [{ id: b.joined.id, type: 'team', name: null, newer: true, ref: 'messages' }]
   )
 
-  entry(spec, () => undefined)
-  t.alike(await ask(), [[null, null]], 'nothing returned, nothing shown')
-  entry(spec, () => {
+  t.alike(
+    await asked(
+      entry(spec, () => undefined),
+      request
+    ),
+    {},
+    'nothing returned, nothing to show'
+  )
+  const boom = entry(spec, () => {
     throw new Error('boom')
   })
   t.alike(
-    await ask(),
-    [[null, null]],
+    await asked(boom, request),
+    {},
     'a throwing show shows nothing, the OS still gets its answer'
   )
 
   await b.me.network.resume()
   await waitUntil(async () => (await get(b.joined.messages)).data.length === 1)
   seen.length = 0
-  entry(spec, (hit) => seen.push(hit))
-  t.alike(await ask(), [[null, null]], 'a push the device already holds is not shown')
+  const again = entry(spec, (hit) => seen.push(hit))
+  t.alike(await asked(again, request), {}, 'a push the device already holds is not shown')
   t.is(seen.length, 0, 'and show was never asked')
 })
 
@@ -872,20 +880,11 @@ test('push: a subscribe that fails is retried at the next change, the follower l
   await leave(other)
 })
 
-test('push: the bare-kit entry answers every push, a bad one with nothing and show unasked', async (t) => {
-  const handlers = {}
-  globalThis.BareKit = { on: (event, fn) => (handlers[event] = fn) }
-  t.teardown(() => delete globalThis.BareKit)
-  entry(spec, () => t.fail('a bad push is never shown'))
-  const replies = []
-  await handlers.push('not json', (err, res) => replies.push([err, res]))
-  await handlers.push(JSON.stringify({ storage: await t.tmp(), payload: '' }), (err, res) =>
-    replies.push([err, res])
-  )
-  t.alike(replies, [
-    [null, null],
-    [null, null]
-  ])
+test('push: the bare-kit worker answers every push, a bad one with nothing and show unasked', async (t) => {
+  const start = entry(spec, () => t.fail('a bad push is never shown'))
+  t.alike(await asked(start, 'not json'), {})
+  t.alike(await asked(start, JSON.stringify({ storage: await t.tmp(), payload: '' })), {})
+  t.alike(await asked(start, JSON.stringify({ payload: 'AAAA' })), {}, 'with no folder named')
 })
 
 test('push: the messaging service follows the topics, and a push activates the handle', async (t) => {

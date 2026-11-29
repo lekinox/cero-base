@@ -67,6 +67,8 @@ async function rowOf(storage, spec, hit, { encryptionKey, epochs }) {
  * @returns {Promise<{ id: string, type: string, name: string | null, newer: boolean, ref: string | null, row: object | null } | null>}
  */
 export async function receive(dir, spec, payload, { storageKey } = {}) {
+  // no directory named: nothing to verify against
+  if (typeof dir !== 'string' || !dir) return null
   let held = null
   let storage = null
   let store = null
@@ -91,29 +93,33 @@ export async function receive(dir, spec, payload, { storageKey } = {}) {
 }
 
 /**
- * The bare-kit push entry: on each push the OS hands this worklet, verify it and, for one about
- * new data on a handle this device holds, answer with what the show handler returns: the
- * notification, `{ title, body }`, or nothing. The request carries `storage`, `payload` (base64) and, when the
- * app encrypts its local store, `storageKey` (base64).
+ * The bare-kit push worker, a module's default export: for each push the OS hands it, one JSON
+ * message, it verifies the push and, for one about new data on a handle this device holds, answers
+ * with what the show handler returns, the notification `{ title, body }`, or `{}` for none. The
+ * message carries `payload` (base64) as the notification brings it, and what the app's notification
+ * extension adds: `storage`, the directory `cero()` opened, and `storageKey` (base64) when the app
+ * encrypts its local store.
  *
  * @param {import('../lib/spec.js').Spec} spec
  * @param {(push: { id: string, type: string, name: string | null, newer: boolean, ref: string | null, row: object | null }) => { title: string, body: string } | null | undefined | Promise<{ title: string, body: string } | null | undefined>} show  The show handler: what to show for a verified push, as `cero.receive` would give it to the app.
- * @returns {void}
+ * @returns {(ipc: import('streamx').Duplex) => void}  The worker's `start`.
  */
 export function push(spec, show) {
   if (typeof show !== 'function') throw CeroError.INVALID('push: a show handler says what to show')
-  globalThis.BareKit.on('push', async (json, reply) => {
-    let shown = null
-    try {
-      const { storage, storageKey, payload } = JSON.parse(json)
-      const hit = await receive(storage, spec, b4a.from(payload, 'base64'), {
-        storageKey: storageKey ? b4a.from(storageKey, 'base64') : undefined
-      })
-      if (hit?.newer) shown = await show(hit)
-    } catch {
-      // the OS waits for an answer: whatever went wrong, no notification
-      shown = null
-    }
-    reply(null, shown ? JSON.stringify(shown) : null)
-  })
+  return (ipc) => {
+    ipc.on('data', async (message) => {
+      let shown = null
+      try {
+        const { storage, storageKey, payload } = JSON.parse(b4a.toString(message))
+        const hit = await receive(storage, spec, b4a.from(payload, 'base64'), {
+          storageKey: storageKey ? b4a.from(storageKey, 'base64') : undefined
+        })
+        if (hit?.newer) shown = await show(hit)
+      } catch {
+        // the OS waits for an answer: whatever went wrong, no notification
+        shown = null
+      }
+      ipc.write(b4a.from(JSON.stringify(shown || {})))
+    })
+  }
 }
