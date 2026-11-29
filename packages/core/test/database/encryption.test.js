@@ -2394,7 +2394,8 @@ test('rotate: a removal that carries its rotation leaves nothing owed, and the k
   t.is(await owed(a.db), 0, 'owed by the removal, cleared by the rotation it carried')
   await a.db.rotation._audit()
   t.is((await a.db.rotation._epochs()).length, 1, 'exactly one rotation')
-  await waitFor(() => b.db.keyring.seq === 1)
+  // the key is picked as its batch applies, the counter read once the batch is saved
+  await waitFor(async () => b.db.keyring.seq === 1 && (await owed(b.db)) === 0)
   t.is(await owed(b.db), 0, 'and the same on a device that stayed')
 })
 

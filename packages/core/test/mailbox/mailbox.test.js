@@ -1018,6 +1018,34 @@ test('Inbox: turned away as its inbox closed, the next start erases it', async (
   t.ok(await holds(net, key), 'and not again: a core stored since stays')
 })
 
+test('Mailbox: what an inbox left to erase goes before its network opens', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { store } = await makeStore(t)
+  const core = store.get({ name: 'left' })
+  await core.append(b4a.from('read'))
+  const { key } = core
+  await core.close()
+  const box = kept()
+  // as an inbox closing on a message it fetched leaves it
+  const left = { id: b4a.toHex(key), address: crypto.randomBytes(32), message: b4a.alloc(0) }
+  await box.put({ ...left, handled: Date.now(), fetched: true })
+
+  const net = new Network({ bootstrap: testnet.bootstrap, store })
+  t.teardown(() => net.close())
+  let opening
+  const purge = store.purge.bind(store)
+  store.purge = (keys) => {
+    opening = net.opening
+    return purge(keys)
+  }
+  const mailbox = new Mailbox(net, { inbox: box })
+  t.teardown(() => mailbox.close())
+  await mailbox.ready()
+  t.is(opening, null, 'erased before the network began to open')
+  t.absent(await holds(net, key), 'and gone')
+  t.ok(net.opened, 'the network opened after')
+})
+
 test('Inbox: close waits for an erase under way, so its store outlives it', async (t) => {
   const testnet = await makeTestnet(t)
   const b = await mailbox(t, testnet)
@@ -1031,6 +1059,33 @@ test('Inbox: close waits for an erase under way, so its store outlives it', asyn
   gate.release()
   await closing
   t.is(gate.purged, true, 'the erase was done before close resolved')
+})
+
+test('Mailbox: close waits for the erase of what it sent with keep false, so its store outlives it', async (t) => {
+  const testnet = await makeTestnet(t)
+  const owner = await mailbox(t, testnet)
+  const secret = crypto.randomBytes(32)
+  owner.receive(secret, () => {})
+
+  const net = await peer(t, testnet)
+  const outbox = kept()
+  const name = b4a.toHex(crypto.randomBytes(32))
+  const address = Mailbox.getAddress(secret)
+  const mail = { id: 'gone', name, address, message: b4a.from('gone'), keep: false }
+  await outbox.put(mail)
+  const gate = gated(net.store, await sentKey(net, mail))
+  const errors = []
+  const sender = new Mailbox(net, { outbox, onerror: (err) => errors.push(err) })
+  t.teardown(() => sender.close())
+  await sender.ready()
+  await gate.started
+  const closing = sender.close()
+  gate.release()
+  await closing
+  t.is(gate.purged, true, 'the erase was done before close resolved')
+  await net.close()
+  await net.store.close()
+  t.alike(errors, [], 'nor failed on the store closed after it')
 })
 
 test('Inbox: keep false, handled as its inbox closed, the next start erases it', async (t) => {

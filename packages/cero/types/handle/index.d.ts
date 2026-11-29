@@ -35,6 +35,10 @@ export type HandleOpts = {
      */
     local?: Local;
     /**
+     * Root only: the device's mailbox, its boxes in `local`, open before the network.
+     */
+    mailbox?: Mailbox;
+    /**
      * Owned HypercoreStorage to close on shutdown.
      */
     storage?: import('hypercore-storage');
@@ -124,6 +128,7 @@ export type Context = Handle & Record<string, import('../lib/refs.js').Ref>;
  * @property {import('corestore')} [store]    Pre-existing Corestore. Falls back to `parent.store.store`.
  * @property {Spec} [spec]                     Built cero spec.
  * @property {Local} [local]                   Root only, and required there: the device store for handle keypairs and mail.
+ * @property {Mailbox} [mailbox]               Root only: the device's mailbox, its boxes in `local`, open before the network.
  * @property {import('hypercore-storage')} [storage]  Owned HypercoreStorage to close on shutdown.
  * @property {{ destroy(): Promise<void> }} [discovery]  Owned identity discovery to destroy on shutdown.
  * @property {string} [dir]                    Data directory (root handles only).
