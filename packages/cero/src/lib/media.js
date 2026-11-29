@@ -13,12 +13,9 @@ const KINDS = ['audio', 'video', 'video']
  * @property {typeof RTCPeerConnection} RTCPeerConnection
  * @property {typeof MediaStream} MediaStream
  *
- * @typedef {{ id: string, member: string, audio: boolean, video: boolean, sharing: boolean, connected: boolean, reconnecting: boolean }} Peer  A device on a call.
- *
- * @typedef {object} Bridge  The worker's side of a line: this device once its row is read, the local port of each other device, what each sent.
- * @property {Peer | null} self
- * @property {Array<{ id: string, port: number }>} peers
- * @property {Array<{ seq: number, id: string, port: number } & Signal>} signals
+ * @typedef {object} Bridge  The worker's side of a line: this device's lanes once its row is read, and the local port of each other device with the description it sent last.
+ * @property {{ id: string, audio: boolean, video: boolean, screen: boolean } | null} self
+ * @property {Array<{ id: string, port: number, seq?: number, type?: Signal['type'], sdp?: string }>} peers
  *
  * @typedef {{ type: 'offer' | 'answer', sdp: string }} Signal  A WebRTC description.
  *
@@ -70,8 +67,9 @@ export class Media {
     this._onerror = onerror
     /** @private */
     this._self = ''
-    /** @private */
-    this._seq = 0
+    // the last description taken from each device
+    /** @private @type {Map<string, number>} */
+    this._taken = new Map()
     /** @private */
     this._settled = false
     /** @private @type {Map<string, Conn>} */
@@ -80,12 +78,12 @@ export class Media {
 
   /**
    * Take the worker's side as it is now: a new port rebuilds that device's connection, and the
-   * signals not taken yet are applied in order. The worker keeps only those of each current port.
+   * description a device sent last is applied once.
    *
    * @param {Bridge} bridge
    * @returns {void}
    */
-  update({ self, peers, signals }) {
+  update({ self, peers }) {
     if (this.closed || !self) return
     this._self = self.id
     if (!this._settled) {
@@ -98,11 +96,11 @@ export class Media {
     const ports = new Map(peers.map(({ id, port }) => [id, port]))
     for (const [id, conn] of this._conns) if (ports.get(id) !== conn.port) this._drop(conn)
     for (const [id, port] of ports) if (!this._conns.has(id)) this._open(id, port)
-    for (const { seq, id, type, sdp } of signals) {
-      if (seq <= this._seq) continue
-      this._seq = seq
-      const conn = this._conns.get(id)
-      if (conn) this._route(conn, { type, sdp })
+    for (const { id, seq, type, sdp } of peers) {
+      // taken once, however often the worker's side is read
+      if (!(seq > (this._taken.get(id) ?? 0))) continue
+      this._taken.set(id, seq)
+      this._route(this._conns.get(id), { type, sdp })
     }
   }
 

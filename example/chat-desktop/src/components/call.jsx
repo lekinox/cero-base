@@ -21,14 +21,16 @@ function Video({ stream, muted = false }) {
 
 export function Call({ line, camera, names, onEnd }) {
   const { data: peers } = useQuery(line.peers)
-  // this device as its row shows it: what the buttons say
-  const { data: self } = useQuery(line.self)
+  // each lane as this device's row shows it: what the buttons say
+  const { data: audio } = useQuery(line.audio)
+  const { data: video } = useQuery(line.video)
+  const { data: sharing } = useQuery(line.screen)
   const shared = useRef(null)
 
-  const toggle = (lane) => (self[lane] === false ? cero.unmute : cero.mute)(line[lane])
+  const toggle = (lane, on) => (on === false ? cero.unmute : cero.mute)(line[lane])
 
   const present = async () => {
-    if (self.sharing) {
+    if (sharing === true) {
       await cero.unshare(line.screen)
       for (const track of shared.current?.getTracks() ?? []) track.stop()
       return
@@ -67,17 +69,20 @@ export function Call({ line, camera, names, onEnd }) {
         ))}
       </div>
       <div className='flex gap-2'>
-        <Button onClick={() => toggle('audio')} variant='secondary'>
-          {self.audio === false ? 'Unmute' : 'Mute'}
+        <Button onClick={() => toggle('audio', audio)} variant='secondary'>
+          {audio === false ? 'Unmute' : 'Mute'}
         </Button>
-        <Button onClick={() => toggle('video')} variant='secondary'>
-          {self.video === false ? 'Camera on' : 'Camera off'}
+        <Button onClick={() => toggle('video', video)} variant='secondary'>
+          {video === false ? 'Camera on' : 'Camera off'}
         </Button>
         <Button onClick={() => present().catch(() => {})} variant='secondary'>
-          {self.sharing ? 'Stop sharing' : 'Share screen'}
+          {sharing === true ? 'Stop sharing' : 'Share screen'}
         </Button>
         <Button onClick={onEnd} variant='danger'>
           Hang up
+        </Button>
+        <Button onClick={() => cero.end(line).catch(() => {})} variant='danger'>
+          End call
         </Button>
       </div>
     </div>

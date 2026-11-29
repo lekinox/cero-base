@@ -714,7 +714,6 @@ class Line {
     this.video = new Ref(this, 'video', 'lane')
     this.screen = new Ref(this, 'screen', 'lane')
     this.peers = new Ref(this, 'peers', 'collection', refs.peers.schema)
-    this.self = new Ref(this, 'self', 'single', refs.self.schema)
     /** @private */
     this._stream = stream
     /** @private */
@@ -723,13 +722,22 @@ class Line {
     this._owned = new Set()
     /** @private */
     this._fns = new Set()
+    /** @private @type {import('streamx').Readable[]} */
+    this._feeds = []
     /** @private @type {Promise<unknown> | null} */
     this._released = null
     /** @private */
+    const lane = (name) => ({ get: () => this._on(name), watch: (fn) => this._onPeers(fn) })
+    /** @private */
     this._live = {
       peers: { get: () => this._peers(), watch: (fn) => this._onPeers(fn) },
-      self: { get: () => this._self(), watch: (fn) => this._onSelf(fn) }
+      audio: lane('audio'),
+      video: lane('video'),
+      screen: lane('screen')
     }
+    // what the worker's side is now, for the WebRTC here
+    /** @private @type {import('../lib/media.js').Bridge} */
+    this._bridge = { self: null, peers: [] }
     const webrtc = parent._webrtc
     const report = (err) => this.signal.aborted || parent._onerror(err)
     /** @private */
@@ -744,12 +752,25 @@ class Line {
     peers.on('data', () => this._changed())
     peers.on('error', () => {})
     peers.on('close', () => this._shut())
+    // this device's lanes: what a lane reads as, and where the WebRTC here starts from
+    this._follow('_lanes', (self) => {
+      this._bridge.self = self ?? null
+      this._changed()
+    })
     if (!this._media) return
     this._media.share(stream)
-    /** @private */
-    this._feed = this.watch('_bridge')
-    this._feed.on('data', ({ data }) => this._media.update(data))
-    this._feed.on('error', () => {})
+    this._follow('_ports', (ports) => (this._bridge.peers = ports))
+  }
+
+  /** @private */
+  _follow(name, take) {
+    const feed = this.watch(name)
+    feed.on('data', ({ data }) => {
+      take(data)
+      this._media?.update(this._bridge)
+    })
+    feed.on('error', () => {})
+    this._feeds.push(feed)
   }
 
   /**
@@ -822,18 +843,11 @@ class Line {
     return { ...res, data: res.data.map((row) => ({ ...row, ...media(row) })) }
   }
 
+  // a lane reads as on or off, as this device's row shows it in the worker
   /** @private */
-  async _self() {
-    return this.signal.aborted ? { data: null } : this.get('self')
-  }
-
-  // a watch of its own: the peers' one says nothing while only this device's row changes
-  /** @private */
-  _onSelf(fn) {
-    const feed = this.watch('self')
-    feed.on('data', fn)
-    feed.on('error', () => {})
-    return () => feed.destroy()
+  async _on(name) {
+    if (this.signal.aborted) return { data: null }
+    return { data: (await this.get('_lanes')).data?.[name] ?? null }
   }
 
   /** @private */
@@ -850,7 +864,7 @@ class Line {
   /** @private */
   _shut() {
     this._media?.close()
-    this._feed?.destroy()
+    for (const feed of this._feeds) feed.destroy()
     this._fns.clear()
     for (const stream of [...this._owned]) stream.push(null)
     this._ac.abort()

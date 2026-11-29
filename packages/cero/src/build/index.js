@@ -480,7 +480,7 @@ function emitMain(dir, ns, { types, collections, dispatches, indexes = [] }, { r
   const routes = [...internal.dispatches(ns), ...dispatches, ...internal.appended(ns)]
   const sent = routes.map((x) => x.requestType)
   const keep = slots(schemaDir, ns, new Set([...stored, ...sent]))
-  for (const desc of internal.types('main', extend, ns)) sns.register(keep(desc))
+  for (const desc of internal.types('main', extend)) sns.register(keep(desc))
   for (const desc of types) sns.register(keep(desc))
   if (rpc) for (const desc of internal.types('rpc')) sns.register(keep(desc))
   Hyperschema.toDisk(s, schemaDir, { esm: true })

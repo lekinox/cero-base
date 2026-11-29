@@ -3,8 +3,8 @@ export const LANES = ['audio', 'video']
 
 const REFS = {
   peers: { kind: 'collection', type: 'line-peer' },
-  self: { kind: 'single', type: 'line-peer' },
-  _bridge: { kind: 'single', type: 'line-bridge' }
+  _lanes: { kind: 'single', type: 'line-lanes' },
+  _ports: { kind: 'collection', type: 'line-port' }
 }
 
 /**

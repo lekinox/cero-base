@@ -54,7 +54,7 @@ function playing(page) {
     )
 }
 
-test('two people call each other in a room: each sees the other, a mute shows, one hangs up and calls again', async ({
+test('two people call each other in a room: each sees the other, a mute and a camera off show, one hangs up and calls again', async ({
   launch
 }) => {
   const [alice, bob] = await clinic(launch, ['Alice', 'Bob'])
@@ -72,6 +72,10 @@ test('two people call each other in a room: each sees the other, a mute shows, o
   await expect(bob.page.getByText('Alice · muted')).toBeVisible()
   await alice.page.getByRole('button', { name: 'Unmute' }).click()
   await expect(bob.page.getByText('Alice · muted')).toHaveCount(0)
+  await alice.page.getByRole('button', { name: 'Camera off' }).click()
+  await expect(bob.page.getByText('Alice · camera off')).toBeVisible()
+  await alice.page.getByRole('button', { name: 'Camera on' }).click()
+  await expect(bob.page.getByText('Alice · camera off')).toHaveCount(0)
 
   await bob.page.getByRole('button', { name: 'Hang up' }).click()
   await expect(bob.page.getByRole('button', { name: 'Call', exact: true })).toBeVisible()
@@ -83,7 +87,7 @@ test('two people call each other in a room: each sees the other, a mute shows, o
   await expect.poll(() => playing(bob.page)).toBe(2)
 })
 
-test('three people on one call each see the two others, and the call goes on as one leaves', async ({
+test('three people on one call each see the two others, the call goes on as one leaves, and ends for all as one ends it', async ({
   launch
 }) => {
   const people = await clinic(launch, ['Alice', 'Bob', 'Carol'])
@@ -93,6 +97,11 @@ test('three people on one call each see the two others, and the call goes on as 
   const [alice, bob, carol] = people
   await carol.page.getByRole('button', { name: 'Hang up' }).click()
   for (const { page } of [alice, bob]) await expect.poll(() => playing(page)).toBe(2)
+
+  await alice.page.getByRole('button', { name: 'End call' }).click()
+  for (const { page } of [alice, bob]) {
+    await expect(page.getByRole('button', { name: 'Call', exact: true })).toBeVisible()
+  }
 })
 
 test('a screen shared on a call shows on the other side, and goes when it stops', async ({

@@ -279,7 +279,7 @@ export function watch(ref, query, opts) {
   const q = id ? query : rest
   const owner = ref.handle
   const from = owner.opened === false ? owner.ready().then(() => source(ref, q)) : source(ref, q)
-  const diff = changes ? differ(ref.kind === 'single') : null
+  const diff = changes ? differ(ref.kind === 'single' || ref.kind === 'lane') : null
   return bindStream(owner, snapshotStream(from, diff), opts)
 }
 

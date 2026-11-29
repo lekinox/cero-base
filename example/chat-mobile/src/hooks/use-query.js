@@ -14,5 +14,5 @@ export function useQuery(ref, query) {
     return () => stream.destroy()
   }, [ref, queryKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { data: data || [], error }
+  return { data: data ?? [], error }
 }
