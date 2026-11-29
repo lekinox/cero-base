@@ -56,6 +56,8 @@ export class Mailbox extends ReadyResource {
     this.onerror = onerror
     /** @private */
     this._resources = new Set() // inboxes, and posts not read yet
+    /** @private */
+    this._erasing = new Set()
   }
 
   /**
@@ -81,13 +83,13 @@ export class Mailbox extends ReadyResource {
 
   /** @private */
   async _open() {
-    await this.network.ready()
-    // at any address, one received at again or not: handled rows that aged go, and a core its
-    // inbox had to leave as it closed is erased
+    // at any address, one received at again or not: handled rows that aged go, and a core its inbox
+    // had to leave as it closed is erased before the network is up, so no peer reopens it mid-erase
     for (const mail of await this.inbox.list()) {
       if (aged(mail)) await this.inbox.del(mail.id)
       else if (mail.handled && mail.fetched) await this._owed(mail)
     }
+    await this.network.ready()
     for (const mail of await this.outbox.list()) this._deliver(mail)
   }
 
@@ -95,7 +97,7 @@ export class Mailbox extends ReadyResource {
   async _close() {
     const open = [...this._resources]
     this._resources.clear()
-    await Promise.allSettled(open.map((resource) => resource.close()))
+    await Promise.allSettled([...open.map((resource) => resource.close()), ...this._erasing])
   }
 
   /**
@@ -181,9 +183,16 @@ export class Mailbox extends ReadyResource {
       .catch(safetyCatch)
   }
 
+  // none once closing, and close waits for one under way: its store closes after it
   /** @private */
-  _erase(key) {
-    return erase(this.network.store, key, () => !this.closing)
+  async _erase(key) {
+    const erasing = erase(this.network.store, key, () => !this.closing)
+    this._erasing.add(erasing)
+    try {
+      return await erasing
+    } finally {
+      this._erasing.delete(erasing)
+    }
   }
 
   // an erase its inbox had to leave, done once and then no longer owed
