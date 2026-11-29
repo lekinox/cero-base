@@ -53,6 +53,8 @@ export declare class Calls {
     private _resume;
     /** @private */
     private _mark;
+    /** @private */
+    private _unlist;
     /**
      * @param {import('../handle/index.js').Context} room
      * @param {{ to?: string[] | null, stream?: MediaStream | null }} [opts]

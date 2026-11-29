@@ -310,7 +310,11 @@ test('join: one that names a start folded into another joins the call going, one
   t.is((await cero.get(b.room.participants, device)).data.call, first.id, 'on the call going')
   await peersOf(one, 1)
 
+  // a decline of the ring that start gave turns the call going down
   await cero.call(b.room.callLeave)
+  await cero.call(b.room.callDeny, { call: 'folded', reason: 'busy' })
+  t.is((await cero.get(b.room.calls, first.id)).data.denied[b.me.id], 'busy', 'a decline too')
+
   await cero.close(one)
   const two = await cero.dial(a.room)
   await waitUntil(async () => (await going(b.room))[0]?.id !== first.id && (await going(b.room))[0])
@@ -1027,6 +1031,14 @@ test('lines: local.lines names the rooms this device holds a seat in, through a 
   await waitUntil(() => a._calls._kept.size === 0)
   t.pass('and the room held open for it is let go')
 
+  // a quit leaves its calls: unlisted with the leave, though the app closes before the row is followed
+  await cero.dial(await cero.open(a.room, { id: room.id }))
+  await count(1)
+  a._calls._mark = async () => {}
+  await a.close()
+  a = await cero(dir, spec, opts)
+  t.alike(await listed(), [], 'a quit on a call leaves nothing listed')
+
   const service = a._calls
   await a.close()
   // a read under way as the app closes finds its store closed
@@ -1343,6 +1355,11 @@ test('rpc: every verb runs in the worker as in process', async (t) => {
     sharing: false
   })
   await cero.share(line.screen, camera)
+  t.is(
+    (await cero.get(line.screen)).data,
+    false,
+    'a share where no WebRTC runs shows nothing shared'
+  )
   await cero.unshare(line)
   t.alike((await cero.get(line.peers)).data, [seen], 'with no WebRTC in the UI, share does nothing')
 

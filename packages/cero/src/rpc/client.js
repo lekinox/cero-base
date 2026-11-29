@@ -829,8 +829,10 @@ class Line {
   /** @private */
   async _share(kind, stream) {
     if (this.signal.aborted) throw CeroError.CLOSED('Line')
-    if (kind !== 'screen') return this._media?.share(stream)
-    this._media?.present(stream)
+    // with no WebRTC here there is nothing to show
+    if (!this._media) return
+    if (kind !== 'screen') return this._media.share(stream)
+    this._media.present(stream)
     await this._verb('lane', 'screen', !!stream)
   }
 
