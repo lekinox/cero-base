@@ -39,7 +39,16 @@ declare const remote: {
     }, reason?: string): Promise<void>;
     removed(ctx: verbs.Context, id: string): Promise<'removed' | 'left' | null>;
     leave(ctx: verbs.Context): Promise<void>;
-    close(ctx: verbs.Context): Promise<void>;
+    close(ctx: verbs.Context | verbs.Line): Promise<void>;
+    dial(room: verbs.Context, opts?: {
+        to?: string[];
+        stream?: MediaStream;
+    }): Promise<verbs.Line>;
+    share(target: verbs.Line | verbs.Ref, stream: MediaStream): Promise<void>;
+    unshare(target: verbs.Line | verbs.Ref): Promise<void>;
+    end(line: verbs.Line): Promise<void>;
+    mute(lane: verbs.Ref): Promise<void>;
+    unmute(lane: verbs.Ref): Promise<void>;
     cancel(me: verbs.Context, code: string): Promise<boolean>;
     suspend(me: verbs.Context): Promise<void>;
     resume(me: verbs.Context): Promise<void>;
@@ -68,7 +77,7 @@ declare const remote: {
         topic?: string;
     }): Promise<void>;
 };
-export declare const put: typeof verbs.put, set: typeof verbs.set, get: typeof verbs.get, del: typeof verbs.del, watch: typeof verbs.watch, call: typeof verbs.call, supports: typeof verbs.supports, open: typeof verbs.open, invite: typeof verbs.invite, revoke: typeof verbs.revoke, rotate: typeof verbs.rotate, accept: typeof verbs.accept, deny: typeof verbs.deny, leave: typeof verbs.leave, removed: typeof verbs.removed, close: typeof verbs.close, cancel: typeof verbs.cancel, suspend: typeof verbs.suspend, resume: typeof verbs.resume, activate: typeof verbs.activate, deactivate: typeof verbs.deactivate, phrase: typeof verbs.phrase, nearby: typeof verbs.nearby;
+export declare const put: typeof verbs.put, set: typeof verbs.set, get: typeof verbs.get, del: typeof verbs.del, watch: typeof verbs.watch, call: typeof verbs.call, supports: typeof verbs.supports, open: typeof verbs.open, invite: typeof verbs.invite, revoke: typeof verbs.revoke, rotate: typeof verbs.rotate, accept: typeof verbs.accept, deny: typeof verbs.deny, leave: typeof verbs.leave, removed: typeof verbs.removed, close: typeof verbs.close, cancel: typeof verbs.cancel, suspend: typeof verbs.suspend, resume: typeof verbs.resume, activate: typeof verbs.activate, deactivate: typeof verbs.deactivate, phrase: typeof verbs.phrase, nearby: typeof verbs.nearby, dial: typeof verbs.dial, end: typeof verbs.end, mute: typeof verbs.mute, unmute: typeof verbs.unmute, share: typeof verbs.share, unshare: typeof verbs.unshare;
 export { t, schema };
 export type BaseRPCClient = import('@cero-base/core/rpc').RPCClient;
 export type RefInfo = import('../lib/spec.js').RefInfo;
@@ -103,6 +112,10 @@ export type ClientOpts = {
      * With `invite`: the request's id as it is sent.
      */
     onrequest?: (id: string) => void;
+    /**
+     * The WebRTC a line's media runs on, `react-native-webrtc`; a window's own without it.
+     */
+    webrtc?: import('../lib/media.js').Bindings;
 };
 /**
  * Switch the app to the identity of a recovery phrase, as `cero.restore` does in the worker: the
@@ -154,7 +167,11 @@ export declare class Client extends RPCClient {
     /** @private */
     _how;
     /** @private */
+    _webrtc;
+    /** @private */
     _push;
+    /** @private @type {Map<string, Line>} */
+    _lines;
     /** @private */
     _onerror;
     /** @type {string | null} */
@@ -176,7 +193,7 @@ export declare class Client extends RPCClient {
      * @param {Spec} spec  Compiled cero spec (schema + rpc + handles).
      * @param {ClientOpts} [opts]
      */
-    constructor(ipc: import('streamx').Duplex, spec: Spec, { onerror, push, phrase, invite, onrequest }?: ClientOpts);
+    constructor(ipc: import('streamx').Duplex, spec: Spec, { onerror, push, phrase, invite, onrequest, webrtc }?: ClientOpts);
     /** @private */
     private _pumpErrors;
     /** @private */

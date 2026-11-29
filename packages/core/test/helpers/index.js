@@ -1,6 +1,7 @@
 import createTestnet from '@hyperswarm/testnet'
 import Hyperswarm from 'hyperswarm'
 import BlindPeer from 'blind-peer'
+import BlindRelay from 'blind-relay'
 import BlindPushGateway from 'blind-push-gateway'
 import ProtomuxRpcRouter from 'protomux-rpc-router'
 import HyperDHT from 'hyperdht'
@@ -143,6 +144,25 @@ export async function makePair(t, testnet) {
   return { a, b }
 }
 
+export async function makeDHT(t, testnet, opts = {}) {
+  const dht = new HyperDHT({ bootstrap: testnet.bootstrap, ...opts })
+  await dht.fullyBootstrapped()
+  t.teardown(() => dht.destroy(), { order: 90 })
+  return dht
+}
+
+// a device that cannot be reached directly: firewalled, never a DHT node, no LAN shortcut, no holepunch
+export async function makeUnreachableDHT(t, testnet) {
+  const dht = await makeDHT(t, testnet, { ephemeral: true, quickFirewall: false })
+  const connect = dht.connect.bind(dht)
+  dht.connect = (key, opts = {}) =>
+    connect(key, { ...opts, localConnection: false, holepunch: () => false })
+  const createServer = dht.createServer.bind(dht)
+  dht.createServer = (opts, onconnection) =>
+    createServer({ ...opts, holepunch: false, shareLocalAddress: false }, onconnection)
+  return dht
+}
+
 export async function connectPair(t, a, b, topic = randomTopic()) {
   const da = a.join(topic)
   const db = b.join(topic)
@@ -241,6 +261,25 @@ export async function makeBlindPeer(t, testnet, opts = {}) {
     { order: 80 }
   )
   return mirror
+}
+
+// the blind-relay server services/relay runs, without its abuse caps
+export async function makeRelay(t, testnet) {
+  const dht = await makeDHT(t, testnet, { ephemeral: false, firewalled: false })
+  const relay = new BlindRelay.Server({ createStream: (opts) => dht.createRawStream(opts) })
+  const server = dht.createServer((socket) => {
+    socket.on('error', () => {})
+    relay.accept(socket, { id: socket.remotePublicKey }).on('error', () => {})
+  })
+  await server.listen()
+  t.teardown(
+    async () => {
+      await server.close()
+      await relay.close()
+    },
+    { order: 80 }
+  )
+  return { publicKey: server.publicKey, port: dht.address().port, stats: relay.stats }
 }
 
 // a push gateway whose push service only records what it would send

@@ -8,6 +8,7 @@ import * as operators from '../lib/operators.js'
 export * from './profile-sync.js'
 export * from './handle-sync.js'
 export * from './pulse.js'
+export { calls } from './calls.js'
 
 // everything an extension module needs, light enough for the UI bundle the spec pulls it into
 export { t, schema }
@@ -17,7 +18,7 @@ export const cero = { t, schema, ...operators }
 /**
  * @typedef {object} Extension
  * @property {string} [name]
- * @property {Record<string, object>} [schema]  Refs to add, or `t.extend` on a builtin, nested by handle type like the app schema.
+ * @property {Record<string, object> | ((types: string[]) => Record<string, object>)} [schema]  Refs to add, or `t.extend` on a builtin, nested by handle type like the app schema; a function gets the app's handle types and returns them.
  * @property {(me: import('../handle/index.js').Context) => void | (() => void) | Promise<void | (() => void)>} [setup]  Runs before the root opens; a returned function runs on close.
  */
 

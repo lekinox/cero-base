@@ -1,0 +1,237 @@
+# Calls
+
+[Docs](README.md) · Previous: [Extensions](extensions.md) · Next: [How it works](how-it-works.md)
+
+The `calls()` extension puts calls in your handles: start one and ring the members you name, talk
+and see each other, share a screen, see who is on it and what they muted, turn one down, leave it
+or end it for everyone. Every device on a call agrees on who is on it, because the call is rows in
+the handle that every device writes under the same rules. Audio and video travel between the
+devices directly, or through one of your relays, with no media server.
+
+## Add it
+
+```js
+// extensions.js
+import { profileSync, handleSync, calls } from '@cero-base/cero/extensions'
+
+export const extensions = [profileSync(), handleSync(), calls()]
+```
+
+Every handle type of your schema gets calls; `calls({ types: ['room'] })` gives them to the types
+named only, and a name that is no handle type fails the build with `INVALID`. Each of those types
+gets `calls` and `participants`, the actions that write them, and the device gets `me.local.rings`.
+Rebuild the spec: like any schema change, it raises the app's contract once. On a handle without
+calls, `cero.dial` is `INVALID`.
+
+## Make a call
+
+```js
+// in the UI; room from cero.open; ana is a row of room.members
+const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
+const line = await cero.dial(room, { to: [ana.id], stream })
+for await (const { data } of cero.watch(line.peers)) {
+  render(data) // the other devices on the call, each with its stream
+}
+```
+
+`cero.dial(room, { to })` joins the call going in the room, or starts one, ringing the members `to`
+names by id, or every other member who may write without it. With a call going, `to` rings those
+members too. The same room gives the same line until it closes; two rooms give two lines, so a
+device can be on two calls, and one call at a time is your app's rule to keep, if it wants one.
+`stream` is your camera and microphone, as your platform gives it: Cero never opens a camera. A
+reader cannot dial: `NOT_WRITABLE`. `to` that is not a list of ids, or a `stream` that is no
+`MediaStream`, is `INVALID`, and an id that is no member of the room `UNKNOWN`.
+
+`dial` decides on what this device sees: a call with another device heard on it is joined, any
+other started. When the call it joined turns out to have ended first, the join is refused on every
+device: this device's `onerror` gets `REFUSED`, its line closes, and nothing rings.
+
+`line.peers` lists the other devices on the call, one row each:
+
+| Field          | Is                                                                                  |
+| -------------- | ----------------------------------------------------------------------------------- |
+| `id`           | the device, as `room.devices` lists it                                              |
+| `member`       | its member id: one member on two devices is two rows                                |
+| `audio`        | `false` while that device's microphone is muted                                     |
+| `video`        | `false` while its camera is muted                                                   |
+| `stream`       | its camera and microphone, a `MediaStream`, while connected; `null` otherwise       |
+| `screen`       | the screen it shares, a `MediaStream`, while connected; `null` when it shares none  |
+| `connected`    | `true` while its media reaches this device; `false` while it connects or reconnects |
+| `reconnecting` | `true` while it is not reached but was before, since it came on the call            |
+
+Show `stream` in a `<video>` with `srcObject`, or an `RTCView` on React Native. A device whose link
+drops stays in `line.peers` with `connected: false` and no media, and comes back on its own: a
+dropped link is no leave. That includes a device whose app is in the background: a suspended app
+holds no connection, and its media is back once it resumes. In a worker with no UI, `stream` and
+`screen` are `null`, and `connected` says whether this device holds a connection to that one.
+
+With `changes: true`, a device joining is a change with `prev: null`, one leaving a change with
+`next: null`, a mute a change of `audio` or `video`, and media coming or going a change of `stream`,
+`screen` or `connected`. A new watch starts with everyone on the call.
+
+## Mute and share
+
+```js
+await cero.mute(line.audio) // or line.video
+await cero.unmute(line.audio)
+
+const screen = await navigator.mediaDevices.getDisplayMedia({ video: true })
+await cero.share(line.screen, screen) // beside the camera
+await cero.unshare(line.screen)
+
+await cero.share(line, other) // another camera and microphone, in place of the ones before
+await cero.unshare(line) // send none, and stay on the call
+```
+
+A mute turns the track off on this device at once, so nothing more leaves it, and every device on
+the call sees the flag in `line.peers`. Anything but `line.audio` or `line.video` is `INVALID`.
+
+`cero.share(line.screen, stream)` shows a screen beside the camera: the others get it as `screen`.
+`cero.share(line, stream)` replaces the camera and microphone, and keeps the mutes on the new
+tracks. `cero.unshare` stops sending; your tracks stay as they are, so stop them yourself when you
+are done with them, and call `cero.unshare(line.screen)` when the user stops a screen share from
+the browser's own control. None of them renegotiates or interrupts the call. A share target that
+is not a line or `line.screen`, or a `stream` that is no `MediaStream`, is `INVALID`. In a worker
+with no UI, `share` and `unshare` do nothing.
+
+## Leave or end
+
+```js
+await cero.close(line) // this device leaves, the call goes on for the others
+await cero.end(line) // the call ends for everyone
+```
+
+A call ends when no device is left on it, or when a device on it ends it. Then every line of it
+closes: its watches of `line.peers` finish, its connections close, and `line.signal` fires. Only a
+device on the call ends it (`REFUSED` otherwise); a `before` hook on `me.room.callEnd` narrows that
+further. Two ends at once end it once, and report nothing.
+
+A line keeps its room open until it closes. Closing the app with `cero.close(me)` leaves its calls
+first. A member who leaves the room, is removed from it or is made a reader, and a device removed
+from it, are off the call as the change lands, on every device.
+`cero.end`, `cero.mute`, `cero.unmute`, `cero.share` and `cero.unshare` on a closed line are
+`CLOSED`.
+
+## Ring
+
+```js
+for await (const { data } of cero.watch(me.local.rings)) showIncoming(data)
+
+// the user picks up
+const line = await cero.dial(room, { stream })
+// or turns it down
+await cero.deny(room, ring, 'busy')
+```
+
+`me.local.rings` holds one row for each room whose call rings this device:
+`{ id, type, name, by, at, until }`, where `id` is the room's id, `by` the member who rang this
+one, `at` when, and `until` when it stops ringing. A call rings a device while the room is open on
+it, the call rang its member, the one who rang is on it, and no device of that member has joined or
+turned it down. It rings for 45 seconds from when this device first sees it, on its own clock, and
+not at all when it rang more than 2 minutes before this device first sees it.
+
+`cero.deny(room, ring, reason)` turns the call down for your member: your devices stop ringing, the
+call goes on for the others, and its row in `room.calls` shows who turned it down and why. When
+every member it rang turns it down before anyone answers, it ends.
+
+## A device that goes quiet
+
+A device on a call writes a beat every 5 minutes, none while the app is suspended, and one at once
+when it comes back or finds its own row stale. One silent for 11 minutes by this device's clock is a
+ghost: it leaves `line.peers` here, and this device lets its connection go. Nobody's leave ends a
+call for its ghosts; the call ends when its last device leaves, and a `dial` onto a call with only
+ghosts on it ends that call and starts a new one. A device whose clock is more than 11 minutes off
+can take a live call for one of ghosts.
+
+A device back from a crash calls `dial` again. With another device heard on its call, it takes up
+its place from the row it left there, writing nothing, or a beat when its row is stale. With nobody
+else heard on it, it leaves that call and starts a new one, which rings again.
+
+## The rows
+
+Read them with `cero.get` and `cero.watch` for a call log. A write to them from the app is
+`REFUSED`: only the verbs above and the extension's actions change them.
+
+| `room.calls` | Is                                                                      |
+| ------------ | ----------------------------------------------------------------------- |
+| `by`         | the member who started it, at `createdAt`                               |
+| `rung`       | `{ [member]: { by, at } }`: whom it rang, who rang them and when        |
+| `denied`     | `{ [member]: reason }`: who turned it down, and why                     |
+| `ended`      | when it ended, `0` while it goes on                                     |
+| `endedBy`    | who ended it or left last, `null` when it ended over its ghosts         |
+| `answered`   | `true` once another member joined; `false` on an ended call: nobody did |
+
+| `room.participants` | Is                                                                          |
+| ------------------- | --------------------------------------------------------------------------- |
+| `id`                | the device                                                                  |
+| `call`              | the call's id                                                               |
+| `member`            | the device's member                                                         |
+| `audio`, `video`    | its flags                                                                   |
+| `at`                | when it last joined, beat or muted                                          |
+| `key`               | the key the others reach it by on this room's calls, the same on every dial |
+
+## In a UI
+
+The media runs in the UI, with the WebRTC the UI has: a window's own on desktop and in a browser,
+`react-native-webrtc` on a phone. The worker holds the connections to the other devices and a
+local port for each, and the UI's WebRTC sends to that port only, so no STUN or TURN server is
+involved. A UI calls the same verbs through `@cero-base/cero/client`: the worker joins the call,
+and the line the UI gets reads the worker's, its peers and its signal included. A `MediaStream`
+never leaves the UI. A page that reloads or goes away leaves the calls it dialed, as it lets go of
+the handles it held.
+
+React Native hands its WebRTC over once, when it connects:
+
+```js
+import { cero } from '@cero-base/cero/client'
+
+// ipc: the UI's end of the pipe to the worker; spec from build()
+const me = await cero(ipc, spec, { webrtc: require('react-native-webrtc') })
+```
+
+A window passes nothing. Where Cero runs in the UI itself, `cero(dir, spec, { webrtc })` takes the
+same option.
+
+### Two platform switches
+
+Stock WebRTC ignores the loopback address, which the media goes through. Each platform needs it on.
+
+**Electron**, in the main process, before the app is ready:
+
+```js
+import { app } from 'electron'
+
+app.commandLine.appendSwitch('allow-loopback-in-peer-connection')
+```
+
+**React Native**, `react-native-webrtc` 155.0.1, as a patch to the package (with `patch-package`,
+for example). On Android, in `android/src/main/java/com/oney/WebRTCModule/WebRTCModule.java`, give
+the factory options that ignore no adapter:
+
+```diff
++        PeerConnectionFactory.Options factoryOptions = new PeerConnectionFactory.Options();
++        factoryOptions.networkIgnoreMask = 0;
++
+         mFactory = PeerConnectionFactory.builder()
++                           .setOptions(factoryOptions)
+                            .setAudioDeviceModule(adm)
+```
+
+On iOS, in `ios/RCTWebRTC/WebRTCModule.m`, right after the factory is made:
+
+```diff
+         _peerConnectionFactory = [[RTCPeerConnectionFactory alloc] initWithEncoderFactory:encoderFactory
+                                                                            decoderFactory:decoderFactory
+                                                                               audioDevice:audioDevice];
++        RTCPeerConnectionFactoryOptions *factoryOptions = [[RTCPeerConnectionFactoryOptions alloc] init];
++        factoryOptions.ignoreLoopbackNetworkAdapter = NO;
++        [_peerConnectionFactory setOptions:factoryOptions];
+```
+
+Then rebuild the native app. A browser offers no such switch: calls with media need Electron or a
+native app.
+
+## Next
+
+- [Extensions](extensions.md) for hooks on `me.room.callEnd` and the other actions.
+- [API reference](api.md#calls) for every call and its errors.

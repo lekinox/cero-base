@@ -1,5 +1,5 @@
 import electron from 'electron'
-const { app, BrowserWindow, ipcMain, nativeTheme } = electron
+const { app, BrowserWindow, ipcMain, nativeTheme, session, desktopCapturer } = electron
 import os from 'os'
 import path from 'path'
 import { fileURLToPath } from 'url'
@@ -36,9 +36,12 @@ const cmd = command(
 
 // the app's own folder, and the switches Chromium and Node read themselves (a test driver passes them first), are not its flags
 const own = (arg) =>
-  !/^--(remote-debugging-port|inspect|no-sandbox)/.test(arg) &&
+  !/^--(remote-debugging-port|inspect|no-sandbox|use-fake-)/.test(arg) &&
   path.resolve(arg) !== app.getAppPath()
 cmd.parse(process.argv.slice(1).filter(own))
+
+// a call's media goes through the worker's port on 127.0.0.1, which WebRTC ignores by default
+app.commandLine.appendSwitch('allow-loopback-in-peer-connection')
 
 if (cmd.flags.remoteDebug !== undefined) {
   app.commandLine.appendSwitch('remote-debugging-port', String(cmd.flags.remoteDebug || 0))
@@ -235,6 +238,12 @@ app.on('open-url', (event, url) => {
 })
 
 app.whenReady().then(async () => {
+  // getDisplayMedia in a window: the first screen, with no picker
+  session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
+    desktopCapturer
+      .getSources({ types: ['screen'] })
+      .then(([screen]) => callback({ video: screen }))
+  })
   if (await checkInitialized()) getWorker(WORKER)
 
   createWindow().catch((error) => {

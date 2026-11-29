@@ -176,6 +176,12 @@ export declare class Server extends RPCServer {
      */
     private _wireVerbs;
     /**
+     * A line the UI dialed is reached by its id, as a handle is, until the UI lets it go: one that
+     * closed answers as closed in between.
+     * @private
+     */
+    private _line;
+    /**
      * Register a request handler whose error fails only its call.
      * @private
      */

@@ -6,6 +6,7 @@ import { Button, Input } from './ui'
 import { Avatar } from './avatar'
 import { Toast } from './toast'
 import { People } from './people'
+import { Call } from './call'
 import { useToast } from '../hooks/use-toast'
 import { useSeated } from '../hooks/use-seated'
 
@@ -105,7 +106,11 @@ export function Room({ onClose }) {
   const [invite, setInvite] = useState('')
   const [open, setOpen] = useState(false)
   const [naming, setNaming] = useState(false)
+  const [call, setCall] = useState(null)
   const ref = useRef(null)
+
+  // leaving the room leaves its call
+  useEffect(() => () => call && cero.close(call.line).catch(() => {}), [call])
 
   useEffect(() => {
     ref.current?.scrollTo(0, ref.current.scrollHeight)
@@ -118,6 +123,18 @@ export function Room({ onClose }) {
   const avatar = (member) => files.find((f) => f.id === member?.avatar)?.url
   const send = (text) => cero.put(room.messages, { text }).catch(fail)
   const rename = (name) => cero.set(room.profile, { name }).then(() => setNaming(false), fail)
+  const names = Object.fromEntries(members.map((m) => [m.id, m.name]))
+
+  const dial = async () => {
+    const camera = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
+    const line = await cero.dial(room, { stream: camera })
+    // an end, a leave or the last one out closes the line
+    line.signal.addEventListener('abort', () => {
+      for (const track of camera.getTracks()) track.stop()
+      setCall(null)
+    })
+    setCall({ line, camera })
+  }
 
   return (
     <div className='h-screen flex flex-col'>
@@ -157,6 +174,11 @@ export function Room({ onClose }) {
           ) : (
             <Button onClick={() => cero.invite(room).then(setInvite, fail)}>Invite</Button>
           ))}
+        {seated && !call && (
+          <Button onClick={() => dial().catch(fail)} variant='ghost'>
+            Call
+          </Button>
+        )}
         {seated && (
           <Button onClick={() => cero.leave(room).then(onClose, fail)} variant='ghost'>
             Leave
@@ -169,6 +191,14 @@ export function Room({ onClose }) {
         </div>
       )}
       {open && <People seated={seated} onError={fail} avatar={avatar} />}
+      {call && (
+        <Call
+          line={call.line}
+          camera={call.camera}
+          names={names}
+          onEnd={() => cero.close(call.line).catch(fail)}
+        />
+      )}
 
       <div ref={ref} className='flex-1 overflow-y-auto p-3 space-y-2'>
         {groups.map((g, i) => {

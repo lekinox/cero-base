@@ -1,6 +1,6 @@
 # How it works
 
-[Docs](README.md) · Previous: [Extensions](extensions.md) · Next: [API reference](api.md)
+[Docs](README.md) · Previous: [Calls](calls.md) · Next: [API reference](api.md)
 
 Predict what your app shows offline, on a conflict, on a removal and on a join.
 

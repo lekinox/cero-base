@@ -173,20 +173,21 @@ Bare worker, Expo a Bare worklet, tests a duplex pair.
 
 ## Where to read
 
-| Task                                                             | Page                                       |
-| ---------------------------------------------------------------- | ------------------------------------------ |
-| A first app running in two terminals                             | [quickstart](references/quickstart.md)     |
-| Field types, singles, collections, handles, local, indexes       | [schema](references/schema.md)             |
-| Writes, queries, watch, hooks, batches, files                    | [data](references/data.md)                 |
-| Handles, invites, confirming joins, roles, removing, leaving     | [sharing](references/handles.md)           |
-| The phrase, a second device, recovery, restore                   | [your devices](references/identity.md)     |
-| Mirrors, channels, background, many handles, Bluetooth, versions | [network](references/network.md)           |
-| A worker behind an Electron or Expo UI, the examples             | [apps](references/apps.md)                 |
-| Your business logic: your own operators                          | [operators](references/operators.md)       |
-| Rules every device enforces: hooks, actions, extensions          | [extensions](references/extensions.md)     |
-| What happens offline, on a join, on a removal, on recovery       | [how it works](references/how-it-works.md) |
-| Every export and option                                          | [api reference](references/api.md)         |
-| Every error code                                                 | [errors](references/errors.md)             |
-| Testing an app                                                   | [testing](references/testing.md)           |
+| Task                                                                 | Page                                       |
+| -------------------------------------------------------------------- | ------------------------------------------ |
+| A first app running in two terminals                                 | [quickstart](references/quickstart.md)     |
+| Field types, singles, collections, handles, local, indexes           | [schema](references/schema.md)             |
+| Writes, queries, watch, hooks, batches, files                        | [data](references/data.md)                 |
+| Handles, invites, confirming joins, roles, removing, leaving         | [sharing](references/handles.md)           |
+| The phrase, a second device, recovery, restore                       | [your devices](references/identity.md)     |
+| Mirrors, channels, background, many handles, Bluetooth, versions     | [network](references/network.md)           |
+| A worker behind an Electron or Expo UI, the examples                 | [apps](references/apps.md)                 |
+| Your business logic: your own operators                              | [operators](references/operators.md)       |
+| Rules every device enforces: hooks, actions, extensions              | [extensions](references/extensions.md)     |
+| Calls in a room: dial, ring, media, mute, share a screen, leave, end | [calls](references/calls.md)               |
+| What happens offline, on a join, on a removal, on recovery           | [how it works](references/how-it-works.md) |
+| Every export and option                                              | [api reference](references/api.md)         |
+| Every error code                                                     | [errors](references/errors.md)             |
+| Testing an app                                                       | [testing](references/testing.md)           |
 
 Copy the whole `skills/cero` folder; nothing points outside it.
