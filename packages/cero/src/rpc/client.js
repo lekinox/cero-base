@@ -443,7 +443,7 @@ const operators = {
     // the worker answers with the room's open line: this side keeps the one it has, and its media
     const open = root._lines.get(id)
     if (open) return open
-    const line = new Line(root, id, stream)
+    const line = new Line(root, id, stream, this.spec)
     root._lines.set(id, line)
     line.signal.addEventListener('abort', () => root._lines.delete(id))
     return line
@@ -701,17 +701,20 @@ class Line {
    * @param {Client} parent
    * @param {string} id
    * @param {MediaStream | null} stream
+   * @param {import('../lib/spec.js').Spec} spec  The room's.
    */
-  constructor(parent, id, stream) {
+  constructor(parent, id, stream, spec) {
     Object.assign(this, operators)
     this.parent = parent
     this.id = id
-    this.spec = wire
+    this.spec = wire(spec)
     this.store = this
+    const { refs } = this.spec.meta
     this.audio = new Ref(this, 'audio', 'lane')
     this.video = new Ref(this, 'video', 'lane')
     this.screen = new Ref(this, 'screen', 'lane')
-    this.peers = new Ref(this, 'peers', 'collection')
+    this.peers = new Ref(this, 'peers', 'collection', refs.peers.schema)
+    this.self = new Ref(this, 'self', 'single', refs.self.schema)
     /** @private */
     this._stream = stream
     /** @private */
@@ -723,7 +726,10 @@ class Line {
     /** @private @type {Promise<unknown> | null} */
     this._released = null
     /** @private */
-    this._live = { peers: { get: () => this._peers(), watch: (fn) => this._onPeers(fn) } }
+    this._live = {
+      peers: { get: () => this._peers(), watch: (fn) => this._onPeers(fn) },
+      self: { get: () => this._self(), watch: (fn) => this._onSelf(fn) }
+    }
     const webrtc = parent._webrtc
     const report = (err) => this.signal.aborted || parent._onerror(err)
     /** @private */
@@ -811,9 +817,23 @@ class Line {
   async _peers() {
     if (this.signal.aborted) return { data: [], total: 0, size: 0 }
     const res = await this.get('peers')
-    if (!this._media) return res
-    const shown = (row) => ({ ...row, ...this._media.entry(row.id, row.sharing) })
-    return { ...res, data: res.data.map(shown) }
+    // a stream never crosses: with no WebRTC here there is none
+    const media = (row) => this._media?.entry(row.id, row.sharing) ?? { stream: null, screen: null }
+    return { ...res, data: res.data.map((row) => ({ ...row, ...media(row) })) }
+  }
+
+  /** @private */
+  async _self() {
+    return this.signal.aborted ? { data: null } : this.get('self')
+  }
+
+  // a watch of its own: the peers' one says nothing while only this device's row changes
+  /** @private */
+  _onSelf(fn) {
+    const feed = this.watch('self')
+    feed.on('data', fn)
+    feed.on('error', () => {})
+    return () => feed.destroy()
   }
 
   /** @private */

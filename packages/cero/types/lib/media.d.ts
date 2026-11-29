@@ -2,12 +2,17 @@ export type Bindings = {
     RTCPeerConnection: typeof RTCPeerConnection;
     MediaStream: typeof MediaStream;
 };
+export type Peer = {
+    id: string;
+    member: string;
+    audio: boolean;
+    video: boolean;
+    sharing: boolean;
+    connected: boolean;
+    reconnecting: boolean;
+};
 export type Bridge = {
-    self: string;
-    lanes: {
-        audio: boolean;
-        video: boolean;
-    } | null;
+    self: Peer | null;
     peers: Array<{
         id: string;
         port: number;
@@ -16,8 +21,7 @@ export type Bridge = {
         seq: number;
         id: string;
         port: number;
-        data: Signal;
-    }>;
+    } & Signal>;
 };
 export type Signal = {
     type: 'offer' | 'answer';
@@ -45,11 +49,12 @@ export type Conn = {
  * @property {typeof RTCPeerConnection} RTCPeerConnection
  * @property {typeof MediaStream} MediaStream
  *
- * @typedef {object} Bridge  The worker's side of a line: this device and its own row's flags, the local port of each other device, what each sent.
- * @property {string} self
- * @property {{ audio: boolean, video: boolean } | null} lanes
+ * @typedef {{ id: string, member: string, audio: boolean, video: boolean, sharing: boolean, connected: boolean, reconnecting: boolean }} Peer  A device on a call.
+ *
+ * @typedef {object} Bridge  The worker's side of a line: this device once its row is read, the local port of each other device, what each sent.
+ * @property {Peer | null} self
  * @property {Array<{ id: string, port: number }>} peers
- * @property {Array<{ seq: number, id: string, port: number, data: Signal }>} signals
+ * @property {Array<{ seq: number, id: string, port: number } & Signal>} signals
  *
  * @typedef {{ type: 'offer' | 'answer', sdp: string }} Signal  A WebRTC description.
  *
@@ -116,7 +121,7 @@ export declare class Media {
      * @param {Bridge} bridge
      * @returns {void}
      */
-    update({ self, lanes, peers, signals }: Bridge): void;
+    update({ self, peers, signals }: Bridge): void;
     /**
      * What a device shows: its media only while connected, its screen only while its row shares one.
      *

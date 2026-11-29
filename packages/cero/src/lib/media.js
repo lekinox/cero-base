@@ -13,11 +13,12 @@ const KINDS = ['audio', 'video', 'video']
  * @property {typeof RTCPeerConnection} RTCPeerConnection
  * @property {typeof MediaStream} MediaStream
  *
- * @typedef {object} Bridge  The worker's side of a line: this device and its own row's flags, the local port of each other device, what each sent.
- * @property {string} self
- * @property {{ audio: boolean, video: boolean } | null} lanes
+ * @typedef {{ id: string, member: string, audio: boolean, video: boolean, sharing: boolean, connected: boolean, reconnecting: boolean }} Peer  A device on a call.
+ *
+ * @typedef {object} Bridge  The worker's side of a line: this device once its row is read, the local port of each other device, what each sent.
+ * @property {Peer | null} self
  * @property {Array<{ id: string, port: number }>} peers
- * @property {Array<{ seq: number, id: string, port: number, data: Signal }>} signals
+ * @property {Array<{ seq: number, id: string, port: number } & Signal>} signals
  *
  * @typedef {{ type: 'offer' | 'answer', sdp: string }} Signal  A WebRTC description.
  *
@@ -84,24 +85,24 @@ export class Media {
    * @param {Bridge} bridge
    * @returns {void}
    */
-  update({ self, lanes, peers, signals }) {
-    if (this.closed) return
-    this._self = self
-    if (lanes && !this._settled) {
+  update({ self, peers, signals }) {
+    if (this.closed || !self) return
+    this._self = self.id
+    if (!this._settled) {
       this._settled = true
       // a UI that starts over on a call its device is on: what its row shows muted stays muted
       for (const lane of ['audio', 'video']) {
-        if (!lanes[lane] && !this.muted[lane]) this.lane(lane, false)
+        if (!self[lane] && !this.muted[lane]) this.lane(lane, false)
       }
     }
     const ports = new Map(peers.map(({ id, port }) => [id, port]))
     for (const [id, conn] of this._conns) if (ports.get(id) !== conn.port) this._drop(conn)
     for (const [id, port] of ports) if (!this._conns.has(id)) this._open(id, port)
-    for (const { seq, id, data } of signals) {
+    for (const { seq, id, type, sdp } of signals) {
       if (seq <= this._seq) continue
       this._seq = seq
       const conn = this._conns.get(id)
-      if (conn) this._route(conn, data)
+      if (conn) this._route(conn, { type, sdp })
     }
   }
 

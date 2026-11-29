@@ -175,6 +175,42 @@ export declare const main: {
         pass: import("@cero-base/core").Prim;
         createdAt: import("@cero-base/core").Prim;
     };
+    'line-peer': {
+        id: import("@cero-base/core").Prim;
+        member: import("@cero-base/core").Prim;
+        audio: import("@cero-base/core").Prim;
+        video: import("@cero-base/core").Prim;
+        sharing: import("@cero-base/core").Prim;
+        connected: import("@cero-base/core").Prim;
+        reconnecting: import("@cero-base/core").Prim;
+    };
+    'line-port': {
+        id: import("@cero-base/core").Prim;
+        port: import("@cero-base/core").Prim;
+    };
+    'line-signal': {
+        seq: import("@cero-base/core").Prim;
+        id: import("@cero-base/core").Prim;
+        port: import("@cero-base/core").Prim;
+        type: import("@cero-base/core").Prim;
+        sdp: import("@cero-base/core").Prim;
+    };
+    'line-bridge': {
+        self: {
+            prim: any;
+            struct: boolean;
+        };
+        peers: {
+            prim: any;
+            struct: boolean;
+            array: boolean;
+        };
+        signals: {
+            prim: any;
+            struct: boolean;
+            array: boolean;
+        };
+    };
 };
 export declare const local: {
     master: {
