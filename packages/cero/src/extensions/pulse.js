@@ -26,7 +26,7 @@ export function pulse(key) {
     },
     async setup(me) {
       // the worker's runtime; a UI bundle resolves a stand-in, so the client and its DHT stay out of it
-      const { follow } = await import('#pulse')
+      const { follow } = await import('@cero-base/cero/internal/pulse')
       return follow(me, key)
     }
   }

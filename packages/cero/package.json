@@ -52,6 +52,11 @@
     "./push/firebase": {
       "types": "./types/push/firebase.d.ts",
       "default": "./src/push/firebase.js"
+    },
+    "./internal/pulse": {
+      "bare": "./src/lib/pulse.js",
+      "node": "./src/lib/pulse.js",
+      "default": "./src/lib/pulse-ui.js"
     }
   },
   "typesVersions": {
@@ -104,11 +109,6 @@
     "child_process": {
       "bare": "bare-subprocess",
       "default": "child_process"
-    },
-    "#pulse": {
-      "bare": "./src/lib/pulse.js",
-      "node": "./src/lib/pulse.js",
-      "default": "./src/lib/pulse-ui.js"
     }
   },
   "scripts": {
