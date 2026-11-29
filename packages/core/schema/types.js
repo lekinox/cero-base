@@ -124,5 +124,30 @@ export const types = [
       { name: 'byteLength', type: 'uint', required: true },
       { name: 'type', type: 'string', required: true }
     ]
+  },
+
+  // A call's connection to another device: the hello each side says first.
+  {
+    name: 'call-hello',
+    compact: true,
+    fields: [
+      { name: 'version', type: 'uint', required: true },
+      { name: 'timestamp', type: 'uint', required: true }
+    ]
+  },
+  // What a call's bridge opens with: the alias at the head of each media packet it sends.
+  {
+    name: 'call-open',
+    compact: true,
+    fields: [{ name: 'alias', type: 'uint', required: true }]
+  },
+  // A WebRTC description from one device's UI to another's.
+  {
+    name: 'call-signal',
+    compact: false,
+    fields: [
+      { name: 'type', type: 'uint', required: true }, // 0 = offer, 1 = answer
+      { name: 'sdp', type: 'string', required: true }
+    ]
   }
 ]

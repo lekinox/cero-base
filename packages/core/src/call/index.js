@@ -19,7 +19,7 @@ export { Peers, Bridge }
  * The media transport of one call: a connection to each device in it and, over each, a local port
  * for the app's WebRTC to send to. Events: `'peer'(key, port)` when a device's port opens or
  * changes, also for the ones already open when a listener is added; `'peer-close'(key)` once no
- * connection to it is open or opening; `'signal'(key, data)`.
+ * connection to it is open or opening; `'signal'(key, { type, sdp })`.
  */
 export class Call extends ReadyResource {
   /** @param {CallOpts} opts */
@@ -68,16 +68,16 @@ export class Call extends ReadyResource {
   }
 
   /**
-   * Send JSON to a device, on its newest connection; dropped when there is none.
+   * Send a WebRTC description to a device, on its newest connection; dropped when there is none.
    *
    * @param {string | Uint8Array} key
-   * @param {unknown} data
+   * @param {{ type: 'offer' | 'answer', sdp: string }} signal
    * @returns {void}
    */
-  signal(key, data) {
+  signal(key, signal) {
     const bridge = this._current(key)
-    if (bridge) bridge.signal(data)
-    else encode(data) // a signal that is not JSON throws, whether or not it would be sent
+    if (bridge) bridge.signal(signal)
+    else encode(signal) // one that is no description throws, whether or not it would be sent
   }
 
   /** @returns {Promise<void>} */

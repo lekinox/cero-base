@@ -52,6 +52,7 @@ device: this device's `onerror` gets `REFUSED`, its line closes, and nothing rin
 | `member`       | its member id: one member on two devices is two rows                                |
 | `audio`        | `false` while that device's microphone is muted                                     |
 | `video`        | `false` while its camera is muted                                                   |
+| `sharing`      | `true` while that device shares a screen                                            |
 | `stream`       | its camera and microphone, a `MediaStream`, while connected; `null` otherwise       |
 | `screen`       | the screen it shares, a `MediaStream`, while connected; `null` when it shares none  |
 | `connected`    | `true` while its media reaches this device; `false` while it connects or reconnects |
@@ -159,14 +160,14 @@ Read them with `cero.get` and `cero.watch` for a call log. A write to them from 
 | `endedBy`    | who ended it or left last, `null` when it ended over its ghosts         |
 | `answered`   | `true` once another member joined; `false` on an ended call: nobody did |
 
-| `room.participants` | Is                                                                          |
-| ------------------- | --------------------------------------------------------------------------- |
-| `id`                | the device                                                                  |
-| `call`              | the call's id                                                               |
-| `member`            | the device's member                                                         |
-| `audio`, `video`    | its flags                                                                   |
-| `at`                | when it last joined, beat or muted                                          |
-| `key`               | the key the others reach it by on this room's calls, the same on every dial |
+| `room.participants`        | Is                                                                          |
+| -------------------------- | --------------------------------------------------------------------------- |
+| `id`                       | the device                                                                  |
+| `call`                     | the call's id                                                               |
+| `member`                   | the device's member                                                         |
+| `audio`, `video`, `screen` | its microphone, camera and shared screen, each on or off                    |
+| `at`                       | when it last joined, beat or changed a flag                                 |
+| `key`                      | the key the others reach it by on this room's calls, the same on every dial |
 
 ## In a UI
 

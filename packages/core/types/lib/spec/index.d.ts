@@ -70,6 +70,26 @@ declare function getEncoding(name: any): {
         byteLength: any;
         type: any;
     };
+} | {
+    preencode(state: any, m: any): void;
+    encode(state: any, m: any): void;
+    decode(state: any): {
+        version: any;
+        timestamp: any;
+    };
+} | {
+    preencode(state: any, m: any): void;
+    encode(state: any, m: any): void;
+    decode(state: any): {
+        alias: any;
+    };
+} | {
+    preencode(state: any, m: any): void;
+    encode(state: any, m: any): void;
+    decode(state: any): {
+        type: any;
+        sdp: any;
+    };
 };
 declare function getStruct(name: any, v?: number): {
     preencode(state: any, m: any): void;
@@ -109,6 +129,14 @@ declare function getStruct(name: any, v?: number): {
         byteOffset: any;
         byteLength: any;
         type: any;
+    } | {
+        version: any;
+        timestamp: any;
+    } | {
+        alias: any;
+    } | {
+        type: any;
+        sdp: any;
     };
 };
 declare const resolveStruct: typeof getStruct;

@@ -795,15 +795,16 @@ class Line {
   async _lane(lane, on) {
     if (this.signal.aborted) throw CeroError.CLOSED('Line')
     this._media?.lane(lane, on)
-    await this._verb(on ? 'unmute' : 'mute', lane)
+    await this._verb('lane', lane, on)
   }
 
   // a stream never crosses: it stays with the WebRTC here
   /** @private */
   async _share(kind, stream) {
     if (this.signal.aborted) throw CeroError.CLOSED('Line')
-    if (kind === 'screen') this._media?.present(stream)
-    else this._media?.share(stream)
+    if (kind !== 'screen') return this._media?.share(stream)
+    this._media?.present(stream)
+    await this._verb('lane', 'screen', !!stream)
   }
 
   /** @private */
@@ -811,7 +812,8 @@ class Line {
     if (this.signal.aborted) return { data: [], total: 0, size: 0 }
     const res = await this.get('peers')
     if (!this._media) return res
-    return { ...res, data: res.data.map((row) => ({ ...row, ...this._media.entry(row.id) })) }
+    const shown = (row) => ({ ...row, ...this._media.entry(row.id, row.sharing) })
+    return { ...res, data: res.data.map(shown) }
   }
 
   /** @private */

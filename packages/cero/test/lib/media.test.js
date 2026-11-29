@@ -349,12 +349,14 @@ test('media: a device in the background shows connected: false, and is rebuilt o
   )
   const theirs = worker(b, two)
   const heard = theirs._signals.length
-  line._signal(b.device, before, { screen: false })
-  line._signal(b.device, after, { screen: false })
+  // an answer on an answered connection: carried, and ignored by the UI
+  const again = (sdp) => ({ type: 'answer', sdp })
+  line._signal(b.device, before, again('old'))
+  line._signal(b.device, after, again('new'))
   await waitUntil(() => theirs._signals.length === heard + 1)
   t.pass('a signal for the old port is dropped, one for the new one goes')
-  for (let i = 0; i < 40; i++) line._signal(b.device, after, { screen: i === 39 })
-  await waitUntil(() => theirs._signals.at(-1).data.screen)
+  for (let i = 0; i < 40; i++) line._signal(b.device, after, again(`n${i}`))
+  await waitUntil(() => theirs._signals.at(-1).data.sdp === 'n39')
   t.is(theirs._signals.length, 32, 'the newest 32 of a device wait for the UI')
   quiet(t, people)
 })
@@ -377,7 +379,7 @@ test('media: an offer that reaches the worker before its UI knows the device is 
   const dialing = cero.dial(answerer.room, { stream: answerer.rtc.camera() })
   const opening = await waitUntil(() => answerer.server.me._calls.lines.get(answerer.room.id))
   const theirs = await opening
-  await waitUntil(() => theirs._signals.some(({ data }) => data.description?.type === 'offer'))
+  await waitUntil(() => theirs._signals.some(({ data }) => data.type === 'offer'))
   t.is(answerer.rtc.pcs.length, 0, 'no connection in the UI yet')
   release()
 
@@ -407,16 +409,14 @@ test('media: a second offer on an answered connection rebuilds it, a second answ
   const offer = await fresh.createOffer()
   const line = worker(offerer, one)
   const port = await portOf(offerer, one, answerer)
-  line._signal(answerer.device, port, { description: offer, screen: false })
+  line._signal(answerer.device, port, offer)
 
   await waitUntil(() => answerer.rtc.pcs.length === 2 && answerer.rtc.pcs[1].localDescription)
   const [, next] = answerer.rtc.pcs
   t.ok(first.closed, 'the answered connection closed')
   t.is(next.remotes[0].sdp.includes(`u${fresh.port}`), true, 'the new one took the new offer')
   t.is(next.localDescription.type, 'answer', 'and answered it')
-  await waitUntil(
-    () => worker(offerer, one)._signals.filter((s) => s.data.description).length === 2
-  )
+  await waitUntil(() => worker(offerer, one)._signals.length === 2)
   t.is(mine.remotes.length, 1, 'the offerer set one answer, the second one is ignored')
   await linked(two, 1)
   quiet(t, people)
@@ -512,47 +512,6 @@ test('media: three devices on one call each hold the two others, and a screen sh
   quiet(t, people)
 })
 
-test('media: what another device sends in no shape WebRTC reads is dropped, in the worker, and the line goes on', async (t) => {
-  const thrown = uncaught(t)
-  const { people } = await ward(t, ['local', 'rpc'])
-  const [a, b] = people
-  const one = await cero.dial(a.room, { stream: a.rtc.camera() })
-  const two = await cero.dial(b.room, { stream: b.rtc.camera() })
-  await linked(one, 1)
-  await linked(two, 1)
-
-  const bad = [
-    null,
-    'offer',
-    7,
-    [],
-    { x: 1e300 },
-    { description: null },
-    { description: { type: 'offer' } },
-    { description: { type: 'rollback', sdp: '' } },
-    { description: { type: 'answer', sdp: 7 } },
-    { screen: 'yes' }
-  ]
-  for (const [me, line, other, theirs] of [
-    [a, one, b, two],
-    [b, two, a, one]
-  ]) {
-    const held = worker(other, theirs)
-    const before = held._signals.length
-    const key = (await cero.get(me.room.participants, other.device)).data.key
-    for (const data of bad) worker(me, line)._call.signal(key, data)
-    // sent after them on the same connection: once it shows, each of them was read
-    await cero.share(line.screen, me.rtc.screen())
-    await waitUntil(async () => (await cero.get(theirs.peers)).data[0]?.screen)
-    t.is(held._signals.length, before + 1, `only the screen flag was kept on the ${other.how} side`)
-    t.alike(held._signals.at(-1).data, { screen: true })
-  }
-  await linked(one, 1)
-  await linked(two, 1)
-  t.alike(thrown, [], 'nothing thrown uncaught')
-  quiet(t, people)
-})
-
 test('media: an offer with other lanes than the three is refused, and the line goes on', async (t) => {
   const thrown = uncaught(t)
   const { people } = await ward(t, ['local', 'rpc'])
@@ -569,7 +528,7 @@ test('media: an offer with other lanes than the three is refused, and the line g
   const offer = await fresh.createOffer()
   offer.sdp = offer.sdp.replace('a=mid:1', 'a=mid:b')
   const port = await portOf(offerer, one, answerer)
-  worker(offerer, one)._signal(answerer.device, port, { description: offer, screen: false })
+  worker(offerer, one)._signal(answerer.device, port, offer)
   await waitUntil(() => answerer.errors.length === 1)
   t.ok(/lane/.test(answerer.errors[0].message), 'the offer is refused, and the app told')
   t.is(answerer.rtc.pcs.at(-1).localDescription, null, 'and never answered')
@@ -670,7 +629,7 @@ test('media: what a device sent goes with its row, when the row goes before its 
   t.alike(a.errors, [])
 })
 
-test('media: a UI that starts over on a row that shows muted stays muted', async (t) => {
+test('media: a UI that starts over on its row stays muted where the row is, and shares no screen', async (t) => {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
   const rtc = webrtc()
@@ -687,7 +646,11 @@ test('media: a UI that starts over on a row that shows muted stays muted', async
   await linked(one, 1)
   await linked(two, 1)
   await cero.mute(one.audio)
-  await waitUntil(async () => (await cero.get(two.peers)).data[0]?.audio === false)
+  await cero.share(one.screen, rtc.screen())
+  await waitUntil(async () => {
+    const [peer] = (await cero.get(two.peers)).data
+    return peer?.audio === false && peer.sharing && peer.screen
+  })
 
   await crashed(a)
   a = await cero(dir, spec, opts)
@@ -699,7 +662,12 @@ test('media: a UI that starts over on a row that shows muted stays muted', async
   await waitUntil(() => pc.transceivers[0].sender.track === null)
   t.is(camera.getAudioTracks()[0].enabled, false, 'the microphone is off, as its row shows')
   t.is(pc.transceivers[1].sender.track, camera.getVideoTracks()[0], 'the camera is sent')
-  t.is((await cero.get(two.peers)).data[0].audio, false, 'and the others still see it muted')
+  const [seen] = await waitUntil(async () => {
+    const { data } = await cero.get(two.peers)
+    return data[0]?.sharing === false && data
+  })
+  t.is(seen.audio, false, 'the others still see it muted')
+  t.is(seen.screen, null, 'and the screen it shared before is taken down')
 })
 
 test('media: a verb on its way as the line closes finds it closed, and the worker lets the line go once the UI has', async (t) => {
@@ -722,9 +690,13 @@ test('media: a verb on its way as the line closes finds it closed, and the worke
   await cero.end(two)
   await waitUntil(() => one.signal.aborted)
   t.ok(a.server.handles.has(one.id), 'the worker still has the line')
-  await t.exception(() => one._verb('mute', 'audio'), /CLOSED/, 'a mute on its way finds it closed')
+  await t.exception(
+    () => one._verb('lane', 'audio', false),
+    /CLOSED/,
+    'a mute on its way finds it closed'
+  )
   await t.execution(
-    () => one._verb('signal', b.device, 1, { screen: true }),
+    () => one._verb('signal', b.device, 1, { type: 'answer', sdp: 'late' }),
     'a signal on its way is dropped'
   )
   release()

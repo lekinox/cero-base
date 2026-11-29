@@ -5,6 +5,7 @@ import b4a from 'b4a'
 import safetyCatch from 'safety-catch'
 
 import { CeroError } from '../lib/errors.js'
+import { getEncoding } from '../lib/spec/index.js'
 
 const HOST = '127.0.0.1'
 const PROTOCOL = 'cero/call'
@@ -12,6 +13,9 @@ const MARKER = 0xca
 const ALIASES = 256
 // an offer or an answer for three lanes is a few KB
 const SIGNAL = 65536
+const TYPES = ['offer', 'answer']
+const Open = getEncoding('@cero/call-open')
+const Signal = getEncoding('@cero/call-signal')
 // a negotiation is a handful of signals: more waiting than this, the channel is not coming
 const SIGNALS = 32
 // the first handshake packets and a few hundred ms of audio: older media is too late to play
@@ -75,31 +79,28 @@ function keep(queue, item, cap) {
   queue.push(item)
 }
 
-function parse(bytes) {
-  try {
-    return JSON.parse(b4a.toString(bytes))
-  } catch {
-    return undefined
+/**
+ * A signal as it crosses: `INVALID` for what is no offer or answer, or is over 64 KiB.
+ *
+ * @param {{ type: 'offer' | 'answer', sdp: string }} signal
+ * @returns {{ type: number, sdp: string }}
+ */
+export function encode(signal) {
+  const type = TYPES.indexOf(signal?.type)
+  if (type < 0 || typeof signal.sdp !== 'string') {
+    throw CeroError.INVALID('a signal is an offer or an answer')
   }
-}
-
-/** @type {(data: unknown) => Uint8Array} A signal's bytes: `INVALID` for what is not JSON or is over 64 KiB. */
-export function encode(data) {
-  let json
-  try {
-    json = JSON.stringify(data)
-  } catch {}
-  if (json === undefined) throw CeroError.INVALID('a signal is JSON')
-  const bytes = b4a.from(json)
-  if (bytes.byteLength > SIGNAL) throw CeroError.INVALID(`a signal is at most ${SIGNAL} bytes`)
-  return bytes
+  if (b4a.byteLength(signal.sdp) > SIGNAL) {
+    throw CeroError.INVALID(`a signal is at most ${SIGNAL} bytes`)
+  }
+  return { type, sdp: signal.sdp }
 }
 
 /**
  * A local UDP port for one call over one open connection: what is sent to `port` from this host
  * reaches the bridge of the same `id` on the other end, which hands it to the local port that last
  * sent to it. Media goes as it is, may be dropped and never waits behind other media. Signals are
- * JSON, in order.
+ * WebRTC descriptions, in order.
  */
 export class Bridge extends EventEmitter {
   /**
@@ -160,15 +161,15 @@ export class Bridge extends EventEmitter {
   }
 
   /**
-   * Send JSON to the other end, in order; kept until the channel opens.
+   * Send a description to the other end, in order; kept until the channel opens.
    *
-   * @param {unknown} data
+   * @param {{ type: 'offer' | 'answer', sdp: string }} signal
    * @returns {void}
    */
-  signal(data) {
-    const bytes = encode(data)
-    if (this.opened) this._channel.messages[0].send(bytes)
-    else keep(this._signals, bytes, SIGNALS)
+  signal(signal) {
+    const message = encode(signal)
+    if (this.opened) this._channel.messages[0].send(message)
+    else keep(this._signals, message, SIGNALS)
   }
 
   /** @returns {Promise<void>} Resolves once the socket is closed. */
@@ -192,26 +193,25 @@ export class Bridge extends EventEmitter {
     const channel = this._mux.createChannel({
       protocol: PROTOCOL,
       id: this.id,
-      handshake: c.uint,
-      onopen: (alias) => this._open(alias),
+      handshake: Open,
+      onopen: ({ alias }) => this._open(alias),
       onclose: () => this.opened && this.close(),
       messages: [
-        { encoding: c.raw, onmessage: (bytes) => this._signal(bytes) },
+        { encoding: Signal, onmessage: (message) => this._signal(message) },
         { encoding: c.none, onmessage: () => this._routed() }
       ]
     })
     // the other end opened a second channel for the id while this one is open
     if (!channel) return
     this._channel = channel
-    channel.open(this.alias)
+    channel.open({ alias: this.alias })
   }
 
-  // parsed here, not in the channel: a bad signal from the other end closes the bridge and throws nowhere
+  // a type this side does not know, or a description past the cap, closes the bridge
   /** @private */
-  _signal(bytes) {
-    const data = bytes.byteLength > SIGNAL ? undefined : parse(bytes)
-    if (data === undefined) this.close()
-    else this.emit('signal', data)
+  _signal({ type, sdp }) {
+    if (!TYPES[type] || b4a.byteLength(sdp) > SIGNAL) this.close()
+    else this.emit('signal', { type: TYPES[type], sdp })
   }
 
   /** @private */

@@ -7,6 +7,7 @@ import process from 'process'
 import { spawn } from 'child_process'
 
 import { Call, Peers, Bridge } from '../../src/call/index.js'
+import { getEncoding } from '../../src/lib/spec/index.js'
 import {
   makeTestnet,
   makeNet,
@@ -93,23 +94,14 @@ function bridge(t, stream, id, udx) {
   return bridge
 }
 
+const offer = (sdp) => ({ type: 'offer', sdp })
+const answer = (sdp) => ({ type: 'answer', sdp })
+
 // a bare dial that says the hello itself, with the timestamp the test picks
 function hello(dht, keyPair, key, timestamp) {
   const stream = dht.connect(key, { keyPair })
   stream.on('error', () => {})
-  const handshake = {
-    preencode(state, m) {
-      c.uint.preencode(state, m.version)
-      c.uint.preencode(state, m.timestamp)
-    },
-    encode(state, m) {
-      c.uint.encode(state, m.version)
-      c.uint.encode(state, m.timestamp)
-    },
-    decode(state) {
-      return { version: c.uint.decode(state), timestamp: c.uint.decode(state) }
-    }
-  }
+  const handshake = getEncoding('@cero/call-hello')
   const channel = Protomux.from(stream).createChannel({ protocol: 'cero/peers', handshake })
   channel.open({ version: 1, timestamp })
   const state = { closed: false }
@@ -733,10 +725,10 @@ test('bridge: two bridges on one connection keep their media and signals apart',
   const signals = { x: [], y: [] }
   xb.on('signal', (data) => signals.x.push(data))
   yb.on('signal', (data) => signals.y.push(data))
-  xa.signal('to x')
-  ya.signal('to y')
+  xa.signal(offer('to x'))
+  ya.signal(offer('to y'))
   await waitFor(() => signals.x.length && signals.y.length)
-  t.alike(signals, { x: ['to x'], y: ['to y'] })
+  t.alike(signals, { x: [offer('to x')], y: [offer('to y')] })
 
   await ya.close()
   await waitFor(() => yb.closed)
@@ -769,25 +761,33 @@ test('bridge: a connection carries at most 256 bridges', async (t) => {
   t.exception(() => new Bridge(sa, { id: b4a.from('one more'), udx: a.dht.udx }), /CONFLICT/)
 })
 
-test('bridge: a signal that is not JSON, or over 64 KiB, from the other end closes the bridge and throws nowhere', async (t) => {
+test('bridge: a signal of no known type, or over 64 KiB, from the other end closes the bridge; one that does not decode, the connection', async (t) => {
   const testnet = await makeTestnet(t)
   const a = await makePeers(t, testnet)
   const b = await makePeers(t, testnet)
   const [sa, sb] = await connect(a, b)
+  const Signal = getEncoding('@cero/call-signal')
   const xa = bridge(t, sa, 'x', a.dht.udx)
   const x = rogue(sb, 'x')
   await waitFor(() => xa.opened)
-  x.messages[0].send(b4a.from('{not json'))
+  x.messages[0].send(c.encode(Signal, { type: 7, sdp: '' }))
   await waitFor(() => xa.closed)
-  t.pass('closed')
+  t.pass('closed for a type it does not know')
 
   const ya = bridge(t, sa, 'y', a.dht.udx)
   const y = rogue(sb, 'y')
   await waitFor(() => ya.opened)
-  y.messages[0].send(b4a.from(JSON.stringify('y'.repeat(70000))))
+  y.messages[0].send(c.encode(Signal, { type: 0, sdp: 'y'.repeat(70000) }))
   await waitFor(() => ya.closed)
   t.pass('closed for one too big')
   t.ok(joined(a, b), 'the connection stays')
+
+  const za = bridge(t, sa, 'z', a.dht.udx)
+  const z = rogue(sb, 'z')
+  await waitFor(() => za.opened)
+  z.messages[0].send(b4a.alloc(0))
+  await waitFor(() => za.closed && sa.destroyed)
+  t.pass('the connection ends for one that does not decode, and nothing is thrown')
 })
 
 test('bridge: a second open for one id from the other end is turned down', async (t) => {
@@ -804,33 +804,39 @@ test('bridge: a second open for one id from the other end is turned down', async
   t.absent(xa.closed, 'the bridge stays')
   const got = []
   xb.on('signal', (data) => got.push(data))
-  xa.signal('still')
+  xa.signal(offer('still'))
   await waitFor(() => got.length === 1)
-  t.alike(got, ['still'])
+  t.alike(got, [offer('still')])
 })
 
-test('bridge: a signal that is not JSON, or over 64 KiB, throws at the call', async (t) => {
+test('bridge: a signal that is no offer or answer, or over 64 KiB, throws at the call', async (t) => {
   const testnet = await makeTestnet(t)
   const a = await makePeers(t, testnet)
   const b = await makePeers(t, testnet)
   const [sa, sb] = await connect(a, b)
   const xa = bridge(t, sa, 'x', a.dht.udx)
-  const cyclic = {}
-  cyclic.self = cyclic
-  for (const data of [undefined, () => {}, 10n, cyclic, 'x'.repeat(70000)]) {
+  for (const data of [
+    undefined,
+    null,
+    'offer',
+    { type: 'candidate', sdp: '' },
+    { type: 'offer' },
+    { type: 'offer', sdp: 7 },
+    offer('x'.repeat(70000))
+  ]) {
     t.exception(() => xa.signal(data), /INVALID/)
   }
 
   const got = []
   const xb = bridge(t, sb, 'x', b.dht.udx)
   xb.on('signal', (data) => got.push(data))
-  xa.signal({ ok: true })
+  xa.signal(answer('ok'))
   await waitFor(() => got.length === 1)
-  t.alike(got, [{ ok: true }], 'nothing else was kept')
+  t.alike(got, [answer('ok')], 'nothing else was kept')
 
   const { call } = await makeCall(t, testnet)
   t.exception(
-    () => call.signal(HyperDHT.keyPair().publicKey, 10n),
+    () => call.signal(HyperDHT.keyPair().publicKey, { type: 'rollback', sdp: '' }),
     /INVALID/,
     'nor with no connection'
   )
@@ -912,13 +918,13 @@ test('bridge: signals arrive in order, the ones sent before the channel opened t
   const b = await makePeers(t, testnet)
   const [sa, sb] = await connect(a, b)
   const xa = bridge(t, sa, 'x', a.dht.udx)
-  for (let i = 0; i < 40; i++) xa.signal({ i })
+  for (let i = 0; i < 40; i++) xa.signal(offer(String(i)))
 
   const got = []
   const xb = bridge(t, sb, 'x', b.dht.udx)
-  xb.on('signal', ({ i }) => got.push(i))
+  xb.on('signal', ({ sdp }) => got.push(Number(sdp)))
   await waitFor(() => xa.opened)
-  xa.signal({ i: 40 })
+  xa.signal(offer('40'))
   await waitFor(() => got.at(-1) === 40)
   t.alike(
     got,
@@ -928,9 +934,9 @@ test('bridge: signals arrive in order, the ones sent before the channel opened t
 
   const back = []
   xa.on('signal', (data) => back.push(data))
-  for (const data of ['offer', 'answer', { candidate: 1 }]) xb.signal(data)
-  await waitFor(() => back.length === 3)
-  t.alike(back, ['offer', 'answer', { candidate: 1 }])
+  for (const data of [offer('a'), answer('b')]) xb.signal(data)
+  await waitFor(() => back.length === 2)
+  t.alike(back, [offer('a'), answer('b')])
 })
 
 test('bridge: media waits for the channel and for a local sender, the newest 64', async (t) => {
@@ -986,12 +992,12 @@ test('call: a datagram sent to a port arrives from the other port, and back', as
 
   const signals = []
   b.call.on('signal', (key, data) => signals.push([key, data]))
-  a.call.signal(b.key, { sdp: 'offer' })
-  a.call.signal(hex(b.key), { sdp: 'again' })
+  a.call.signal(b.key, offer('first'))
+  a.call.signal(hex(b.key), answer('again'))
   await waitFor(() => signals.length === 2)
   t.alike(signals, [
-    [hex(a.key), { sdp: 'offer' }],
-    [hex(a.key), { sdp: 'again' }]
+    [hex(a.key), offer('first')],
+    [hex(a.key), answer('again')]
   ])
 })
 
@@ -1061,8 +1067,8 @@ test('call: the port and signals follow the newest open connection', async (t) =
   call._announce(key)
   t.alike(events[1], ['peer', 5002], 'the newer takes over once open')
 
-  call.signal(key, 'offer')
-  t.alike(fresh.signals, ['offer'], 'signals go to the newer')
+  call.signal(key, offer('new'))
+  t.alike(fresh.signals, [offer('new')], 'signals go to the newer')
   t.alike(old.signals, [])
 
   call._bridges.delete(old)
@@ -1114,9 +1120,9 @@ test('call: a device that crashes and comes back is reached again within seconds
 
   const signals = []
   again.call.on('signal', (key, data) => signals.push(data))
-  a.call.signal(first.key, 'to the new one')
+  a.call.signal(first.key, offer('to the new one'))
   await waitFor(() => signals.length === 1)
-  t.alike(signals, ['to the new one'])
+  t.alike(signals, [offer('to the new one')])
 
   const appA = app(t, a.dht.udx)
   const appB = app(t, again.dht.udx)
@@ -1223,8 +1229,8 @@ test('call: media and signals pass through a blind relay when the devices cannot
 
   const signals = []
   b.call.on('signal', (key, data) => signals.push(data))
-  a.call.signal(b.key, { sdp: 'offer' })
+  a.call.signal(b.key, offer('through'))
   await waitFor(() => signals.length === 1)
-  t.alike(signals, [{ sdp: 'offer' }], 'signals too')
+  t.alike(signals, [offer('through')], 'signals too')
   t.is(sa.rawStream.remotePort, relay.port, 'still through the relay')
 })

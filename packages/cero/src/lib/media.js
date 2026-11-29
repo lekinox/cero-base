@@ -19,7 +19,7 @@ const KINDS = ['audio', 'video', 'video']
  * @property {Array<{ id: string, port: number }>} peers
  * @property {Array<{ seq: number, id: string, port: number, data: Signal }>} signals
  *
- * @typedef {{ description?: { type: string, sdp: string }, screen?: boolean }} Signal
+ * @typedef {{ type: 'offer' | 'answer', sdp: string }} Signal  A WebRTC description.
  *
  * @typedef {object} Conn
  * @property {string} id
@@ -29,7 +29,6 @@ const KINDS = ['audio', 'video', 'video']
  * @property {RTCRtpTransceiver[] | null} lanes
  * @property {boolean} heard  A description from the other side reached it.
  * @property {{ stream: MediaStream, screen: MediaStream } | null} streams
- * @property {boolean} sharing  The other side shares a screen.
  * @property {boolean} closed
  * @property {Promise<void> | null} turn
  */
@@ -107,17 +106,18 @@ export class Media {
   }
 
   /**
-   * What a device shows: its media only while connected.
+   * What a device shows: its media only while connected, its screen only while its row shares one.
    *
    * @param {string} id
+   * @param {boolean} sharing
    * @returns {{ stream: MediaStream | null, screen: MediaStream | null, connected: boolean }}
    */
-  entry(id) {
+  entry(id, sharing) {
     const conn = this._conns.get(id)
     const connected = !!conn?.streams && conn.pc.connectionState === 'connected'
     return {
       stream: connected ? conn.streams.stream : null,
-      screen: connected && conn.sharing ? conn.streams.screen : null,
+      screen: connected && sharing ? conn.streams.screen : null,
       connected
     }
   }
@@ -134,10 +134,7 @@ export class Media {
   /** @param {MediaStream | null} stream  A screen, or none. */
   present(stream) {
     this.screen = stream
-    for (const conn of this._conns.values()) {
-      this._attach(conn, [2])
-      this._signal(conn, { screen: !!stream })
-    }
+    for (const conn of this._conns.values()) this._attach(conn, [2])
   }
 
   /**
@@ -169,7 +166,6 @@ export class Media {
       lanes: null,
       heard: false,
       streams: null,
-      sharing: false,
       closed: false,
       turn: null
     }
@@ -187,7 +183,7 @@ export class Media {
   // decided as it arrives, so the signals after it reach the connection it chose
   /** @private */
   _route(conn, data) {
-    const type = data.description?.type
+    const { type } = data
     if (type === 'offer') {
       // the other side started over
       if (conn.heard) conn = this._open(conn.id, conn.port)
@@ -200,15 +196,9 @@ export class Media {
   }
 
   /** @private */
-  async _take(conn, { description, screen }) {
-    if (typeof screen === 'boolean' && screen !== conn.sharing) {
-      conn.sharing = screen
-      this._onchange()
-    }
-    if (!description) return
-    const sdp = route(description.sdp, conn.port)
-    await conn.pc.setRemoteDescription({ type: description.type, sdp })
-    if (description.type !== 'offer') return
+  async _take(conn, { type, sdp }) {
+    await conn.pc.setRemoteDescription({ type, sdp: route(sdp, conn.port) })
+    if (type !== 'offer') return
     conn.lanes = laned(conn.pc.getTransceivers())
     if (!conn.lanes) throw new Error('an offer carries a microphone, a camera and a screen lane')
     for (const transceiver of conn.lanes) transceiver.direction = 'sendrecv'
@@ -220,12 +210,7 @@ export class Media {
   async _describe(conn, make) {
     await conn.pc.setLocalDescription(await make())
     const { type, sdp } = conn.pc.localDescription
-    this._signal(conn, { description: { type, sdp }, screen: !!this.screen })
-  }
-
-  /** @private */
-  _signal(conn, data) {
-    this._send(conn.id, conn.port, data)
+    this._send(conn.id, conn.port, { type, sdp })
   }
 
   /** @private */

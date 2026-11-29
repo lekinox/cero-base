@@ -1,11 +1,11 @@
 import ReadyResource from 'ready-resource'
 import Protomux from 'protomux'
-import c from 'compact-encoding'
 import b4a from 'b4a'
 import safetyCatch from 'safety-catch'
 import { decode as decodeKey } from 'hypercore-id-encoding'
 
 import { CeroError } from '../lib/errors.js'
+import { getEncoding } from '../lib/spec/index.js'
 
 const KEEP_ALIVE = 1000
 const TICK = 500
@@ -25,19 +25,7 @@ const UNPUNCHABLE = new Set([
   'REMOTE_NOT_HOLEPUNCHABLE'
 ])
 
-const hello = {
-  preencode(state, m) {
-    c.uint.preencode(state, m.version)
-    c.uint.preencode(state, m.timestamp)
-  },
-  encode(state, m) {
-    c.uint.encode(state, m.version)
-    c.uint.encode(state, m.timestamp)
-  },
-  decode(state) {
-    return { version: c.uint.decode(state), timestamp: c.uint.decode(state) }
-  }
-}
+const hello = getEncoding('@cero/call-hello')
 
 /** @type {(key: string | Uint8Array) => Uint8Array} */
 export function toKey(key) {
