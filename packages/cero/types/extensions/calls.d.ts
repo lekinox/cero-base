@@ -83,8 +83,9 @@ export declare class Line {
     audio: Ref;
     video: Ref;
     screen: Ref;
-    peers: Ref;
     spec: import("../lib/line.js").Wire;
+    peers: Ref;
+    self: Ref;
     closed: boolean;
     /** @private */
     _calls;
@@ -116,8 +117,8 @@ export declare class Line {
     _signals;
     /** @private */
     _seq;
-    /** @private @type {{ audio: boolean, video: boolean } | null} */
-    _lanes;
+    /** @private @type {import('../lib/media.js').Peer | null} */
+    _mine;
     /** @private */
     _call;
     /** @private */
@@ -179,6 +180,8 @@ export declare class Line {
     private _rows;
     /** @private */
     private _peers;
+    /** @private */
+    private _self;
     /** @private */
     private _entry;
     /** @private */

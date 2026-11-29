@@ -82,10 +82,17 @@ await cero.unshare(line.screen)
 
 await cero.share(line, other) // another camera and microphone, in place of the ones before
 await cero.unshare(line) // send none, and stay on the call
+
+const { data: self } = await cero.get(line.self) // this device: what your buttons say
 ```
 
 A mute turns the track off on this device at once, so nothing more leaves it, and every device on
 the call sees the flag in `line.peers`. Anything but `line.audio` or `line.video` is `INVALID`.
+
+`line.self` is this device as the call's rows show it, in the shape of a row of `line.peers`:
+`id`, `member`, `audio`, `video`, `sharing`, and `connected`, always `true`. Read it with
+`cero.get` or `cero.watch` for a mute or a share button, so a window that reloads shows what the
+call has. On a closed line it is `null`.
 
 `cero.share(line.screen, stream)` shows a screen beside the camera: the others get it as `screen`.
 `cero.share(line, stream)` replaces the camera and microphone, and keeps the mutes on the new

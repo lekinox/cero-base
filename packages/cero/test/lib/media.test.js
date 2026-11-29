@@ -259,6 +259,34 @@ test('media: a mute takes the track off at once and shows on the other side, on 
   quiet(t, people)
 })
 
+test('line: self is this device as its row shows it, in the shape of a peer, in the worker and in the UI', async (t) => {
+  const { people } = await ward(t, ['local', 'rpc'])
+  const [a, b] = people
+  const one = await cero.dial(a.room, { stream: a.rtc.camera() })
+  const two = await cero.dial(b.room, { stream: b.rtc.camera() })
+  await linked(one, 1)
+  await linked(two, 1)
+  const on = { audio: true, video: true, sharing: false, connected: true, reconnecting: false }
+  t.alike((await cero.get(one.self)).data, { id: a.device, member: a.me.id, ...on })
+  t.alike((await cero.get(two.self)).data, { id: b.device, member: b.me.id, ...on }, 'in the UI')
+
+  const seen = []
+  const watch = cero.watch(two.self)
+  watch.on('data', ({ data }) => seen.push(data))
+  await cero.mute(two.audio)
+  await cero.share(two.screen, b.rtc.screen())
+  await waitUntil(() => seen.at(-1)?.audio === false && seen.at(-1).sharing)
+  t.pass('a watch follows its mute and its screen')
+  await cero.mute(one.video)
+  await waitUntil(async () => (await cero.get(one.self)).data.video === false)
+
+  await cero.close(two)
+  t.is((await cero.get(two.self)).data, null, 'none once its line closed')
+  await cero.close(one)
+  t.is((await cero.get(one.self)).data, null)
+  quiet(t, people)
+})
+
 test('media: a screen shared shows as screen on the other side; the camera is replaced or stopped', async (t) => {
   const { people } = await ward(t, ['local', 'rpc'])
   const [a, b] = people

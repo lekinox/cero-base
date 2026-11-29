@@ -469,8 +469,10 @@ export class Line {
     this.audio = new Ref(this, 'audio', 'lane')
     this.video = new Ref(this, 'video', 'lane')
     this.screen = new Ref(this, 'screen', 'lane')
-    this.peers = new Ref(this, 'peers', 'collection')
-    this.spec = wire
+    this.spec = wire(room.spec)
+    const { refs } = this.spec.meta
+    this.peers = new Ref(this, 'peers', 'collection', refs.peers.schema)
+    this.self = new Ref(this, 'self', 'single', refs.self.schema)
     this.closed = false
     /** @private */
     this._calls = calls
@@ -490,10 +492,11 @@ export class Line {
     this._feeds = new Set()
     // what the UI's WebRTC reads: the port of each device and what it sent
     /** @private */
-    this._bridge = new Ref(this, '_bridge', 'single')
+    this._bridge = new Ref(this, '_bridge', 'single', refs._bridge.schema)
     /** @private */
     this._live = {
       peers: { get: () => this._peers(), watch: (fn) => this._onPeers(fn) },
+      self: { get: () => this._self(), watch: (fn) => this._onPeers(fn) },
       _bridge: { get: () => ({ data: this._state() }), watch: (fn) => this._onFeed(fn) }
     }
     /** @private */
@@ -508,9 +511,9 @@ export class Line {
     this._signals = []
     /** @private */
     this._seq = 0
-    // this device's own row, which a UI that starts over takes its mutes from
-    /** @private @type {{ audio: boolean, video: boolean } | null} */
-    this._lanes = null
+    // this device as its row shows it, which a UI that starts over takes its mutes from
+    /** @private @type {import('../lib/media.js').Peer | null} */
+    this._mine = null
     const { dht, relayThrough } = room.network
     /** @private */
     this._call = new Call({ dht, keyPair, id: room.id, relayThrough })
@@ -675,6 +678,12 @@ export class Line {
     return { data, total: data.length, size: data.length }
   }
 
+  /** @private */
+  async _self() {
+    const { mine } = await this._rows()
+    return { data: mine && own(mine) }
+  }
+
   // with no WebRTC here, connected is the connection to it
   /** @private */
   _entry({ id, member, audio, video, screen, key }) {
@@ -709,7 +718,8 @@ export class Line {
       const id = this._keys.get(key)
       if (id) peers.push({ id, port })
     }
-    return { self: this._device, lanes: this._lanes, peers, signals: this._signals }
+    const signals = this._signals.map(({ data, ...at }) => ({ ...at, ...data }))
+    return { self: this._mine, peers, signals }
   }
 
   /** @private */
@@ -758,7 +768,7 @@ export class Line {
       for (const id of this._met) if (!held.has(id)) this._met.delete(id)
       // what a device sent goes with it: back on the same port, it starts from nothing
       this._signals = this._signals.filter((s) => held.has(s.id))
-      this._lanes = { audio: mine.audio, video: mine.video }
+      this._mine = own(mine)
       this._call.set(live.map((r) => r.key))
       this._tell()
       // a row a sleep or a crash left stale is beaten at once
@@ -801,6 +811,11 @@ export class Line {
 
 function hex(key) {
   return b4a.toString(hid.decode(key), 'hex')
+}
+
+// this device as its row shows it, in the shape of a peer
+function own({ id, member, audio, video, screen }) {
+  return { id, member, audio, video, sharing: screen, connected: true, reconnecting: false }
 }
 
 function within(promises, ms) {

@@ -2,6 +2,9 @@
 import { t } from '../lib/spec.js'
 
 const { string, bytes, int, uint, bool, required } = t
+// another type of this file, and a list of them
+const of = (type) => ({ prim: type, struct: true })
+const list = (type) => ({ ...of(type), array: true })
 
 export const main = {
   'del-by-id': {
@@ -235,6 +238,36 @@ export const main = {
     by: string,
     pass: required(bytes),
     createdAt: uint
+  },
+  // a device on a call as a line gives it, in `peers` and in `self`: computed on read, never stored
+  'line-peer': {
+    id: required(string),
+    member: string,
+    audio: bool,
+    video: bool,
+    sharing: bool,
+    connected: bool,
+    reconnecting: bool
+  },
+  // the local port a device's media goes to and comes from
+  'line-port': {
+    id: required(string),
+    port: required(uint)
+  },
+  // a WebRTC description a device sent
+  'line-signal': {
+    seq: required(uint),
+    id: required(string),
+    port: required(uint),
+    type: required(string),
+    sdp: required(string)
+  },
+  // what the UI's WebRTC reads of a line: this device once its row is read, the port of each other
+  // device, what each sent
+  'line-bridge': {
+    self: of('line-peer'),
+    peers: list('line-port'),
+    signals: list('line-signal')
   }
 }
 

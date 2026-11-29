@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { View, Text } from 'react-native'
 import { RTCView } from 'react-native-webrtc'
 import { cero } from '@cero-base/cero/client'
@@ -27,13 +26,10 @@ function Tile({ stream, label, mirror = false, reconnecting = false }) {
 
 export function Call({ line, camera, names, onEnd }) {
   const { data: peers } = useQuery(line.peers)
-  const [off, setOff] = useState({ audio: false, video: false })
+  // this device as its row shows it: what the buttons say
+  const { data: self } = useQuery(line.self)
 
-  const toggle = (lane) => {
-    const verb = off[lane] ? cero.unmute : cero.mute
-    setOff({ ...off, [lane]: !off[lane] })
-    verb(line[lane])
-  }
+  const toggle = (lane) => (self[lane] === false ? cero.unmute : cero.mute)(line[lane])
 
   return (
     <View
@@ -63,12 +59,12 @@ export function Call({ line, camera, names, onEnd }) {
       </View>
       <View style={styles.row}>
         <Button
-          title={off.audio ? 'Unmute' : 'Mute'}
+          title={self.audio === false ? 'Unmute' : 'Mute'}
           onPress={() => toggle('audio')}
           variant='secondary'
         />
         <Button
-          title={off.video ? 'Camera on' : 'Camera off'}
+          title={self.video === false ? 'Camera on' : 'Camera off'}
           onPress={() => toggle('video')}
           variant='secondary'
         />

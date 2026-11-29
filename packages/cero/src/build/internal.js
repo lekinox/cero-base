@@ -49,7 +49,7 @@ const LIVE = {
 
 /**
  * @typedef {import('../lib/spec.js').RefInfo} RefInfo
- * @typedef {{ prim: string, required?: boolean, array?: boolean }} FieldType  A `t` field.
+ * @typedef {{ prim: string, required?: boolean, array?: boolean, struct?: boolean }} FieldType  A `t` field, or with `struct` another type of the namespace.
  * @typedef {{ name: string, type: string, required: boolean, array?: boolean }} Column
  */
 
@@ -77,12 +77,13 @@ const COLUMN = { bytes: 'buffer', file: 'string' }
 
 /**
  * @param {Record<string, FieldType>} map
+ * @param {string} [ns]  The namespace of a `struct` field's type.
  * @returns {Column[]}
  */
-export function fields(map) {
+export function fields(map, ns) {
   return Object.entries(map).map(([name, m]) => ({
     name,
-    type: COLUMN[m.prim] || m.prim,
+    type: m.struct ? `@${ns}/${m.prim}` : COLUMN[m.prim] || m.prim,
     required: m.required === true,
     ...(m.array && { array: true })
   }))
@@ -99,13 +100,14 @@ function merge(type, base, extra) {
 /**
  * @param {'main' | 'local' | 'rpc'} scope
  * @param {Record<string, Record<string, FieldType>>} [extend]
+ * @param {string} [ns]
  * @returns {Array<{ name: string, compact: boolean, fields: Column[] }>}
  */
-export function types(scope, extend = {}) {
+export function types(scope, extend = {}, ns) {
   return Object.entries(schemas[scope]).map(([name, base]) => ({
     name,
     compact: false,
-    fields: fields(merge(name, base, extend[name]))
+    fields: fields(merge(name, base, extend[name]), ns)
   }))
 }
 

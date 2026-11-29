@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { cero } from '@cero-base/cero/client'
 import { useQuery } from '../hooks/use-query'
 import { Button } from './ui'
@@ -21,27 +21,24 @@ function Video({ stream, muted = false }) {
 
 export function Call({ line, camera, names, onEnd }) {
   const { data: peers } = useQuery(line.peers)
-  const [off, setOff] = useState({ audio: false, video: false })
-  const [screen, setScreen] = useState(null)
+  // this device as its row shows it: what the buttons say
+  const { data: self } = useQuery(line.self)
+  const shared = useRef(null)
 
-  const toggle = (lane) => {
-    const verb = off[lane] ? cero.unmute : cero.mute
-    setOff({ ...off, [lane]: !off[lane] })
-    verb(line[lane])
-  }
+  const toggle = (lane) => (self[lane] === false ? cero.unmute : cero.mute)(line[lane])
 
   const present = async () => {
-    if (screen) {
+    if (self.sharing) {
       await cero.unshare(line.screen)
-      for (const track of screen.getTracks()) track.stop()
-      return setScreen(null)
+      for (const track of shared.current?.getTracks() ?? []) track.stop()
+      return
     }
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true })
     const [track] = stream.getVideoTracks()
     // the system's own stop button ends the track
-    track.addEventListener('ended', () => cero.unshare(line.screen).then(() => setScreen(null)))
+    track.addEventListener('ended', () => cero.unshare(line.screen))
+    shared.current = stream
     await cero.share(line.screen, stream)
-    setScreen(stream)
   }
 
   return (
@@ -71,13 +68,13 @@ export function Call({ line, camera, names, onEnd }) {
       </div>
       <div className='flex gap-2'>
         <Button onClick={() => toggle('audio')} variant='secondary'>
-          {off.audio ? 'Unmute' : 'Mute'}
+          {self.audio === false ? 'Unmute' : 'Mute'}
         </Button>
         <Button onClick={() => toggle('video')} variant='secondary'>
-          {off.video ? 'Camera on' : 'Camera off'}
+          {self.video === false ? 'Camera on' : 'Camera off'}
         </Button>
-        <Button onClick={() => present().catch(() => setScreen(null))} variant='secondary'>
-          {screen ? 'Stop sharing' : 'Share screen'}
+        <Button onClick={() => present().catch(() => {})} variant='secondary'>
+          {self.sharing ? 'Stop sharing' : 'Share screen'}
         </Button>
         <Button onClick={onEnd} variant='danger'>
           Hang up

@@ -80,6 +80,7 @@ export type FieldType = {
     prim: string;
     required?: boolean;
     array?: boolean;
+    struct?: boolean;
 };
 export type Column = {
     name: string;
@@ -89,7 +90,7 @@ export type Column = {
 };
 /**
  * @typedef {import('../lib/spec.js').RefInfo} RefInfo
- * @typedef {{ prim: string, required?: boolean, array?: boolean }} FieldType  A `t` field.
+ * @typedef {{ prim: string, required?: boolean, array?: boolean, struct?: boolean }} FieldType  A `t` field, or with `struct` another type of the namespace.
  * @typedef {{ name: string, type: string, required: boolean, array?: boolean }} Column
  */
 /**
@@ -100,15 +101,17 @@ export type Column = {
 export declare function live(ns: string, root: boolean): Record<string, RefInfo>;
 /**
  * @param {Record<string, FieldType>} map
+ * @param {string} [ns]  The namespace of a `struct` field's type.
  * @returns {Column[]}
  */
-export declare function fields(map: Record<string, FieldType>): Column[];
+export declare function fields(map: Record<string, FieldType>, ns?: string): Column[];
 /**
  * @param {'main' | 'local' | 'rpc'} scope
  * @param {Record<string, Record<string, FieldType>>} [extend]
+ * @param {string} [ns]
  * @returns {Array<{ name: string, compact: boolean, fields: Column[] }>}
  */
-export declare function types(scope: 'main' | 'local' | 'rpc', extend?: Record<string, Record<string, FieldType>>): Array<{
+export declare function types(scope: 'main' | 'local' | 'rpc', extend?: Record<string, Record<string, FieldType>>, ns?: string): Array<{
     name: string;
     compact: boolean;
     fields: Column[];
