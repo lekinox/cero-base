@@ -119,16 +119,13 @@ async function start(ctx) {
   keyed(row.key)
   const { data: rows } = await get('participants')
   let open = rows[0]?.call ?? null
-  if (open && row.over === open) {
-    // the dialing device judged it dead on its clock: its op's time must agree for every row
-    if (rows.some((r) => ts - r.at < durations.ghost)) {
-      throw CeroError.INVALID('the call is going: join it')
-    }
+  // the dialing device judged it dead on its clock: it ends where its op's time agrees for every row
+  if (open && row.over === open && rows.every((r) => ts - r.at >= durations.ghost)) {
     for (const r of rows) await del('participants', r.id)
     await set('calls', { id: open, ended: Math.max(...rows.map((r) => r.at)), endedBy: null })
     open = null
   }
-  // two that start at once end on one call
+  // two that start at once end on one call, and so does a start over a call that is going
   if (open) return enter(ctx, open, to)
   const named = to ?? (await get('members')).data.filter((m) => can(m.role, WRITE)).map((m) => m.id)
   const rung = ringing({}, named, memberId, ts)
@@ -142,9 +139,12 @@ async function join(ctx) {
   const to = ids(row.to)
   keyed(row.key)
   const { data: rows } = await get('participants')
-  // an answer that lands after the call ended starts nothing
-  if (rows[0]?.call !== row.call) throw CeroError.INVALID('the call ended')
-  await enter(ctx, row.call, to)
+  const going = rows[0]?.call
+  // an answer that lands after the call ended starts nothing. A call with no row never was one:
+  // its start folded into another made at once, and that one is the call
+  const ended = !going || (going !== row.call && (await get('calls', row.call)).data)
+  if (ended) throw CeroError.INVALID('the call ended')
+  await enter(ctx, going, to)
 }
 
 async function enter({ row, memberId, device, ts, get, put, set }, id, to) {

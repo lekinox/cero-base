@@ -124,8 +124,9 @@ export class Media {
   /** @param {MediaStream | null} stream  The camera and microphone, or none. */
   share(stream) {
     this.camera = stream
+    // a mute holds on the new tracks; one the app turned off is never turned on here, only by an unmute
     for (const lane of ['audio', 'video']) {
-      for (const track of tracks(stream, lane)) track.enabled = !this.muted[lane]
+      if (this.muted[lane]) for (const track of tracks(stream, lane)) track.enabled = false
     }
     for (const conn of this._conns.values()) this._attach(conn, [0, 1])
   }

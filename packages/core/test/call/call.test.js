@@ -1070,6 +1070,15 @@ test('call: the port and signals follow the newest open connection', async (t) =
   call.signal(key, offer('new'))
   t.alike(fresh.signals, [offer('new')], 'signals go to the newer')
   t.alike(old.signals, [])
+  const heard = []
+  call.on('signal', (key, data) => heard.push(data))
+  call._heard(old, key, answer('late'))
+  call._heard(fresh, key, answer('live'))
+  t.alike(
+    heard,
+    [answer('live')],
+    'and are heard from it alone: one late on the one before is dropped'
+  )
 
   call._bridges.delete(old)
   call._announce(key)

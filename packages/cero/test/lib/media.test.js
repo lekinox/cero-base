@@ -296,6 +296,66 @@ test('line: a lane reads as on or off, as this device row shows it, in the worke
   quiet(t, people)
 })
 
+test('media: two devices on calls in two rooms at once hold a connection for each, and closing one leaves the other', async (t) => {
+  const { people } = await ward(t, ['local', 'rpc'])
+  const [a, b] = people
+  a.lobby = await cero.open(a.me.room, { name: 'lobby' })
+  b.lobby = await cero.open(b.me.room, await cero.invite(a.lobby))
+  await waitUntil(() => worker(b, b.lobby).store.writable)
+  await waitUntil(async () => (await cero.get(a.lobby.members, b.me.id)).data)
+
+  const lines = []
+  for (const person of [a, b]) {
+    for (const room of [person.room, person.lobby]) {
+      lines.push(await cero.dial(room, { stream: person.rtc.camera() }))
+    }
+  }
+  const [one, lobby, two, theirs] = lines
+  t.not(lobby, one, 'a line for each room')
+  for (const line of lines) await linked(line, 1)
+  t.is(open(a.rtc).length, 2, 'a connection for each call')
+  t.is(open(b.rtc).length, 2, 'on the other device too')
+
+  await cero.close(lobby)
+  await waitUntil(async () => (await cero.get(theirs.peers)).data.length === 0)
+  t.is(open(a.rtc).length, 1, 'the call left closes its connection')
+  const [still] = await linked(one, 1)
+  t.is(still.id, b.device, 'the other call goes on')
+  await linked(two, 1)
+  quiet(t, people)
+})
+
+test('media: a track the app turned off stays off through a dial and a share, and a muted lane stays muted on new tracks', async (t) => {
+  const { people } = await ward(t, ['local', 'rpc'])
+  const [a, b] = people
+  for (const person of [a, b]) {
+    person.camera = person.rtc.camera()
+    person.camera.getAudioTracks()[0].enabled = false
+  }
+  const one = await cero.dial(a.room, { stream: a.camera })
+  const two = await cero.dial(b.room, { stream: b.camera })
+  await linked(one, 1)
+  await linked(two, 1)
+  for (const { camera } of [a, b]) {
+    t.is(camera.getAudioTracks()[0].enabled, false, 'a dial turns no microphone on')
+  }
+
+  await cero.mute(one.video)
+  const other = a.rtc.camera()
+  other.getAudioTracks()[0].enabled = false
+  await cero.share(one, other)
+  t.is(other.getAudioTracks()[0].enabled, false, 'nor does a share')
+  t.is(
+    other.getVideoTracks()[0].enabled,
+    false,
+    'and the muted camera stays muted on the new track'
+  )
+  await cero.unmute(one.video)
+  t.is(other.getVideoTracks()[0].enabled, true, 'an unmute turns its lane on')
+  await linked(two, 1)
+  quiet(t, people)
+})
+
 test('media: a screen shared shows as screen on the other side; the camera is replaced or stopped', async (t) => {
   const { people } = await ward(t, ['local', 'rpc'])
   const [a, b] = people

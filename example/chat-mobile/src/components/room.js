@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { View, Text, ScrollView } from 'react-native'
+import { View, Text, ScrollView, Alert } from 'react-native'
 import { mediaDevices } from 'react-native-webrtc'
 import { cero } from '@cero-base/cero/client'
 import { useCero, useRoom } from '../hooks/use-cero'
@@ -80,13 +80,18 @@ export function Room({ onClose }) {
   const [call, setCall] = useState(null)
   const scroller = useRef(null)
 
-  // leaving the room leaves its call
+  // leaving the room leaves its call, and a person decides that: going back asks first
   useEffect(
     () => () => {
       if (call) cero.close(call.line).catch(() => {})
     },
     [call]
   )
+  const back = () => {
+    if (!call) return onClose()
+    const stay = { text: 'Stay', style: 'cancel' }
+    Alert.alert('Leave the call?', '', [stay, { text: 'Leave', onPress: onClose }])
+  }
 
   useEffect(() => {
     scroller.current?.scrollToEnd({ animated: true })
@@ -140,7 +145,7 @@ export function Room({ onClose }) {
           borderBottomWidth: 1
         }}
       >
-        <Button title='←' onPress={onClose} variant='ghost' />
+        <Button title='←' onPress={back} variant='ghost' />
         <Text style={styles.text} numberOfLines={1}>
           {row?.name || 'Unnamed'}
         </Text>

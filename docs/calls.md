@@ -38,12 +38,14 @@ for await (const { data } of cero.watch(line.peers)) {
 names by id, or every other member who may write without it. With a call going, `to` rings those
 members too. The same room gives the same line until it closes; two rooms give two lines, so a
 device can be on two calls, and one call at a time is your app's rule to keep, if it wants one.
-`stream` is your camera and microphone, as your platform gives it: Cero never opens a camera. A
+`stream` is your camera and microphone, as your platform gives it: Cero never opens a camera, and
+never turns on a track you turned off; only `cero.unmute` turns a lane on. A
 reader cannot dial: `NOT_WRITABLE`. `to` that is not a list of ids, or a `stream` that is no
 `MediaStream`, is `INVALID`, and an id that is no member of the room `UNKNOWN`.
 
 `dial` decides on what this device sees: a call with another device heard on it is joined, any
-other started. When the call it joined turns out to have ended first, the join is refused on every
+other started. Devices that dial at the same moment end on one call, whichever of them started it
+or joined it. When the call it joined turns out to have ended first, the join is refused on every
 device: this device's `onerror` gets `REFUSED`, its line closes, and nothing rings.
 
 `line.peers` lists the other devices on the call, one row each:
