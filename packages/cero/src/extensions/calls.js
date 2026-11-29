@@ -11,7 +11,7 @@ import { t } from '../lib/spec.js'
 import { Ref } from '../lib/refs.js'
 import { LANES, wire } from '../lib/line.js'
 import { Media, bindings } from '../lib/media.js'
-import { after, before, call, del, get, put } from '../lib/operators.js'
+import { after, before, call, close, del, get, open, put } from '../lib/operators.js'
 
 /**
  * How often a device on a call beats, how long one stays silent before it is a ghost, how long a
@@ -67,6 +67,12 @@ const rings = t.collection({
   until: t.int
 })
 
+// a room this device holds a seat in on its call, as last seen here: a crash leaves it listed
+const lines = t.collection({
+  type: t.string,
+  name: t.string
+})
+
 /**
  * Calls in the app's handles: who is on one, ringing the members it names, the media between them,
  * and the verbs `dial`, `end`, `mute`, `unmute`, `share`, `unshare`, and `deny` on a ring. Every handle type has them, or the `types` named.
@@ -82,7 +88,7 @@ export function calls({ types } = {}) {
       const unknown = types?.find((type) => !names.includes(type))
       if (unknown) throw CeroError.INVALID(`calls: '${unknown}' is not a handle type`)
       const typed = Object.fromEntries((types ?? names).map((type) => [type, refs]))
-      return { ...typed, local: { rings } }
+      return { ...typed, local: { rings, lines } }
     },
     setup(me) {
       const handles = me.spec.handles ?? {}
@@ -278,10 +284,50 @@ export class Calls {
     // by room: the transport of a line that closed, still letting its key pair go
     /** @private @type {Map<string, Promise<void>>} */
     this._hangups = new Map()
+    // by room: one held open here because a crash left it listed, until its seat goes
+    /** @private @type {Map<string, import('../handle/index.js').Context>} */
+    this._kept = new Map()
     /** @private */
     this._onhandle = (room) => this.types.has(room.type) && this._follow(room)
     me.on('handle', this._onhandle)
     this._expire()
+    this._queue(() => this._resume())
+  }
+
+  // a room a crash left listed is opened here, so the list follows its call with no room opened by the app
+  /** @private */
+  async _resume() {
+    await this.me.ready()
+    const { data } = await get(this.me.local.lines)
+    for (const { id, type } of data) {
+      if (this._closed) return
+      try {
+        this._kept.set(id, await open(this.me[type], { id }))
+      } catch (err) {
+        if (err.code !== 'UNKNOWN') throw err
+        // left for good while away
+        await del(this.me.local.lines, id)
+      }
+    }
+  }
+
+  // the room is listed while this device holds a seat on its call
+  /** @private */
+  async _mark(room) {
+    const key = room.store.writerKey
+    const seat = key && (await get(room.participants, hid.encode(key))).data
+    const { data: was } = await get(this.me.local.lines, room.id)
+    if (seat) {
+      const { data: entry } = await get(this.me.handles, room.id)
+      const name = entry?.name ?? null
+      if (was?.name !== name || !was) {
+        await put(this.me.local.lines, { id: room.id, type: room.type, name })
+      }
+      return
+    }
+    if (was) await del(this.me.local.lines, room.id)
+    const kept = this._kept.get(room.id)
+    if (kept && this._kept.delete(room.id)) await close(kept)
   }
 
   /**
@@ -383,15 +429,20 @@ export class Calls {
 
   /** @private */
   _follow(room) {
-    const ring = () => this._queue(() => this._ring(room))
+    const step = async () => {
+      await this._ring(room)
+      await this._mark(room)
+    }
+    const ring = () => this._queue(step)
     room._onclose(room.store.onUpdate('participants', ring))
     ring()
   }
 
   /** @private */
   _queue(fn) {
+    // a step under way as the app closes finds its stores closed: that is no error to report
     this._rings = inTurn(this._rings, fn).catch((err) => {
-      if (err.code !== 'CLOSED') this.me._onerror(err)
+      if (err.code !== 'CLOSED' && !this._closed) this.me._onerror(err)
     })
   }
 

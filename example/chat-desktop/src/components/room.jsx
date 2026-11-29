@@ -93,7 +93,7 @@ function groupMessages(messages, myId) {
   return groups
 }
 
-export function Room({ onClose }) {
+export function Room({ join, onClose }) {
   const me = useCero()
   const room = useRoom()
   const { data: messages } = useQuery(room.messages)
@@ -125,6 +125,10 @@ export function Room({ onClose }) {
   const send = (text) => cero.put(room.messages, { text }).catch(fail)
   const rename = (name) => cero.set(room.profile, { name }).then(() => setNaming(false), fail)
   const names = Object.fromEntries(members.map((m) => [m.id, m.name]))
+
+  useEffect(() => {
+    if (join) dial().catch(fail)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const dial = async () => {
     const camera = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })

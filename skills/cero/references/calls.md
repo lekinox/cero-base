@@ -17,7 +17,8 @@ export const extensions = [profileSync(), handleSync(), calls()]
 
 Every handle type of your schema gets calls; `calls({ types: ['room'] })` gives them to the types
 named only, and a name that is no handle type fails the build with `INVALID`. Each of those types
-gets `calls` and `participants`, the actions that write them, and the device gets `me.local.rings`.
+gets `calls` and `participants`, the actions that write them, and the device gets `me.local.rings`
+and `me.local.lines`.
 Rebuild the spec: like any schema change, it raises the app's contract once. On a handle without
 calls, `cero.dial` is `INVALID`.
 
@@ -155,6 +156,27 @@ A device back from a crash calls `dial` again. With another device heard on its 
 its place there with a join: its mutes stay as its row has them, a screen it shared is cleared, and
 the others reach it by the same key, so their connections to it come back on their own. With
 nobody else heard on it, it leaves that call and starts a new one, which rings again.
+
+## After a crash
+
+```js
+// at launch, with no room opened
+for await (const { data } of cero.watch(me.local.lines)) askAbout(data) // [{ id, type, name }]
+
+// the person joins the call again
+const room = await cero.open(me.room, { id })
+const line = await cero.dial(room, { stream })
+
+// or leaves it
+await cero.call(room.callLeave)
+```
+
+`me.local.lines` holds one row for each room this device holds a seat in on a call: `id` the
+room's, its `type` and its `name`. A device on a call is listed, and one that left, or whose call
+ended, is not. An app that crashed left no leave, so its room stays listed: read the list at
+launch and ask the person whether to join the call again or leave it. Cero does neither on its
+own. It opens the rooms listed, so the list follows their calls with no room opened by your app:
+a call that ended while the app was away drops off the list once that room syncs.
 
 ## The rows
 

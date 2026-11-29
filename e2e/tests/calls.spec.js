@@ -1,3 +1,4 @@
+import { execSync } from 'child_process'
 import { test, expect } from '../fixtures.js'
 
 async function signUp(launch, name) {
@@ -41,6 +42,12 @@ async function clinic(launch, names) {
 
 function call(page) {
   return page.getByRole('button', { name: 'Call', exact: true }).click()
+}
+
+// the whole app at once, its worker and windows with it: nothing it would do on a quit happens
+function crash({ app }) {
+  const { pid } = app.process()
+  execSync(`pkill -KILL -P ${pid}; kill -KILL ${pid} || true`)
 }
 
 // how many of the page's videos play frames: its own camera, and each one it receives
@@ -137,6 +144,29 @@ test('going back from a room with a call asks first: left, the other stays on it
   await alice.page.getByText('clinic', { exact: true }).click()
   await call(alice.page)
   for (const { page } of [alice, bob]) await expect.poll(() => playing(page)).toBe(2)
+})
+
+test('an app that crashed on a call says so at its next launch: the call is joined again from there, or left', async ({
+  launch
+}) => {
+  const [alice, bob] = await clinic(launch, ['Alice', 'Bob'])
+  await call(alice.page)
+  await call(bob.page)
+  for (const { page } of [alice, bob]) await expect.poll(() => playing(page)).toBe(2)
+
+  crash(alice)
+  await expect.poll(() => playing(bob.page)).toBe(1)
+  let again = await launch('alice', { storage: alice.storage })
+  await expect(again.page.getByText('You have an ongoing call in clinic')).toBeVisible()
+  await again.page.getByRole('button', { name: 'Join call' }).click()
+  for (const { page } of [again, bob]) await expect.poll(() => playing(page)).toBe(2)
+
+  crash(again)
+  await expect.poll(() => playing(bob.page)).toBe(1)
+  again = await launch('alice', { storage: alice.storage })
+  await again.page.getByRole('button', { name: 'Leave call' }).click()
+  await expect(again.page.getByText('You have an ongoing call')).toHaveCount(0)
+  await expect(bob.page.getByText('Alice', { exact: true })).toHaveCount(0)
 })
 
 test('a screen shared on a call shows on the other side, and goes when it stops', async ({

@@ -11,11 +11,20 @@ export function Rooms({ onOpen, onSettings }) {
   const me = useCero()
   const { data: rooms } = useQuery(me.room)
   const { data: profile } = useQuery(me.profile)
+  // the rooms this device still holds a seat in on a call: after a crash, the ones to ask about
+  const { data: lines } = useQuery(me.local.lines)
   const userName = profile?.name || me.id?.slice(0, 8)
   const [name, setName] = useState('')
   const [invite, setInvite] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+
+  // the seat a crash left on a call: the person leaves it, never the app
+  const leave = async ({ id }) => {
+    const room = await cero.open(me.room, { id })
+    await cero.call(room.callLeave)
+    await cero.close(room)
+  }
 
   const create = async () => {
     setBusy(true)
@@ -71,6 +80,20 @@ export function Rooms({ onOpen, onSettings }) {
           <Text style={styles.muted}>{userName}</Text>
         </TouchableOpacity>
       </View>
+
+      {lines.map((left) => (
+        <Card key={left.id}>
+          <Text style={styles.muted}>You have an ongoing call in {left.name || 'a room'}</Text>
+          <View style={styles.row}>
+            <Button title='Join call' onPress={() => onOpen(left.id, true)} />
+            <Button
+              title='Leave call'
+              onPress={() => leave(left).catch((err) => setError(err.message))}
+              variant='secondary'
+            />
+          </View>
+        </Card>
+      ))}
 
       <ErrorBox message={error} />
 
