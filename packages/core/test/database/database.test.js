@@ -1890,6 +1890,22 @@ test('after("put") writes a derived row through ctx.put', async (t) => {
   t.is(data?.text, 'audited', 'the derived row landed in the same transaction')
 })
 
+test('a hook knows the writing device and the op time, and ctx.put resolves the row it stored', async (t) => {
+  const { db } = await bootstrapped(t)
+  let seen = null
+  db.after('put', async (ctx) => {
+    if (ctx.name !== 'messages') return
+    const { data } = await ctx.put('records', { text: ctx.row.text })
+    seen = { device: ctx.device, ts: ctx.ts, data }
+  })
+  const before = Date.now()
+  await db.put('messages', { text: 'a' })
+  t.is(seen.device, hid.encode(db.writerKey), 'the device that wrote the op')
+  t.ok(seen.ts >= before, 'the time of its node')
+  const { data: stored } = await db.get('records', seen.data.id)
+  t.alike(seen.data, stored, 'the row as stored, its minted id included')
+})
+
 test('a ctx.put over an id keeps createdAt and ignores the timestamps it passes', async (t) => {
   const { db } = await bootstrapped(t)
   db.after('put', (ctx) => {

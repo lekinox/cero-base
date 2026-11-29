@@ -77,6 +77,10 @@
       "types": "./types/push/index.d.ts",
       "default": "./src/push/index.js"
     },
+    "./call": {
+      "types": "./types/call/index.d.ts",
+      "default": "./src/call/index.js"
+    },
     "./invite": {
       "types": "./types/pairing/invite.d.ts",
       "default": "./src/pairing/invite.js"
@@ -177,6 +181,7 @@
     "hyperschema": "^1.26.2",
     "keet-identity-key": "^3.2.0",
     "ms": "^2.1.3",
+    "protomux": "^3.13.1",
     "protomux-wakeup": "^2.9.3",
     "ready-resource": "^1.2.0",
     "safety-catch": "^1.0.3",
@@ -194,9 +199,9 @@
     "bare-url": "^2.5.8",
     "blind-peer": "^3.20.1",
     "blind-push-gateway": "^1.0.0",
+    "blind-relay": "^1.6.1",
     "brittle": "^4.6.0",
     "hyperswarm": "^4.17.2",
-    "protomux": "^3.13.1",
     "protomux-rpc-router": "^1.3.0",
     "typescript": "^7.0.2",
     "which-runtime": "^1.4.0"

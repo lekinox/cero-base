@@ -4,8 +4,11 @@ import { encodeId, decodeId, checkType } from '@cero-base/core/blobs/codec'
 import { onAbort, subscribe, isOptions } from '@cero-base/core/utils'
 import { CeroError } from '@cero-base/core/errors'
 
+import { LANES } from './line.js'
+
 /**
  * @typedef {import('./refs.js').Ref} Ref
+ * @typedef {import('../extensions/calls.js').Line} Line
  * @typedef {import('@cero-base/core/database').HookContext} HookContext
  * @typedef {import('../handle/index.js').Context | import('../rpc/client.js').Context} Context
  * @typedef {import('@cero-base/core/database').Row} Row
@@ -109,8 +112,9 @@ const ENDED = new Set(['left', 'removed', 'denied', 'expired', 'cancelled'])
 /**
  * Rule that runs before a write to `ref` lands, or before an action does: at apply, on every
  * peer, inside the op's transaction. Return `false` to refuse it: the writer's own call rejects
- * with `REFUSED`. `ctx` is `{ op, name, row, existing, id, memberId, role, get, put, set, del }`;
- * mutate `ctx.row` to rewrite what is stored. `op` is the op as it applies, so an upsert on a
+ * with `REFUSED`. `ctx` is
+ * `{ op, name, row, existing, id, memberId, role, device, ts, get, put, set, del }`; mutate
+ * `ctx.row` to rewrite what is stored. `op` is the op as it applies, so an upsert on a
  * collection is a `put`. The four operators on `ctx` read and write the handle as it stands at this
  * op, inside the transaction. Must be deterministic: read only `ctx`, never a clock or local
  * state. On a type ref (`me.room.notes`) it reaches every handle of the type before the handle
@@ -449,10 +453,12 @@ export function accept(ctx, request, { role } = {}) {
 }
 
 /**
- * Turn away a join waiting on a `confirm` invite. The joiner's `open` rejects with `DENIED`.
+ * Turn away a join waiting on a `confirm` invite. The joiner's `open` rejects with `DENIED`. On a
+ * ring of `me.local.rings`, turn down the room's call: it stops ringing your devices, and goes on
+ * for the others unless every member it rang turned it down before anyone answered.
  *
  * @param {Context} ctx
- * @param {{ id: string }} request  A row of `ctx.requests`.
+ * @param {{ id: string }} request  A row of `ctx.requests`, or the room's ring.
  * @param {string} [reason]
  * @returns {Promise<void>}
  */
@@ -484,13 +490,108 @@ export function leave(ctx) {
 }
 
 /**
- * Stop using a context on this device; everything stays. Closing the root closes it all.
+ * Stop using a context on this device; everything stays. Closing the root closes it all. On a line,
+ * this device leaves the call: it goes on for the others, and ends with the last device on it.
  *
- * @param {Context} ctx
+ * @param {Context | Line} ctx
  * @returns {Promise<void>}
  */
 export function close(ctx) {
   return ctx.close()
+}
+
+/**
+ * Start a call in a room, ringing the members `to` names, every other member without it, or join
+ * the call going there. The same room gives the same line until it closes. Needs the `calls()`
+ * extension in the build: without it `INVALID`. `stream`, the camera and microphone, goes to every
+ * device on the call where WebRTC runs, the UI.
+ *
+ * @param {Context} room
+ * @param {{ to?: string[], stream?: MediaStream }} [opts]
+ * @returns {Promise<Line>}
+ */
+export async function dial(room, opts = {}) {
+  if (!isOptions(opts)) throw CeroError.INVALID('dial options are an object')
+  if (opts.stream != null) media(opts.stream)
+  return room._dial(opts)
+}
+
+/**
+ * Send a stream on a line where WebRTC runs: on `line` the camera and microphone, in place of the
+ * ones before; on `line.screen` a screen, beside them. In a worker with no UI it does nothing.
+ *
+ * @param {Line | Ref} target  A line, or its `screen`.
+ * @param {MediaStream} stream
+ * @returns {Promise<void>}
+ */
+export function share(target, stream) {
+  const [line, kind] = shared(target)
+  return line._share(kind, media(stream))
+}
+
+/**
+ * Stop the stream `share` or `dial` sent on `line`, or the screen on `line.screen`. The app's tracks
+ * stay as they are.
+ *
+ * @param {Line | Ref} target
+ * @returns {Promise<void>}
+ */
+export function unshare(target) {
+  const [line, kind] = shared(target)
+  return line._share(kind, null)
+}
+
+function shared(target) {
+  if (target?.kind === 'lane' && target.name === 'screen' && target.handle?._share) {
+    return [target.handle, 'screen']
+  }
+  if (typeof target?._share === 'function') return [target, 'camera']
+  throw CeroError.INVALID('share takes a line or line.screen')
+}
+
+function media(stream) {
+  if (typeof stream?.getTracks !== 'function') throw CeroError.INVALID('a stream is a MediaStream')
+  return stream
+}
+
+/**
+ * End a call for everyone on it: every line of it closes.
+ *
+ * @param {Line} line
+ * @returns {Promise<void>}
+ */
+export function end(line) {
+  if (typeof line?._finish !== 'function') {
+    throw CeroError.INVALID('end takes a line, as cero.dial gives it')
+  }
+  return line._finish()
+}
+
+/**
+ * Pause a lane of a line, `line.audio` or `line.video`: every device on the call sees it.
+ *
+ * @param {Ref} lane
+ * @returns {Promise<void>}
+ */
+export function mute(lane) {
+  return toggle(lane, false)
+}
+
+/**
+ * Turn a lane paused with `mute` back on.
+ *
+ * @param {Ref} lane
+ * @returns {Promise<void>}
+ */
+export function unmute(lane) {
+  return toggle(lane, true)
+}
+
+function toggle(lane, on) {
+  if (!LANES.includes(lane?.name) || typeof lane.handle?._lane !== 'function') {
+    throw CeroError.INVALID(`mute takes line.${LANES.join(' or line.')}`)
+  }
+  return lane.handle._lane(lane.name, on)
 }
 
 /**

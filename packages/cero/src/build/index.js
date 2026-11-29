@@ -60,7 +60,12 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
     }
   }
   fold(raw, defs, false)
-  for (const ext of exts) if (ext.schema) fold(ext.schema, defs, true)
+  for (const ext of exts) {
+    // a schema that is a function reaches the handle types the app has
+    const types = Object.keys(defs).filter((k) => k !== 'local' && isPlainHandle(defs[k]))
+    const schema = typeof ext.schema === 'function' ? ext.schema(types) : ext.schema
+    if (schema) fold(schema, defs, true)
+  }
 
   const main = compile(splitMain(defs), ns, 'main', true)
   const local = compile(defs.local || {}, ns, 'local')

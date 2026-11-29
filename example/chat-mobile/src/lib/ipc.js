@@ -1,21 +1,17 @@
-import { Worklet } from 'react-native-bare-kit'
+import worker from 'expo-bare-kit/workers/worklets/main'
 import { Paths } from 'expo-file-system'
 
-import bundle from '../../worklets/app.bundle.mjs'
-
-export function getIPC() {
-  const documentDir = Paths.document.uri.substring('file://'.length)
-  const storage = Paths.join(documentDir, 'chat-mobile')
-
-  const worklet = new Worklet()
-  worklet.on('error', (err) => console.error('[worklet]', err))
-  worklet.start('/app.bundle', bundle, [storage])
-
-  return worklet.IPC
+// the worker's side of the app, a duplex stream once it runs
+export async function getIPC() {
+  const { ipc } = await worker.start()
+  return ipc
 }
 
-// what the worklet's store holds, asked before connecting: null, 'ready', 'recovering' or 'linking'
+// what the worker's store holds, asked before connecting: null, 'ready', 'recovering' or 'linking'.
+// The question names the folder the store is in, in the app's documents.
 export function peek(ipc) {
+  const documents = Paths.document.uri.substring('file://'.length)
+  const storage = Paths.join(documents, 'chat-mobile')
   return new Promise((resolve, reject) => {
     ipc.once('error', reject)
     ipc.once('data', (data) => {
@@ -23,6 +19,6 @@ export function peek(ipc) {
       ipc.off('error', reject)
       resolve(JSON.parse(String.fromCharCode(...data)))
     })
-    ipc.write(new Uint8Array(1))
+    ipc.write(new TextEncoder().encode(storage))
   })
 }

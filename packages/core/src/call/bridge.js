@@ -1,0 +1,262 @@
+import EventEmitter from 'events'
+import Protomux from 'protomux'
+import c from 'compact-encoding'
+import b4a from 'b4a'
+import safetyCatch from 'safety-catch'
+
+import { CeroError } from '../lib/errors.js'
+
+const HOST = '127.0.0.1'
+const PROTOCOL = 'cero/call'
+const MARKER = 0xca
+const ALIASES = 256
+// an offer or an answer for three lanes is a few KB
+const SIGNAL = 65536
+// a negotiation is a handful of signals: more waiting than this, the channel is not coming
+const SIGNALS = 32
+// the first handshake packets and a few hundred ms of audio: older media is too late to play
+const DATAGRAMS = 64
+
+/** @type {WeakMap<object, Link>} */
+const links = new WeakMap()
+
+// the datagrams of one connection, routed to its bridges by the alias they carry
+class Link {
+  constructor(stream) {
+    this.stream = stream
+    /** @type {Map<number, Bridge>} By the other side's alias. */
+    this.bridges = new Map()
+    /** @type {Set<number>} This side's aliases in use. */
+    this.aliases = new Set()
+    /** @type {Set<string>} The ids of the bridges, in hex. */
+    this.ids = new Set()
+    this.last = ALIASES - 1
+    this._onmessage = (msg) => {
+      if (msg[1] !== MARKER) return
+      this.bridges.get(msg[0])?._inbound(msg.subarray(2))
+    }
+    // as they are: what an app's WebRTC sends is encrypted end to end already
+    stream.rawStream.on('message', this._onmessage)
+  }
+
+  static from(stream) {
+    let link = links.get(stream)
+    if (!link) {
+      link = new Link(stream)
+      links.set(stream, link)
+    }
+    return link
+  }
+
+  // the one least recently handed out, so a late datagram for a closed bridge misses the next one
+  alias() {
+    for (let i = 1; i <= ALIASES; i++) {
+      const alias = (this.last + i) % ALIASES
+      if (this.aliases.has(alias)) continue
+      this.aliases.add(alias)
+      this.last = alias
+      return alias
+    }
+    throw CeroError.CONFLICT(`a connection carries at most ${ALIASES} bridges`)
+  }
+
+  release(bridge) {
+    this.aliases.delete(bridge.alias)
+    this.ids.delete(bridge._key)
+    this.bridges.delete(bridge.remote)
+    if (this.aliases.size > 0) return
+    this.stream.rawStream.off('message', this._onmessage)
+    links.delete(this.stream)
+  }
+}
+
+function keep(queue, item, cap) {
+  if (queue.length === cap) queue.shift()
+  queue.push(item)
+}
+
+function parse(bytes) {
+  try {
+    return JSON.parse(b4a.toString(bytes))
+  } catch {
+    return undefined
+  }
+}
+
+/** @type {(data: unknown) => Uint8Array} A signal's bytes: `INVALID` for what is not JSON or is over 64 KiB. */
+export function encode(data) {
+  let json
+  try {
+    json = JSON.stringify(data)
+  } catch {}
+  if (json === undefined) throw CeroError.INVALID('a signal is JSON')
+  const bytes = b4a.from(json)
+  if (bytes.byteLength > SIGNAL) throw CeroError.INVALID(`a signal is at most ${SIGNAL} bytes`)
+  return bytes
+}
+
+/**
+ * A local UDP port for one call over one open connection: what is sent to `port` from this host
+ * reaches the bridge of the same `id` on the other end, which hands it to the local port that last
+ * sent to it. Media goes as it is, may be dropped and never waits behind other media. Signals are
+ * JSON, in order.
+ */
+export class Bridge extends EventEmitter {
+  /**
+   * @param {import('@hyperswarm/secret-stream')} stream  An open connection.
+   * @param {{ id: Uint8Array, udx: import('udx-native') }} opts  `id` names the call on both ends; `udx` makes the socket, the DHT's.
+   */
+  constructor(stream, { id, udx }) {
+    super()
+    if (!id) throw CeroError.REQUIRED('id')
+    if (!udx) throw CeroError.REQUIRED('udx')
+    const link = Link.from(stream)
+    const key = b4a.toString(id, 'hex')
+    if (link.ids.has(key)) throw CeroError.CONFLICT('this connection has a bridge for this id')
+    /** @type {import('@hyperswarm/secret-stream')} */
+    this.stream = stream
+    this.id = id
+    /** This side's alias, at the head of each datagram it sends. */
+    this.alias = link.alias()
+    /** The other side's, -1 until the channel opens. */
+    this.remote = -1
+    this.opened = false
+    /** The other end routes this side's datagrams: media flows. */
+    this.routed = false
+    this.closed = false
+    /** The local port media last came from; 0 before any. */
+    this.sender = 0
+    /** @type {import('udx-native/lib/socket.js')} */
+    this.socket = udx.createSocket()
+    this.socket.bind(0, HOST)
+    /** @type {number} The port to send media to. */
+    this.port = this.socket.address().port
+    /** @private */
+    this._key = key
+    /** @private */
+    this._link = link
+    /** @private */
+    this._prefix = b4a.from([this.alias, MARKER])
+    /** @private */
+    this._out = []
+    /** @private */
+    this._in = []
+    /** @private */
+    this._signals = []
+    /** @private */
+    this._closing = null
+    /** @private */
+    this._channel = null
+    /** @private */
+    this._mux = Protomux.from(stream)
+    /** @private */
+    this._onclose = () => this.close()
+    link.ids.add(key)
+    this.socket.on('message', (buf, { host, port }) => this._outbound(buf, host, port))
+    stream.once('close', this._onclose)
+    // the other end turns this open down while it has no bridge for the id, and opens itself once it has
+    this._mux.pair({ protocol: PROTOCOL, id }, () => this._connect())
+    this._connect()
+  }
+
+  /**
+   * Send JSON to the other end, in order; kept until the channel opens.
+   *
+   * @param {unknown} data
+   * @returns {void}
+   */
+  signal(data) {
+    const bytes = encode(data)
+    if (this.opened) this._channel.messages[0].send(bytes)
+    else keep(this._signals, bytes, SIGNALS)
+  }
+
+  /** @returns {Promise<void>} Resolves once the socket is closed. */
+  close() {
+    if (this._closing) return this._closing
+    this._closing = this.socket.close().catch(safetyCatch)
+    this.closed = true
+    this.stream.off('close', this._onclose)
+    this._mux.unpair({ protocol: PROTOCOL, id: this.id })
+    this._link.release(this)
+    this._channel?.close()
+    this._out = []
+    this._in = []
+    this._signals = []
+    this.emit('close')
+    return this._closing
+  }
+
+  /** @private */
+  _connect() {
+    const channel = this._mux.createChannel({
+      protocol: PROTOCOL,
+      id: this.id,
+      handshake: c.uint,
+      onopen: (alias) => this._open(alias),
+      onclose: () => this.opened && this.close(),
+      messages: [
+        { encoding: c.raw, onmessage: (bytes) => this._signal(bytes) },
+        { encoding: c.none, onmessage: () => this._routed() }
+      ]
+    })
+    // the other end opened a second channel for the id while this one is open
+    if (!channel) return
+    this._channel = channel
+    channel.open(this.alias)
+  }
+
+  // parsed here, not in the channel: a bad signal from the other end closes the bridge and throws nowhere
+  /** @private */
+  _signal(bytes) {
+    const data = bytes.byteLength > SIGNAL ? undefined : parse(bytes)
+    if (data === undefined) this.close()
+    else this.emit('signal', data)
+  }
+
+  /** @private */
+  _open(alias) {
+    this.remote = alias
+    this._link.bridges.set(alias, this)
+    this.opened = true
+    for (const data of this._signals) this._channel.messages[0].send(data)
+    this._signals = []
+    // a datagram is not ordered with the stream, so one sent at the open could beat it there
+    this._channel.messages[1].send(null)
+    this.emit('open')
+  }
+
+  /** @private */
+  _routed() {
+    this.routed = true
+    for (const buf of this._out) this._forward(buf)
+    this._out = []
+  }
+
+  /** @private */
+  _outbound(buf, host, port) {
+    if (host !== HOST) return
+    // an app's connection made over sends from a new port: media goes back to the live one
+    if (port !== this.sender) this._follow(port)
+    if (this.routed) this._forward(buf)
+    else keep(this._out, buf, DATAGRAMS)
+  }
+
+  /** @private */
+  _follow(port) {
+    this.sender = port
+    for (const queued of this._in) this.socket.trySend(queued, port, HOST)
+    this._in = []
+  }
+
+  /** @private */
+  _inbound(buf) {
+    if (this.sender) this.socket.trySend(buf, this.sender, HOST)
+    else keep(this._in, buf, DATAGRAMS)
+  }
+
+  /** @private */
+  _forward(buf) {
+    this.stream.rawStream.trySend(b4a.concat([this._prefix, buf]))
+  }
+}

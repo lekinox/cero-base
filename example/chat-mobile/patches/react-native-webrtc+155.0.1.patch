@@ -1,0 +1,30 @@
+diff --git a/node_modules/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/WebRTCModule.java b/node_modules/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/WebRTCModule.java
+index d3bfe07..80dbb4c 100644
+--- a/node_modules/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/WebRTCModule.java
++++ b/node_modules/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/WebRTCModule.java
+@@ -104,7 +104,11 @@ public class WebRTCModule extends ReactContextBaseJavaModule {
+         Log.d(TAG, "Using video encoder factory: " + encoderFactory.getClass().getCanonicalName());
+         Log.d(TAG, "Using video decoder factory: " + decoderFactory.getClass().getCanonicalName());
+ 
++        PeerConnectionFactory.Options factoryOptions = new PeerConnectionFactory.Options();
++        factoryOptions.networkIgnoreMask = 0;
++
+         mFactory = PeerConnectionFactory.builder()
++                           .setOptions(factoryOptions)
+                            .setAudioDeviceModule(adm)
+                            .setVideoEncoderFactory(encoderFactory)
+                            .setVideoDecoderFactory(decoderFactory)
+diff --git a/node_modules/react-native-webrtc/ios/RCTWebRTC/WebRTCModule.m b/node_modules/react-native-webrtc/ios/RCTWebRTC/WebRTCModule.m
+index 93ff750..bebf9a8 100644
+--- a/node_modules/react-native-webrtc/ios/RCTWebRTC/WebRTCModule.m
++++ b/node_modules/react-native-webrtc/ios/RCTWebRTC/WebRTCModule.m
+@@ -72,6 +72,9 @@
+         _peerConnectionFactory = [[RTCPeerConnectionFactory alloc] initWithEncoderFactory:encoderFactory
+                                                                            decoderFactory:decoderFactory
+                                                                               audioDevice:audioDevice];
++        RTCPeerConnectionFactoryOptions *factoryOptions = [[RTCPeerConnectionFactoryOptions alloc] init];
++        factoryOptions.ignoreLoopbackNetworkAdapter = NO;
++        [_peerConnectionFactory setOptions:factoryOptions];
+ 
+         _peerConnections = [NSMutableDictionary new];
+         _localStreams = [NSMutableDictionary new];

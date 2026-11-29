@@ -13,6 +13,7 @@ import { Mailbox } from '@cero-base/core/mailbox'
 import { Network } from '@cero-base/core/network'
 import { Identity } from '@cero-base/core/identity'
 import { Invite } from '@cero-base/core/invite'
+import { Call } from '@cero-base/core/call'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const files = [
@@ -34,12 +35,14 @@ const CORE = {
   net: Network.prototype,
   network: Network.prototype,
   identity: Identity.prototype,
+  call: Call.prototype,
   Database,
   Pairing,
   Mailbox,
   Network,
   Identity,
-  Invite
+  Invite,
+  Call
 }
 const CONTEXTS = new Set(['me', 'room', 'client'])
 

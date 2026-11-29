@@ -33,6 +33,9 @@ export const test = base.extend({
         args: [
           // a Linux runner has no setuid sandbox helper
           ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+          // a camera and a microphone that are no device, granted with no prompt
+          '--use-fake-device-for-media-stream',
+          '--use-fake-ui-for-media-stream',
           app,
           '--no-updates',
           '--no-devtools',

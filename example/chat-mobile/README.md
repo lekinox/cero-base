@@ -24,11 +24,6 @@ React Native / Expo chat reference app built on top of [cero](../../packages/cer
 npm install              # from the monorepo root
 cd example/chat-mobile
 
-# build the Bare bundle (once, and after worker changes):
-npm run build            # ios-arm64-simulator
-# or:
-npm run build:device     # ios-arm64
-
 # start Metro / Expo:
 npm run start
 
@@ -37,13 +32,19 @@ npm run ios
 npm run android
 ```
 
+The `expo-bare-kit` plugin (in `app.json`, with `metro.config.cjs`) packs the worker whenever Metro
+starts and links its runtime at prebuild: run `npx expo prebuild` again when the worker gains a
+native addon. `npm run ios` and `npm run android` first apply `patches/`, the one edit
+`react-native-webrtc` needs for calls.
+
 ## Files
 
 - `index.js` — Expo entry; registers the root component.
-- `worklets/main.js` — Bare worklet entry. Boots `chat-backend` and
-  attaches `serve()` to `BareKit.IPC`.
-- `src/lib/ipc.js` — duplex stream over `BareKit.IPC` consumed by `connect()`.
-- `src/hooks/use-chat.js` — boots the worklet, returns the connected handle.
+- `worklets/main.js` — the Bare worker: `start(ipc)` boots `chat-backend` and
+  attaches `serve()` to the stream.
+- `src/lib/ipc.js` — starts the worker, and asks what its store holds before `connect()`.
+- `src/hooks/use-chat.js` — boots the worker, returns the connected handle.
+- `src/components/call.js` — a call's tiles and buttons, over `react-native-webrtc`.
 - `src/hooks/use-query.js` — `watch(ref)` as a React hook.
 - `src/components/` — UI: router, setup, rooms list, room view, settings.
 

@@ -237,6 +237,8 @@ export declare class Handle extends ReadyResource {
     _tellers;
     /** @private */
     _retell;
+    /** @private @type {import('../extensions/calls.js').Calls | null} */
+    _calls;
     store: Database;
     /** @private */
     _pair;
@@ -326,6 +328,8 @@ export declare class Handle extends ReadyResource {
     private _answer;
     /** @private */
     private _rotate;
+    /** @private */
+    private _dial;
     /** @private */
     private _removed;
     /** @private */
