@@ -356,6 +356,39 @@ test('media: a track the app turned off stays off through a dial and a share, an
   quiet(t, people)
 })
 
+test('media: a lane goes out only while its row shows it on: a ring on an open line keeps a shared screen, a flag turned off anywhere stops the track', async (t) => {
+  const { people } = await ward(t, ['local', 'rpc'])
+  const [a, b] = people
+  const one = await cero.dial(a.room, { stream: a.rtc.camera() })
+  const two = await cero.dial(b.room, { stream: b.rtc.camera() })
+  await linked(one, 1)
+  await linked(two, 1)
+  const sent = (person, i) => person.rtc.pcs[0].transceivers[i].sender.track
+
+  const screen = a.rtc.screen()
+  await cero.share(one.screen, screen)
+  await waitUntil(() => sent(a, 2) === screen.getVideoTracks()[0])
+  t.is(await cero.dial(a.room, { to: [b.me.id] }), one, 'ringing one more is the same line')
+  await waitUntil(async () => (await cero.get(two.peers)).data[0]?.screen)
+  t.is((await cero.get(one.screen)).data, true, 'still shown as shared')
+  t.is(sent(a, 2), screen.getVideoTracks()[0], 'and still sent')
+
+  // the flag turned off by another writer of this device's row
+  await cero.call(a.room.callLane, { lane: 'screen', on: false })
+  await waitUntil(() => sent(a, 2) === null)
+  t.pass('a screen whose flag went off is no longer sent')
+
+  // the worker of a UI mutes: the UI holds the microphone
+  const theirs = worker(b, two)
+  await cero.mute(theirs.audio)
+  await waitUntil(() => sent(b, 0) === null)
+  t.pass('a microphone muted in the worker is no longer sent by the UI')
+  await cero.unmute(theirs.audio)
+  await waitUntil(() => sent(b, 0) !== null)
+  t.pass('and sent again once its flag is on')
+  quiet(t, people)
+})
+
 test('media: a screen shared shows as screen on the other side; the camera is replaced or stopped', async (t) => {
   const { people } = await ward(t, ['local', 'rpc'])
   const [a, b] = people
@@ -758,7 +791,7 @@ test('media: a UI that starts over on its row stays muted where the row is, and 
   await linked(line, 1)
   const pc = open(rtc).at(-1)
   await waitUntil(() => pc.transceivers[0].sender.track === null)
-  t.is(camera.getAudioTracks()[0].enabled, false, 'the microphone is off, as its row shows')
+  t.pass('no microphone is sent, as its row shows it muted')
   t.is(pc.transceivers[1].sender.track, camera.getVideoTracks()[0], 'the camera is sent')
   const [seen] = await waitUntil(async () => {
     const { data } = await cero.get(two.peers)

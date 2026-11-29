@@ -88,7 +88,8 @@ const { data: on } = await cero.get(line.audio) // true while your microphone is
 ```
 
 A mute turns the track off on this device at once, so nothing more leaves it, and every device on
-the call sees the flag in `line.peers`. Anything but `line.audio` or `line.video` is `INVALID`.
+the call sees the flag in `line.peers`. A lane is sent only while this device's row shows it
+on, so a flag turned off from anywhere stops its track. Anything but `line.audio` or `line.video` is `INVALID`.
 
 Read a lane with `cero.get` or `cero.watch` for what your buttons say: `line.audio` and
 `line.video` are `true` while your microphone and camera are on, `line.screen` while you share a

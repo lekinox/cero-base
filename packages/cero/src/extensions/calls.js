@@ -144,13 +144,19 @@ async function join(ctx) {
   const { row, get } = ctx
   const to = ids(row.to)
   keyed(row.key)
+  const { id } = await meant(get, row.call)
+  // an answer that lands after the call ended starts nothing
+  if (!id) throw CeroError.INVALID('the call ended')
+  await enter(ctx, id, to)
+}
+
+// the call a write means: the one going, when it names it or one that never was. A call with no
+// row never was one: its start folded into another made at once, and that one is the call
+async function meant(get, named) {
   const { data: rows } = await get('participants')
-  const going = rows[0]?.call
-  // an answer that lands after the call ended starts nothing. A call with no row never was one:
-  // its start folded into another made at once, and that one is the call
-  const ended = !going || (going !== row.call && (await get('calls', row.call)).data)
-  if (ended) throw CeroError.INVALID('the call ended')
-  await enter(ctx, going, to)
+  const id = rows[0]?.call
+  if (!id || (id !== named && (await get('calls', named)).data)) return { rows }
+  return { id, rows }
 }
 
 async function enter({ row, memberId, device, ts, get, put, set }, id, to) {
@@ -163,8 +169,8 @@ async function enter({ row, memberId, device, ts, get, put, set }, id, to) {
   if (to?.length || answered !== going.answered) {
     await set('calls', { id, rung, denied, answered })
   }
-  // back on the call it is on, a device keeps its mutes; its new line shares no screen
-  if (mine?.call === id) await set('participants', { id: device, at: ts, screen: false })
+  // back on the call it is on, a device keeps its flags
+  if (mine?.call === id) await set('participants', { id: device, at: ts })
   else await put('participants', seat(device, id, memberId, ts, row.key))
 }
 
@@ -189,15 +195,19 @@ async function end({ row, memberId, device, ts, get, set, del }) {
 }
 
 async function deny({ row, memberId, ts, get, set, del }) {
-  const { data: rows } = await get('participants')
-  if (rows[0]?.call !== row.call) return
-  const { data: going } = await get('calls', row.call)
-  if (!going.rung?.[memberId]) throw CeroError.INVALID('the call does not ring this member')
+  const { id, rows } = await meant(get, row.call)
+  if (!id) return
+  const { data: going } = await get('calls', id)
+  if (!going.rung?.[memberId]) {
+    // a ring that folded into a call that never rang this member turns nothing down
+    if (id !== row.call) return
+    throw CeroError.INVALID('the call does not ring this member')
+  }
   const denied = { ...going.denied, [memberId]: row.reason ?? '' }
   // turned down by every member it rang before anyone answered, it is over
   const over = !going.answered && Object.keys(going.rung).every((member) => member in denied)
   if (over) for (const r of rows) await del('participants', r.id)
-  await set('calls', { id: row.call, denied, ...(over && { ended: ts, endedBy: memberId }) })
+  await set('calls', { id, denied, ...(over && { ended: ts, endedBy: memberId }) })
 }
 
 async function beat({ device, ts, get, set }) {
@@ -330,6 +340,12 @@ export class Calls {
     if (kept && this._kept.delete(room.id)) await close(kept)
   }
 
+  /** @private */
+  async _unlist(id) {
+    const { data: was } = await get(this.me.local.lines, id)
+    if (was) await del(this.me.local.lines, id)
+  }
+
   /**
    * @param {import('../handle/index.js').Context} room
    * @param {{ to?: string[] | null, stream?: MediaStream | null }} [opts]
@@ -414,7 +430,7 @@ export class Calls {
       const { data: rows } = await get(room.participants)
       const now = this.now()
       const live = rows.filter((r) => r.id !== device && !ghost(r, now))
-      return { rows, live, mine: rows.some((r) => r.id === device) }
+      return { rows, live, mine: rows.find((r) => r.id === device) }
     }
     let { rows, live, mine } = await read()
     if (mine && !live.length) {
@@ -424,6 +440,8 @@ export class Calls {
     }
     if (!live.length) await call(room.callStart, { to, over: rows[0]?.call ?? null, key })
     else await call(room.callJoin, { call: live[0].call, to, key })
+    // back on its seat with a new line, which shares no screen: one its row still shows is taken down
+    if (mine?.screen) await call(room.callLane, { lane: 'screen', on: false })
     return new Line(this, room, device, stream, keyPair)
   }
 
@@ -676,8 +694,10 @@ export class Line {
   /** @private */
   async _share(kind, stream) {
     if (this.closed) throw CeroError.CLOSED('Line')
-    if (kind !== 'screen') return this._media?.share(stream)
-    this._media?.present(stream)
+    // with no WebRTC here there is nothing to show
+    if (!this._media) return
+    if (kind !== 'screen') return this._media.share(stream)
+    this._media.present(stream)
     await call(this._room.callLane, { lane: 'screen', on: !!stream })
   }
 
@@ -709,7 +729,11 @@ export class Line {
     for (const off of this._offs) off()
     this._media?.close()
     try {
-      if (leave) await call(this._room.callLeave)
+      if (leave) {
+        await call(this._room.callLeave)
+        // unlisted with the leave: an app that quits may close before the room's rows are followed
+        await this._calls._unlist(this._room.id)
+      }
     } finally {
       this._fns.clear()
       this._feeds.clear()

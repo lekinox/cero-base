@@ -92,8 +92,8 @@ export declare class Media {
     _self;
     /** @private @type {Map<string, number>} */
     _taken;
-    /** @private */
-    _settled;
+    /** @private @type {Bridge['self']} */
+    _row;
     /** @private @type {Map<string, Conn>} */
     _conns;
     /**

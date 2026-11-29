@@ -70,8 +70,9 @@ export class Media {
     // the last description taken from each device
     /** @private @type {Map<string, number>} */
     this._taken = new Map()
-    /** @private */
-    this._settled = false
+    // this device's lanes as its row shows them
+    /** @private @type {Bridge['self']} */
+    this._row = null
     /** @private @type {Map<string, Conn>} */
     this._conns = new Map()
   }
@@ -86,13 +87,10 @@ export class Media {
   update({ self, peers }) {
     if (this.closed || !self) return
     this._self = self.id
-    if (!this._settled) {
-      this._settled = true
-      // a UI that starts over on a call its device is on: what its row shows muted stays muted
-      for (const lane of ['audio', 'video']) {
-        if (!self[lane] && !this.muted[lane]) this.lane(lane, false)
-      }
-    }
+    // a lane goes out only while this device's row shows it on, whoever turned it off
+    const moved = LANES.some((lane) => this._row?.[lane] !== self[lane])
+    this._row = self
+    if (moved) for (const conn of this._conns.values()) this._attach(conn, [0, 1, 2])
     const ports = new Map(peers.map(({ id, port }) => [id, port]))
     for (const [id, conn] of this._conns) if (ports.get(id) !== conn.port) this._drop(conn)
     for (const [id, port] of ports) if (!this._conns.has(id)) this._open(id, port)
@@ -224,6 +222,7 @@ export class Media {
 
   /** @private */
   _track(lane) {
+    if (!this._row?.[lane]) return null
     if (lane === 'screen') return tracks(this.screen, 'video')[0] ?? null
     return this.muted[lane] ? null : (tracks(this.camera, lane)[0] ?? null)
   }
