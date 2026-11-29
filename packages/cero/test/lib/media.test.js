@@ -378,8 +378,20 @@ test('media: a lane goes out only while its row shows it on: a ring on an open l
   await waitUntil(() => sent(a, 2) === null)
   t.pass('a screen whose flag went off is no longer sent')
 
-  // the worker of a UI mutes: the UI holds the microphone
+  // the worker of a UI takes its screen down: the UI holds the screen
   const theirs = worker(b, two)
+  const shown = b.rtc.screen()
+  await cero.share(two.screen, shown)
+  await waitUntil(() => sent(b, 2) === shown.getVideoTracks()[0])
+  await cero.unshare(theirs.screen)
+  await waitUntil(() => sent(b, 2) === null)
+  t.is(
+    (await cero.get(two.screen)).data,
+    false,
+    'a screen taken down in the worker is no longer sent'
+  )
+
+  // the worker of a UI mutes: the UI holds the microphone
   await cero.mute(theirs.audio)
   await waitUntil(() => sent(b, 0) === null)
   t.pass('a microphone muted in the worker is no longer sent by the UI')
