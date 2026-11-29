@@ -20,11 +20,8 @@ export type Bridge = {
     }>;
 };
 export type Signal = {
-    description?: {
-        type: string;
-        sdp: string;
-    };
-    screen?: boolean;
+    type: 'offer' | 'answer';
+    sdp: string;
 };
 export type Conn = {
     id: string;
@@ -40,10 +37,6 @@ export type Conn = {
         stream: MediaStream;
         screen: MediaStream;
     } | null;
-    /**
-     * The other side shares a screen.
-     */
-    sharing: boolean;
     closed: boolean;
     turn: Promise<void> | null;
 };
@@ -58,7 +51,7 @@ export type Conn = {
  * @property {Array<{ id: string, port: number }>} peers
  * @property {Array<{ seq: number, id: string, port: number, data: Signal }>} signals
  *
- * @typedef {{ description?: { type: string, sdp: string }, screen?: boolean }} Signal
+ * @typedef {{ type: 'offer' | 'answer', sdp: string }} Signal  A WebRTC description.
  *
  * @typedef {object} Conn
  * @property {string} id
@@ -68,7 +61,6 @@ export type Conn = {
  * @property {RTCRtpTransceiver[] | null} lanes
  * @property {boolean} heard  A description from the other side reached it.
  * @property {{ stream: MediaStream, screen: MediaStream } | null} streams
- * @property {boolean} sharing  The other side shares a screen.
  * @property {boolean} closed
  * @property {Promise<void> | null} turn
  */
@@ -126,12 +118,13 @@ export declare class Media {
      */
     update({ self, lanes, peers, signals }: Bridge): void;
     /**
-     * What a device shows: its media only while connected.
+     * What a device shows: its media only while connected, its screen only while its row shares one.
      *
      * @param {string} id
+     * @param {boolean} sharing
      * @returns {{ stream: MediaStream | null, screen: MediaStream | null, connected: boolean }}
      */
-    entry(id: string): {
+    entry(id: string, sharing: boolean): {
         stream: MediaStream | null;
         screen: MediaStream | null;
         connected: boolean;
@@ -154,8 +147,6 @@ export declare class Media {
     private _take;
     /** @private */
     private _describe;
-    /** @private */
-    private _signal;
     /** @private */
     private _attach;
     /** @private */

@@ -31,9 +31,7 @@ import {
   receive,
   send,
   dial,
-  end,
-  mute,
-  unmute
+  end
 } from '../lib/operators.js'
 import { Line } from '../extensions/calls.js'
 
@@ -57,16 +55,15 @@ const VERBS = new Map(
     send,
     dial,
     end,
-    // a lane crosses as its name
-    mute: (line, lane) => mute(line[lane]),
-    unmute: (line, lane) => unmute(line[lane]),
+    // the UI's microphone, camera or screen, on or off: the worker's line writes the flag
+    lane: (line, name, on) => lined(line)._lane(name, on),
     // the UI's WebRTC reaches the other devices through the worker's line
     signal: (line, id, port, data) => lined(line)._signal(id, port, data)
   })
 )
 
 function lined(line) {
-  if (!(line instanceof Line)) throw CeroError.INVALID('a signal takes a line')
+  if (!(line instanceof Line)) throw CeroError.INVALID('a line verb takes a line')
   return line
 }
 

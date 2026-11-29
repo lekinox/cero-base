@@ -34,7 +34,7 @@ export type CallOpts = {
  * The media transport of one call: a connection to each device in it and, over each, a local port
  * for the app's WebRTC to send to. Events: `'peer'(key, port)` when a device's port opens or
  * changes, also for the ones already open when a listener is added; `'peer-close'(key)` once no
- * connection to it is open or opening; `'signal'(key, data)`.
+ * connection to it is open or opening; `'signal'(key, { type, sdp })`.
  */
 export declare class Call extends ReadyResource {
     /** @private */
@@ -62,13 +62,16 @@ export declare class Call extends ReadyResource {
      */
     set(keys: Array<string | Uint8Array>): void;
     /**
-     * Send JSON to a device, on its newest connection; dropped when there is none.
+     * Send a WebRTC description to a device, on its newest connection; dropped when there is none.
      *
      * @param {string | Uint8Array} key
-     * @param {unknown} data
+     * @param {{ type: 'offer' | 'answer', sdp: string }} signal
      * @returns {void}
      */
-    signal(key: string | Uint8Array, data: unknown): void;
+    signal(key: string | Uint8Array, signal: {
+        type: 'offer' | 'answer';
+        sdp: string;
+    }): void;
     /** @returns {Promise<void>} */
     suspend(): Promise<void>;
     /** @returns {Promise<void>} */

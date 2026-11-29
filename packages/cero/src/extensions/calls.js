@@ -29,7 +29,8 @@ export const durations = {
 const QUIT = 1500
 // a negotiation is a handful of signals: the newest this many of each device wait for the UI
 const SIGNALS = 32
-const DESCRIPTIONS = ['offer', 'answer']
+// what a device's row says of it: its microphone, its camera, its screen
+const FLAGS = [...LANES, 'screen']
 let dials = 0
 
 const refs = {
@@ -47,7 +48,8 @@ const refs = {
     audio: t.bool,
     video: t.bool,
     at: t.int,
-    key: t.string
+    key: t.string,
+    screen: t.bool
   }),
   callStart: t.action({ to: t.json, over: t.string, key: t.string }),
   callJoin: t.action({ call: t.string, to: t.json, key: t.string }),
@@ -55,7 +57,7 @@ const refs = {
   callEnd: t.action({ call: t.string }),
   callDeny: t.action({ call: t.string, reason: t.string }),
   callBeat: t.action({}),
-  callMute: t.action({ lane: t.string, on: t.bool })
+  callLane: t.action({ lane: t.string, on: t.bool })
 }
 
 const rings = t.collection({
@@ -108,7 +110,7 @@ function rules(room) {
   after(room.callEnd, end)
   after(room.callDeny, deny)
   after(room.callBeat, beat)
-  after(room.callMute, mute)
+  after(room.callLane, lane)
 }
 
 // the device is the op's writer, never its data; one rule alone decides on the op's time
@@ -156,8 +158,8 @@ async function enter({ row, memberId, device, ts, get, put, set }, id, to) {
   if (to?.length || answered !== going.answered) {
     await set('calls', { id, rung, denied, answered })
   }
-  // back on the call it is on, a device keeps its flags
-  if (mine?.call === id) await set('participants', { id: device, at: ts })
+  // back on the call it is on, a device keeps its mutes; its new line shares no screen
+  if (mine?.call === id) await set('participants', { id: device, at: ts, screen: false })
   else await put('participants', seat(device, id, memberId, ts, row.key))
 }
 
@@ -198,8 +200,9 @@ async function beat({ device, ts, get, set }) {
   if (mine) await set('participants', { id: device, at: ts })
 }
 
-async function mute({ row, device, ts, get, set }) {
-  if (!LANES.includes(row.lane)) throw CeroError.INVALID(`a mute names ${LANES.join(' or ')}`)
+// a device's microphone, camera or screen, on or off: its row says it to every device
+async function lane({ row, device, ts, get, set }) {
+  if (!FLAGS.includes(row.lane)) throw CeroError.INVALID(`a lane is ${FLAGS.join(', ')}`)
   const { data: mine } = await get('participants', device)
   if (mine) await set('participants', { id: device, [row.lane]: row.on, at: ts })
 }
@@ -241,7 +244,8 @@ function ringing(rung, members, by, at) {
 }
 
 function seat(device, call, member, ts, key) {
-  return { id: device, call, member, audio: true, video: true, at: ts, key: key || null }
+  const lanes = { audio: true, video: true, screen: false }
+  return { id: device, call, member, ...lanes, at: ts, key: key || null }
 }
 
 function ghost(row, now) {
@@ -374,7 +378,7 @@ export class Calls {
       ;({ rows, live, mine } = await read())
     }
     if (!live.length) await call(room.callStart, { to, over: rows[0]?.call ?? null, key })
-    else if (!mine || to) await call(room.callJoin, { call: live[0].call, to, key })
+    else await call(room.callJoin, { call: live[0].call, to, key })
     return new Line(this, room, device, stream, keyPair)
   }
 
@@ -603,14 +607,15 @@ export class Line {
   async _lane(lane, on) {
     if (this.closed) throw CeroError.CLOSED('Line')
     this._media?.lane(lane, on)
-    await call(this._room.callMute, { lane, on })
+    await call(this._room.callLane, { lane, on })
   }
 
   /** @private */
   async _share(kind, stream) {
     if (this.closed) throw CeroError.CLOSED('Line')
-    if (kind === 'screen') this._media?.present(stream)
-    else this._media?.share(stream)
+    if (kind !== 'screen') return this._media?.share(stream)
+    this._media?.present(stream)
+    await call(this._room.callLane, { lane: 'screen', on: !!stream })
   }
 
   // from the UI's WebRTC, for the device on that port: one that moved on since drops it
@@ -672,11 +677,12 @@ export class Line {
 
   // with no WebRTC here, connected is the connection to it
   /** @private */
-  _entry({ id, member, audio, video, key }) {
+  _entry({ id, member, audio, video, screen, key }) {
     const connected = !!key && this._call.peers.has(hex(key))
-    const media = this._media?.entry(id) ?? { stream: null, screen: null, connected }
+    const media = this._media?.entry(id, screen) ?? { stream: null, screen: null, connected }
     // reached before and not now: it is coming back, not arriving
-    return { id, member, audio, video, reconnecting: !connected && this._met.has(id), ...media }
+    const reconnecting = !connected && this._met.has(id)
+    return { id, member, audio, video, sharing: screen, reconnecting, ...media }
   }
 
   /** @private */
@@ -724,10 +730,9 @@ export class Line {
   }
 
   /** @private */
-  _heard(key, sent) {
+  _heard(key, data) {
     const id = this._keys.get(key)
-    const data = signalOf(sent)
-    if (!id || !data) return
+    if (!id) return
     const port = this._call.peers.get(key)
     this._signals.push({ seq: ++this._seq, id, port, data })
     const theirs = this._signals.filter((s) => s.id === id)
@@ -796,18 +801,6 @@ export class Line {
 
 function hex(key) {
   return b4a.toString(hid.decode(key), 'hex')
-}
-
-// what another device sent, in the one shape the UI's WebRTC reads; anything else is dropped
-function signalOf(sent) {
-  if (sent === null || typeof sent !== 'object') return null
-  const { description, screen } = sent
-  const data = {}
-  if (DESCRIPTIONS.includes(description?.type) && typeof description.sdp === 'string') {
-    data.description = { type: description.type, sdp: description.sdp }
-  }
-  if (typeof screen === 'boolean') data.screen = screen
-  return Object.keys(data).length ? data : null
 }
 
 function within(promises, ms) {

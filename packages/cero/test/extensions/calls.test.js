@@ -220,7 +220,7 @@ test('calls: an action that breaks a rule is refused, one a race made moot is no
   await cero.call(room.callDeny, { call: 'gone', reason: '' })
   await cero.call(room.callLeave)
   await cero.call(room.callBeat)
-  await cero.call(room.callMute, { lane: 'audio', on: false })
+  await cero.call(room.callLane, { lane: 'audio', on: false })
   t.alike((await cero.get(room.participants)).data, [], 'off a call, a device changes no row')
   t.alike(errors, [])
   await t.exception(() => cero.dial(me), /INVALID/, 'a call is in a handle')
@@ -229,9 +229,9 @@ test('calls: an action that breaks a rule is refused, one a race made moot is no
   const line = await cero.dial(room)
   const [call] = await going(room)
   await t.exception(
-    () => cero.call(room.callMute, { lane: 'member', on: false }),
+    () => cero.call(room.callLane, { lane: 'member', on: false }),
     /REFUSED/,
-    'a mute names audio or video, no other field of the row'
+    'a lane is audio, video or screen, no other field of the row'
   )
   t.is((await cero.get(room.participants, line._device)).data.member, me.id)
   await t.exception(
@@ -264,7 +264,8 @@ test('dial: two devices on a room see each other on line.peers', async (t) => {
       audio: true,
       video: true,
       connected: true,
-      reconnecting: false
+      reconnecting: false,
+      sharing: false
     },
     'with no WebRTC here, connected once the link to it is up, and no media'
   )
@@ -875,7 +876,7 @@ test('close: a line stays through a seat that flaps', async (t) => {
   t.absent(line.closed, 'only its row going closes it')
 })
 
-test('dial: a device back from a crash takes up its row as it is, beats a stale one, and leaves a call nobody else is heard on', async (t) => {
+test('dial: a device back from a crash joins again on its row, beats a stale one, and leaves a call nobody else is heard on', async (t) => {
   shorten(t, {})
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
@@ -909,7 +910,7 @@ test('dial: a device back from a crash takes up its row as it is, beats a stale 
 
   let { back, ops, row } = await crash()
   let line = await cero.dial(back)
-  t.alike(ops, [], 'nothing written')
+  t.alike(ops, ['callJoin'], 'it joins again')
   t.is(line._key, row.key, 'on the key pair its row names')
   t.is((await peersOf(line, 1))[0].id, two._device, 'on the call it was on')
 
@@ -922,9 +923,9 @@ test('dial: a device back from a crash takes up its row as it is, beats a stale 
   // its row looks old on its clock: it beats at once, long before its next beat is due
   a._calls.now = () => Date.now() + 6 * 60 * 1000
   line = await cero.dial(back)
-  await waitUntil(() => ops.length > 0)
+  await waitUntil(() => ops.length > 1)
   a._calls.now = () => Date.now()
-  t.is(ops[0], 'callBeat', 'a stale row beats at once')
+  t.alike(ops.slice(0, 2), ['callJoin', 'callBeat'], 'a stale row beats at once')
 
   const [first] = await going(back)
   await cero.close(two)
@@ -1238,7 +1239,8 @@ test('rpc: every verb runs in the worker as in process', async (t) => {
     audio: true,
     video: true,
     connected: true,
-    reconnecting: false
+    reconnecting: false,
+    sharing: false
   })
   await cero.share(line.screen, camera)
   await cero.unshare(line)
