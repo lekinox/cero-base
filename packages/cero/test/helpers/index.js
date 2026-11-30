@@ -129,7 +129,7 @@ export async function waitForConnection(net, timeout = 30000) {
   const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
     if (net.connections.size > 0) return
-    await new Promise((r) => setTimeout(r, 100))
+    await new Promise((r) => setTimeout(r, 10))
   }
   throw new Error('timeout waiting for connection')
 }
@@ -166,7 +166,7 @@ export async function refusedAtClaim(t, root, team, invite, first) {
   return cero.open(team, invite).catch((err) => err)
 }
 
-export async function waitUntil(fn, timeout = 30000, step = 50) {
+export async function waitUntil(fn, timeout = 30000, step = 10) {
   const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
     const v = await fn()
