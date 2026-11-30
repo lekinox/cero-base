@@ -37,7 +37,8 @@ export const t = {
 
   /**
    * Hold back a field, a collection, a single or an action: a database starts using it once a
-   * build without the mark reaches its owner's device. What databases use already cannot be held.
+   * build without the mark reaches an owner's or an admin's device. What databases use already
+   * cannot be held.
    *
    * @template {Prim | TypeDef} T
    * @param {T} def

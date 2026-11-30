@@ -93,7 +93,7 @@ A friend with the same `spec/` joins with `cero.open(me.room, invite)`. Another 
 4. **Add fields at the end.** Removing a field or changing its type fails the build; reordering two
    fields of the same type swaps their data. To ship something before handles use it, mark it
    `t.later(...)`: handles stay at the previous version, so older devices keep writing, until a
-   release drops the mark and an owner's device moves them. Ask `await cero.supports(room.notes,
+   release drops the mark and an owner's or an admin's device moves them. Ask `await cero.supports(room.notes,
 'due')` before showing it; writing it before then throws `UNSUPPORTED`.
 5. **`put` writes a whole row, `set` merges.** `put` creates a row, or replaces it whole when you
    pass an existing `id`. `set` merges your fields over the stored row on this device and writes it:

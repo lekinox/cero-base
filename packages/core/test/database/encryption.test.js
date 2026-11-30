@@ -1074,6 +1074,23 @@ test('rotate: sealed to the devices a seat names while it is open, and to none o
   t.absent(after.includes(hid.encode(planted)), 'and no key rides an invite it leaves standing')
 })
 
+test('rotate: a key sealed to a seat nobody took yet owes no other, and the key check adds none', async (t) => {
+  const { a } = await makeRoom(t, ['member'])
+  const key = Identity.randomKeyPair().publicKey
+  const to = (await Identity.create()).id
+  const seat = { role: 'member', createdAt: 1, to, secret: Identity.randomBytes(32) }
+  await a.db.call('add-invite', { ...seat, id: 'seat', keys: key })
+  await a.db.rotate()
+  const seq = a.db.keyring.seq
+  t.ok(await a.db.rotated(), 'sealed to the devices the seat names, nothing more is owed')
+  // the key check runs after every update: one that found a rotation owed here would rotate on and on
+  for (const text of ['one', 'two', 'three']) {
+    await a.db.put('messages', { text })
+    await a.db.rotation._audit()
+  }
+  t.is(a.db.keyring.seq, seq, 'and the key check adds none, however often it runs')
+})
+
 test('rotate: soft delete in a rotated room auto-rotates (healer)', async (t) => {
   const {
     a,

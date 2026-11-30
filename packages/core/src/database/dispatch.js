@@ -19,6 +19,8 @@ import {
   ASKS,
   PASSES,
   MAX_PASS,
+  RANK,
+  ADMIN,
   OWNER,
   INVITE,
   REMOVE,
@@ -937,20 +939,35 @@ export function makeDispatcher({
   const asides = async (view) => since?.types[`@${ns}/epoch`]?.aside <= (await versionOf(view))
 
   // whether a rotation names a device with no seat and no promise where it lands. A promise row
-  // is one that stands: a removal takes those on its key, and past its invite a member withdraws it
+  // is one that stands: a removal takes those on its key, and past its invite a member withdraws it.
+  // The keys an open seat names are promised too, until their member comes: a key sealed to them
+  // owes no other
   async function outsider(view, wrapped) {
+    let seats = null
     for (const { id } of c.decode(wraps, wrapped)) {
       if (await getDevice(view, id)) continue
-      if (!(await view.get(requests, { id }))?.promised) return true
+      if ((await view.get(requests, { id }))?.promised) continue
+      seats ??= await seatKeys(view)
+      if (!seats.has(id)) return true
     }
     return false
   }
 
-  // only an owner moves the version, and only up: a lower one is no change and no error. The
-  // genesis batch raises first, before the member row it writes, so all of it runs at the version
+  // the device keys the invites that stand name: only a seat names any
+  async function seatKeys(view) {
+    const ids = new Set()
+    for (const { keys } of await view.find(invites, {}).toArray()) {
+      for (const key of keysOf(keys)) ids.add(hid.encode(key))
+    }
+    return ids
+  }
+
+  // an owner or an admin moves the version, so a room never waits on one person's device, and only
+  // up: a lower one is no change and no error. The genesis batch raises first, before the member
+  // row it writes, so all of it runs at the version
   add('upgrade', async (op, ctx) => {
-    const owner = ctx.host.genesis || (await getSignerRole(ctx.view, ctx.key)) === OWNER
-    if (!owner) throw CeroError.REFUSED('upgrade')
+    const runs = ctx.host.genesis || RANK[await getSignerRole(ctx.view, ctx.key)] >= RANK[ADMIN]
+    if (!runs) throw CeroError.REFUSED('upgrade')
     if (op.version <= (await versionOf(ctx.view))) return
     await ctx.view.insert(countersCol, { name: VERSION, value: op.version })
   })
