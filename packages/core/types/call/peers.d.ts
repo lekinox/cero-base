@@ -88,7 +88,7 @@ export declare class Peers extends ReadyResource {
     keys: Set<string>;
     suspended: boolean;
     /** @private */
-    _listening;
+    _started;
     /** @private @type {Map<string, Peer>} */
     _peers;
     /** @private */
@@ -122,7 +122,7 @@ export declare class Peers extends ReadyResource {
     /** @private */
     private _close;
     /**
-     * Hold a connection to `key` until it is removed, dialed once the instance is open. Its own key
+     * Hold a connection to `key` until it is removed, dialed as soon as the instance opens. Its own key
      * is skipped.
      *
      * @param {string | Uint8Array} key
