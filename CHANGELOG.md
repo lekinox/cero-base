@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.6.1 (2026-11-30)
+
+### Bug Fixes
+
+- a call's connection that never completes starts over, a lane off at the dial shows muted, a closed line leaves no timer (#96)
+
 ## 3.6.0 (2026-11-29)
 
 ### Features
