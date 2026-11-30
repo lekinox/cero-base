@@ -1,3 +1,11 @@
+/**
+ * How long a connection may stay unconnected before the side that offers starts it over: from its
+ * offer, and from a drop. A lost offer or answer heals at the first.
+ */
+export declare const durations: {
+    deadline: number;
+    grace: number;
+};
 export type Bindings = {
     RTCPeerConnection: typeof RTCPeerConnection;
     MediaStream: typeof MediaStream;
@@ -37,6 +45,10 @@ export type Conn = {
     } | null;
     closed: boolean;
     turn: Promise<void> | null;
+    /**
+     * When the side that offers starts it over, unless connected by then.
+     */
+    timer: ReturnType<typeof setTimeout> | null;
 };
 /**
  * @typedef {object} Bindings  The WebRTC a line's media runs on: `react-native-webrtc`, or a window's own.
@@ -59,6 +71,7 @@ export type Conn = {
  * @property {{ stream: MediaStream, screen: MediaStream } | null} streams
  * @property {boolean} closed
  * @property {Promise<void> | null} turn
+ * @property {ReturnType<typeof setTimeout> | null} timer  When the side that offers starts it over, unless connected by then.
  */
 /**
  * The bindings to run on: the ones given, else the window's.
@@ -147,6 +160,8 @@ export declare class Media {
     private _attach;
     /** @private */
     private _track;
+    /** @private */
+    private _due;
     /** @private */
     private _state;
     /** @private */

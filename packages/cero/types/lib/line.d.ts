@@ -1,5 +1,13 @@
 /** The lanes a mute names. */
 export declare const LANES: string[];
+/**
+ * The lanes a stream starts off: a kind it has no track of turned on. With no stream, none: what
+ * a device with no WebRTC says of its lanes is its own.
+ *
+ * @param {MediaStream | null} stream
+ * @returns {string[]}
+ */
+export declare function muted(stream: MediaStream | null): string[];
 export type Spec = import('./spec.js').Spec;
 export type Wire = Pick<Spec, 'schema' | 'codec'> & {
     meta: {

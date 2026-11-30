@@ -9,6 +9,12 @@ const LANES = ['audio', 'video', 'screen']
 const KINDS = ['audio', 'video', 'video']
 
 /**
+ * How long a connection may stay unconnected before the side that offers starts it over: from its
+ * offer, and from a drop. A lost offer or answer heals at the first.
+ */
+export const durations = { deadline: 5000, grace: 2000 }
+
+/**
  * @typedef {object} Bindings  The WebRTC a line's media runs on: `react-native-webrtc`, or a window's own.
  * @property {typeof RTCPeerConnection} RTCPeerConnection
  * @property {typeof MediaStream} MediaStream
@@ -29,6 +35,7 @@ const KINDS = ['audio', 'video', 'video']
  * @property {{ stream: MediaStream, screen: MediaStream } | null} streams
  * @property {boolean} closed
  * @property {Promise<void> | null} turn
+ * @property {ReturnType<typeof setTimeout> | null} timer  When the side that offers starts it over, unless connected by then.
  */
 
 /**
@@ -165,7 +172,8 @@ export class Media {
       heard: false,
       streams: null,
       closed: false,
-      turn: null
+      turn: null,
+      timer: null
     }
     pc.addEventListener('connectionstatechange', () => this._state(conn))
     this._conns.set(id, conn)
@@ -173,6 +181,7 @@ export class Media {
       conn.lanes = KINDS.map((kind) => pc.addTransceiver(kind, { direction: 'sendrecv' }))
       this._attach(conn, [0, 1, 2])
       this._turn(conn, () => this._describe(conn, () => pc.createOffer()))
+      this._due(conn, durations.deadline)
     }
     this._onchange()
     return conn
@@ -227,12 +236,26 @@ export class Media {
     return this.muted[lane] ? null : (tracks(this.camera, lane)[0] ?? null)
   }
 
+  // not connected by then, the side that offers starts over, and the other rebuilds on its offer
+  /** @private */
+  _due(conn, ms) {
+    clearTimeout(conn.timer)
+    conn.timer = setTimeout(() => {
+      if (!conn.closed && conn.pc.connectionState !== 'connected') this._open(conn.id, conn.port)
+    }, ms)
+  }
+
   /** @private */
   _state(conn) {
+    const state = conn.pc.connectionState
     // lost on a port that did not move: the side that offers starts over, the other rebuilds on its offer
-    if (conn.pc.connectionState === 'failed' && conn.offerer && !conn.closed) {
+    if (state === 'failed' && conn.offerer && !conn.closed) {
       this._open(conn.id, conn.port)
       return
+    }
+    if (state === 'connected') clearTimeout(conn.timer)
+    if (state === 'disconnected' && conn.offerer && !conn.closed) {
+      this._due(conn, durations.grace)
     }
     if (conn.pc.connectionState === 'connected' && !conn.streams) {
       const [audio, video, screen] = conn.lanes.map((transceiver) => transceiver.receiver.track)
@@ -251,6 +274,7 @@ export class Media {
   /** @private */
   _drop(conn) {
     conn.closed = true
+    clearTimeout(conn.timer)
     if (this._conns.get(conn.id) === conn) this._conns.delete(conn.id)
     conn.pc.close()
     this._onchange()
