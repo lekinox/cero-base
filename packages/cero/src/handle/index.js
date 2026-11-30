@@ -29,6 +29,9 @@ import { extensionsOf } from '../extensions/index.js'
 
 export { Ref } from '../lib/refs.js'
 
+// how long one step of a close may run before onerror hears its name; the close waits for it all the same
+export const durations = { close: 10000 }
+
 /**
  * @typedef {import('@cero-base/core/network').Network} Network
  * @typedef {import('../local/index.js').Local} Local
@@ -357,10 +360,17 @@ export class Handle extends ReadyResource {
 
   /** @private */
   async _close() {
+    // before anything is awaited: an open from here on makes a new handle, never this one
+    this.parent?.children?.delete(this)
+    this.parent?._ending?.add(this)
     // a write that raced a suspend holds the close until the storage resumes, once a suspend still running settled
-    if (this._sus) await this._sus.resume()
+    if (this._sus) await named('the suspend', () => this._sus.resume(), this._onerror)
     // a call is left while the room can still write it
-    await this.root._calls?.hangup(this).catch(this._onerror)
+    await named(
+      'the call',
+      () => this.root._calls?.hangup(this).catch(this._onerror),
+      this._onerror
+    )
     this.root._coreKeys.delete(b4a.toHex(this.store.key))
     if (this._blobs?.key) this.root._coreKeys.delete(b4a.toHex(this._blobs.key))
     for (const b of this._epochBlobs?.values() || []) {
@@ -375,44 +385,51 @@ export class Handle extends ReadyResource {
     const root = !this.parent
     this._offJoins?.()
     const steps = [
-      ...[...(this._joining?.values() || [])].map((join) => () => join.running?.abort()),
+      ...[...(this._joining?.values() || [])].map((join) => [
+        'a join',
+        () => join.running?.abort()
+      ]),
       // mirroring stops before any database closes, once the mailbox is done with it: blind peering reads
       // storage for each database it mirrors
-      ...(root ? [() => this.mailbox.close(), () => this.network.closePeering()] : []),
-      () => this._blobs?.close(),
-      ...[...(this._epochBlobs?.values() || [])].map((b) => () => b.close()),
-      ...[...(this.children || [])].map((c) => () => c._end()),
-      ...[...(this._pending || [])].map((c) => () => c._end()),
-      ...[...(this._ending || [])].map((c) => () => c.closing),
-      () => this._pair?.close()
+      ...(root
+        ? [
+            ['the mailbox', () => this.mailbox.close()],
+            ['mirroring', () => this.network.closePeering()]
+          ]
+        : []),
+      ['the blobs', () => this._blobs?.close()],
+      ...[...(this._epochBlobs?.values() || [])].map((b) => ['the blobs', () => b.close()]),
+      ...[...(this.children || [])].map((c) => [`a ${c.type}`, () => c._end()]),
+      ...[...(this._pending || [])].map((c) => [`a ${c.type}`, () => c._end()]),
+      ...[...(this._ending || [])].map((c) => [`a ${c.type}`, () => c.closing]),
+      ['pairing', () => this._pair?.close()]
     ]
     this._epochBlobs = null
     this.children?.clear()
 
     if (!root) {
-      this.parent.children?.delete(this)
-      this.parent._ending?.add(this)
       steps.push(
-        () => this.parent._seal(this).catch(this._onerror),
-        () => this.store.close()
+        ['the seal', () => this.parent._seal(this).catch(this._onerror)],
+        ['the database', () => this.store.close()]
       )
     } else {
       const store = this.store.store
+      const files = async () => {
+        await this._fileServer?.close()
+        this._fileServer = null
+      }
       steps.push(
-        () => this._bluetooth?.close(),
-        () => this.local.close(),
-        async () => {
-          await this._fileServer?.close()
-          this._fileServer = null
-        },
-        () => this.store.close(),
-        () => this.network.close(),
-        () => store.close(),
-        () => this._storage?.close()
+        ['bluetooth', () => this._bluetooth?.close()],
+        ['the local store', () => this.local.close()],
+        ['the file server', files],
+        ['the database', () => this.store.close()],
+        ['the network', () => this.network.close()],
+        ['the store', () => store.close()],
+        ['the storage', () => this._storage?.close()]
       )
     }
     try {
-      await settle(steps)
+      await settle(steps, this._onerror)
     } finally {
       this.parent?._ending?.delete(this)
     }
@@ -2700,12 +2717,22 @@ function sameBytes(a, b) {
   return a && b ? b4a.equals(a, b) : (a ?? null) === (b ?? null)
 }
 
+// one step of a close: past durations.close it is named to onerror, once, and still waited for
+async function named(name, step, onerror) {
+  const timer = setTimeout(() => onerror(CeroError.TIMEOUT(`closing ${name}`)), durations.close)
+  try {
+    return await step()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 // run every teardown step, then surface the first failure: a bug must not leak the storage lock
-async function settle(steps) {
+async function settle(steps, onerror) {
   let failed = null
-  for (const step of steps) {
+  for (const [name, step] of steps) {
     try {
-      await step()
+      await named(name, step, onerror)
     } catch (err) {
       failed ??= err
     }

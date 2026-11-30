@@ -1,6 +1,7 @@
 import test from 'brittle'
 
 import { open, invite, watch, put, get } from '../../src/lib/operators.js'
+import { durations } from '../../src/handle/index.js'
 import { makeTestnet, openHandle, waitUntil } from '../helpers/index.js'
 
 test.configure({ timeout: 90000 })
@@ -158,6 +159,27 @@ test('a room opened again while the count still closes it opens anew, and works'
   t.ok(await invite(again, {}), 'and makes a code')
 })
 
+test('a room opened again while its close waits on a call opens anew, and works', async (t) => {
+  const { me, made } = await rooms(t, 1, 1)
+  const [first] = made
+  await put(first.messages, { text: 'kept' })
+  let release = null
+  const held = new Promise((resolve) => {
+    release = resolve
+  })
+  me._calls = { hangup: () => held }
+  const ending = first._end()
+  const opening = open(me.team, { id: first.id })
+  me._calls = null
+  release()
+  const again = await opening
+  t.not(again, first, 'opened anew')
+  await ending
+  await put(again.messages, { text: 'after' })
+  const { data } = await get(again.messages)
+  t.alike(data.map((m) => m.text).sort(), ['after', 'kept'], 'it reads and writes')
+})
+
 test('keepOpen 0 closes with the last holder at once', async (t) => {
   const { made } = await rooms(t, 0, 2)
   const [room, broken] = made
@@ -220,4 +242,33 @@ test('closing the device closes its idle rooms with it', async (t) => {
   t.ok(first.closed, 'the idle rooms closed with the device')
   t.ok(second.closed)
   t.ok(held.closed, 'and the held one')
+})
+
+test('a close step that runs past its limit is named to onerror, and the close waits for it', async (t) => {
+  const errors = []
+  const { me, made } = await rooms(t, 2, 1, (err) => errors.push(err))
+  const limit = durations.close
+  durations.close = 20
+  t.teardown(() => {
+    durations.close = limit
+  })
+
+  let release = null
+  const held = new Promise((resolve) => {
+    release = resolve
+  })
+  const close = me.network.close.bind(me.network)
+  me.network.close = () => held.then(close)
+
+  const closing = me.close()
+  const late = () => errors.find((err) => err.message.includes('the network'))
+  await waitUntil(late)
+  t.is(late().code, 'TIMEOUT')
+  t.ok(made[0].closed, 'the steps before it ran')
+  t.absent(me.closed, 'the close still waits for the step')
+
+  release()
+  await closing
+  t.ok(me.closed)
+  t.is(errors.filter((err) => err.message.includes('the network')).length, 1, 'named once')
 })
