@@ -1,5 +1,6 @@
 import fs from 'fs'
 
+import Hypercore from 'hypercore'
 import HypercoreStorage from 'hypercore-storage'
 import Corestore from 'corestore'
 import HyperDB from 'hyperdb'
@@ -9,6 +10,9 @@ import { ROCKS, BEE, SINGLE, COLLECTION, QUERY_RESERVED } from '../lib/constants
 import { genId } from '../lib/ids.js'
 import { subscribe, filter, checkFields, checkRequired, stamp } from '../lib/utils.js'
 import { CeroError } from '../lib/errors.js'
+
+// a device asks a peer which blocks it holds 4,096 at a time, as mirrors do, not 2,097,152
+Hypercore.enable(Hypercore.SMALL_WANTS)
 
 /**
  * @typedef {object} StorageOpts
