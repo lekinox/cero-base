@@ -194,7 +194,7 @@ export async function waitForConnection(net, timeout = 30000) {
   throw new Error('timeout waiting for stable connection')
 }
 
-export async function waitFor(fn, { timeout = 15000, interval = 10 } = {}) {
+export async function waitFor(fn, { timeout = 15000, interval = 50 } = {}) {
   const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
     const v = await fn()
