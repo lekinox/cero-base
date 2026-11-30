@@ -13,6 +13,7 @@ import { build } from '../../src/build/index.js'
 import { calls } from '../../src/extensions/index.js'
 import { serve } from '../../src/rpc/server.js'
 import { connect } from '../../src/rpc/client.js'
+import { durations as waits } from '../../src/lib/media.js'
 import { makeTestnet, waitUntil } from '../helpers/index.js'
 import { webrtc } from '../fixtures/webrtc.js'
 
@@ -339,6 +340,11 @@ test('media: a track the app turned off stays off through a dial and a share, an
   for (const { camera } of [a, b]) {
     t.is(camera.getAudioTracks()[0].enabled, false, 'a dial turns no microphone on')
   }
+  // off from the first row: no moment where the others see a microphone that sends nothing as on
+  const [first] = (await cero.get(two.peers)).data
+  t.alike([first.audio, first.video], [false, true], 'and shows it muted to the others')
+  t.is((await cero.get(two.audio)).data, false, 'and to itself, in the UI')
+  t.is((await cero.get(one.audio)).data, false)
 
   await cero.mute(one.video)
   const other = a.rtc.camera()
@@ -658,6 +664,212 @@ test('media: three devices on one call each hold the two others, and a screen sh
   quiet(t, people)
 })
 
+test('media: six devices on one call each hold the five others, and still do after one leaves and comes back', async (t) => {
+  const { people } = await ward(t, ['local', 'rpc', 'local', 'rpc', 'local', 'rpc'])
+  for (const person of people) {
+    person.camera = person.rtc.camera()
+    person.line = await cero.dial(person.room, { stream: person.camera })
+  }
+  // each device on the call holds a connection with media to every other, offered by the higher id
+  const held = async (on) => {
+    const n = on.length - 1
+    for (const person of on) {
+      await linked(person.line, n)
+      await waitUntil(() => open(person.rtc).length === n)
+      t.is(worker(person, person.line)._call.connections.size, n, `${n} links in the worker`)
+    }
+    const ids = on.map((person) => person.device).sort()
+    for (const person of on) {
+      const offers = open(person.rtc).filter((pc) => pc.localDescription?.type === 'offer')
+      t.is(offers.length, ids.indexOf(person.device), 'an offer to each lower id')
+    }
+  }
+  await held(people)
+  t.pass('five connections with media each')
+
+  const [, b] = people
+  const closing = cero.close(b.line)
+  t.alike(open(b.rtc), [], 'its connections close with its line')
+  await closing
+  await held(people.filter((person) => person !== b))
+  t.pass('the others hold four')
+  b.line = await cero.dial(b.room, { stream: b.camera })
+  await held(people)
+  t.pass('back, five each again')
+  quiet(t, people)
+})
+
+// a fixed-seed generator: the same seed gives the same numbers, each below n
+function random(seed) {
+  return (n) => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let x = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x
+    return ((x ^ (x >>> 14)) >>> 0) % n
+  }
+}
+
+// what a step does to a device, and to the flags its row then shows
+const moves = {
+  'mute audio': async (p) => {
+    await cero.mute(p.line.audio)
+    p.flags.audio = false
+  },
+  'unmute audio': async (p) => {
+    await cero.unmute(p.line.audio)
+    p.flags.audio = true
+  },
+  'mute video': async (p) => {
+    await cero.mute(p.line.video)
+    p.flags.video = false
+  },
+  'unmute video': async (p) => {
+    await cero.unmute(p.line.video)
+    p.flags.video = true
+  },
+  share: async (p) => {
+    p.screen = p.rtc.screen()
+    await cero.share(p.line.screen, p.screen)
+    p.flags.screen = true
+  },
+  unshare: async (p) => {
+    await cero.unshare(p.line.screen)
+    p.flags.screen = false
+  },
+  suspend: (p) => cero.suspend(p.me),
+  resume: (p) => cero.resume(p.me),
+  // on the same camera: its mutes stay on its tracks, and a new line shares no screen
+  redial: async (p) => {
+    await cero.close(p.line)
+    p.line = await cero.dial(p.room, { stream: p.camera })
+    p.held.push(worker(p, p.line))
+    p.flags.screen = false
+  }
+}
+
+// 40 to 60 steps, each on one of n devices; a suspended device only resumes, and every one ends awake
+function storm(seed, n) {
+  const pick = random(seed)
+  const names = Object.keys(moves).filter((name) => name !== 'resume')
+  const asleep = new Array(n).fill(false)
+  const steps = []
+  for (let i = 40 + pick(21); i > 0; i--) {
+    const who = pick(n)
+    const what = asleep[who] ? 'resume' : names[pick(names.length)]
+    asleep[who] = what === 'suspend'
+    steps.push([who, what])
+  }
+  for (const [who, on] of asleep.entries()) if (on) steps.push([who, 'resume'])
+  return steps
+}
+
+// what fn reads, once it equals want or the wait is over
+async function settled(fn, want) {
+  const same = async () => JSON.stringify(await fn()) === JSON.stringify(want)
+  await waitUntil(same).catch(() => {})
+  return fn()
+}
+
+test('media: a storm of mutes, shares, suspends and redials on three devices settles', async (t) => {
+  const seed = 0x5eed
+  const steps = storm(seed, 3)
+  t.alike(storm(seed, 3), steps, 'the same seed, the same steps')
+  t.comment(`seed ${seed}: ${steps.map(([who, what]) => `${who} ${what}`).join(', ')}`)
+  const { people } = await ward(t, ['local', 'rpc', 'rpc'])
+  for (const p of people) {
+    p.camera = p.rtc.camera()
+    p.screen = null
+    p.flags = { audio: true, video: true, screen: false }
+    p.line = await cero.dial(p.room, { stream: p.camera })
+    p.held = [worker(p, p.line)]
+  }
+  for (const { line } of people) await linked(line, 2)
+
+  for (const [who, what] of steps) await moves[what](people[who])
+
+  for (const { line } of people) await linked(line, 2)
+  t.pass('each line lists the two others, connected, with their streams')
+  const rows = await Promise.all(
+    people.map(async (p) => {
+      const { data } = await cero.get(p.room.participants, p.device)
+      return { audio: data.audio, video: data.video, screen: data.screen }
+    })
+  )
+  t.alike(
+    rows,
+    people.map((p) => p.flags),
+    'each row shows what its device did last'
+  )
+
+  const shown = () =>
+    Promise.all(
+      people.map(async (p) => {
+        const { data } = await cero.get(p.line.peers)
+        return data
+          .map(({ id, audio, video, sharing, connected, stream, screen }) => ({
+            id,
+            audio,
+            video,
+            screen: sharing,
+            connected,
+            media: !!stream && !!screen === sharing
+          }))
+          .sort((x, y) => (x.id < y.id ? -1 : 1))
+      })
+    )
+  const want = people.map((p) =>
+    people
+      .map((q, i) => ({ id: q.device, ...rows[i], connected: true, media: true }))
+      .filter(({ id }) => id !== p.device)
+      .sort((x, y) => (x.id < y.id ? -1 : 1))
+  )
+  t.alike(await settled(shown, want), want, 'every device shows the flags of the rows')
+
+  // a lane goes out only while its row shows it on, on a track that is on
+  const sent = () =>
+    people.map((p) =>
+      [...p.line._media._conns.values()].map(({ pc }) =>
+        pc.transceivers.map(({ sender }) => sender.track && [sender.track.id, sender.track.enabled])
+      )
+    )
+  const sends = people.map((p, i) => {
+    const [mic] = p.camera.getAudioTracks()
+    const [cam] = p.camera.getVideoTracks()
+    const screen = p.screen?.getVideoTracks()[0]
+    const lanes = [rows[i].audio && mic, rows[i].video && cam, rows[i].screen && screen]
+    const on = lanes.map((track) => (track ? [track.id, true] : null))
+    return [on, on]
+  })
+  t.alike(await settled(sent, sends), sends, 'each device sends what its row shows')
+
+  for (const p of people) {
+    const others = people.filter((q) => q !== p)
+    const conns = [...p.line._media._conns.values()]
+    t.alike(
+      conns.map((conn) => conn.id).sort(),
+      others.map((q) => q.device).sort(),
+      'a WebRTC connection to each other device on the call'
+    )
+    t.ok(
+      open(p.rtc).length === 2 && open(p.rtc).every((pc) => conns.some((conn) => conn.pc === pc)),
+      'and no other open'
+    )
+    const keys = []
+    for (const q of others) {
+      keys.push(hex((await cero.get(p.room.participants, q.device)).data.key))
+    }
+    const { _call: call } = worker(p, p.line)
+    t.alike([...call.connections.keys()].sort(), keys.sort(), 'the worker links to each by its key')
+    const closed = p.held.slice(0, -1)
+    await waitUntil(() => closed.every((line) => line._call.closed))
+    t.ok(
+      closed.every((line) => line._call.connections.size === 0),
+      'and a line it closed links to none'
+    )
+  }
+  quiet(t, people)
+})
+
 test('media: an offer with other lanes than the three is refused, and the line goes on', async (t) => {
   const thrown = uncaught(t)
   const { people } = await ward(t, ['local', 'rpc'])
@@ -731,6 +943,25 @@ test('media: a line that closed answers as closed in the UI, and closing it agai
   await waitUntil(async () => (await cero.get(again.peers)).data[0]?.audio === false)
   t.absent(second.signal.aborted, 'the new line is open')
   await linked(again, 1)
+  quiet(t, people)
+})
+
+test('media: a connection whose answer never comes is offered again at its deadline', async (t) => {
+  const was = { ...waits }
+  Object.assign(waits, { deadline: 300, grace: 300 })
+  t.teardown(() => Object.assign(waits, was))
+  const { people } = await ward(t, ['local', 'rpc'])
+  const [offerer, answerer] = [...people].sort((x, y) => (x.device > y.device ? -1 : 1))
+  const two = await cero.dial(answerer.room, { stream: answerer.rtc.camera() })
+  // the first answer is lost on its way
+  const line = worker(answerer, two)
+  const signal = line._signal.bind(line)
+  let sent = 0
+  line._signal = (id, port, data) => (sent++ ? signal(id, port, data) : undefined)
+  const one = await cero.dial(offerer.room, { stream: offerer.rtc.camera() })
+  await linked(one, 1)
+  await linked(two, 1)
+  t.is(offerer.rtc.pcs.length, 2, 'the side that offers started over once, and it connected')
   quiet(t, people)
 })
 
