@@ -15,7 +15,6 @@ import {
   QUERY_RESERVED,
   RANK,
   ADMIN,
-  OWNER,
   WRITE,
   REMOVALS,
   REFUSALS,
@@ -295,8 +294,8 @@ export class Database extends ReadyResource {
     }
 
     // REMOVE-capable devices rotate when the epoch drifts from the member set, as it may have
-    // while this one was closed, or as a close cut its rotation short; an owner's device raises
-    // the version beside it
+    // while this one was closed, or as a close cut its rotation short; an owner's or an admin's
+    // device raises the version beside it
     this.on('update', () => this.rotation.heal())
     this.rotation.heal()
     this._writable = this.bee.writable
@@ -561,8 +560,8 @@ export class Database extends ReadyResource {
     if (!this.bee.writable && !optimistic) throw CeroError.NOT_WRITABLE('Database')
     // writable flips inside the apply that admits us, before its view flush lands our device row
     await this.bee.updated()
-    // an owner's device raises first, in the same batch, as at genesis: its write may name what
-    // only the version its build asks for has
+    // an owner's or an admin's device raises first, in the same batch, as at genesis: its write
+    // may name what only the version its build asks for has
     const raise = !ops.some(([op]) => op === 'upgrade') && (await this._raises())
     const batch = raise ? [['upgrade', { version: this.target }], ...ops] : ops
     // the dry run refuses what apply would; a no-op never reaches the log, an action always does
@@ -937,7 +936,8 @@ export class Database extends ReadyResource {
     ]
     if (recovering) {
       await this.claim({ timeout })
-      // an owner's device raises first, as at genesis; a member's leaves out what the version lacks
+      // an owner's or an admin's device raises first, as at genesis; a member's leaves out what
+      // the version lacks
       await this._raise()
       const [op, row] = device
       const stamp = await this._stamp(this.view)
@@ -1575,7 +1575,8 @@ export class Database extends ReadyResource {
     if (behind !== null) this.emit('behind', behind)
   }
 
-  // an owner's device moves the database to the version its build asks for, a batch of its own
+  // an owner's or an admin's device moves the database to the version its build asks for, a
+  // batch of its own
   /** @private */
   async _raise() {
     if (this.closing || this.closed || !(await this._raises())) return
@@ -1588,7 +1589,7 @@ export class Database extends ReadyResource {
     if (!this.writable || this.behind !== null) return false
     if (this.target <= (await this.dispatcher.version(this.view))) return false
     const me = await this.view.get(`@${this.ns}/members`, { id: this.identity.id })
-    return me?.role === OWNER
+    return RANK[me?.role] >= RANK[ADMIN]
   }
 
   // a write that changes nothing appends no raise in front of it; one the view refuses may need the raise

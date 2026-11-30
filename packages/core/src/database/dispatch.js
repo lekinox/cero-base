@@ -19,6 +19,8 @@ import {
   ASKS,
   PASSES,
   MAX_PASS,
+  RANK,
+  ADMIN,
   OWNER,
   INVITE,
   REMOVE,
@@ -927,11 +929,12 @@ export function makeDispatcher({
     return false
   }
 
-  // only an owner moves the version, and only up: a lower one is no change and no error. The
-  // genesis batch raises first, before the member row it writes, so all of it runs at the version
+  // an owner or an admin moves the version, so a room never waits on one person's device, and only
+  // up: a lower one is no change and no error. The genesis batch raises first, before the member
+  // row it writes, so all of it runs at the version
   add('upgrade', async (op, ctx) => {
-    const owner = ctx.host.genesis || (await getSignerRole(ctx.view, ctx.key)) === OWNER
-    if (!owner) throw CeroError.REFUSED('upgrade')
+    const runs = ctx.host.genesis || RANK[await getSignerRole(ctx.view, ctx.key)] >= RANK[ADMIN]
+    if (!runs) throw CeroError.REFUSED('upgrade')
     if (op.version <= (await versionOf(ctx.view))) return
     await ctx.view.insert(countersCol, { name: VERSION, value: op.version })
   })
