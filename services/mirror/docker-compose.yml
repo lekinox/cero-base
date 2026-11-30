@@ -5,8 +5,8 @@ services:
     environment:
       # size to your disk; MB
       MAX_STORAGE: 20000
-      # the push gateway's public key, from its logs; leave empty without push
-      PUSH_GATEWAY_KEY: ''
+      # the push gateways' public keys, from their logs, separated by commas; unset without push
+      PUSH_GATEWAY_KEY: ${PUSH_GATEWAY_KEY:-}
     ports:
       # unfirewalled UDP: peers reach the mirror directly, no holepunching
       - '49737:49737/udp'
