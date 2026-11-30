@@ -1428,6 +1428,32 @@ test('expiry: a member who can remove drops the invite once it runs out', async 
   t.pass('and forgets it: past its expiry no joiner uses it')
 })
 
+test('expiry: an invite that runs out between the check that drops it and the arming is still dropped', async (t) => {
+  const testnet = await makeTestnet(t)
+  const host = await makeHost(t, testnet)
+  await host.pairing.invite({ ttl: 1000 })
+  const [{ expires }] = await invites(host.db)
+  // the clock reads the expiry while the sync checks, and past it once it arms
+  const now = Date.now
+  const arm = host.pairing._arm.bind(host.pairing)
+  let arming = false
+  Date.now = () => (arming ? expires + 5 : expires)
+  t.teardown(() => (Date.now = now))
+  host.pairing._arm = (...args) => {
+    arming = true
+    try {
+      return arm(...args)
+    } finally {
+      Date.now = now
+      host.pairing._arm = arm
+    }
+  }
+  await host.pairing._sync()
+  t.is((await invites(host.db)).length, 1, 'not out yet at the check')
+  await waitFor(async () => (await invites(host.db)).length === 0, { timeout: 10000 })
+  t.pass('dropped at its expiry all the same')
+})
+
 test('expiry: a revoked invite is kept to answer its joins until it runs out', async (t) => {
   const testnet = await makeTestnet(t)
   const host = await makeHost(t, testnet)
