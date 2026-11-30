@@ -60,10 +60,11 @@ gateway per app: it carries the app's Firebase project and iOS bundle id.
 4. In the gateway's logs, copy its public key into the mirror's `PUSH_GATEWAY_KEY` and redeploy
    the mirror. Without the key the mirror forwards nothing.
 
-One mirror serves several apps, each with a gateway of its own: list their keys in
-`PUSH_GATEWAY_KEY`, separated by commas. A second app's gateway runs as a service of its own from
-`gateway/Dockerfile`, with that app's `config.json` and key mounted the same way; it needs no
-port, the mirror reaches it by its key.
+A mirror forwards push for one app: its gateway carries that app's Firebase project and bundle
+id, and the mirror sends every notice to it, whatever app the room is of. A second app that needs
+push runs a mirror and a gateway of its own. The gateway can also run as a service apart from the
+mirror, from `gateway/Dockerfile` with the same two files: it needs no port, the mirror reaches it
+by its key.
 
 The app side is `connect(ipc, spec, { push: firebase(messaging()) })` and the push worklet: see
 [Push while the app is dead](../../docs/network.md#push-while-the-app-is-dead).
