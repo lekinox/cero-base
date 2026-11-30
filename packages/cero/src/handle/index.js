@@ -1353,8 +1353,8 @@ export class Handle extends ReadyResource {
       settle(join.resolve, child)
     } catch (err) {
       if (running !== join.running) return
-      // whichever resource the close broke first, the join hears the close
-      if (this.closing) err = CeroError.CLOSED('Handle')
+      // work a close broke hears the close, whichever resource went first; an answer read as it closes still ends it
+      if (this.closing && !OVER[err.code]) err = CeroError.CLOSED('Handle')
       const end = join.end || err
       // counted before its row says how it ended: a waiter hears that row
       const alone = !join.waiting

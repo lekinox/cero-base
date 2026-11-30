@@ -251,7 +251,8 @@ test('invites: a join the root closes on rejects with CLOSED, stays saved and la
   t.ok(await joined(again, room.id), 'it lands once a member answers')
 })
 
-test('invites: a join cut by a store the root closes under it rejects with CLOSED, stays saved and lands later', async (t) => {
+// a join waiting on its answer as the root closes, whose own work then ends with `end` before the close goes on
+async function closedUnder(t, end) {
   const testnet = await makeTestnet(t)
   const { me: owner } = await ceroOpen(t, { testnet })
   const room = await open(owner.team, { name: 'clinic' })
@@ -263,11 +264,10 @@ test('invites: a join cut by a store the root closes under it rejects with CLOSE
   const held = new Promise((resolve) => {
     release = resolve
   })
-  // the join's own work, cut by a read its database closes under
   const join = Pairing.join
   Pairing.join = async () => {
     await held
-    throw new Error('Hyperdb is closed')
+    throw end
   }
   t.teardown(() => {
     Pairing.join = join
@@ -283,12 +283,29 @@ test('invites: a join cut by a store the root closes under it rejects with CLOSE
   }
   await joiner.me.close()
   Pairing.join = join
-  t.is((await joining).code, 'CLOSED', 'the waiting open hears CLOSED')
-
   const again = await reopen(t, joiner.dir, testnet)
+  return { owner, room, invite, heard: await joining, again }
+}
+
+test('invites: a join cut by a read its database closes under rejects with CLOSED, stays saved and lands later', async (t) => {
+  const cut = new Error('Hyperdb is closed')
+  const { owner, room, invite, heard, again } = await closedUnder(t, cut)
+  t.is(heard.code, 'CLOSED', 'the waiting open hears CLOSED')
   t.alike(await joinsOf(again), [invite], 'the join is still saved')
   await cero.resume(owner)
   t.ok(await joined(again, room.id), 'it lands once a member answers')
+})
+
+test('invites: a join denied as the root closes rejects with DENIED, and its row reads denied', async (t) => {
+  const { heard, again } = await closedUnder(t, CeroError.DENIED('not now'))
+  t.is(heard.code, 'DENIED', 'the waiting open hears the answer')
+  t.alike(await joinsOf(again), [], 'the join is over')
+  const { data } = await get(again.team, { state: 'denied' })
+  t.alike(
+    data.map((row) => row.reason),
+    ['not now'],
+    'its row reads denied, with the reason'
+  )
 })
 
 test('invites: a join opening its room when the root closes rejects with CLOSED, stays saved and lands later', async (t) => {
