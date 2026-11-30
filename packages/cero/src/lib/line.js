@@ -1,6 +1,19 @@
 /** The lanes a mute names. */
 export const LANES = ['audio', 'video']
 
+/**
+ * The lanes a stream starts off: a kind it has no track of turned on. With no stream, none: what
+ * a device with no WebRTC says of its lanes is its own.
+ *
+ * @param {MediaStream | null} stream
+ * @returns {string[]}
+ */
+export function muted(stream) {
+  if (!stream) return []
+  const tracks = { audio: stream.getAudioTracks(), video: stream.getVideoTracks() }
+  return LANES.filter((lane) => !tracks[lane].some((track) => track.enabled))
+}
+
 const REFS = {
   peers: { kind: 'collection', type: 'line-peer' },
   _lanes: { kind: 'single', type: 'line-lanes' },

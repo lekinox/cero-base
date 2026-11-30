@@ -9,7 +9,7 @@ import z32 from 'z32'
 import { decodeId, servedType } from '@cero-base/core/blobs/codec'
 
 import { Ref } from '../lib/refs.js'
-import { wire } from '../lib/line.js'
+import { muted, wire } from '../lib/line.js'
 import { Media, bindings } from '../lib/media.js'
 import { follow } from './push.js'
 import * as verbs from '../lib/operators.js'
@@ -438,7 +438,8 @@ const operators = {
   // the worker joins the call; the stream stays with the UI, which holds the media
   /** @private */
   async _dial({ stream = null, ...opts }) {
-    const { id } = await this._verb('dial', opts)
+    // the stream stays here: what it starts with off is all the worker hears of it
+    const { id } = await this._verb('dial', { ...opts, off: muted(stream) })
     const root = this.parent || this
     // the worker answers with the room's open line: this side keeps the one it has, and its media
     const open = root._lines.get(id)
