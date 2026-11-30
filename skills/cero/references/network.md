@@ -348,7 +348,7 @@ for await (const { data } of cero.watch(room.status)) if (data.behind) showUpdat
 
 Devices on different releases of the app keep working together. Each handle, and the root, is at a
 version of the app, `status.version`, and every device writes as that version: a device on a newer
-release leaves out what the handle has not turned on, and an owner's device moves the handle to the
+release leaves out what the handle has not turned on, and an owner's or an admin's device moves the handle to the
 version its release asks for ([Schema](schema.md#a-handles-version)). A device on a release below
 that version is behind: it reads and syncs, `status.behind` holds the version, and `put`, `set`,
 `del`, `call`, `tx`, `invite`, `accept`, `deny`, `revoke` and `rotate` throw `BEHIND` until the
