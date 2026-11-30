@@ -251,6 +251,46 @@ test('invites: a join the root closes on rejects with CLOSED, stays saved and la
   t.ok(await joined(again, room.id), 'it lands once a member answers')
 })
 
+test('invites: a join cut by a store the root closes under it rejects with CLOSED, stays saved and lands later', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { me: owner } = await ceroOpen(t, { testnet })
+  const room = await open(owner.team, { name: 'clinic' })
+  const invite = await cero.invite(room)
+  await cero.suspend(owner)
+
+  const joiner = await ceroOpen(t, { testnet })
+  let release = null
+  const held = new Promise((resolve) => {
+    release = resolve
+  })
+  // the join's own work, cut by a read its database closes under
+  const join = Pairing.join
+  Pairing.join = async () => {
+    await held
+    throw new Error('Hyperdb is closed')
+  }
+  t.teardown(() => {
+    Pairing.join = join
+  })
+  const joining = open(joiner.me.team, invite).catch((err) => err)
+  await waitUntil(async () => ((await joinsOf(joiner.me)).length ? true : null))
+  const { mailbox } = joiner.me
+  const close = mailbox.close.bind(mailbox)
+  mailbox.close = async () => {
+    release()
+    await joining
+    return close()
+  }
+  await joiner.me.close()
+  Pairing.join = join
+  t.is((await joining).code, 'CLOSED', 'the waiting open hears CLOSED')
+
+  const again = await reopen(t, joiner.dir, testnet)
+  t.alike(await joinsOf(again), [invite], 'the join is still saved')
+  await cero.resume(owner)
+  t.ok(await joined(again, room.id), 'it lands once a member answers')
+})
+
 test('invites: a join opening its room when the root closes rejects with CLOSED, stays saved and lands later', async (t) => {
   const testnet = await makeTestnet(t)
   const owner = await ceroOpen(t, { testnet })
