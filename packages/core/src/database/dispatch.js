@@ -58,6 +58,13 @@ function sealed(wrapped) {
   }
 }
 
+// the first of reads started together, once all settled: none runs on past a refusal, and each
+// of the others throws where it is awaited, as it would read one after another
+async function together(read, ...others) {
+  await Promise.allSettled([read, ...others])
+  return read
+}
+
 // member and device have their own set handlers, every other collection upserts via add-
 export const BESPOKE = new Set(['member', 'device'])
 
@@ -258,10 +265,11 @@ export function makeDispatcher({
     }
   }
 
-  async function insert(view, name, op) {
+  // `stored` is the row under the id, or its read, when the caller has it with nothing written since
+  async function insert(view, name, op, stored) {
     checkFiles(name, op)
     if (name !== COUNTERS) {
-      const existing = op.id != null ? await view.get(col(name), op) : null
+      const existing = await (stored ?? (op.id != null ? view.get(col(name), op) : null))
       // an overwrite keeps when the row was first written, whatever the op carries
       if (existing?.createdAt) op.createdAt = existing.createdAt
       op.index = existing?.index ?? (await bump(view, name))
@@ -433,14 +441,15 @@ export function makeDispatcher({
   // Resolves to the row that landed, which a before hook may have changed. With a `rule`, a
   // member's removal or change of rank: her rank allows it, as `meta.ranked` says, or a rule on
   // members answers 'grant' (never a bare true, every rule's "no objection"), and a false refuses
-  // either. Decided before anything moves, so a refusal leaves her as she was
-  async function hooked(fns, meta, ctx, write, rule = null) {
+  // either. Decided before anything moves, so a refusal leaves her as she was. An op that read
+  // `who` writes, with nothing written since, hands it in
+  async function hooked(fns, meta, ctx, write, { rule = null, who = null } = {}) {
     if (!fns) {
       if (rule && !meta.ranked) throw CeroError.REFUSED(rule)
       await write(meta.row)
       return meta.row
     }
-    const writer = await author(ctx)
+    const writer = who ?? (await author(ctx))
     const base = { id: null, row: null, existing: null, ...meta }
     const device = ctx.key ? hid.encode(ctx.key) : null
     const hctx = { ...base, ...writer, device, ts: ctx.ts ?? 0, ...operators(ctx) }
@@ -458,12 +467,15 @@ export function makeDispatcher({
     return hctx.row
   }
 
-  // a builtin row lands as a schema ref's does, through its ref's hooks
-  async function save(ctx, op, name, row) {
+  // a builtin row lands as a schema ref's does, through its ref's hooks. An op that read the row
+  // under its id, or who writes it, with nothing written since, hands them in
+  async function save(ctx, op, name, row, { stored, who } = {}) {
     const fns = pick(op, ctx)
-    const existing = fns ? await ctx.view.get(col(name), { id: row.id }) : null
-    const meta = { op, name, id: row.id, row, existing }
-    return hooked(fns, meta, ctx, (r) => insert(ctx.view, name, r))
+    if (fns) stored ??= ctx.view.get(col(name), { id: row.id })
+    const meta = { op, name, id: row.id, row, existing: fns ? await stored : null }
+    // a before hook may write, or change the row: what it lands over is read again
+    if (fns?.before.length) stored = undefined
+    return hooked(fns, meta, ctx, (r) => insert(ctx.view, name, r, stored), { who })
   }
 
   // a seat taken again, as a linked device's own claim does, keeps the chain its link wrote. With
@@ -503,50 +515,57 @@ export function makeDispatcher({
   }
 
   // a demoted member keeps its writer seat, so rows are gated by role; a writer with no
-  // member row is not a member and writes nothing
+  // member row is not a member and writes nothing. Resolves to who she is
   const requireWrite = async (ctx) => {
-    if (!can(await getSignerRole(ctx.view, ctx.key), WRITE)) throw CeroError.REFUSED('write')
+    const who = await author(ctx)
+    if (!can(who.role, WRITE)) throw CeroError.REFUSED('write')
+    return who
   }
 
   // own: the author may change their rows, anyone with REMOVE may moderate the rest
-  const requireOwn = async (ctx, existing) => {
-    if (existing?.memberId == null) return
-    if (existing.memberId === (await getSignerMember(ctx.view, ctx.key))) return
-    if (!can(await getSignerRole(ctx.view, ctx.key), REMOVE)) throw CeroError.REFUSED('own')
+  const requireOwn = (who, existing) => {
+    if (existing?.memberId == null || existing.memberId === who.memberId) return
+    if (!can(who.role, REMOVE)) throw CeroError.REFUSED('own')
   }
 
   const upsert = (name, kind, own) => async (op, ctx) => {
-    await requireWrite(ctx)
-    op.memberId = await getSignerMember(ctx.view, ctx.key)
     if (kind !== COLLECTION) {
       const fns = pick('set', ctx)
-      const existing = fns ? await ctx.view.findOne(col(name), {}) : null
-      const meta = { op: 'set', name, row: op, existing }
-      return hooked(fns, meta, ctx, (row) => {
+      const stored = fns ? ctx.view.findOne(col(name), {}) : null
+      const who = await together(requireWrite(ctx), stored)
+      op.memberId = who.memberId
+      const meta = { op: 'set', name, row: op, existing: await stored }
+      const write = (row) => {
         checkFiles(name, row)
         return ctx.view.insert(col(name), row)
-      })
+      }
+      return hooked(fns, meta, ctx, write, { who })
     }
+    const stored = ctx.view.get(col(name), { id: op.id })
+    const who = await together(requireWrite(ctx), stored)
+    op.memberId = who.memberId
     // add on an existing id is an overwrite, same ownership rule as set
-    if (own) await requireOwn(ctx, await ctx.view.get(col(name), { id: op.id }))
-    await save(ctx, 'put', name, op)
+    if (own) requireOwn(who, await stored)
+    await save(ctx, 'put', name, op, { stored, who })
   }
   const update = (name, own) => async (op, ctx) => {
-    await requireWrite(ctx)
-    const existing = await ctx.view.get(col(name), { id: op.id })
+    const stored = ctx.view.get(col(name), { id: op.id })
+    const who = await together(requireWrite(ctx), stored)
+    const existing = await stored
     if (!existing) return
-    if (own) await requireOwn(ctx, existing)
+    if (own) requireOwn(who, existing)
     // memberId is attribution: derived here, never merged off the wire
-    const memberId = await getSignerMember(ctx.view, ctx.key)
-    await save(ctx, 'set', name, { ...existing, ...op, memberId })
+    const row = { ...existing, ...op, memberId: who.memberId }
+    await save(ctx, 'set', name, row, { stored: existing, who })
   }
   const remove = (name, own) => async (op, ctx) => {
-    await requireWrite(ctx)
     const fns = pick('del', ctx)
-    const existing = own || fns ? await ctx.view.get(col(name), { id: op.id }) : null
-    if (own) await requireOwn(ctx, existing)
+    const stored = own || fns ? ctx.view.get(col(name), { id: op.id }) : null
+    const who = await together(requireWrite(ctx), stored)
+    const existing = await stored
+    if (own) requireOwn(who, existing)
     const meta = { op: 'del', name, id: op.id, existing }
-    return hooked(fns, meta, ctx, () => ctx.view.delete(col(name), op))
+    return hooked(fns, meta, ctx, () => ctx.view.delete(col(name), op), { who })
   }
   // only REFUSED aborts a batch: every peer derives it. A body that does not decode skips one node
   const isRefusal = (err) => err?.isCeroError === true && err.code === 'REFUSED'
@@ -810,7 +829,7 @@ export function makeDispatcher({
       const ranked = can(r, ASSIGN) && grants(r, op.role) && outranks(r, existing.role)
       const meta = { op: 'set', name: 'members', id: op.id, row: next, existing, ranked }
       const write = (member) => insert(ctx.view, 'members', member)
-      row = await hooked(pick('set', ctx), meta, ctx, write, 'assign')
+      row = await hooked(pick('set', ctx), meta, ctx, write, { rule: 'assign' })
     } else {
       row = await save(ctx, 'set', 'members', next)
     }
@@ -869,7 +888,7 @@ export function makeDispatcher({
         await vacate()
         await ctx.view.delete(col('members'), { id: op.id })
       }
-      await hooked(pick('del', ctx), meta, ctx, write, 'remove')
+      await hooked(pick('del', ctx), meta, ctx, write, { rule: 'remove' })
     }
     // an invite they could hold, or saw, does not bring them back on its own: after a removal it is turned away, after
     // leaving it waits for a member to accept her again, so leaving first never dodges a removal
@@ -1003,11 +1022,12 @@ export function makeDispatcher({
   // writes, under her name, never over another, and taken out by either of them or by one who may
   // remove
   add('add-pass', async (op, ctx) => {
-    await requireWrite(ctx)
+    const stored = ctx.view.get(passes, { id: op.id })
+    const who = await together(requireWrite(ctx), stored)
     if (!(op.pass.byteLength <= MAX_PASS)) throw CeroError.REFUSED('pass')
-    if (await ctx.view.get(passes, { id: op.id })) throw CeroError.REFUSED('pass')
+    if (await stored) throw CeroError.REFUSED('pass')
     ctx.touched?.push(PASSES)
-    await ctx.view.insert(passes, { ...op, by: await getSignerMember(ctx.view, ctx.key) })
+    await ctx.view.insert(passes, { ...op, by: who.memberId })
   })
   add('del-pass', async (op, ctx) => {
     const row = await ctx.view.get(passes, { id: op.id })
@@ -1030,11 +1050,12 @@ export function makeDispatcher({
   const named = ({ keys, to, secret, confirm, reuse }) =>
     !keys?.byteLength || (to && secret && !confirm && !reuse && keys.byteLength <= MAX_PASS)
   add('add-invite', async (op, ctx) => {
-    await requireWrite(ctx)
-    if (await ctx.view.get(invites, { id: op.id })) throw CeroError.REFUSED('invite')
-    if (!capped(await getSignerRole(ctx.view, ctx.key), op)) throw CeroError.REFUSED('invite')
+    const stored = ctx.view.get(invites, { id: op.id })
+    const who = await together(requireWrite(ctx), stored)
+    if (await stored) throw CeroError.REFUSED('invite')
+    if (!capped(who.role, op)) throw CeroError.REFUSED('invite')
     if (!named(op)) throw CeroError.REFUSED('invite')
-    await save(ctx, 'put', 'invites', op)
+    await save(ctx, 'put', 'invites', op, { stored, who })
   })
   add('set-invite', async (op, ctx) => {
     const r = await getSignerRole(ctx.view, ctx.key)
@@ -1344,16 +1365,17 @@ export function makeDispatcher({
   })
 
   add('add-file', async (op, ctx) => {
-    await requireWrite(ctx)
-    await requireOwn(ctx, await ctx.view.get(col('files'), { id: op.id }))
-    const memberId = await getSignerMember(ctx.view, ctx.key)
-    await save(ctx, 'put', 'files', {
+    const stored = ctx.view.get(col('files'), { id: op.id })
+    const who = await together(requireWrite(ctx), stored)
+    requireOwn(who, await stored)
+    const row = {
       id: op.id,
       name: op.name ?? null,
-      memberId,
+      memberId: who.memberId,
       stamp: op.stamp ?? 0,
       from: op.from ?? null
-    })
+    }
+    await save(ctx, 'put', 'files', row, { stored, who })
   })
   add('set-file', update('files', true))
   add('del-file', remove('files', true))
@@ -1390,8 +1412,8 @@ export function makeDispatcher({
         const fns = pick(name, ctx)
         if (!fns?.after.length) return onerror(CeroError.UNKNOWN('action hook', name))
         // an action is a write: a core no member owns, or a reader's optimistic op, runs none
-        await requireWrite(ctx)
-        await hooked(fns, { op: name, name, row: op }, ctx, () => {})
+        const who = await requireWrite(ctx)
+        await hooked(fns, { op: name, name, row: op }, ctx, () => {}, { who })
       })
       continue
     }
@@ -1399,10 +1421,11 @@ export function makeDispatcher({
       add(`set-${name}`, upsert(name, SINGLE, false))
       // wipe the keyless single row (the dummy id in the op is ignored)
       add(`del-${name}`, async (op, ctx) => {
-        await requireWrite(ctx)
         const fns = pick('del', ctx)
-        const existing = fns ? await ctx.view.findOne(col(name), {}) : null
-        return hooked(fns, { op: 'del', name, existing }, ctx, () => ctx.view.delete(col(name), {}))
+        const stored = fns ? ctx.view.findOne(col(name), {}) : null
+        const who = await together(requireWrite(ctx), stored)
+        const meta = { op: 'del', name, existing: await stored }
+        return hooked(fns, meta, ctx, () => ctx.view.delete(col(name), {}), { who })
       })
       continue
     }
@@ -1435,9 +1458,11 @@ export function makeDispatcher({
       let refusal = null
       let changed = false
       const landed = []
+      let version = null
       for (const node of nodes) {
         // the version as it stands at this node, an upgrade earlier in the batch included
-        const stamp = Math.min(node.version, await versionOf(tx))
+        version ??= await versionOf(tx)
+        const stamp = Math.min(node.version, version)
         // replayed once this build reaches it
         if (stamp > contract()) {
           onskip(stamp)
@@ -1445,8 +1470,11 @@ export function makeDispatcher({
         }
         try {
           const seed = crypto.hash([node.key, c.encode(c.uint, node.length), node.value])
+          const op = await decode(node.value, stamp, tx)
+          // the one op that moves it, landed or not: the next node reads it again
+          if (op.name === upgrade) version = null
           // never a clock: the node's time is the same on every peer
-          await router.dispatch(await decode(node.value, stamp, tx), {
+          await router.dispatch(op, {
             view: tx,
             host: deferred,
             key: node.key,
