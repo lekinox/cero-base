@@ -284,21 +284,24 @@ export class Pairing extends ReadyResource {
     // a promise is settled here once it is kept or void, never by a read of its keys
     const done = inviter ? await this._done(requests) : []
     for (const { id } of done) await this.db.call('del-request', { id }).catch(safetyCatch)
+    // one reading of the clock for what is dropped and for the next wake: what runs out between
+    // the two would be neither dropped nor waited for
+    const now = Date.now()
     // apply has no clock: past its invite, a promise nobody kept is withdrawn here
     if (inviter && can(role, REMOVE)) {
       for (const row of requests) {
-        if (!row.promised || !expired(row)) continue
+        if (!row.promised || !expired(row, now)) continue
         await this.db.call('deny', { id: row.id, reason: 'expired' }).catch(safetyCatch)
       }
     }
     // past its expiry an invite is dropped, so the log stops admitting, and a spent one
     // forgotten, since no joiner uses it past then
     if (can(role, REMOVE)) {
-      for (const row of [...invites, ...spent].filter(expired)) {
+      for (const row of [...invites, ...spent].filter((row) => expired(row, now))) {
         await this.db.call('del-invite', { id: row.id }).catch(safetyCatch)
       }
     }
-    this._arm([...invites, ...requests, ...spent])
+    this._arm([...invites, ...requests, ...spent], now)
     // an admission is owed its keys until they are read; a promise, until done or past its invite
     const over = (row) => row.promised && (done.includes(row) || expired(row))
     const owed = inviter ? requests.filter((row) => row.admitted && !over(row)) : []
@@ -335,17 +338,17 @@ export class Pairing extends ReadyResource {
 
   // wakes the next _sync just past the nearest expiry: expired() only holds after it
   /** @private */
-  _arm(rows) {
+  _arm(rows, now) {
     clearTimeout(this._expiry)
     this._expiry = null
     // a sync that awaited past close arms nothing: _close cleared the timer already
     if (this.closing || this.closed) return
-    const live = rows.filter((row) => row.expires > 0 && !expired(row))
+    const live = rows.filter((row) => row.expires > 0 && !expired(row, now))
     const next = Math.min(...live.map((row) => row.expires))
     if (!Number.isFinite(next)) return
     this._expiry = setTimeout(
       () => this._sync().catch(safetyCatch),
-      Math.min(next - Date.now() + 1, MAX_DELAY)
+      Math.min(next - now + 1, MAX_DELAY)
     )
   }
 
@@ -815,8 +818,8 @@ function seal(answer, secret, reply) {
   return proof ? b4a.concat([proof, message]) : message
 }
 
-function expired({ expires }) {
-  return expires > 0 && Date.now() > expires
+function expired({ expires }, now = Date.now()) {
+  return expires > 0 && now > expires
 }
 
 // anyone can send to an address: what does not decode is dropped, never thrown
