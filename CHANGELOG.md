@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.6.2 (2026-11-30)
+
+### Bug Fixes
+
+- the mirror's gateway key comes from the environment (#100)
+- an invite that runs out between the check and the next wake is still dropped (#99)
+
+### Chores
+
+- every dependency on its latest release (#98)
+
 ## 3.6.1 (2026-11-30)
 
 ### Bug Fixes
