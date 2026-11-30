@@ -560,7 +560,43 @@ test('peers: a later instance reuses the key pair, a closed one refuses keys', a
   t.pass('the same key pair connects again')
 })
 
-test('peers: nothing dials before ready, and a failed ready leaves nothing running', async (t) => {
+// a device whose own listen waits until the returned function is called: an announce takes seconds on a real network
+function gate(dht) {
+  let open = null
+  const opened = new Promise((resolve) => (open = resolve))
+  const createServer = dht.createServer.bind(dht)
+  dht.createServer = (...args) => {
+    const server = createServer(...args)
+    const listen = server.listen.bind(server)
+    server.listen = async (keyPair) => {
+      await opened
+      return listen(keyPair)
+    }
+    return server
+  }
+  return open
+}
+
+test('peers: a key is dialed at once, while this device still announces itself', async (t) => {
+  const testnet = await makeTestnet(t)
+  const a = await makePeers(t, testnet)
+  const db = await makeDHT(t, testnet)
+  const listen = gate(db)
+  const keyPair = HyperDHT.keyPair()
+  const b = new Peers(db, keyPair)
+  t.teardown(() => b.close(), { order: 0 })
+  a.add(keyPair.publicKey)
+  b.add(a.keyPair.publicKey)
+  const ready = b.ready()
+  await waitFor(() => a.connections.size === 1 && b.connections.size === 1)
+  t.absent(b.opened, 'connected to a device that listens, before its own announce is done')
+  listen()
+  await ready
+  t.ok(b.opened, 'and open once it is')
+  t.is(b.connections.size, 1, 'on the same connection')
+})
+
+test('peers: nothing dials before ready, and a failed ready leaves nothing running: what it dialed closes', async (t) => {
   const testnet = await makeTestnet(t)
   const da = await makeDHT(t, testnet)
   const logA = dials(da)
@@ -575,7 +611,10 @@ test('peers: nothing dials before ready, and a failed ready leaves nothing runni
   t.is(logA.length, 0, 'nothing dialed before ready')
   await t.exception(second.ready())
   await second.close()
-  t.is(logA.length, 0, 'nothing dialed once it failed')
+  t.ok(
+    logA.every((d) => d.closed),
+    'what it dialed beside its listen closed with it'
+  )
 
   const destroyed = await makeDHT(t, testnet)
   const logD = dials(destroyed)
@@ -584,7 +623,10 @@ test('peers: nothing dials before ready, and a failed ready leaves nothing runni
   third.add(b.keyPair.publicKey)
   await t.exception(third.ready())
   await third.close()
-  t.is(logD.length, 0, 'nor on a destroyed DHT')
+  t.ok(
+    logD.every((d) => d.closed),
+    'on a destroyed DHT too'
+  )
   t.is(third._peers.get(hex(b.keyPair.publicKey)).timer, null, 'and no retry waits')
 
   // a key added before ready is dialed once it is: the other end here never dials
