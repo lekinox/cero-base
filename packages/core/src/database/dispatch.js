@@ -920,13 +920,27 @@ export function makeDispatcher({
   const asides = async (view) => since?.types[`@${ns}/epoch`]?.aside <= (await versionOf(view))
 
   // whether a rotation names a device with no seat and no promise where it lands. A promise row
-  // is one that stands: a removal takes those on its key, and past its invite a member withdraws it
+  // is one that stands: a removal takes those on its key, and past its invite a member withdraws it.
+  // The keys an open seat names are promised too, until their member comes: a key sealed to them
+  // owes no other
   async function outsider(view, wrapped) {
+    let seats = null
     for (const { id } of c.decode(wraps, wrapped)) {
       if (await getDevice(view, id)) continue
-      if (!(await view.get(requests, { id }))?.promised) return true
+      if ((await view.get(requests, { id }))?.promised) continue
+      seats ??= await seatKeys(view)
+      if (!seats.has(id)) return true
     }
     return false
+  }
+
+  // the device keys the invites that stand name: only a seat names any
+  async function seatKeys(view) {
+    const ids = new Set()
+    for (const { keys } of await view.find(invites, {}).toArray()) {
+      for (const key of keysOf(keys)) ids.add(hid.encode(key))
+    }
+    return ids
   }
 
   // an owner or an admin moves the version, so a room never waits on one person's device, and only
