@@ -9,9 +9,9 @@ import { Call } from '@cero-base/core/call'
 
 import { t } from '../lib/spec.js'
 import { Ref } from '../lib/refs.js'
-import { LANES, wire } from '../lib/line.js'
+import { LANES, muted, wire } from '../lib/line.js'
 import { Media, bindings } from '../lib/media.js'
-import { after, before, call, close, del, get, open, put } from '../lib/operators.js'
+import { after, before, call, close, del, get, open, put, supports } from '../lib/operators.js'
 
 /**
  * How often a device on a call beats, how long one stays silent before it is a ghost, how long a
@@ -50,8 +50,8 @@ const refs = {
     key: t.string,
     screen: t.bool
   }),
-  callStart: t.action({ to: t.json, over: t.string, key: t.string }),
-  callJoin: t.action({ call: t.string, to: t.json, key: t.string }),
+  callStart: t.action({ to: t.json, over: t.string, key: t.string, off: t.json }),
+  callJoin: t.action({ call: t.string, to: t.json, key: t.string, off: t.json }),
   callLeave: t.action({}),
   callEnd: t.action({ call: t.string }),
   callDeny: t.action({ call: t.string, reason: t.string }),
@@ -137,7 +137,7 @@ async function start(ctx) {
   const rung = ringing({}, named, memberId, ts)
   const fresh = { by: memberId, rung, denied: {}, ended: 0, endedBy: null, answered: false }
   const { data: started } = await put('calls', fresh)
-  await put('participants', seat(device, started.id, memberId, ts, row.key))
+  await put('participants', seat(device, started.id, memberId, ts, row.key, down(row.off)))
 }
 
 async function join(ctx) {
@@ -169,9 +169,20 @@ async function enter({ row, memberId, device, ts, get, put, set }, id, to) {
   if (to?.length || answered !== going.answered) {
     await set('calls', { id, rung, denied, answered })
   }
-  // back on the call it is on, a device keeps its flags
-  if (mine?.call === id) await set('participants', { id: device, at: ts })
-  else await put('participants', seat(device, id, memberId, ts, row.key))
+  const off = down(row.off)
+  // back on the call it is on, a device keeps its flags: a lane its stream has off goes off, none on
+  const dark = Object.fromEntries(off.map((lane) => [lane, false]))
+  if (mine?.call === id) await set('participants', { id: device, at: ts, ...dark })
+  else await put('participants', seat(device, id, memberId, ts, row.key, off))
+}
+
+// the lanes a device starts with off
+function down(off) {
+  if (off == null) return []
+  if (!Array.isArray(off) || !off.every((lane) => LANES.includes(lane))) {
+    throw CeroError.INVALID(`off takes ${LANES.join(' or ')}`)
+  }
+  return off
 }
 
 async function leave({ memberId, device, ts, get, set, del }) {
@@ -258,8 +269,8 @@ function ringing(rung, members, by, at) {
   return out
 }
 
-function seat(device, call, member, ts, key) {
-  const lanes = { audio: true, video: true, screen: false }
+function seat(device, call, member, ts, key, off) {
+  const lanes = { audio: !off.includes('audio'), video: !off.includes('video'), screen: false }
   return { id: device, call, member, ...lanes, at: ts, key: key || null }
 }
 
@@ -351,7 +362,7 @@ export class Calls {
    * @param {{ to?: string[] | null, stream?: MediaStream | null }} [opts]
    * @returns {Promise<Line>}
    */
-  async dial(room, { to = null, stream = null } = {}) {
+  async dial(room, { to = null, stream = null, off = muted(stream) } = {}) {
     if (!room.parent || !this.types.has(room.type)) {
       throw CeroError.INVALID('dial takes a handle of a type with calls')
     }
@@ -369,8 +380,8 @@ export class Calls {
       if (to) await line._add(to)
       return line
     }
-    if (this.lines.get(room.id) !== was) return this.dial(room, { to, stream })
-    const opening = this._open(room, to, stream, line)
+    if (this.lines.get(room.id) !== was) return this.dial(room, { to, stream, off })
+    const opening = this._open(room, to, stream, line, off)
     this.lines.set(room.id, opening)
     opening.catch(() => this.lines.get(room.id) === opening && this.lines.delete(room.id))
     return opening
@@ -418,7 +429,7 @@ export class Calls {
 
   // decided on this device's clock: a call someone is heard on is joined, any other is started anew
   /** @private */
-  async _open(room, to, stream, last) {
+  async _open(room, to, stream, last, off) {
     await last?._closing?.catch(() => {})
     // a key pair holds one transport at a time
     await this._hangups.get(room.id)
@@ -438,8 +449,13 @@ export class Calls {
       await call(room.callLeave)
       ;({ rows, live, mine } = await read())
     }
-    if (!live.length) await call(room.callStart, { to, over: rows[0]?.call ?? null, key })
-    else await call(room.callJoin, { call: live[0].call, to, key })
+    // what starts off rides with the start or the join where the room has that field, and follows
+    // it where it does not yet
+    const rides = off.length > 0 && (await supports(room.callStart, 'off'))
+    const dark = rides ? { off } : {}
+    if (!live.length) await call(room.callStart, { to, over: rows[0]?.call ?? null, key, ...dark })
+    else await call(room.callJoin, { call: live[0].call, to, key, ...dark })
+    if (!rides) for (const lane of off) await call(room.callLane, { lane, on: false })
     // back on its seat with a new line, which shares no screen: one its row still shows is taken down
     if (mine?.screen) await call(room.callLane, { lane: 'screen', on: false })
     return new Line(this, room, device, stream, keyPair)
@@ -839,6 +855,8 @@ export class Line {
     const run = async () => {
       if (this.closed) return
       const { mine, others } = await this._rows()
+      // closed while its rows were read: no timer is armed past its close
+      if (this.closed) return
       if (!mine) return this._drop()
       const now = this._calls.now()
       // a key two seats claim, or this device's own, is held for neither: whose it is cannot be told

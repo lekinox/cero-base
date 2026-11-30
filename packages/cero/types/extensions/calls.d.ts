@@ -60,7 +60,7 @@ export declare class Calls {
      * @param {{ to?: string[] | null, stream?: MediaStream | null }} [opts]
      * @returns {Promise<Line>}
      */
-    dial(room: import('../handle/index.js').Context, { to, stream }?: {
+    dial(room: import('../handle/index.js').Context, { to, stream, off }?: {
         to?: string[] | null;
         stream?: MediaStream | null;
     }): Promise<Line>;

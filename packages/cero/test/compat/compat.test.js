@@ -12,6 +12,7 @@ import { cero, open, put, set, get, invite, receive, schema, t } from '../../src
 import { receive as cold } from '../../src/push/index.js'
 import { build } from '../../src/build/index.js'
 import { contract } from '../../src/build/schemas.js'
+import { calls, handleSync, profileSync } from '../../src/extensions/index.js'
 import { serve } from '../../src/rpc/server.js'
 import { connect } from '../../src/rpc/client.js'
 import { makeMirror, makeTestnet, waitUntil } from '../helpers/index.js'
@@ -418,6 +419,95 @@ test(
     )
   }
 )
+
+// the app on the previous release, with calls once that release has them, and the same app shipped
+// and rebuilt on this one with calls
+async function withCalls() {
+  const { old } = await previous()
+  const { root } = JSON.parse(
+    await fs.readFile(join(fixtures, '.compat', 'previous.json'), 'utf-8')
+  )
+  const pkg = join(root, 'node_modules', '@cero-base', 'cero', 'src')
+  const was = await import(pathToFileURL(join(pkg, 'extensions', 'index.js')).href)
+  const { build: oldBuild } = await import(pathToFileURL(join(pkg, 'build', 'index.js')).href)
+  const extensions = {
+    old: [was.profileSync(), was.handleSync(), ...(was.calls ? [was.calls()] : [])],
+    now: [profileSync(), handleSync(), calls()]
+  }
+  const [from, to] = [join(root, 'spec-calls'), join(fixtures, '.build-compat-calls')]
+  for (const dir of [from, to]) await fs.rm(dir, { recursive: true, force: true })
+  await oldBuild(from, define(old), { extensions: extensions.old })
+  await fs.cp(from, to, { recursive: true })
+  await build(to, define({ schema, t }), { extensions: extensions.now })
+  const spec = async (dir) => (await import(pathToFileURL(join(dir, 'index.js')).href)).spec
+  return { calling: !!was.calls, extensions, before: await spec(from), shipped: await spec(to) }
+}
+
+test('compat: a device on this release dials in a room the previous release hosts, and neither reports an error', async (t) => {
+  const { old } = await previous()
+  const { calling, extensions, before, shipped } = await withCalls()
+  const testnet = await makeTestnet(t)
+  const theirErrors = []
+  const them = await old.cero(await t.tmp(), before, {
+    bootstrap: testnet.bootstrap,
+    extensions: extensions.old,
+    onerror: (err) => theirErrors.push(err)
+  })
+  t.teardown(() => them.close().catch(() => {}), { order: 5 })
+  const errors = []
+  const me = await cero(await t.tmp(), shipped, {
+    bootstrap: testnet.bootstrap,
+    extensions: extensions.now,
+    onerror: (err) => errors.push(err)
+  })
+  t.teardown(() => me.close().catch(() => {}), { order: 5 })
+  const theirs = await old.open(them.room, { name: 'shared' })
+  const mine = await open(me.room, await old.invite(theirs))
+  await waitUntil(() => mine.store.writable)
+  await old.put(theirs.messages, { text: 'before' })
+  await waitUntil(async () => (await get(mine.messages)).data.length === 1)
+
+  if (calling) {
+    const one = await cero.dial(mine)
+    const two = await old.dial(theirs)
+    const [seen] = await waitUntil(async () => {
+      const { data } = await get(one.peers)
+      return data.length === 1 && data
+    })
+    t.is(seen.member, them.id, 'this release sees the previous one on line.peers')
+    const [back] = await waitUntil(async () => {
+      const { data } = await old.get(two.peers)
+      return data.length === 1 && data
+    })
+    t.is(back.member, me.id, 'and the other way')
+    const { data: rows } = await get(mine.participants)
+    t.is(new Set(rows.map((row) => row.call)).size, 1, 'both on one call')
+  } else {
+    // the room is at the version its host is at, from before calls
+    const err = await cero.dial(mine).catch((e) => e)
+    t.is(err?.code, 'UNSUPPORTED', 'a room at a version without calls has no call to dial')
+    t.is(me._calls.lines.size, 0, 'and no line is left')
+    t.alike((await get(mine.participants)).data, [], 'nobody is on a call')
+    t.alike((await get(me.local.lines)).data, [], 'nor listed')
+  }
+
+  await put(mine.messages, { text: 'from now' })
+  await old.put(theirs.messages, { text: 'from before' })
+  await waitUntil(async () => (await get(mine.messages)).data.length === 3)
+  await waitUntil(async () => (await old.get(theirs.messages)).data.length === 3)
+  t.pass('messages still sync both ways')
+  t.is((await old.get(theirs.status)).data.behind, 0, 'the previous release skips nothing')
+  t.alike(
+    theirErrors.map((err) => err.message),
+    [],
+    'the previous release reports nothing'
+  )
+  t.alike(
+    errors.map((err) => err.message),
+    [],
+    'nor does this one'
+  )
+})
 
 test('compat: a store the previous release wrote joins a room as soon as this release opens it', async (t) => {
   const { old, before } = await previous()

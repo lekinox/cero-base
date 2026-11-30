@@ -38,8 +38,10 @@ names by id, or every other member who may write without it. With a call going, 
 members too. The same room gives the same line until it closes; two rooms give two lines, so a
 device can be on two calls, and one call at a time is your app's rule to keep, if it wants one.
 `stream` is your camera and microphone, as your platform gives it: Cero never opens a camera, and
-never turns on a track you turned off; only `cero.unmute` turns a lane on. A
-reader cannot dial: `NOT_WRITABLE`. `to` that is not a list of ids, or a `stream` that is no
+never turns on a track you turned off; only `cero.unmute` turns a lane on. A kind the stream has
+no track of turned on starts muted: the others see it so from the first moment. A
+reader cannot dial: `NOT_WRITABLE`. A room still at a version of your app from before calls has
+none yet: `UNSUPPORTED`, until an owner's device on the new build opens it. `to` that is not a list of ids, or a `stream` that is no
 `MediaStream`, is `INVALID`, and an id that is no member of the room `UNKNOWN`.
 
 `dial` decides on what this device sees: a call with another device heard on it is joined, any
@@ -63,7 +65,8 @@ device: this device's `onerror` gets `REFUSED`, its line closes, and nothing rin
 
 Show `stream` in a `<video>` with `srcObject`, or an `RTCView` on React Native. A device whose link
 drops stays in `line.peers` with `connected: false` and no media, and comes back on its own: a
-dropped link is no leave. That includes a device whose app is in the background: a suspended app
+dropped link is no leave. A connection not up 5 seconds after its offer, or 2 seconds after it
+dropped, is started over by the side that offers. That includes a device whose app is in the background: a suspended app
 holds no connection, and its media is back once it resumes. In a worker with no UI, `stream` and
 `screen` are `null`, and `connected` says whether this device holds a connection to that one.
 
