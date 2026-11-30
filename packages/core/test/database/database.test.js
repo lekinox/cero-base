@@ -1838,6 +1838,27 @@ test('before("put"): mutation in hook rewrites the stored row', async (t) => {
   t.is(data.text, 'HELLO', 'the hook decides what lands')
 })
 
+test('before("put"): a row the hook moves, or writes itself, lands over the row there as it stands then', async (t) => {
+  const { db } = await bootstrapped(t)
+  await db.put('messages', { text: 'kept' })
+  const [kept] = (await db.get('messages')).data
+  db.before('put', async (ctx) => {
+    if (ctx.row.text === 'moved') ctx.row.id = kept.id
+    if (ctx.row.text === 'twice') await ctx.put('messages', { id: ctx.row.id, text: 'first' })
+  })
+
+  await db.put('messages', { text: 'moved' })
+  const { data: moved } = await db.get('messages', kept.id)
+  t.is(moved.text, 'moved', 'the hook decides where it lands')
+  t.is(moved.index, kept.index, 'and it keeps the place of the row there')
+  t.is(moved.createdAt, kept.createdAt, 'and when that was first written')
+
+  const { data: submitted } = await db.put('messages', { text: 'twice' })
+  const { data: twice } = await db.get('messages', submitted.id)
+  t.is(twice.text, 'twice')
+  t.is(twice.index, kept.index + 1, 'it keeps the place of the row its hook wrote')
+})
+
 test('multiple before hooks chain in registration order', async (t) => {
   const { db } = await bootstrapped(t)
   const calls = []
