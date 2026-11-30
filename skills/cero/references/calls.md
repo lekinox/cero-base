@@ -41,7 +41,7 @@ device can be on two calls, and one call at a time is your app's rule to keep, i
 never turns on a track you turned off; only `cero.unmute` turns a lane on. A kind the stream has
 no track of turned on starts muted: the others see it so from the first moment. A
 reader cannot dial: `NOT_WRITABLE`. A room still at a version of your app from before calls has
-none yet: `UNSUPPORTED`, until an owner's device on the new build opens it. `to` that is not a list of ids, or a `stream` that is no
+none yet: `UNSUPPORTED`, until an owner's or an admin's device on the new build opens it. `to` that is not a list of ids, or a `stream` that is no
 `MediaStream`, is `INVALID`, and an id that is no member of the room `UNKNOWN`.
 
 `dial` decides on what this device sees: a call with another device heard on it is joined, any

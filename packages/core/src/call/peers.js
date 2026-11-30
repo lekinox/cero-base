@@ -86,7 +86,7 @@ export class Peers extends ReadyResource {
     this.keys = new Set()
     this.suspended = false
     /** @private */
-    this._listening = false
+    this._started = false
     /** @private @type {Map<string, Peer>} */
     this._peers = new Map()
     /** @private */
@@ -122,12 +122,26 @@ export class Peers extends ReadyResource {
     return this._peers.get(toId(key))?.conns.size > 0
   }
 
+  // dialed at once, beside its own announce: a device that listens already is one dial away, and an
+  // announce takes seconds no dial should wait for. One that cannot listen fails as it did, and what
+  // it dialed meanwhile goes with it: nothing closes an instance that never opened
   /** @private */
   async _open() {
-    await this._server.listen(this.keyPair)
-    this._listening = true
+    this._started = true
     this.dht.on('network-update', this._onupdate)
-    for (const peer of this._peers.values()) this._dial(peer)
+    try {
+      for (const peer of this._peers.values()) this._dial(peer)
+      await this._server.listen(this.keyPair)
+    } catch (err) {
+      this._started = false
+      this.dht.off('network-update', this._onupdate)
+      for (const peer of this._peers.values()) {
+        clearTimeout(peer.timer)
+        peer.timer = null
+      }
+      await this._drop()
+      throw err
+    }
   }
 
   /** @private */
@@ -140,7 +154,7 @@ export class Peers extends ReadyResource {
   }
 
   /**
-   * Hold a connection to `key` until it is removed, dialed once the instance is open. Its own key
+   * Hold a connection to `key` until it is removed, dialed as soon as the instance opens. Its own key
    * is skipped.
    *
    * @param {string | Uint8Array} key
@@ -233,7 +247,7 @@ export class Peers extends ReadyResource {
 
   /** @private */
   _wanted(id) {
-    return this._listening && !this.suspended && this.keys.has(id)
+    return this._started && !this.suspended && this.keys.has(id)
   }
 
   /** @private */
