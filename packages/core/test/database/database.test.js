@@ -4191,7 +4191,7 @@ test("version: a member's far-future stamp is an ordinary op, and nobody is behi
   t.ok(put, 'and the owner writes')
 })
 
-test("version: only an owner's upgrade raises it, a member's is refused", async (t) => {
+test("version: an owner's upgrade raises it, a member's is refused", async (t) => {
   const { a, b } = await members(t)
   t.is(await versionRow(a.db), null, 'a database at its start holds no row')
 
@@ -4234,7 +4234,7 @@ test('version: two owners end at the higher of their raises', async (t) => {
   )
 })
 
-test("version: only an owner's writable device raises it", async (t) => {
+test("version: a member's device and an owner's not seated yet leave it", async (t) => {
   const testnet = await makeTestnet(t)
   const topic = randomTopic()
   const a = await makePeer(t, testnet, { topic })
@@ -4270,6 +4270,44 @@ test("version: only an owner's writable device raises it", async (t) => {
     [...b.errors, ...c.errors].find((e) => e.rule === 'upgrade' || e.code === 'NOT_WRITABLE'),
     'and neither tried'
   )
+})
+
+test("version: an admin's upgrade raises it", async (t) => {
+  const { a, b } = await members(t)
+  await a.db.set('members', { id: b.identity.id, role: 'admin' })
+  await waitFor(async () => (await b.db.get('members', b.identity.id)).data?.role === 'admin')
+
+  const next = b.db.version + 1
+  await raise(b.db, next)
+  await waitFor(async () => (await versionRow(a.db)) === next)
+  t.pass("the owner's device applied it")
+  t.absent(
+    [...a.errors, ...b.errors].find((e) => e.rule === 'upgrade'),
+    'and it is no error'
+  )
+})
+
+test("version: an admin's device on a newer build raises it", async (t) => {
+  const testnet = await makeTestnet(t)
+  const topic = randomTopic()
+  const a = await makePeer(t, testnet, { topic })
+  await a.db.bootstrap({ name: 'a' })
+  const next = a.db.version + 1
+  const b = await makePeer(t, testnet, {
+    topic,
+    key: a.db.key,
+    encryptionKey: a.db.encryptionKey,
+    spec: rebuilt({ version: next, target: next })
+  })
+  await waitForConnection(a.network)
+  await admit(a.db, b.db)
+  await waitFor(() => b.db.writable)
+  t.is(await versionRow(a.db), null, 'as a member it leaves the version alone')
+
+  // the owner's device is on the older build: the room moves without it
+  await a.db.set('members', { id: b.identity.id, role: 'admin' })
+  await waitFor(async () => (await versionRow(a.db)) === next)
+  t.is(a.db.behind, next, 'and the older build is behind until it updates')
 })
 
 test('version: a raise that did not hold, as one a reorder voids, is written again after the next apply', async (t) => {

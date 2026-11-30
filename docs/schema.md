@@ -257,7 +257,7 @@ found through it.
 
 ### A handle's version
 
-The root and every handle each have a version of their own, `status.version`. A new one starts at the version its build asks for, and an owner's device on a newer build moves it there when
+The root and every handle each have a version of their own, `status.version`. A new one starts at the version its build asks for, and an owner's or an admin's device on a newer build moves it there when
 it opens it. Until then every device writes as the handle's version: what a newer build added and the
 handle does not have yet is left alone, and a write naming it throws `UNSUPPORTED`. A field is
 named by a value: `null`, `false`, `0` and `''` are how it reads where nothing wrote it, so a row
@@ -276,8 +276,8 @@ const v3 = cero.schema({
 })
 ```
 
-The build then asks handles for the version below the first thing held back, and an owner's device
-moves them no further. A later release removes the mark, and a handle turns it on once an owner's
+The build then asks handles for the version below the first thing held back, and an owner's or an admin's device
+moves them no further. A later release removes the mark, and a handle turns it on once an owner's or an admin's
 device has that release. In the app, check before showing it:
 
 ```js
