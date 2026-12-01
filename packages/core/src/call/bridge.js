@@ -172,6 +172,16 @@ export class Bridge extends EventEmitter {
     else keep(this._signals, message, SIGNALS)
   }
 
+  /**
+   * Tell the other end how loud this device speaks, while the channel is open; dropped before.
+   *
+   * @param {number} level
+   * @returns {void}
+   */
+  level(level) {
+    if (this.opened) this._channel.messages[2].send(level)
+  }
+
   /** @returns {Promise<void>} Resolves once the socket is closed. */
   close() {
     if (this._closing) return this._closing
@@ -198,7 +208,9 @@ export class Bridge extends EventEmitter {
       onclose: () => this.opened && this.close(),
       messages: [
         { encoding: Signal, onmessage: (message) => this._signal(message) },
-        { encoding: c.none, onmessage: () => this._routed() }
+        { encoding: c.none, onmessage: () => this._routed() },
+        // a release before it ignores it, as a channel ignores a message it does not declare
+        { encoding: c.uint, onmessage: (level) => this.emit('level', level) }
       ]
     })
     // the other end opened a second channel for the id while this one is open

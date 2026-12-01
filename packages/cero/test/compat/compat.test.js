@@ -472,9 +472,12 @@ test('compat: a device on this release dials in a room the previous release host
     const two = await old.dial(theirs)
     const [seen] = await waitUntil(async () => {
       const { data } = await get(one.peers)
-      return data.length === 1 && data
+      return data.length === 1 && data[0].connected && data
     })
     t.is(seen.member, them.id, 'this release sees the previous one on line.peers')
+    t.is(seen.level, 0, 'and reads 0 for it, as the previous release says no level')
+    // a level the previous release's channel does not know: it ignores it, and reports nothing
+    one._say(2)
     const [back] = await waitUntil(async () => {
       const { data } = await old.get(two.peers)
       return data.length === 1 && data

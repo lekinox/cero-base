@@ -244,7 +244,8 @@ export const main = {
     video: bool,
     sharing: bool,
     connected: bool,
-    reconnecting: bool
+    reconnecting: bool,
+    level: uint
   },
   // this device's microphone, camera and screen as its row shows them
   'line-lanes': {

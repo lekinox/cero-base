@@ -1001,6 +1001,44 @@ test('call: a datagram sent to a port arrives from the other port, and back', as
   ])
 })
 
+test('call: a level goes to every device on the call, and to one that connects later', async (t) => {
+  const testnet = await makeTestnet(t)
+  const a = await makeCall(t, testnet)
+  const b = await makeCall(t, testnet)
+  const c = await makeCall(t, testnet)
+  const heard = { b: [], c: [] }
+  b.call.on('level', (key, level) => heard.b.push([key, level]))
+  c.call.on('level', (key, level) => heard.c.push([key, level]))
+  a.call.set([b.key])
+  b.call.set([a.key])
+  await waitFor(() => a.call.peers.size === 1 && b.call.peers.size === 1)
+  a.call.level(2)
+  await waitFor(() => heard.b.length === 1)
+  t.alike(heard.b, [[hex(a.key), 2]], 'to the device it holds')
+  a.call.set([b.key, c.key])
+  c.call.set([a.key])
+  await waitFor(() => heard.c.length === 1)
+  t.alike(heard.c, [[hex(a.key), 2]], 'and to one that connects later, at once')
+})
+
+test('bridge: a channel of two messages, as the previous release opens it, ignores a level and goes on', async (t) => {
+  const testnet = await makeTestnet(t)
+  const a = await makePeers(t, testnet)
+  const b = await makePeers(t, testnet)
+  const [sa, sb] = await connect(a, b)
+  const xa = bridge(t, sa, 'x', a.dht.udx)
+  const old = rogue(sb, 'x')
+  const got = []
+  old.messages[0].onmessage = (data) => got.push(data)
+  await waitFor(() => xa.opened)
+  xa.level(3)
+  xa.signal(offer('after'))
+  await waitFor(() => got.length === 1)
+  t.ok(got[0].length > 0, 'the signal after it arrives')
+  t.absent(xa.closed || old.closed, 'and both ends stay open')
+  t.ok(joined(a, b), 'on the same connection')
+})
+
 test('call: a late listener learns of the peers already open', async (t) => {
   const testnet = await makeTestnet(t)
   const a = await makeCall(t, testnet)

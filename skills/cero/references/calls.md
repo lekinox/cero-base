@@ -62,6 +62,7 @@ device: this device's `onerror` gets `REFUSED`, its line closes, and nothing rin
 | `screen`       | the screen it shares, a `MediaStream`, while connected; `null` when it shares none  |
 | `connected`    | `true` while its media reaches this device; `false` while it connects or reconnects |
 | `reconnecting` | `true` while it is not reached but was before, since it came on the call            |
+| `level`        | 0 while nothing is heard from it, 1 to 3 by how loud it says it speaks              |
 
 Show `stream` in a `<video>` with `srcObject`, or an `RTCView` on React Native. A device whose link
 drops stays in `line.peers` with `connected: false` and no media, and comes back on its own: a
@@ -70,9 +71,15 @@ dropped, is started over by the side that offers. That includes a device whose a
 holds no connection, and its media is back once it resumes. In a worker with no UI, `stream` and
 `screen` are `null`, and `connected` says whether this device holds a connection to that one.
 
+Each device reads its own microphone four times a second, from its WebRTC, and tells the others its
+`level` when it changes: it rises at once, falls a step at a time and holds at 1 for half a second.
+The cost is the same on a call of two or of twenty. A muted device, or one whose WebRTC runs
+nowhere, says 0.
+
 With `changes: true`, a device joining is a change with `prev: null`, one leaving a change with
-`next: null`, a mute a change of `audio` or `video`, and media coming or going a change of `stream`,
-`screen` or `connected`. A new watch starts with everyone on the call.
+`next: null`, a mute a change of `audio` or `video`, media coming or going a change of `stream`,
+`screen` or `connected`, and a voice rising or falling a change of `level`. A new watch starts with
+everyone on the call.
 
 ## Mute and share
 
