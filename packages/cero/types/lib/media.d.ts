@@ -1,10 +1,15 @@
+/** The highest level a device says. */
+export declare const LOUDEST: number;
 /**
  * How long a connection may stay unconnected before the side that offers starts it over: from its
- * offer, and from a drop. A lost offer or answer heals at the first.
+ * offer, and from a drop. A lost offer or answer heals at the first. How often this device's
+ * microphone is read, and how long its level stays at 1 after its last loud reading.
  */
 export declare const durations: {
     deadline: number;
     grace: number;
+    sample: number;
+    hold: number;
 };
 export type Bindings = {
     RTCPeerConnection: typeof RTCPeerConnection;
@@ -102,6 +107,8 @@ export declare class Media {
     /** @private */
     _onerror;
     /** @private */
+    _onlevel;
+    /** @private */
     _self;
     /** @private @type {Map<string, number>} */
     _taken;
@@ -109,14 +116,25 @@ export declare class Media {
     _row;
     /** @private @type {Map<string, Conn>} */
     _conns;
+    /** @private */
+    _level;
+    /** @private */
+    _round;
+    /** @private */
+    _loud;
+    /** @private @type {{ energy: number, duration: number } | null} */
+    _last;
+    /** @private @type {ReturnType<typeof setTimeout> | null} */
+    _sampling;
     /**
      * @param {Bindings} webrtc
-     * @param {{ send: (id: string, port: number, data: Signal) => void, onchange: () => void, onerror: (err: Error) => void }} opts  `send` a signal to the device on `port`.
+     * @param {{ send: (id: string, port: number, data: Signal) => void, onchange: () => void, onerror: (err: Error) => void, onlevel: (level: number) => void }} opts  `send` a signal to the device on `port`; `onlevel` when how loud this device speaks moves, from 0 to 3.
      */
-    constructor(webrtc: Bindings, { send, onchange, onerror }: {
+    constructor(webrtc: Bindings, { send, onchange, onerror, onlevel }: {
         send: (id: string, port: number, data: Signal) => void;
         onchange: () => void;
         onerror: (err: Error) => void;
+        onlevel: (level: number) => void;
     });
     /**
      * Take the worker's side as it is now: a new port rebuilds that device's connection, and the
@@ -164,6 +182,14 @@ export declare class Media {
     private _due;
     /** @private */
     private _state;
+    /** @private */
+    private _listen;
+    /** @private */
+    private _source;
+    /** @private */
+    private _hear;
+    /** @private */
+    private _say;
     /** @private */
     private _turn;
     /** @private */

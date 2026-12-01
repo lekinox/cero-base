@@ -74,6 +74,13 @@ export declare class Bridge extends EventEmitter {
         type: 'offer' | 'answer';
         sdp: string;
     }): void;
+    /**
+     * Tell the other end how loud this device speaks, while the channel is open; dropped before.
+     *
+     * @param {number} level
+     * @returns {void}
+     */
+    level(level: number): void;
     /** @returns {Promise<void>} Resolves once the socket is closed. */
     close(): Promise<void>;
     /** @private */

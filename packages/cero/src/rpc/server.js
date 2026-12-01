@@ -58,7 +58,9 @@ const VERBS = new Map(
     // the UI's microphone, camera or screen, on or off: the worker's line writes the flag
     lane: (line, name, on) => lined(line)._lane(name, on),
     // the UI's WebRTC reaches the other devices through the worker's line
-    signal: (line, id, port, data) => lined(line)._signal(id, port, data)
+    signal: (line, id, port, data) => lined(line)._signal(id, port, data),
+    // how loud the UI's microphone is, for the worker's line to tell the others
+    level: (line, level) => lined(line)._say(level)
   })
 )
 

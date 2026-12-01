@@ -7,12 +7,17 @@ const CONFIG = { iceServers: [], rtcpMuxPolicy: 'require', bundlePolicy: 'max-bu
 // by mid, in the order the offerer adds them
 const LANES = ['audio', 'video', 'screen']
 const KINDS = ['audio', 'video', 'video']
+// how loud this device's microphone is, from 0 to 1, for a level of 1, 2 and 3
+const STEPS = [0.015, 0.05, 0.15]
+/** The highest level a device says. */
+export const LOUDEST = STEPS.length
 
 /**
  * How long a connection may stay unconnected before the side that offers starts it over: from its
- * offer, and from a drop. A lost offer or answer heals at the first.
+ * offer, and from a drop. A lost offer or answer heals at the first. How often this device's
+ * microphone is read, and how long its level stays at 1 after its last loud reading.
  */
-export const durations = { deadline: 5000, grace: 2000 }
+export const durations = { deadline: 5000, grace: 2000, sample: 250, hold: 500 }
 
 /**
  * @typedef {object} Bindings  The WebRTC a line's media runs on: `react-native-webrtc`, or a window's own.
@@ -56,9 +61,9 @@ export function bindings(webrtc) {
 export class Media {
   /**
    * @param {Bindings} webrtc
-   * @param {{ send: (id: string, port: number, data: Signal) => void, onchange: () => void, onerror: (err: Error) => void }} opts  `send` a signal to the device on `port`.
+   * @param {{ send: (id: string, port: number, data: Signal) => void, onchange: () => void, onerror: (err: Error) => void, onlevel: (level: number) => void }} opts  `send` a signal to the device on `port`; `onlevel` when how loud this device speaks moves, from 0 to 3.
    */
-  constructor(webrtc, { send, onchange, onerror }) {
+  constructor(webrtc, { send, onchange, onerror, onlevel }) {
     this.webrtc = webrtc
     /** @type {MediaStream | null} The camera and microphone. */
     this.camera = null
@@ -73,6 +78,8 @@ export class Media {
     /** @private */
     this._onerror = onerror
     /** @private */
+    this._onlevel = onlevel
+    /** @private */
     this._self = ''
     // the last description taken from each device
     /** @private @type {Map<string, number>} */
@@ -82,6 +89,20 @@ export class Media {
     this._row = null
     /** @private @type {Map<string, Conn>} */
     this._conns = new Map()
+    // how loud this device speaks, as it last said
+    /** @private */
+    this._level = 0
+    /** @private */
+    this._round = 0
+    // the round of its last loud reading
+    /** @private */
+    this._loud = -Infinity
+    // the totals it read last
+    /** @private @type {{ energy: number, duration: number } | null} */
+    this._last = null
+    // the next reading, while its microphone is on and a device can hear it
+    /** @private @type {ReturnType<typeof setTimeout> | null} */
+    this._sampling = null
   }
 
   /**
@@ -98,6 +119,7 @@ export class Media {
     const moved = LANES.some((lane) => this._row?.[lane] !== self[lane])
     this._row = self
     if (moved) for (const conn of this._conns.values()) this._attach(conn, [0, 1, 2])
+    this._listen()
     const ports = new Map(peers.map(({ id, port }) => [id, port]))
     for (const [id, conn] of this._conns) if (ports.get(id) !== conn.port) this._drop(conn)
     for (const [id, port] of ports) if (!this._conns.has(id)) this._open(id, port)
@@ -134,6 +156,7 @@ export class Media {
       if (this.muted[lane]) for (const track of tracks(stream, lane)) track.enabled = false
     }
     for (const conn of this._conns.values()) this._attach(conn, [0, 1])
+    this._listen()
   }
 
   /** @param {MediaStream | null} stream  A screen, or none. */
@@ -150,10 +173,13 @@ export class Media {
     this.muted[lane] = !on
     for (const track of tracks(this.camera, lane)) track.enabled = on
     for (const conn of this._conns.values()) this._attach(conn, [LANES.indexOf(lane)])
+    this._listen()
   }
 
   close() {
     this.closed = true
+    clearTimeout(this._sampling)
+    this._sampling = null
     for (const conn of this._conns.values()) this._drop(conn)
   }
 
@@ -262,7 +288,69 @@ export class Media {
       const { MediaStream } = this.webrtc
       conn.streams = { stream: new MediaStream([audio, video]), screen: new MediaStream([screen]) }
     }
+    this._listen()
     this._onchange()
+  }
+
+  // one reading a round, however many devices are on the call; with nothing to read, it says 0 and
+  // starts over from its next reading
+  /** @private */
+  _listen() {
+    if (this._sampling) return
+    if (!this._source()) {
+      this._loud = -Infinity
+      return this._say(0)
+    }
+    this._sampling = setTimeout(async () => {
+      const from = this._source()
+      this._round++
+      if (from) await this._hear(from)
+      this._sampling = null
+      this._listen()
+    }, durations.sample)
+  }
+
+  // this device's microphone as one connection sends it: its audio sender, else the connection
+  /** @private */
+  _source() {
+    if (!this._track('audio')) return null
+    for (const conn of this._conns.values()) {
+      if (conn.pc.connectionState !== 'connected') continue
+      const { sender } = conn.lanes[0]
+      if (typeof sender.getStats === 'function') return sender
+      if (typeof conn.pc.getStats === 'function') return conn.pc
+    }
+    return null
+  }
+
+  /** @private */
+  async _hear(from) {
+    const stats = await microphone(from).catch(() => null)
+    // a reading that lands after its connection closed, or the microphone went off, says nothing
+    if (!stats || this._source() !== from) return
+    const { totalAudioEnergy: energy, totalSamplesDuration: duration, audioLevel } = stats
+    let sound = audioLevel ?? 0
+    if (typeof energy === 'number' && typeof duration === 'number') {
+      const last = this._last
+      this._last = { energy, duration }
+      // over the time since the reading before: the root of the energy over the duration
+      const span = last ? duration - last.duration : 0
+      sound = span > 0 ? Math.sqrt((energy - last.energy) / span) : 0
+    }
+    const heard = STEPS.filter((step) => sound >= step).length
+    if (heard) this._loud = this._round
+    // up at once, down a step a reading, and 1 through the hold before 0
+    let level = Math.max(heard, this._level - 1)
+    if (!level && this._round - this._loud < Math.ceil(durations.hold / durations.sample)) level = 1
+    this._say(level)
+  }
+
+  // the others are told only when the level moves, never on a reading
+  /** @private */
+  _say(level) {
+    if (level === this._level) return
+    this._level = level
+    this._onlevel(level)
   }
 
   /** @private */
@@ -287,6 +375,14 @@ function laned(transceivers) {
     transceivers.find((t) => t.mid === String(i) && t.receiver.track?.kind === kind)
   )
   return transceivers.length === KINDS.length && lanes.every(Boolean) ? lanes : null
+}
+
+// the statistics of this device's microphone
+async function microphone(from) {
+  for (const stats of (await from.getStats()).values()) {
+    if (stats.type === 'media-source' && stats.kind === 'audio') return stats
+  }
+  return null
 }
 
 function tracks(stream, lane) {

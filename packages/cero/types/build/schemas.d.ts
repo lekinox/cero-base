@@ -183,6 +183,7 @@ export declare const main: {
         sharing: import("@cero-base/core").Prim;
         connected: import("@cero-base/core").Prim;
         reconnecting: import("@cero-base/core").Prim;
+        level: import("@cero-base/core").Prim;
     };
     'line-lanes': {
         id: import("@cero-base/core").Prim;
