@@ -130,6 +130,8 @@ export declare class Line {
     _levels;
     /** @private @type {ReturnType<typeof setTimeout> | null} */
     _soon;
+    /** @private */
+    _late;
     /** @private @type {import('../lib/media.js').Bridge['self']} */
     _mine;
     /** @private */
@@ -187,6 +189,8 @@ export declare class Line {
     private _say;
     /** @private */
     private _voice;
+    /** @private */
+    private _sound;
     /** @private */
     private _at;
     /** @private */

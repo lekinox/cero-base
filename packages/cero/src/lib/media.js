@@ -17,7 +17,7 @@ export const LOUDEST = STEPS.length
  * offer, and from a drop. A lost offer or answer heals at the first. How often this device's
  * microphone is read, and how long its level stays at 1 after its last loud reading.
  */
-export const durations = { deadline: 5000, grace: 2000, sample: 250, hold: 500 }
+export const durations = { deadline: 5000, grace: 2000, sample: 100, hold: 500 }
 
 /**
  * @typedef {object} Bindings  The WebRTC a line's media runs on: `react-native-webrtc`, or a window's own.
