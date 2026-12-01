@@ -19,7 +19,7 @@ export { Peers, Bridge }
  * The media transport of one call: a connection to each device in it and, over each, a local port
  * for the app's WebRTC to send to. Events: `'peer'(key, port)` when a device's port opens or
  * changes, also for the ones already open when a listener is added; `'peer-close'(key)` once no
- * connection to it is open or opening; `'signal'(key, { type, sdp })`.
+ * connection to it is open or opening; `'signal'(key, { type, sdp })`; `'level'(key, level)`.
  */
 export class Call extends ReadyResource {
   /** @param {CallOpts} opts */
@@ -35,6 +35,8 @@ export class Call extends ReadyResource {
     this.peers = new Map()
     /** @private @type {Map<Bridge, string>} Oldest first. */
     this._bridges = new Map()
+    /** @private */
+    this._level = 0
     this._peers.on('connection', (stream) => this._bridge(stream))
     this._peers.on('gone', (id) => this._announce(id))
     this.on('newListener', (event, fn) => event === 'peer' && this._replay(fn))
@@ -80,6 +82,17 @@ export class Call extends ReadyResource {
     else encode(signal) // one that is no description throws, whether or not it would be sent
   }
 
+  /**
+   * Tell every device how loud this one speaks, and each that connects later.
+   *
+   * @param {number} level
+   * @returns {void}
+   */
+  level(level) {
+    this._level = level
+    for (const bridge of this._bridges.keys()) bridge.level(level)
+  }
+
   /** @returns {Promise<void>} */
   suspend() {
     return this._peers.suspend()
@@ -95,8 +108,12 @@ export class Call extends ReadyResource {
     const id = b4a.toString(stream.remotePublicKey, 'hex')
     const bridge = new Bridge(stream, { id: this.id, udx: this.dht.udx })
     this._bridges.set(bridge, id)
-    bridge.on('open', () => this._announce(id))
+    bridge.on('open', () => {
+      this._announce(id)
+      if (this._level) bridge.level(this._level)
+    })
     bridge.on('signal', (data) => this._heard(bridge, id, data))
+    bridge.on('level', (level) => this.emit('level', id, level))
     bridge.on('close', () => {
       this._bridges.delete(bridge)
       this._announce(id)

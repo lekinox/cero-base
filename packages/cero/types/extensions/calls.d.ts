@@ -126,6 +126,10 @@ export declare class Line {
     _signals;
     /** @private */
     _seq;
+    /** @private @type {Map<string, number>} */
+    _levels;
+    /** @private @type {ReturnType<typeof setTimeout> | null} */
+    _soon;
     /** @private @type {import('../lib/media.js').Bridge['self']} */
     _mine;
     /** @private */
@@ -179,6 +183,10 @@ export declare class Line {
     private _share;
     /** @private */
     private _signal;
+    /** @private */
+    private _say;
+    /** @private */
+    private _voice;
     /** @private */
     private _at;
     /** @private */

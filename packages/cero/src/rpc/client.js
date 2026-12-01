@@ -746,7 +746,8 @@ class Line {
       ? new Media(webrtc, {
           send: (peer, port, data) => this._verb('signal', peer, port, data).catch(report),
           onchange: () => this._changed(),
-          onerror: report
+          onerror: report,
+          onlevel: (level) => this._verb('level', level).catch(report)
         })
       : null
     const peers = this.watch('peers')

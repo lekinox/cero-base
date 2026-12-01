@@ -34,7 +34,7 @@ export type CallOpts = {
  * The media transport of one call: a connection to each device in it and, over each, a local port
  * for the app's WebRTC to send to. Events: `'peer'(key, port)` when a device's port opens or
  * changes, also for the ones already open when a listener is added; `'peer-close'(key)` once no
- * connection to it is open or opening; `'signal'(key, { type, sdp })`.
+ * connection to it is open or opening; `'signal'(key, { type, sdp })`; `'level'(key, level)`.
  */
 export declare class Call extends ReadyResource {
     /** @private */
@@ -46,6 +46,8 @@ export declare class Call extends ReadyResource {
     peers: Map<string, number>;
     /** @private @type {Map<Bridge, string>} Oldest first. */
     _bridges;
+    /** @private */
+    _level;
     /** @param {CallOpts} opts */
     constructor({ dht, keyPair, id, relayThrough }?: CallOpts);
     /** @returns {Map<string, import('@hyperswarm/secret-stream')>} The open connection to each device. */
@@ -72,6 +74,13 @@ export declare class Call extends ReadyResource {
         type: 'offer' | 'answer';
         sdp: string;
     }): void;
+    /**
+     * Tell every device how loud this one speaks, and each that connects later.
+     *
+     * @param {number} level
+     * @returns {void}
+     */
+    level(level: number): void;
     /** @returns {Promise<void>} */
     suspend(): Promise<void>;
     /** @returns {Promise<void>} */

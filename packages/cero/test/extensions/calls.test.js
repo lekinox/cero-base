@@ -277,7 +277,8 @@ test('dial: two devices on a room see each other on line.peers', async (t) => {
       video: true,
       connected: true,
       reconnecting: false,
-      sharing: false
+      sharing: false,
+      level: 0
     },
     'with no WebRTC here, connected once the link to it is up, and no media'
   )
@@ -1473,7 +1474,8 @@ test('rpc: every verb runs in the worker as in process', async (t) => {
     video: true,
     connected: true,
     reconnecting: false,
-    sharing: false
+    sharing: false,
+    level: 0
   })
   await cero.share(line.screen, camera)
   t.is(

@@ -4,9 +4,13 @@ const LAN = '192.168.1.20'
 let next = 40000
 
 // a WebRTC with no media, one per device: each connection records what it is given, gathers
-// candidates on the LAN and on 127.0.0.1, and connects once it has both descriptions
-export function webrtc() {
+// candidates on the LAN and on 127.0.0.1, and connects once it has both descriptions. Its
+// statistics give the microphone at the `level` a test sets, `read` counts them and `by` says what
+// read last: totals of energy and duration, `audioLevel` alone with `stats: 'level'`, none with
+// `'none'`, a rejection with `'fail'`; with `senders: true` the audio sender reads them too
+export function webrtc({ stats = 'energy', senders = false } = {}) {
   const pcs = []
+  const rtc = { level: 0, read: 0, by: null }
 
   class MediaStreamTrack {
     constructor(kind) {
@@ -35,7 +39,7 @@ export function webrtc() {
     }
   }
 
-  function transceiver(kind, direction, mid = null) {
+  function transceiver(kind, direction, mid, pc) {
     const sender = {
       track: null,
       tracks: [],
@@ -43,6 +47,9 @@ export function webrtc() {
         sender.track = track
         sender.tracks.push(track)
       }
+    }
+    if (senders && kind === 'audio' && stats !== 'none') {
+      sender.getStats = async () => pc.report('sender')
     }
     return { kind, mid, direction, sender, receiver: { track: new MediaStreamTrack(kind) } }
   }
@@ -58,7 +65,39 @@ export function webrtc() {
       this.port = ++next
       this.transceivers = []
       this.listeners = new Map()
+      this.energy = 0
+      this.duration = 0
       pcs.push(this)
+    }
+
+    async getStats() {
+      return this.report('pc')
+    }
+
+    // a quarter second more of the microphone at the level the test set, each time it is read
+    report(by) {
+      rtc.read++
+      rtc.by = by
+      if (stats === 'fail') throw new Error('no statistics')
+      this.duration += 0.25
+      this.energy += rtc.level ** 2 * 0.25
+      const source =
+        stats === 'level'
+          ? { type: 'media-source', kind: 'audio', audioLevel: rtc.level }
+          : {
+              type: 'media-source',
+              kind: 'audio',
+              totalAudioEnergy: this.energy,
+              totalSamplesDuration: this.duration
+            }
+      return new Map([
+        [
+          'in',
+          { type: 'inbound-rtp', kind: 'audio', totalAudioEnergy: 9, totalSamplesDuration: 1 }
+        ],
+        ['video', { type: 'media-source', kind: 'video' }],
+        ['mic', source]
+      ])
     }
 
     addEventListener(type, fn) {
@@ -71,7 +110,7 @@ export function webrtc() {
     }
 
     addTransceiver(kind, { direction }) {
-      const added = transceiver(kind, direction)
+      const added = transceiver(kind, direction, null, this)
       this.transceivers.push(added)
       return added
     }
@@ -103,7 +142,7 @@ export function webrtc() {
       this.remotes.push(description)
       if (description.type === 'offer' && !this.transceivers.length) {
         for (const media of parse(description.sdp).media) {
-          this.transceivers.push(transceiver(media.type, 'recvonly', String(media.mid)))
+          this.transceivers.push(transceiver(media.type, 'recvonly', String(media.mid), this))
         }
       }
       this.check()
@@ -161,8 +200,9 @@ export function webrtc() {
     }
   }
 
+  if (stats === 'none') delete RTCPeerConnection.prototype.getStats
   const camera = () =>
     new MediaStream([new MediaStreamTrack('audio'), new MediaStreamTrack('video')])
   const screen = () => new MediaStream([new MediaStreamTrack('video')])
-  return { RTCPeerConnection, MediaStream, pcs, camera, screen }
+  return Object.assign(rtc, { RTCPeerConnection, MediaStream, pcs, camera, screen })
 }
