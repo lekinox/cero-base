@@ -1285,8 +1285,10 @@ test('media: the level of a device whose connection drops, or that mutes, reads 
   one._levels.delete(b.device)
   a.rtc.level = 0
   await cero.resume(a.me)
-  const [back] = await linked(two, 1)
-  t.is(back.level, 0, 'back and silent, it reads 0')
+  await linked(two, 1)
+  // its side may not have seen the drop: what is left of its fall and its hold at 1 runs first
+  await waitUntil(async () => (await cero.get(two.peers)).data[0]?.level === 0)
+  t.pass('back and silent, it reads 0')
 
   a.rtc.level = 0.1
   await waitUntil(async () => (await cero.get(two.peers)).data[0]?.level === 2)
