@@ -1274,6 +1274,15 @@ test('media: the level of a device whose connection drops, or that mutes, reads 
     return data[0]?.connected === false && data
   })
   t.is(away.level, 0, 'its connection down, its level reads 0')
+  // a connection gone is heard of apart from its port closing, whichever comes first: a level left from before it
+  // reads 0 while the connection is down
+  one._levels.set(b.device, 2)
+  t.is(
+    one._entry({ id: b.device, audio: true }).level,
+    0,
+    'and a level left from before reads 0 while it is down'
+  )
+  one._levels.delete(b.device)
   a.rtc.level = 0
   await cero.resume(a.me)
   const [back] = await linked(two, 1)
@@ -1292,7 +1301,7 @@ test('media: the level of a device whose connection drops, or that mutes, reads 
   quiet(t, people)
 })
 
-test('media: the app hears of the levels others send once a round at most, and a level above 3 or from no device on the call changes nothing', async (t) => {
+test('media: the app hears of a level another sends at once, of those that follow once a round at most, and a level above 3 or from no device on the call changes nothing', async (t) => {
   const { people } = await ward(t, ['rpc', 'local'])
   const [a, b] = people
   const one = await cero.dial(a.room, { stream: a.rtc.camera() })
@@ -1302,9 +1311,12 @@ test('media: the app hears of the levels others send once a round at most, and a
   const key = hex((await cero.get(b.room.participants, a.device)).data.key)
   let told = 0
   two._onPeers(() => told++)
+  two._voice(key, 3)
+  t.is(told, 1, 'the first level, told at once')
   for (let i = 0; i < 200; i++) two._voice(key, 1 + (i % 3))
-  await waitUntil(() => told > 0 && two._soon === null)
-  t.is(told, 1, 'two hundred levels, told once')
+  t.is(told, 1, 'two hundred more in its round, nothing yet')
+  await waitUntil(() => told > 1 && two._soon === null)
+  t.is(told, 2, 'then told once')
   const level = async () => (await cero.get(two.peers)).data[0].level
   t.is(await level(), 2, 'the last of them')
   two._voice(key, 9)
