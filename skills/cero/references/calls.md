@@ -71,8 +71,9 @@ dropped, is started over by the side that offers. That includes a device whose a
 holds no connection, and its media is back once it resumes. In a worker with no UI, `stream` and
 `screen` are `null`, and `connected` says whether this device holds a connection to that one.
 
-Each device reads its own microphone four times a second, from its WebRTC, and tells the others its
+Each device reads its own microphone ten times a second, from its WebRTC, and tells the others its
 `level` when it changes: it rises at once, falls a step at a time and holds at 1 for half a second.
+The app hears of a level as it arrives, then ten times a second at most.
 The cost is the same on a call of two or of twenty. A muted device, or one whose WebRTC runs
 nowhere, says 0.
 

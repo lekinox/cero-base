@@ -608,9 +608,11 @@ export class Line {
     // how loud each device says it speaks, kept in memory only
     /** @private @type {Map<string, number>} */
     this._levels = new Map()
-    // the app hears of the levels once a round at most, whatever the devices send
+    // the app hears of a level at once, then once a round at most, whatever the devices send
     /** @private @type {ReturnType<typeof setTimeout> | null} */
     this._soon = null
+    /** @private */
+    this._late = false
     // this device's lanes as its row shows them, which a UI that starts over takes its mutes from
     /** @private @type {import('../lib/media.js').Bridge['self']} */
     this._mine = null
@@ -743,9 +745,18 @@ export class Line {
     const id = this._keys.get(key)
     if (!id || level > LOUDEST) return
     this._levels.set(id, level)
-    this._soon ??= setTimeout(() => {
+    if (this._soon) this._late = true
+    else this._sound()
+  }
+
+  // the app hears of a level at once, and of those that come within the round after it once, at its end
+  /** @private */
+  _sound() {
+    this._late = false
+    this._changed()
+    this._soon = setTimeout(() => {
       this._soon = null
-      this._changed()
+      if (this._late) this._sound()
     }, sampling.sample)
   }
 
@@ -818,7 +829,8 @@ export class Line {
     const media = this._media?.entry(id, screen) ?? { stream: null, screen: null, connected }
     // reached before and not now: it is coming back, not arriving
     const reconnecting = !connected && this._met.has(id)
-    const level = audio ? (this._levels.get(id) ?? 0) : 0
+    // heard only while it is: a level from before its connection dropped is not shown
+    const level = audio && media.connected ? (this._levels.get(id) ?? 0) : 0
     return { id, member, audio, video, sharing: screen, reconnecting, level, ...media }
   }
 
