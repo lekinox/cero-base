@@ -13,7 +13,7 @@ import { build } from '../../src/build/index.js'
 import { calls } from '../../src/extensions/index.js'
 import { serve } from '../../src/rpc/server.js'
 import { connect } from '../../src/rpc/client.js'
-import { durations as waits } from '../../src/lib/media.js'
+import { Media, durations as waits } from '../../src/lib/media.js'
 import { makeTestnet, waitUntil } from '../helpers/index.js'
 import { webrtc } from '../fixtures/webrtc.js'
 
@@ -46,16 +46,16 @@ function pipe() {
   return [a, b]
 }
 
-// a device whose UI runs Cero itself, or one whose UI reaches its worker over RPC
+// a device whose UI runs Cero itself, one whose UI reaches its worker over RPC, or a worker with no WebRTC
 async function device(t, testnet, how) {
   const rtc = webrtc()
   const errors = []
   const onerror = (err) => errors.push(err)
-  if (how === 'local') {
+  if (how !== 'rpc') {
     const me = await cero(await t.tmp(), spec, {
       bootstrap: testnet.bootstrap,
       extensions,
-      webrtc: rtc,
+      webrtc: how === 'local' ? rtc : null,
       onerror
     })
     t.teardown(() => me.close().catch(() => {}), { order: 5 })
@@ -145,6 +145,33 @@ function uncaught(t) {
   process.on('uncaughtException', fn)
   t.teardown(() => process.off('uncaughtException', fn))
   return seen
+}
+
+// short rounds and hold for the test, restored after it
+function sampling(t, durations) {
+  const was = { ...waits }
+  Object.assign(waits, durations)
+  t.teardown(() => Object.assign(waits, was))
+}
+
+// the media of device z alone, its microphone on, with a connection up to each of `ids`, which z
+// offers; `said` holds each level it says with the readings taken by then
+function up(rtc, ids = ['a']) {
+  const said = []
+  const errors = []
+  const media = new Media(rtc, {
+    send: () => {},
+    onchange: () => {},
+    onerror: (err) => errors.push(err),
+    onlevel: (level) => said.push([level, rtc.read])
+  })
+  media.update({
+    self: { id: 'z', audio: true, video: true, screen: false },
+    peers: ids.map((id, i) => ({ id, port: i + 1 }))
+  })
+  media.share(rtc.camera())
+  for (const pc of rtc.pcs) pc.state('connected')
+  return { media, said, errors }
 }
 
 // the app dies with its line open: no leave reaches the log
@@ -1076,5 +1103,216 @@ test('media: a verb on its way as the line closes finds it closed, and the worke
   release()
   await waitUntil(() => !a.server.handles.has(one.id))
   t.pass('and lets it go once the UI has')
+  quiet(t, people)
+})
+
+test('media: a device that speaks shows its level on every other, 1, 2 or 3 by how loud, and muted listeners read nothing', async (t) => {
+  sampling(t, { sample: 10 })
+  const { people } = await ward(t, ['rpc', 'local', 'rpc', 'worker'])
+  const [a, b, c, w] = people
+  const lines = [await cero.dial(a.room, { stream: a.rtc.camera() })]
+  for (const p of [b, c]) {
+    const camera = p.rtc.camera()
+    camera.getAudioTracks()[0].enabled = false
+    lines.push(await cero.dial(p.room, { stream: camera }))
+  }
+  lines.push(await cero.dial(w.room))
+  const levels = () =>
+    Promise.all(
+      lines.slice(1).map(async (line) => {
+        const { data } = await cero.get(line.peers)
+        return data.find((peer) => peer.id === a.device)?.level
+      })
+    )
+  for (const [sound, level] of [
+    [0.02, 1],
+    [0.1, 2],
+    [0.3, 3],
+    [0, 0]
+  ]) {
+    a.rtc.level = sound
+    await waitUntil(async () => (await levels()).every((seen) => seen === level))
+    t.pass(
+      `a microphone at ${sound} shows as ${level} on a device in process, over RPC and in a worker`
+    )
+  }
+  t.ok(a.rtc.read > 0, 'the one who speaks reads its microphone')
+  t.is(b.rtc.read + c.rtc.read, 0, 'the muted listeners take no reading')
+  quiet(t, people)
+})
+
+test('media: its own level rises at once, falls a step a reading, holds at 1, then 0, and is said only as it moves', async (t) => {
+  // a hold of five rounds
+  sampling(t, { sample: 10, hold: 50 })
+  const rtc = webrtc()
+  const { media, said } = up(rtc)
+  t.teardown(() => media.close())
+  rtc.level = 0.3
+  await waitUntil(() => said.length === 1)
+  t.is(said[0][0], 3, 'a loud voice says 3 at once')
+  const at = rtc.read
+  await waitUntil(() => rtc.read >= at + 5)
+  t.is(said.length, 1, 'and nothing more while it stands')
+  rtc.level = 0
+  await waitUntil(() => said.at(-1)[0] === 0)
+  const fall = said.slice(1)
+  t.alike(
+    fall.map(([level]) => level),
+    [2, 1, 0],
+    'down a step a reading'
+  )
+  t.alike(
+    [fall[1][1] - fall[0][1], fall[2][1] - fall[1][1]],
+    [1, 3],
+    'and 1 holds through the hold'
+  )
+})
+
+test('media: one reading a round, with twenty devices on the call as with one', async (t) => {
+  sampling(t, { sample: 10 })
+  const rtc = webrtc()
+  const ids = Array.from({ length: 20 }, (_, i) => `a${String(i).padStart(2, '0')}`)
+  const { media } = up(rtc, ids)
+  t.teardown(() => media.close())
+  t.is(rtc.pcs.length, 20, 'a connection to each')
+  await waitUntil(() => media._round >= 10)
+  t.is(rtc.read, media._round, 'and one reading each round')
+})
+
+test('media: a muted microphone says 0 once and is not read; unmuted, it speaks again', async (t) => {
+  sampling(t, { sample: 10 })
+  const rtc = webrtc()
+  const { media, said } = up(rtc)
+  t.teardown(() => media.close())
+  rtc.level = 0.1
+  await waitUntil(() => said.at(-1)?.[0] === 2)
+  media.lane('audio', false)
+  await waitUntil(() => media._sampling === null)
+  t.alike(
+    said.map(([level]) => level),
+    [2, 0],
+    'muted, it says 0 once, and nothing is read'
+  )
+  media.lane('audio', true)
+  await waitUntil(() => said.at(-1)[0] === 2)
+  t.pass('unmuted, it speaks again')
+  const row = (audio) => ({
+    self: { id: 'z', audio, video: true, screen: false },
+    peers: [{ id: 'a', port: 1 }]
+  })
+  media.update(row(false))
+  await waitUntil(() => media._sampling === null && said.at(-1)[0] === 0)
+  media.update(row(true))
+  await waitUntil(() => said.at(-1)[0] === 2)
+  t.pass('so does a microphone its row shows muted, and on again')
+  const camera = media.camera
+  media.share(null)
+  await waitUntil(() => media._sampling === null && said.at(-1)[0] === 0)
+  media.share(camera)
+  await waitUntil(() => said.at(-1)[0] === 2)
+  t.pass('and one taken away, and shared again')
+})
+
+test('media: the microphone is read from its audio sender where it can, else its connection, from audioLevel without totals; statistics that fail or are missing say nothing', async (t) => {
+  sampling(t, { sample: 10 })
+  const senders = webrtc({ senders: true })
+  const one = up(senders)
+  senders.level = 0.1
+  await waitUntil(() => one.said.length === 1)
+  t.is(senders.by, 'sender', 'the audio sender, where it reads its own statistics')
+  one.media.close()
+
+  const level = webrtc({ stats: 'level' })
+  const two = up(level)
+  level.level = 0.1
+  await waitUntil(() => two.said.at(-1)?.[0] === 2)
+  t.is(level.by, 'pc', 'else the connection, from audioLevel')
+  two.media.close()
+
+  const none = webrtc({ stats: 'none' })
+  const three = up(none)
+  t.is(three.media._sampling, null, 'with no statistics, nothing is read')
+  three.media.close()
+
+  const failing = webrtc({ stats: 'fail' })
+  const four = up(failing)
+  failing.level = 0.3
+  await waitUntil(() => failing.read >= 3)
+  t.alike([four.said, four.errors], [[], []], 'statistics that fail say nothing and report nothing')
+  four.media.close()
+})
+
+test('media: a reading that lands after close says nothing, and a close leaves no timer', async (t) => {
+  // readings by hand only
+  sampling(t, { sample: 60000 })
+  const rtc = webrtc()
+  const { media, said } = up(rtc)
+  t.ok(media._sampling, 'a microphone on, with a device to hear it, is read')
+  const from = media._source()
+  await media._hear(from)
+  rtc.level = 0.5
+  const late = media._hear(from)
+  media.close()
+  await late
+  t.alike(said, [], 'a reading that lands after close says nothing')
+  t.is(media._sampling, null, 'and the close left no timer')
+})
+
+test('media: the level of a device whose connection drops, or that mutes, reads 0 at once, and 0 when it comes back silent', async (t) => {
+  sampling(t, { sample: 10 })
+  const { people } = await ward(t, ['local', 'rpc'])
+  const [a, b] = people
+  const one = await cero.dial(a.room, { stream: a.rtc.camera() })
+  const two = await cero.dial(b.room, { stream: b.rtc.camera() })
+  await linked(one, 1)
+  await linked(two, 1)
+  a.rtc.level = 0.1
+  await waitUntil(async () => (await cero.get(two.peers)).data[0]?.level === 2)
+  await cero.suspend(a.me)
+  const [away] = await waitUntil(async () => {
+    const { data } = await cero.get(two.peers)
+    return data[0]?.connected === false && data
+  })
+  t.is(away.level, 0, 'its connection down, its level reads 0')
+  a.rtc.level = 0
+  await cero.resume(a.me)
+  const [back] = await linked(two, 1)
+  t.is(back.level, 0, 'back and silent, it reads 0')
+
+  a.rtc.level = 0.1
+  await waitUntil(async () => (await cero.get(two.peers)).data[0]?.level === 2)
+  // a device that says no more, as a UI gone away: its row alone zeroes it
+  one._media._onlevel = () => {}
+  await cero.mute(one.audio)
+  const [muted] = await waitUntil(async () => {
+    const { data } = await cero.get(two.peers)
+    return data[0]?.audio === false && data
+  })
+  t.is(muted.level, 0, 'muted, it reads 0 as its row does')
+  quiet(t, people)
+})
+
+test('media: the app hears of the levels others send once a round at most, and a level above 3 or from no device on the call changes nothing', async (t) => {
+  const { people } = await ward(t, ['rpc', 'local'])
+  const [a, b] = people
+  const one = await cero.dial(a.room, { stream: a.rtc.camera() })
+  const two = await cero.dial(b.room, { stream: b.rtc.camera() })
+  await linked(one, 1)
+  await linked(two, 1)
+  const key = hex((await cero.get(b.room.participants, a.device)).data.key)
+  let told = 0
+  two._onPeers(() => told++)
+  for (let i = 0; i < 200; i++) two._voice(key, 1 + (i % 3))
+  await waitUntil(() => told > 0 && two._soon === null)
+  t.is(told, 1, 'two hundred levels, told once')
+  const level = async () => (await cero.get(two.peers)).data[0].level
+  t.is(await level(), 2, 'the last of them')
+  two._voice(key, 9)
+  two._voice('00'.repeat(32), 1)
+  t.is(two._soon, null, 'a level above 3, or from a key on no device of the call, tells nothing')
+  t.is(await level(), 2, 'and shows nothing')
+  two._voice(key, 1)
+  await cero.close(two)
+  t.is(two._soon, null, 'a close leaves no timer')
   quiet(t, people)
 })

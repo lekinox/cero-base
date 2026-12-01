@@ -332,7 +332,7 @@ its network's mirrors after a local write to a ref whose meta entry declares `pu
 
 ## Call
 
-The media transport of a call: a connection to each device in it, by its call key on the network's DHT, and over each a UDP port on `127.0.0.1` for the app's WebRTC to send to and hear from. No STUN or TURN: two devices that cannot connect directly go through one of the network's blind relays. Media travels encrypted, as datagrams that may be dropped and never wait behind other media; signals travel as JSON, in order.
+The media transport of a call: a connection to each device in it, by its call key on the network's DHT, and over each a UDP port on `127.0.0.1` for the app's WebRTC to send to and hear from. No STUN or TURN: two devices that cannot connect directly go through one of the network's blind relays. Media travels encrypted, as datagrams that may be dropped and never wait behind other media; signals travel as JSON, in order; how loud each device speaks travels in order too, a small number it sends when it changes.
 
 ```js
 import { Call } from '@cero-base/core/call'
@@ -349,6 +349,8 @@ call.set(keys)
 call.on('peer', (key, port) => {}) // that device's media goes to 127.0.0.1:port, and comes back to the local port that sent last
 call.on('signal', (key, { type, sdp }) => {}) // a WebRTC description from that device
 call.signal(keys[0], { type: 'offer', sdp: '' })
+call.on('level', (key, level) => {}) // how loud that device says it speaks
+call.level(2)
 await call.close()
 ```
 
@@ -358,15 +360,17 @@ await call.close()
 | `call.set(keys)`                               | The devices to hold, by call key, strings or bytes: new ones are dialed once the call is ready, missing ones closed. Its own key is skipped.                                                                                  |
 | `call.peers`                                   | A `Map` from each device's key, in hex, to its local port, from its `'peer'` to its `'peer-close'`.                                                                                                                           |
 | `call.signal(key, { type, sdp })`              | A WebRTC description, an `'offer'` or an `'answer'`, to that device on its newest connection, in order, 64 KiB at most. It waits while that connection opens, and is dropped when there is none. `INVALID` for anything else. |
+| `call.level(level)`                            | How loud this device speaks, a small number, to every device it holds, and to each that connects later once its connection opens.                                                                                             |
 | `call.suspend()`, `call.resume()`              | Close every connection and keep the keys; dial them all again at once. Of two called together, the last one wins.                                                                                                             |
 | `call.connections`                             | A `Map` from each device's key, in hex, to its open connection.                                                                                                                                                               |
 | `'peer'` event                                 | `(key, port)` when a device's port opens or changes: a reconnect gives a new port. A listener added later hears of the ports open already.                                                                                    |
 | `'peer-close'` event                           | `(key)` once no connection to the device is left, open or opening: one opening holds it until it opens or gives up, at most the dial's own timeouts and the 3 s the hello has.                                                |
 | `'signal'` event                               | `(key, { type, sdp })` from a device.                                                                                                                                                                                         |
+| `'level'` event                                | `(key, level)` from a device.                                                                                                                                                                                                 |
 
 Both devices dial, and of two connections opening at once both keep the newer; a connection that still carries packets is never replaced, and another dialing in meanwhile is turned away, so a device that comes back is reached once its old connection has been silent 3 s, plus a retry. Only the keys held are let in. A connection that drops is dialed again after 0.5 s, 1 s, then every 2 s, each plus up to 250 ms, for as long as the key is held; one that carried packets for 5 s starts that over. A dial goes through a relay after 3 failed tries, after 8 s without a connection, after a holepunch error, and from the start behind a randomizing NAT. Each side sends a keepalive every second, and a connection with no packet for 3 s, or no hello 3 s after it opens, is dropped. A network change dials the waiting devices at once. The port takes datagrams from this host only, and sends what comes from the other device to the local port pinned, or else to the one that last sent to it. Until the other end opens, the newest 32 signals and 64 datagrams wait, and so do the newest 64 datagrams that come before the app has sent any. A signal from the other end that is not JSON or is over 64 KiB closes that bridge. A key pair holds one `Call` at a time on a DHT; another can take it once the first is closed.
 
-`Call` is made of two parts, exported beside it. `new Peers(dht, keyPair, { relayThrough })` holds the connections: `add(key)`, `remove(key)`, `set(keys)`, `keys`, `connections`, `connecting(key)`, `suspend()`, `resume()`, `'connection'` and `'disconnection'` events with the stream, and `'gone'` with the key once no connection to it is open or opening. `new Bridge(stream, { id, udx })` is one call's port over one open connection, `udx` the DHT's: `port`, `opened`, `signal({ type, sdp })`, `close()`, and `'open'`, `'signal'` and `'close'` events. A connection carries up to 256 bridges, one per `id`.
+`Call` is made of two parts, exported beside it. `new Peers(dht, keyPair, { relayThrough })` holds the connections: `add(key)`, `remove(key)`, `set(keys)`, `keys`, `connections`, `connecting(key)`, `suspend()`, `resume()`, `'connection'` and `'disconnection'` events with the stream, and `'gone'` with the key once no connection to it is open or opening. `new Bridge(stream, { id, udx })` is one call's port over one open connection, `udx` the DHT's: `port`, `opened`, `signal({ type, sdp })`, `level(level)`, `close()`, and `'open'`, `'signal'`, `'level'` and `'close'` events. A release before `level` ignores it, as a channel ignores a message it does not declare. A connection carries up to 256 bridges, one per `id`.
 
 ## Storage
 

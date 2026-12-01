@@ -10,7 +10,7 @@ import { Call } from '@cero-base/core/call'
 import { t } from '../lib/spec.js'
 import { Ref } from '../lib/refs.js'
 import { LANES, muted, wire } from '../lib/line.js'
-import { Media, bindings } from '../lib/media.js'
+import { Media, bindings, LOUDEST, durations as sampling } from '../lib/media.js'
 import { after, before, call, close, del, get, open, put, supports } from '../lib/operators.js'
 
 /**
@@ -605,6 +605,12 @@ export class Line {
     this._signals = new Map()
     /** @private */
     this._seq = 0
+    // how loud each device says it speaks, kept in memory only
+    /** @private @type {Map<string, number>} */
+    this._levels = new Map()
+    // the app hears of the levels once a round at most, whatever the devices send
+    /** @private @type {ReturnType<typeof setTimeout> | null} */
+    this._soon = null
     // this device's lanes as its row shows them, which a UI that starts over takes its mutes from
     /** @private @type {import('../lib/media.js').Bridge['self']} */
     this._mine = null
@@ -614,6 +620,7 @@ export class Line {
     this._call.on('peer', (key) => this._moved(key))
     this._call.on('peer-close', (key) => this._moved(key))
     this._call.on('signal', (key, data) => this._heard(key, data))
+    this._call.on('level', (key, level) => this._voice(key, level))
     this._call.ready().catch((err) => this._report(err))
     const webrtc = bindings(calls.me._opts.webrtc)
     /** @private */
@@ -621,7 +628,8 @@ export class Line {
       ? new Media(webrtc, {
           send: (id, port, data) => this._signal(id, port, data),
           onchange: () => this._changed(),
-          onerror: (err) => this._report(err)
+          onerror: (err) => this._report(err),
+          onlevel: (level) => this._say(level)
         })
       : null
     this._media?.share(stream)
@@ -724,6 +732,23 @@ export class Line {
     if (key) this._call.signal(key, data)
   }
 
+  // how loud this device speaks, from the UI's WebRTC, to every device on the call
+  /** @private */
+  _say(level) {
+    if (!this.closed) this._call.level(level)
+  }
+
+  /** @private */
+  _voice(key, level) {
+    const id = this._keys.get(key)
+    if (!id || level > LOUDEST) return
+    this._levels.set(id, level)
+    this._soon ??= setTimeout(() => {
+      this._soon = null
+      this._changed()
+    }, sampling.sample)
+  }
+
   /** @private */
   _at(id, port) {
     for (const [key, peer] of this._keys) {
@@ -742,6 +767,8 @@ export class Line {
     this.closed = true
     clearTimeout(this._beat)
     clearTimeout(this._ghost)
+    clearTimeout(this._soon)
+    this._soon = null
     for (const off of this._offs) off()
     this._media?.close()
     try {
@@ -791,7 +818,8 @@ export class Line {
     const media = this._media?.entry(id, screen) ?? { stream: null, screen: null, connected }
     // reached before and not now: it is coming back, not arriving
     const reconnecting = !connected && this._met.has(id)
-    return { id, member, audio, video, sharing: screen, reconnecting, ...media }
+    const level = audio ? (this._levels.get(id) ?? 0) : 0
+    return { id, member, audio, video, sharing: screen, reconnecting, level, ...media }
   }
 
   /** @private */
@@ -835,6 +863,8 @@ export class Line {
     const id = this._keys.get(key)
     const port = this._call.peers.get(key)
     if (id && port) this._met.add(id)
+    // silent until it says otherwise on the new one, as it does once it opens
+    this._levels.delete(id)
     if (this._signals.get(id)?.port !== port) this._signals.delete(id)
     this._tell()
   }
