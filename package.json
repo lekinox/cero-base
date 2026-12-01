@@ -1,6 +1,6 @@
 {
   "name": "cero-base",
-  "version": "3.6.2",
+  "version": "3.7.0",
   "type": "module",
   "private": true,
   "description": "p2p helper",

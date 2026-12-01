@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.7.0 (2026-12-01)
+
+### Features
+
+- each device on a call says how loud it speaks (#103)
+
+### Bug Fixes
+
+- a level on a call reaches the app as it arrives (#104)
+- a close names the step it waits on, apply reads less (#101)
+- an admin's device upgrades a room, a key sealed to a waiting seat owes no other, a call dials at once (#102)
+
 ## 3.6.2 (2026-11-30)
 
 ### Bug Fixes
