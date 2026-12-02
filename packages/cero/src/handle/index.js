@@ -1773,8 +1773,9 @@ export class Handle extends ReadyResource {
     this._loading?.set(id, inflight)
     try {
       await child.ready()
-      // let in by a promise, this device seats itself: its claim writes the member row
-      await child.store.claim({ timeout: 0 })
+      // let in by a promise, the device that asked seats itself: its claim writes the member row. One
+      // that enters on the row's keys leaves that promise to it, and takes its seat once she is in
+      await child.store.claim({ timeout: 0, own: true })
       // admitted once our member row lands; the same apply seats a writer, a reader has no seat
       const member = await admitted(
         child.store,
@@ -1918,9 +1919,10 @@ export class Handle extends ReadyResource {
         keyPair: /** @type {KeyPair} */ (writer)
       })
       await child.ready()
-      // a writer that never wrote has not claimed yet
+      // a writer that never wrote has not claimed yet. What was promised to the device that joined is
+      // that device's: this one's view may hold the promise and not yet the claim that kept it
       if (!child.store.writable && child.store.length === 0) {
-        await child.store.claim({ timeout: TIMEOUT })
+        await child.store.claim({ timeout: TIMEOUT, own: true })
       }
       this._adopt(child, {})
       return child
@@ -2294,7 +2296,7 @@ export class Handle extends ReadyResource {
       if (!child.store.writable && child.store.length === 0) {
         if (!turn && !(await served(child.store, SERVED))) return null
         try {
-          await child.store.claim({ timeout: TIMEOUT })
+          await child.store.claim({ timeout: TIMEOUT, own: true })
         } catch (err) {
           if (this.closing || child.closing || child.closed) return false
           if (err.code === 'TIMEOUT') {

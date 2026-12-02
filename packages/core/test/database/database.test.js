@@ -1660,7 +1660,8 @@ test('claim: a device that has its row is not held back by the claim that got it
   t.ok(await db._standing(), 'its next claim finds where it stands and returns')
 })
 
-test("claim: refused as the device her promise was made for keeps it first, a reader's other device claims as the room then stands and takes no seat", async (t) => {
+// a room with a reader's promise made for `first`, read by `other`, another device of hers
+async function promisedReader(t) {
   const testnet = await makeTestnet(t)
   const topic = randomTopic()
   const a = await makePeer(t, testnet, { topic })
@@ -1683,6 +1684,11 @@ test("claim: refused as the device her promise was made for keeps it first, a re
   await first.db.bee.append(wrap(stamp, op), { optimistic: true })
   const id = hid.encode(first.db.writerKey)
   await waitFor(async () => (await other.db.get('requests', id)).data?.promised)
+  return { a, first, other, tablet }
+}
+
+test("claim: refused as the device her promise was made for keeps it first, a reader's other device claims as the room then stands and takes no seat", async (t) => {
+  const { a, first, other, tablet } = await promisedReader(t)
 
   // its claim is made on her promise, and lands after the device it was made for kept it
   const append = other.db.bee.append.bind(other.db.bee)
@@ -1696,6 +1702,18 @@ test("claim: refused as the device her promise was made for keeps it first, a re
   t.absent((await a.db.get('devices', hid.encode(other.db.writerKey))).data, 'leaves no row')
   t.is((await other.db.get('members', tablet.id)).data?.role, 'reader', 'she is a reader')
   t.absent(other.db.writable, 'which holds no seat')
+})
+
+test("claim: with own, a promise made for another of her devices is left to it, and this one claims as her member's device", async (t) => {
+  const { first, other, tablet } = await promisedReader(t)
+
+  const claiming = other.db.claim({ timeout: 10000, own: true })
+  const early = await waitFor(() => other.db.length > 0, { timeout: 1500 }).catch(() => false)
+  t.absent(early, 'it appends no claim on her promise')
+  await first.db.claim({ timeout: 10000 })
+  await claiming
+  t.is(other.db.length, 0, 'and none once she is a reader')
+  t.is((await other.db.get('members', tablet.id)).data?.role, 'reader')
 })
 
 // ─── key-type invariants ──────────────────────────────────────────────────
