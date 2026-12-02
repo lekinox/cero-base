@@ -4,6 +4,9 @@ import fs from 'fs'
 import path from 'path'
 import b4a from 'b4a'
 import { Readable } from 'streamx'
+import Corestore from 'corestore'
+import HypercoreStorage from 'hypercore-storage'
+import Hyperbee from 'hyperbee'
 
 import { Storage } from '../../src/storage/index.js'
 import { observe } from '../helpers/index.js'
@@ -369,6 +372,50 @@ test('bee: storageKey encrypts rows at rest', async (t) => {
   t.teardown(() => again.close())
   const back = await again.get('drafts', data.id)
   t.is(back.data?.text, marker, 'same key reopens and reads back')
+})
+
+test('bee: rows a release wrote before the store moved to Hyperbee2 are carried over, once', async (t) => {
+  const dir = await t.tmp()
+  const key = b4a.alloc(32, 7)
+  const root = new HypercoreStorage(dir, { columnFamilies: ['cero/local'] })
+  const store = new Corestore(root, { manifestVersion: 2 })
+  const core = store.get({ name: 'local', encryptionKey: key })
+  const old = new Hyperbee(core, {
+    keyEncoding: 'binary',
+    valueEncoding: 'binary',
+    extension: false
+  })
+  const tasks = database.resolveCollection('@cero/tasks')
+  for (const id of ['a', 'b']) {
+    const row = { id, title: `task ${id}`, createdAt: 1, updatedAt: 1 }
+    await old.put(
+      tasks.encodeKey(row),
+      tasks.encodeValue(database.versions.schema, tasks.version, row)
+    )
+  }
+  await old.close()
+  await store.close()
+  await root.close()
+
+  const storage = Storage.bee(dir, { spec, storageKey: key })
+  await storage.ready()
+  const { data } = await storage.get('tasks')
+  t.alike(
+    data.map((row) => row.title),
+    ['task a', 'task b'],
+    'its rows are read'
+  )
+  await storage.del('tasks', 'a')
+  await storage.close()
+
+  const again = Storage.bee(dir, { spec, storageKey: key })
+  await again.ready()
+  t.teardown(() => again.close())
+  t.alike(
+    (await again.get('tasks')).data.map((row) => row.title),
+    ['task b'],
+    'a row deleted since stays deleted'
+  )
 })
 
 test('bee: wrong storageKey fails loud, never returns garbage', async (t) => {

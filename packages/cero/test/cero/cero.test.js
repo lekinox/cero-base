@@ -829,7 +829,9 @@ test('invites: a denial the joiner stopped before forgetting is handed over agai
   const invite = await cero.invite(room, { confirm: true })
 
   const joiner = await ceroOpen(t, { testnet })
-  const stopped = stall(joiner.me.store, 'set', (name, row) => row.state === 'denied')
+  // stopped as its inbox forgets the denial: the row that says so is not written
+  const forgets = (name, row) => name === 'inbox' && !!row.handled
+  const stopped = stall(joiner.me.local.store, 'put', forgets)
   joiner.me._join(invite, 'team', { timeout: 0 }).catch(() => {})
   await deny(room, await nextRequest(room), 'not now')
   await stopped
