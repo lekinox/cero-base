@@ -1356,8 +1356,13 @@ export class Database extends ReadyResource {
   async _holdRoom() {
     const bee = this.bee
     const { views } = await bee.cores({ all: true })
+    // a view applied again swaps the bee in before it is ready: the pass its wiring starts holds the room
+    if (bee !== this.bee) return
     for (const key of views) this._hold(key)
-    for await (const writer of bee.system.list()) this._hold(writer.key, writer.length)
+    for await (const writer of bee.system.list()) {
+      if (bee !== this.bee) return
+      this._hold(writer.key, writer.length)
+    }
   }
 
   // a view live, a writer only as far as the database applied it: past that a stranger could grow a
