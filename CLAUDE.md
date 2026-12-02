@@ -33,7 +33,7 @@ npm run lint              # prettier + lunte + docs name only API the source has
 npm run outdated          # what is behind its latest release, by folder, in about a second
 npm run build:types --workspaces --if-present   # regenerate types/ from JSDoc, commit the result
 npm run build:skill                             # regenerate skills/cero/references from docs/, commit the result
-npm run release <patch|minor|major>             # tests, smoke, tag, publish, push
+npm run release <patch|minor|major>             # CI green on the commit, smoke, tag, publish, push
 ```
 
 A single file: `cd packages/core && npx brittle-bare test/database/database.test.js`, or `brittle-node` for Node.
