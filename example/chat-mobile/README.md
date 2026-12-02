@@ -40,7 +40,7 @@ native addon. `npm run ios` and `npm run android` first apply `patches/`, the on
 ## Files
 
 - `index.js` — Expo entry; registers the root component.
-- `worklets/main.js` — the Bare worker: `start(ipc)` boots `chat-backend` and
+- `worklets/main.js` — the Bare worker: `start({ ipc })` boots `chat-backend` and
   attaches `serve()` to the stream.
 - `src/lib/ipc.js` — starts the worker, and asks what its store holds before `connect()`.
 - `src/hooks/use-chat.js` — boots the worker, returns the connected handle.
