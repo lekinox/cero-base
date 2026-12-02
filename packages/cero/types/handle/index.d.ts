@@ -7,6 +7,7 @@ import { FileServer } from '@cero-base/core/blobs/server';
 export { Ref } from '../lib/refs.js';
 export declare const durations: {
     close: number;
+    carry: number;
 };
 export type Network = import('@cero-base/core/network').Network;
 export type Local = import('../local/index.js').Local;

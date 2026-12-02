@@ -3,6 +3,8 @@
 // dead-writer + passive-holder scenario against plain autobee: full and
 // key-only seed heads, cero's corestore-stream + shared-wakeup transport,
 // the non-owning wakeup facade, epoch encryption, and the swap-reopen shape.
+// A boot head is a trusted hint: a head close by is applied, a far one moved
+// onto, so a probe passes once the booter holds the origin's last write.
 import test from 'brittle'
 import b4a from 'b4a'
 import Corestore from 'corestore'
@@ -56,6 +58,12 @@ const until = (fn, ms = 15000) =>
     tick()
   })
 
+const landed = (c) =>
+  until(async () => {
+    const node = await c.bee.get(b4a.from('latest'))
+    return node !== null && JSON.parse(b4a.toString(node.value)).value === 'v39'
+  }, 20000).catch(() => false)
+
 async function scenario(t, label, makeBooter) {
   // origin writes history, passive holder replicates it all, origin dies
   const a = await create(t)
@@ -72,33 +80,21 @@ async function scenario(t, label, makeBooter) {
   const c = await makeBooter(dbKey, head)
   connect(c, b)
 
-  const moved = await Promise.race([
-    new Promise((r) => c.once('move-to', () => r(true))),
-    new Promise((r) => setTimeout(() => r(false), 20000))
-  ])
+  const moved = await landed(c)
   console.log(`[${label}] ${moved ? 'BOOTED' : 'WEDGED'}`)
   return moved
 }
 
-const boot = (head, conservative = true) => ({
-  isTrusted: () => true,
-  fastForward: {
-    conservative,
-    boot: { head, bootCondition: async (view) => (await view.get(b4a.from('latest'))) !== null }
-  }
-})
+// with `conservative` on a boot head stalls the booter, which lands with no boot option at all: left off, as cero leaves it
+const boot = (head) => ({ isTrusted: () => true, fastForward: { boot: { head } } })
 
 test('P1: full head {key,length}, dead writer, passive holder', async (t) => {
   const ok = await scenario(t, 'P1 full-head', (dbKey, head) => create(t, dbKey, boot(head)))
   t.ok(ok, 'boots from a passive holder with a real head')
 })
 
-// conservative FF lands only on a head a peer serves whole, which a key-only
-// seed head never names — so this shape needs conservative off, unlike the rest
 test('P2: key-only head (cero shape)', async (t) => {
-  const ok = await scenario(t, 'P2 key-only', (dbKey) =>
-    create(t, dbKey, boot({ key: dbKey }, false))
-  )
+  const ok = await scenario(t, 'P2 key-only', (dbKey) => create(t, dbKey, boot({ key: dbKey })))
   t.ok(ok, 'boots with a key-only seed head')
 })
 
@@ -162,10 +158,7 @@ test('P4: cero transport — corestore streams + shared wakeup both sides', asyn
   s2 = storeB.replicate(false)
   wire(s1, s2, wc.shared, wb.shared)
 
-  const moved = await Promise.race([
-    new Promise((r) => c.once('move-to', () => r(true))),
-    new Promise((r) => setTimeout(() => r(false), 20000))
-  ])
+  const moved = await landed(c)
   console.log(`[P4 cero-transport] ${moved ? 'BOOTED' : 'WEDGED'}`)
   t.ok(moved, 'boots over corestore streams with shared wakeups')
 })
@@ -211,10 +204,7 @@ test('P5: EpochAutobee + encryptionKey (epoch 0, no rotation)', async (t) => {
 
   const c = await mk(dbKey, boot(head))
   connect(c, b)
-  const moved = await Promise.race([
-    new Promise((r) => c.once('move-to', () => r(true))),
-    new Promise((r) => setTimeout(() => r(false), 20000))
-  ])
+  const moved = await landed(c)
   console.log(`[P5 epoch-encrypted] ${moved ? 'BOOTED' : 'WEDGED'}`)
   t.ok(moved, 'boots with cero epoch encryption at epoch 0')
 })
@@ -258,12 +248,51 @@ test('P6: boot opts on a swap-reopen (prior bee on same store, cero recovery sha
   const c = await mk(storeC, dbKey, { keyPair: deviceKP, ...boot(head) })
   t.teardown(() => c.close().catch(() => {}), { order: 5 })
   connect(c, b)
-  const moved = await Promise.race([
-    new Promise((r) => c.once('move-to', () => r(true))),
-    new Promise((r) => setTimeout(() => r(false), 20000))
-  ])
+  const moved = await landed(c)
   console.log(`[P6 swap-reopen] ${moved ? 'BOOTED' : 'WEDGED'}`)
   t.ok(moved, 'boot opts work on a reopened store with a new keyPair')
+})
+
+// no peer hints a device's own writer, and its view trusts no writer it has not added
+test('own: a writer its view has not added applies what was written straight to its core', async (t) => {
+  const encryptionKey = crypto.randomBytes(32)
+  const mk = async (store, key, extra = {}) => {
+    const auto = new EpochAutobee(store, key, {
+      apply,
+      encryptionKey,
+      keyring: new Keyring(),
+      optimistic: true,
+      isTrusted: () => false,
+      ...extra
+    })
+    t.teardown(() => auto.close().catch(() => {}), { order: 5 })
+    await auto.ready()
+    return auto
+  }
+  const a = await mk(new Corestore(await t.tmp(), { manifestVersion: 2 }), null)
+  await a.append(encode({ value: 'invite' }))
+
+  const store = new Corestore(await t.tmp(), { manifestVersion: 2 })
+  const keyPair = crypto.keyPair()
+  const core = store.get({
+    keyPair,
+    manifest: { version: store.manifestVersion, signers: [{ publicKey: keyPair.publicKey }] }
+  })
+  await core.ready()
+  for (const value of ['join', 'join again']) {
+    await core.append(Autobee.encodeValue(encode({ value }), { optimistic: true, encrypted: true }))
+  }
+
+  const b = await mk(store, a.key, { keyPair })
+  t.alike(b.local.key, core.key, 'the bee writes the same core')
+  connect(a, b)
+  await b.append(encode({ value: 'claim' }), { optimistic: true })
+  const latest = async (auto) => {
+    const node = await auto.bee.get(b4a.from('latest'))
+    return node && JSON.parse(b4a.toString(node.value)).value
+  }
+  const applied = await until(async () => (await latest(b)) === 'claim', 10000).catch(() => false)
+  t.ok(applied, 'its own view applies both, and what it appends after')
 })
 
 test('open: a failed open closes its bee, and a retry opens', async (t) => {
