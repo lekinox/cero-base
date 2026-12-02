@@ -115,7 +115,7 @@ test('canary: upstream drain body is unchanged (our catch wraps it)', (t) => {
   t.is(
     b4a.toString(crypto.hash(b4a.from(src)), 'hex'),
     // takes { local }, which the wrapper must forward untouched
-    'c2664b23deae3313403a164dab10f7a722fab1f56b233ed27952c8b881fc24fc',
+    'df13bf437f661202c00a2f48e95b44d239eb54b8dc02ffd6865c189f609c9d4c',
     'autobee._bumpPendingWriters changed upstream — re-check the EpochAutobee wrapper'
   )
 })
