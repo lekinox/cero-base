@@ -44,7 +44,7 @@ export type ListResult = import('../database/index.js').ListResult;
  * @typedef {import('../database/index.js').ListResult} ListResult
  */
 /**
- * Local, single-writer storage. Backed by either RocksDB (`rocks`) or a Hyperbee on top of
+ * Local, single-writer storage. Backed by either RocksDB (`rocks`) or a Hyperbee2 on top of
  * corestore (`bee`).
  */
 export declare class Storage extends ReadyResource {
@@ -164,7 +164,7 @@ export declare class Storage extends ReadyResource {
      */
     static rocks(dir: string, opts: Omit<StorageOpts, 'backend'>): Storage;
     /**
-     * Construct a Hyperbee-backed Storage.
+     * Construct a Hyperbee2-backed Storage.
      *
      * @param {string} dir
      * @param {Omit<StorageOpts, 'backend'>} opts
