@@ -5,7 +5,7 @@ import { serve } from 'chat-backend/server'
 
 // The worker the app starts. The app cannot read the store itself: its first message names the
 // folder the store is in and is answered with what the store holds, before the RPC takes the stream.
-export default async function start(ipc, ready) {
+export default async function start({ ipc }, ready) {
   ready()
   const storage = String(await new Promise((resolve) => ipc.once('data', resolve)))
   ipc.pause()
