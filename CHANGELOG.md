@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.8.0 (2026-12-02)
+
+### Bug Fixes
+
+- no crash holding a room as its view is applied again (#110)
+
+### Other
+
+- 🚀 ci: faster checks and release (#111)
+- 🚀 test: join tests wait for the second device (#109)
+- 🚀 deps: expo-bare-kit 0.4.0 in the mobile example (#108)
+- 🚀 deps: hyperdb 7.0.0 (#107)
+- 🚀 deps: autobee 2.16.0 (#106)
+- 🚀 deps: the patch and minor releases (#105)
+
 ## 3.7.0 (2026-12-01)
 
 ### Features
