@@ -2,9 +2,10 @@ name: CI
 
 # Validation only. Releases are manual: npm run release <patch|minor|major>.
 
+# a branch runs through its pull request, main on every push: no commit runs twice
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
 
 permissions:
@@ -34,11 +35,26 @@ jobs:
       - run: npm run build:skill
       - run: git diff --exit-code -- skills
 
+  # one job a suite, side by side: core's network timings alone, so no other test loads their machine
   test:
     strategy:
       fail-fast: false
       matrix:
         runtime: [bare, node]
+        suite: [core, network, cero, tools]
+        include:
+          - suite: core
+            package: core
+            script: ':files'
+          - suite: network
+            package: core
+            script: ':network'
+          - suite: cero
+            package: cero
+            script: ''
+          - suite: tools
+            package: tools
+            script: ''
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -50,10 +66,8 @@ jobs:
       - run: npm ci -w packages/core -w packages/cero -w packages/tools --include-workspace-root --ignore-scripts
       - run: npm rebuild bare
         if: matrix.runtime == 'bare'
-      - run: npm test
-        if: matrix.runtime == 'bare'
-      - run: npm run test:node
-        if: matrix.runtime == 'node'
+      - run: npm run build:test --if-present -w @cero-base/${{ matrix.package }}
+      - run: npm run test:${{ matrix.runtime }}${{ matrix.script }} -w @cero-base/${{ matrix.package }}
 
   smoke:
     runs-on: ubuntu-latest
