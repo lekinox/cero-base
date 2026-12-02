@@ -1331,9 +1331,13 @@ export class Handle extends ReadyResource {
       const id = pass ? hid.encode(pass.key) : await this._ask(join.type, invite)
       const writer = (join.writer = await this._loadKeyPair(id))
       const { data: row } = await this.store.get('handles', id)
-      // the keys are on the row before the reply is let go: a restart opens the handle without joining again
+      // the keys, or a denial, are on the row before the reply is let go: a restart opens the handle, or
+      // reads how its join ended, without joining again
       const keep = async (answer) => {
-        if (!(answer instanceof Error)) await this._stand(id, 'joining', keys(answer))
+        if (!(answer instanceof Error)) return this._stand(id, 'joining', keys(answer))
+        // counted before its row says how it ended: a waiter hears that row
+        join.alone = !join.waiting
+        await this._over(id, answer, { invite, writer })
       }
       const spec = pickHandle(this.spec, join.type)
       const { identity, mailbox } = this
@@ -1357,7 +1361,7 @@ export class Handle extends ReadyResource {
       if (this.closing && !OVER[err.code]) err = CeroError.CLOSED('Handle')
       const end = join.end || err
       // counted before its row says how it ended: a waiter hears that row
-      const alone = !join.waiting
+      const alone = join.alone ?? !join.waiting
       // a close pauses the join, anything else ends it, and its row says how
       const report = (err) => this.closing || this._onerror(err)
       if (end.code !== 'CLOSED') {
@@ -1850,6 +1854,8 @@ export class Handle extends ReadyResource {
     }
     // a join another device ended stops here
     for (const join of [...this._joining.values()]) {
+      // its own denial, which it wrote
+      if (join.alone !== undefined) continue
       const { data: row } = await this.store.get('handles', join.id)
       if (row?.invite === join.invite && OVER[row.state?.toUpperCase()]) {
         this._stop(join, ENDS[row.state](row.reason))
