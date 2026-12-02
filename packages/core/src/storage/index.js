@@ -3,6 +3,8 @@ import fs from 'fs'
 import Hypercore from 'hypercore'
 import HypercoreStorage from 'hypercore-storage'
 import Corestore from 'corestore'
+import Hyperbee from 'hyperbee'
+import Hyperbee2 from 'hyperbee2'
 import HyperDB from 'hyperdb'
 import ReadyResource from 'ready-resource'
 
@@ -29,7 +31,7 @@ Hypercore.enable(Hypercore.SMALL_WANTS)
  */
 
 /**
- * Local, single-writer storage. Backed by either RocksDB (`rocks`) or a Hyperbee on top of
+ * Local, single-writer storage. Backed by either RocksDB (`rocks`) or a Hyperbee2 on top of
  * corestore (`bee`).
  */
 export class Storage extends ReadyResource {
@@ -95,12 +97,38 @@ export class Storage extends ReadyResource {
       }
       const cf = this.root.rocks.columnFamily(this._cf)
       this.db = HyperDB.rocks(cf, this.spec.database)
+      await this.db.ready()
     } else {
-      const core = this.store.get({ name: 'local', encryptionKey: this.storageKey })
-      await core.ready()
-      this.db = HyperDB.bee(core, this.spec.database, { extension: false, autoUpdate: true })
+      const bee = new Hyperbee2(this.store.namespace('local'), { encryption: this.storageKey })
+      this.db = HyperDB.bee(bee, this.spec.database, { autoUpdate: true })
+      await this.db.ready()
+      await this._carry(bee)
     }
-    await this.db.ready()
+  }
+
+  // the rows a release wrote before the store moved to Hyperbee2: copied once, then purged
+  /** @private */
+  async _carry(bee) {
+    const core = this.store.get({ name: 'local', encryptionKey: this.storageKey })
+    await core.ready()
+    if (core.length === 0) return core.close()
+    if (bee.core.length === 0) {
+      const old = new Hyperbee(core.session(), {
+        keyEncoding: 'binary',
+        valueEncoding: 'binary',
+        extension: false
+      })
+      const { collections, versions } = this.db.definition
+      for (const collection of collections) {
+        const rows = old.createReadStream(collection.encodeKeyRange({}))
+        for await (const { key, value } of rows) {
+          await this.db.insert(collection.name, collection.reconstruct(versions.schema, key, value))
+        }
+      }
+      await this.db.flush()
+      await old.close()
+    }
+    await core.purge()
   }
 
   /** @private */
@@ -326,7 +354,7 @@ export class Storage extends ReadyResource {
   }
 
   /**
-   * Construct a Hyperbee-backed Storage.
+   * Construct a Hyperbee2-backed Storage.
    *
    * @param {string} dir
    * @param {Omit<StorageOpts, 'backend'>} opts
