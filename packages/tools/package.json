@@ -85,12 +85,12 @@
   },
   "devDependencies": {
     "@hyperswarm/testnet": "^3.1.4",
-    "bare-abort-controller": "^1.1.2",
+    "bare-abort-controller": "^1.1.3",
     "bare-fetch": "^3.5.0",
-    "bare-fs": "^4.8.7",
+    "bare-fs": "^4.8.8",
     "bare-path": "^3.1.3",
     "bare-url": "^2.5.8",
-    "brittle": "^4.6.0",
+    "brittle": "^4.6.1",
     "typescript": "^7.0.2"
   },
   "license": "Apache-2.0",
