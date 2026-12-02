@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.8.1 (2026-12-02)
+
+### Bug Fixes
+
+- the version a landing reads is fetched before the view lands (#112)
+
+### Other
+
+- 🚀 test: a silent connection's drop is counted from its last packet (#113)
+
 ## 3.8.0 (2026-12-02)
 
 ### Bug Fixes
