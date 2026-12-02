@@ -611,13 +611,16 @@ export declare class Database extends ReadyResource {
      * seat; a promise made to her is kept all the same, and resolves at this device's row. A claim
      * that left this device nothing is made again once her member row or a promise made to her is
      * new. Rejects `DENIED`, with the reason, once the room shows this writer turned away: its
-     * promise withdrawn.
+     * promise withdrawn. With `own`, a promise made for another of her devices is left to that
+     * device: for one opening a database another of her devices joined, on a view that may hold
+     * the promise and not yet the claim that kept it.
      *
-     * @param {{ timeout?: number }} [opts]
+     * @param {{ timeout?: number, own?: boolean }} [opts]
      * @returns {Promise<void>}
      */
-    claim({ timeout }?: {
+    claim({ timeout, own }?: {
         timeout?: number;
+        own?: boolean;
     }): Promise<void>;
     /**
      * Resolve once the bee becomes writable, or reject after `timeout` ms.
@@ -768,6 +771,8 @@ export declare class Database extends ReadyResource {
     private _standing;
     /** @private */
     private _kept;
+    /** @private */
+    private _caught;
     /** @private */
     private _refused;
     /** @private */

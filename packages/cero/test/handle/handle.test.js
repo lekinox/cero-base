@@ -18,7 +18,7 @@ import { encodeId, decodeId } from '@cero-base/core/blobs/codec'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import { CeroError } from '@cero-base/core/errors'
 
-import { Handle, Ref } from '../../src/handle/index.js'
+import { Handle, Ref, durations } from '../../src/handle/index.js'
 import { cero, schema, t as T } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
 import { defs } from '../../src/build/internal.js'
@@ -361,7 +361,9 @@ async function twins(t) {
   const room = await open(host.me.team, { name: 'clinic' })
   const invite = await cero.invite(room, { confirm: true })
   const a = await openHandle(t, { testnet })
-  const b = await openHandle(t, { testnet, identity: a.identity, key: a.me.store.key })
+  // on a device key of its own, as a phrase or a link gives it
+  const identity = await Identity.create({ seed: a.identity.seed })
+  const b = await openHandle(t, { testnet, identity, key: a.me.store.key })
   await b.me.store.bootstrap({ recovering: true })
   const states = []
   const off = b.me.store.onUpdate('handles', async () => {
@@ -412,6 +414,12 @@ test('a room off the network hears a device that held it before at once: the dev
 
 test('join: a second device reads asking, joining and in, and carries the join to in once the asking device closes after joining', async (t) => {
   const { room, invite, a, b, states } = await twins(t)
+  // the second device leaves the promise to the one that asked no longer than this
+  const { carry } = durations
+  durations.carry = 100
+  t.teardown(() => {
+    durations.carry = carry
+  })
   // the asking device stops once the keys are on its row
   a.me._enter = async () => {
     throw new Error('stopped')
@@ -1963,6 +1971,12 @@ test('devices: a room its root closes under as it is told is left untold, with n
   const room = await open(a.me.team, { name: 'clinic' })
   const phone = await linkTo(t, a)
   await seats(a.me, 2)
+  // the phone's link lands whole first: its own device write, applied later, tells the room of nothing removed
+  const { writerKey } = phone.me.store
+  await waitUntil(
+    async () => (await a.me.store.bee.system.get(writerKey))?.length === phone.me.store.length
+  )
+  await a.me.store.bee.updated()
   const call = room.store.call.bind(room.store)
   let calls = 0
   room.store.call = async (...args) => {
@@ -2827,8 +2841,10 @@ test('removed: a removal by an admin reads removed with her id in by, and the ro
 test('removed: a device removed from a room opens it with a new invite: the open is refused, and its identity stays in', async (t) => {
   const { room, a, b, onA, onB, states } = await seatedTwins(t)
   const seen = states(a.me)
-  await del(room.devices, hid.encode(onB.store.writerKey))
-  await waitUntil(() => !onB.store.writable || null)
+  const seat = hid.encode(onB.store.writerKey)
+  await del(room.devices, seat)
+  // its row, not the flag: the flag drops as the removal applies, before the view the open reads holds it
+  await waitUntil(async () => !(await onB.store.get('devices', seat)).data || null)
 
   const err = await open(b.me.team, await cero.invite(room)).catch((e) => e)
   t.is(err?.code, 'DENIED', 'the open is refused')
