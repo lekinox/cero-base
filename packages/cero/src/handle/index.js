@@ -29,8 +29,9 @@ import { extensionsOf } from '../extensions/index.js'
 
 export { Ref } from '../lib/refs.js'
 
-// how long one step of a close may run before onerror hears its name; the close waits for it all the same
-export const durations = { close: 10000 }
+// `close`: how long one step of a close may run before onerror hears its name; the close waits for it all
+// the same. `carry`: how long a device leaves a promise to the device of hers it was made for
+export const durations = { close: 10000, carry: TIMEOUT }
 
 /**
  * @typedef {import('@cero-base/core/network').Network} Network
@@ -1774,8 +1775,14 @@ export class Handle extends ReadyResource {
     try {
       await child.ready()
       // let in by a promise, the device that asked seats itself: its claim writes the member row. One
-      // that enters on the row's keys leaves that promise to it, and takes its seat once she is in
-      await child.store.claim({ timeout: 0, own: true })
+      // that enters on the row's keys leaves that promise to it, and takes its seat once she is in. Past
+      // `durations.carry` the device that asked is taken for gone, and this one keeps its promise
+      try {
+        await child.store.claim({ timeout: durations.carry, own: true })
+      } catch (err) {
+        if (err.code !== 'TIMEOUT') throw err
+        await child.store.claim({ timeout: 0 })
+      }
       // admitted once our member row lands; the same apply seats a writer, a reader has no seat
       const member = await admitted(
         child.store,
