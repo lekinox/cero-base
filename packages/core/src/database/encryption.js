@@ -257,6 +257,10 @@ export class EpochAutobee extends Autobee {
   /** @private */
   async _bumpPendingWriters(...args) {
     try {
+      // a writer the view has not added is read past its first block only where it is hinted, and no
+      // peer hints a device's own: a join written straight to its core would never apply here
+      const { length } = this.local
+      if (length > 0) this.writers.localWriter.announce(length)
       return await super._bumpPendingWriters(...args)
     } catch (err) {
       if (err?.code !== 'UNKNOWN_EPOCH') throw err
