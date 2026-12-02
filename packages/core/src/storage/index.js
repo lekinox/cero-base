@@ -3,7 +3,6 @@ import fs from 'fs'
 import Hypercore from 'hypercore'
 import HypercoreStorage from 'hypercore-storage'
 import Corestore from 'corestore'
-import Hyperbee from 'hyperbee'
 import Hyperbee2 from 'hyperbee2'
 import HyperDB from 'hyperdb'
 import ReadyResource from 'ready-resource'
@@ -97,38 +96,14 @@ export class Storage extends ReadyResource {
       }
       const cf = this.root.rocks.columnFamily(this._cf)
       this.db = HyperDB.rocks(cf, this.spec.database)
-      await this.db.ready()
     } else {
-      const bee = new Hyperbee2(this.store.namespace('local'), { encryption: this.storageKey })
+      // on the core a release before Hyperbee2 wrote, which it reads; its own session, as its close closes it
+      const session = this.store.session()
+      const core = session.get({ name: 'local', encryption: this.storageKey })
+      const bee = new Hyperbee2(session, { core, encryption: this.storageKey, autoUpdate: true })
       this.db = HyperDB.bee(bee, this.spec.database, { autoUpdate: true })
-      await this.db.ready()
-      await this._carry(bee)
     }
-  }
-
-  // the rows a release wrote before the store moved to Hyperbee2: copied once, then purged
-  /** @private */
-  async _carry(bee) {
-    const core = this.store.get({ name: 'local', encryptionKey: this.storageKey })
-    await core.ready()
-    if (core.length === 0) return core.close()
-    if (bee.core.length === 0) {
-      const old = new Hyperbee(core.session(), {
-        keyEncoding: 'binary',
-        valueEncoding: 'binary',
-        extension: false
-      })
-      const { collections, versions } = this.db.definition
-      for (const collection of collections) {
-        const rows = old.createReadStream(collection.encodeKeyRange({}))
-        for await (const { key, value } of rows) {
-          await this.db.insert(collection.name, collection.reconstruct(versions.schema, key, value))
-        }
-      }
-      await this.db.flush()
-      await old.close()
-    }
-    await core.purge()
+    await this.db.ready()
   }
 
   /** @private */

@@ -143,6 +143,34 @@ test(
   }
 )
 
+test(
+  'compat: a push to a store the previous release wrote is read cold, before this release opens it and after',
+  { skip: major < 3 },
+  async (t) => {
+    const { old, before, now } = await previous()
+    const testnet = await makeTestnet(t)
+    const dir = await t.tmp()
+
+    const was = await old.cero(dir, before, { bootstrap: testnet.bootstrap })
+    const theirs = await old.open(was.room, { name: 'r' })
+    await old.put(theirs.messages, { text: 'first' })
+    const notification = await createNotification(theirs.store.bee.local, {
+      roomKey: theirs.store.key,
+      extra: b4a.from('messages')
+    })
+    const payload = encode(notification)
+    await was.close()
+
+    const read = async () => (await cold(dir, now, payload))?.row?.text
+    t.is(await read(), 'first', 'before this release opened it')
+    const me = await cero(dir, now, { bootstrap: testnet.bootstrap })
+    t.teardown(() => me.close().catch(() => {}), { order: 5 })
+    t.is(await read(), 'first', 'beside the app')
+    await me.close()
+    t.is(await read(), 'first', 'and once it closed')
+  }
+)
+
 test('compat: a store the previous release wrote moves onto current cores once its mirror serves it', async (t) => {
   const { version, old, before, now } = await previous()
   const testnet = await makeTestnet(t)
