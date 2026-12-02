@@ -295,6 +295,36 @@ test('own: a writer its view has not added applies what was written straight to 
   t.ok(applied, 'its own view applies both, and what it appends after')
 })
 
+test('hold: a pass that holds a room stops once its bee was swapped, as a view applied again swaps it', async (t) => {
+  const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
+  const db = new Database({
+    store,
+    identity: await Identity.create(),
+    spec,
+    encryptionKey: Identity.randomBytes(32),
+    keyPair: Identity.randomKeyPair()
+  })
+  t.teardown(() => db.close().catch(() => {}), { order: 4 })
+  await db.ready()
+  await db.bootstrap({ name: 'a' })
+
+  const { bee } = db
+  const list = bee.system.list.bind(bee.system)
+  bee.system.list = async function* () {
+    for await (const writer of list()) {
+      // the bee that takes its place is not ready yet
+      db.bee = { local: null }
+      yield writer
+    }
+  }
+  const held = await db._holdRoom().then(
+    () => true,
+    (err) => err
+  )
+  db.bee = bee
+  t.is(held, true, 'no writer of the old bee is held against the new one')
+})
+
 test('open: a failed open closes its bee, and a retry opens', async (t) => {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
   const identity = await Identity.create()
