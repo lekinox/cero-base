@@ -990,7 +990,9 @@ export class Database extends ReadyResource {
       await this.bee.append(wrap(stamp, op), { optimistic: true })
       await this.bee.local.setUserData('cero/claim', against)
       await this.bee.update()
-      await this._member(timeout, () => this._kept(role))
+      // refused where it landed, as when another device of hers kept her promise first: it claims as the room then stands
+      const { kept } = await this._member(timeout, () => this._kept(role))
+      if (!kept) await this.claim({ timeout })
     } catch (err) {
       if (this.closing || this.closed) throw CeroError.CLOSED('Database')
       throw err
@@ -1743,8 +1745,7 @@ export class Database extends ReadyResource {
     const landed = device || requests.some((row) => row.id === id)
     if (this.length > 0 && !landed) {
       await this._refused()
-      const read = await this.bee.system.get(this.writerKey)
-      if (!read || read.length < this.length) return null
+      if (!(await this._caught())) return null
     }
     const mine = (row) => row.promised && b4a.equals(row.identity, this.identity.publicKey)
     const made = requests.filter(mine)
@@ -1760,12 +1761,26 @@ export class Database extends ReadyResource {
     return first ? { role: first.role, promised: true, against } : null
   }
 
-  // a claim kept: this device's seat, or its row at a role with none
+  // a claim kept: this device's seat, or its row at a role with none. Applied with neither, it was refused
   /** @private */
   async _kept(role) {
     await this._refused()
-    if (can(role, WRITE)) return this.writable
-    return (await this.get('devices', hid.encode(this.writerKey))).data
+    // read before the seat or the row: a claim applied between the two reads is not taken for refused
+    const caught = await this._caught()
+    const seat = can(role, WRITE)
+    const kept = seat
+      ? this.writable
+      : !!(await this.get('devices', hid.encode(this.writerKey))).data
+    if (kept) return { kept }
+    // seated by the bee, the flag follows
+    return caught && !(seat && this.bee.writable) ? { kept } : null
+  }
+
+  // the view applied every block this device wrote
+  /** @private */
+  async _caught() {
+    const read = await this.bee.system.get(this.writerKey)
+    return !!read && read.length >= this.length
   }
 
   // a writer has a refusal only where it has no request: its join turned away, or what it was
