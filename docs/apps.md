@@ -154,7 +154,7 @@ const { ipc } = await worker.start()
 const me = await connect(ipc) // connect from chat-backend/client
 ```
 
-The worker, `worklets/main.js`, exports `start(ipc)` and ends in `await serve(ipc, { storage })`.
+The worker, `worklets/main.js`, exports `start({ ipc })` and ends in `await serve(ipc, { storage })`.
 The app's first message names `storage`, a folder in its documents. Metro packs the worker as it
 starts and again when one of its modules changes; run `npx expo prebuild` again when the worker
 gains a native addon. The app depends on `bare-stow-runtime`, which the packed worker imports.
