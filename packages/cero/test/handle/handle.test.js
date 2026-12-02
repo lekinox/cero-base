@@ -1963,6 +1963,12 @@ test('devices: a room its root closes under as it is told is left untold, with n
   const room = await open(a.me.team, { name: 'clinic' })
   const phone = await linkTo(t, a)
   await seats(a.me, 2)
+  // the phone's link lands whole first: its own device write, applied later, tells the room of nothing removed
+  const { writerKey } = phone.me.store
+  await waitUntil(
+    async () => (await a.me.store.bee.system.get(writerKey))?.length === phone.me.store.length
+  )
+  await a.me.store.bee.updated()
   const call = room.store.call.bind(room.store)
   let calls = 0
   room.store.call = async (...args) => {
