@@ -451,9 +451,11 @@ test('join: a cancel from a second device ends the join on the first with CANCEL
 })
 
 test('join: a cancel from a second device while the asking one is offline takes the request back once it is online, and its launch then deletes the row', async (t) => {
-  const { room, invite, a, b } = await twins(t)
+  const { room, invite, a, b, states } = await twins(t)
   const joining = open(a.me.team, invite).catch((e) => e)
   const request = await nextRequest(room)
+  // the second device read the ask before the first goes offline
+  await waitUntil(() => states.includes('asking'))
   await cero.suspend(a.me)
   t.ok(await cero.cancel(b.me, invite))
   await b.me._sweep()
@@ -469,10 +471,12 @@ test('join: a cancel from a second device while the asking one is offline takes 
 })
 
 test('join: a cancel from a second device that then asks under another invite, while the asking one is offline, takes the first request back once it is online', async (t) => {
-  const { room, invite, a, b } = await twins(t)
+  const { room, invite, a, b, states } = await twins(t)
   const second = await cero.invite(room, { confirm: true })
   const joining = open(a.me.team, invite).catch((e) => e)
   const request = await nextRequest(room)
+  // the second device read the ask before the first goes offline
+  await waitUntil(() => states.includes('asking'))
   await cero.suspend(a.me)
   t.ok(await cero.cancel(b.me, invite))
   open(b.me.team, second).catch(() => {})
@@ -488,9 +492,11 @@ test('join: a cancel from a second device that then asks under another invite, w
 })
 
 test('join: a cancelled row the app deletes on a second device, while the asking one is offline, still takes the request back once it is online', async (t) => {
-  const { room, invite, a, b } = await twins(t)
+  const { room, invite, a, b, states } = await twins(t)
   const joining = open(a.me.team, invite).catch((e) => e)
   const request = await nextRequest(room)
+  // the second device read the ask before the first goes offline
+  await waitUntil(() => states.includes('asking'))
   await cero.suspend(a.me)
   t.ok(await cero.cancel(b.me, invite))
   await del(b.me.team, room.id)
@@ -503,9 +509,11 @@ test('join: a cancelled row the app deletes on a second device, while the asking
 })
 
 test('join: a cancelled row a second device deletes and asks again under the same invite, while the asking one is offline, takes the first request back once it is online', async (t) => {
-  const { room, invite, a, b } = await twins(t)
+  const { room, invite, a, b, states } = await twins(t)
   const joining = open(a.me.team, invite).catch((e) => e)
   const request = await nextRequest(room)
+  // the second device read the ask before the first goes offline
+  await waitUntil(() => states.includes('asking'))
   await cero.suspend(a.me)
   t.ok(await cero.cancel(b.me, invite))
   await del(b.me.team, room.id)
