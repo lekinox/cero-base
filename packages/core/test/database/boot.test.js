@@ -14,7 +14,8 @@ import crypto from 'hypercore-crypto'
 import { EpochAutobee, Keyring } from '../../src/database/encryption.js'
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
-import { makeStore } from '../helpers/index.js'
+import { Network } from '../../src/network/index.js'
+import { makePeer, makeStore, makeTestnet } from '../helpers/index.js'
 import { spec } from '../fixtures/spec/index.js'
 
 const encode = (v) => b4a.from(JSON.stringify(v))
@@ -359,4 +360,76 @@ test('open: a failed open closes its bee, and a retry opens', async (t) => {
   clearTimeout(timer)
   t.is(opened, 'opened', 'a retry in the same process opens')
   if (opened === 'opened') t.is((await retry.get('messages')).data.length, 1, 'with its rows')
+})
+
+test('landing: what the update hook reads of a view a peer hands over is on the device before it lands', async (t) => {
+  const testnet = await makeTestnet(t)
+  const a = await makePeer(t, testnet)
+  await a.db.bootstrap({ name: 'a' })
+  for (let i = 0; i < 40; i++) await a.db.put('messages', { text: 'm' + i })
+
+  const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
+  const network = new Network({ bootstrap: testnet.bootstrap, store })
+  await network.ready()
+  const discovery = network.join(a.topic)
+  await discovery.flush()
+  const b = new Database({
+    store,
+    identity: await Identity.create(),
+    network,
+    spec,
+    key: a.db.key,
+    encryptionKey: a.db.encryptionKey,
+    onerror: () => {}
+  })
+  t.teardown(
+    async () => {
+      await b.close().catch(() => {})
+      await discovery.destroy().catch(() => {})
+      await network.close().catch(() => {})
+    },
+    { order: 4 }
+  )
+
+  // every view the version is read off, in order
+  const read = []
+  let dispatcher = null
+  Object.defineProperty(b, 'dispatcher', {
+    configurable: true,
+    get: () => dispatcher,
+    set(made) {
+      const { version } = made
+      made.version = (view) => {
+        read.push(view)
+        return version(view)
+      }
+      dispatcher = made
+    }
+  })
+
+  // the peer leaves as her view lands: from here no block reaches this device
+  let landed = null
+  let warmed = null
+  const update = b._update
+  b._update = async function (view) {
+    if (landed || !(this.bee.flushes > 0)) return update.call(this, view)
+    let done = null
+    landed = new Promise((resolve) => (done = resolve))
+    warmed = read.some((seen) => seen !== view)
+    await a.db.close()
+    await a.network.close()
+    await update.call(this, view)
+    done('landed')
+  }
+  b.ready().catch(() => {})
+  await until(() => landed, 20000)
+  t.ok(warmed, 'the version was read off the view as it was handed over, before it landed')
+
+  let timer = null
+  const bound = new Promise((resolve) => {
+    timer = setTimeout(() => resolve('wedged'), 10000)
+  })
+  const how = await Promise.race([landed, bound])
+  clearTimeout(timer)
+  t.is(how, 'landed', 'the landing reads nothing the peer still had to send')
 })
