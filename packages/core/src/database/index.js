@@ -1179,6 +1179,9 @@ export class Database extends ReadyResource {
       fastForward: land ? undefined : false,
       wakeup: this.network?.wakeup || undefined,
       open: (b) => HyperDB.bee2(b, this.spec.database, { autoUpdate: true }),
+      // what the update hook reads as a view a peer handed over lands, fetched before it does: left to the
+      // landing, the read waits on that peer inside the drain, for good once she has gone, and no close ends it
+      warmup: (view) => this.dispatcher.version(view),
       isTrusted: this._isTrusted.bind(this),
       apply: this._apply.bind(this),
       update: this._update.bind(this)
