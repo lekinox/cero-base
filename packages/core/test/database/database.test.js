@@ -1660,6 +1660,44 @@ test('claim: a device that has its row is not held back by the claim that got it
   t.ok(await db._standing(), 'its next claim finds where it stands and returns')
 })
 
+test("claim: refused as the device her promise was made for keeps it first, a reader's other device claims as the room then stands and takes no seat", async (t) => {
+  const testnet = await makeTestnet(t)
+  const topic = randomTopic()
+  const a = await makePeer(t, testnet, { topic })
+  await a.db.bootstrap({ name: 'a' })
+  const shared = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
+  const first = await makePeer(t, testnet, shared)
+  const tablet = await Identity.create({ seed: first.identity.seed })
+  const other = await makePeer(t, testnet, { ...shared, identity: tablet })
+
+  const { Invite } = await import('../../src/pairing/invite.js')
+  const { sealJoin } = await import('../../src/pairing/index.js')
+  const { Mailbox } = await import('../../src/mailbox/index.js')
+  const secret = Identity.randomBytes(32)
+  const invite = Invite.create({ key: a.db.key, address: Mailbox.getAddress(secret), own: true })
+  const row = { id: b4a.toHex(invite.id), role: 'reader', createdAt: 1, secret }
+  const stamp = await a.db.write([['add-invite', row]])
+  await waitFor(async () => (await first.db.get('invites', row.id)).data)
+  const join = sealJoin(invite, first.identity, first.db.writerKey, Identity.randomBytes(32))
+  const op = first.db.spec.dispatch.encode(`@${first.db.ns}/join`, join)
+  await first.db.bee.append(wrap(stamp, op), { optimistic: true })
+  const id = hid.encode(first.db.writerKey)
+  await waitFor(async () => (await other.db.get('requests', id)).data?.promised)
+
+  // its claim is made on her promise, and lands after the device it was made for kept it
+  const append = other.db.bee.append.bind(other.db.bee)
+  other.db.bee.append = async (...args) => {
+    await first.db.claim({ timeout: 10000 })
+    await waitFor(async () => (await other.db.get('members', tablet.id)).data)
+    return append(...args)
+  }
+  await other.db.claim({ timeout: 10000 })
+  t.is(other.db.length, 1, 'its claim, refused')
+  t.absent((await a.db.get('devices', hid.encode(other.db.writerKey))).data, 'leaves no row')
+  t.is((await other.db.get('members', tablet.id)).data?.role, 'reader', 'she is a reader')
+  t.absent(other.db.writable, 'which holds no seat')
+})
+
 // ─── key-type invariants ──────────────────────────────────────────────────
 
 test('the genesis device row is keyed by the writer, bound to the identity', async (t) => {

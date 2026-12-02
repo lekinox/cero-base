@@ -769,6 +769,8 @@ export declare class Database extends ReadyResource {
     /** @private */
     private _kept;
     /** @private */
+    private _caught;
+    /** @private */
     private _refused;
     /** @private */
     private _admission;
