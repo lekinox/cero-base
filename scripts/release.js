@@ -55,6 +55,15 @@ function published(dir, version) {
   }
 }
 
+// what CI ran on a commit: the suite on both runtimes, the types, the smoke install and the app
+function checks(sha) {
+  const repo = exec('git remote get-url origin')
+    .replace(/^.*github\.com[:/]/, '')
+    .replace(/\.git$/, '')
+  const runs = `repos/${repo}/commits/${sha}/check-runs?per_page=100`
+  return JSON.parse(exec(`gh api "${runs}" --jq "[.check_runs[] | {name, status, conclusion}]"`))
+}
+
 function generateChangelog(version) {
   const lastTag = exec('git describe --tags --abbrev=0 2>/dev/null || echo ""')
   const range = lastTag ? `${lastTag}..HEAD` : 'HEAD'
@@ -147,6 +156,25 @@ if (!dryRun) {
     console.error('\n✗ not authenticated to npm — run `npm login` before releasing\n')
     process.exit(1)
   }
+  // CI's word on the commit is the gate: the suite is not run again here. A resumed run is past it
+  if (!resume) {
+    let runs = null
+    try {
+      runs = checks(exec('git rev-parse HEAD'))
+    } catch {
+      console.error('\n✗ could not read CI for this commit — is `gh` installed and logged in?\n')
+      process.exit(1)
+    }
+    const red = runs.filter((run) => run.conclusion !== 'success')
+    if (runs.length === 0 || red.length > 0) {
+      const list = red.map((run) => `  ${run.name}: ${run.conclusion || run.status}`).join('\n')
+      console.error(
+        `\n✗ CI is not green on this commit — wait for it, or fix it first:\n\n${list || '  no check ran'}\n`
+      )
+      process.exit(1)
+    }
+    console.log(`  CI: ${runs.length} checks passed`)
+  }
 }
 
 if (resume) {
@@ -210,12 +238,9 @@ run('npm install --package-lock-only')
 console.log('\nRegenerating types...')
 run('npm run build:types --workspaces --if-present')
 
-// 6. Format + test (uncached — turbo caches `test` and a cache hit is not a gate)
+// 6. Format + smoke: the suite ran in CI on this commit, the release commit only bumps versions
 console.log('\nFormatting...')
 run('npm run format')
-
-console.log('\nRunning tests...')
-run('npm test -- --force', { force: true })
 
 console.log('\nSmoke-testing a clean-room install...')
 run('node scripts/smoke-install.js', { force: true })
