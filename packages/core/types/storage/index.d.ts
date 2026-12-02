@@ -86,8 +86,6 @@ export declare class Storage extends ReadyResource {
     /** @private */
     private _open;
     /** @private */
-    private _carry;
-    /** @private */
     private _close;
     /**
      * Insert (or overwrite by id) a row, stamping `id`/`createdAt`/`updatedAt`.

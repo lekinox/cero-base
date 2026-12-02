@@ -462,7 +462,7 @@ test('unseal: an id of another length is dropped, however it was signed', async 
 async function inHistory(t, dir, text) {
   const storage = new HypercoreStorage(join(dir, 'main'))
   const store = new Corestore(storage, { manifestVersion: 2 })
-  const core = store.namespace('local').get({ name: 'bee' })
+  const core = store.get({ name: 'local' })
   await core.ready()
   let hits = 0
   for (let i = 0; i < core.length; i++) {
