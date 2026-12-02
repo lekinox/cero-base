@@ -4,6 +4,9 @@ import fs from 'fs'
 import path from 'path'
 import b4a from 'b4a'
 import { Readable } from 'streamx'
+import Corestore from 'corestore'
+import HypercoreStorage from 'hypercore-storage'
+import Hyperbee from 'hyperbee'
 
 import { Storage } from '../../src/storage/index.js'
 import { observe } from '../helpers/index.js'
@@ -369,6 +372,68 @@ test('bee: storageKey encrypts rows at rest', async (t) => {
   t.teardown(() => again.close())
   const back = await again.get('drafts', data.id)
   t.is(back.data?.text, marker, 'same key reopens and reads back')
+})
+
+test('bee: rows a release wrote before the store moved to Hyperbee2 are read, and written beside', async (t) => {
+  const dir = await t.tmp()
+  const key = b4a.alloc(32, 7)
+  const root = new HypercoreStorage(dir, { columnFamilies: ['cero/local'] })
+  const store = new Corestore(root, { manifestVersion: 2 })
+  const core = store.get({ name: 'local', encryptionKey: key })
+  const old = new Hyperbee(core, {
+    keyEncoding: 'binary',
+    valueEncoding: 'binary',
+    extension: false
+  })
+  const tasks = database.resolveCollection('@cero/tasks')
+  for (const id of ['a', 'b']) {
+    const row = { id, title: `task ${id}`, createdAt: 1, updatedAt: 1 }
+    await old.put(
+      tasks.encodeKey(row),
+      tasks.encodeValue(database.versions.schema, tasks.version, row)
+    )
+  }
+  await old.close()
+  await store.close()
+  await root.close()
+
+  const titles = async (storage) => (await storage.get('tasks')).data.map((row) => row.title)
+  const storage = Storage.bee(dir, { spec, storageKey: key })
+  await storage.ready()
+  t.alike(await titles(storage), ['task a', 'task b'], 'its rows are read')
+  await storage.del('tasks', 'a')
+  await storage.put('tasks', { id: 'c', title: 'task c' })
+  await storage.close()
+
+  const again = Storage.bee(dir, { spec, storageKey: key })
+  await again.ready()
+  t.teardown(() => again.close())
+  t.alike(await titles(again), ['task b', 'task c'], 'with what was deleted and written since')
+})
+
+test('bee: two storages on one store each read what the other wrote, and neither drops it', async (t) => {
+  const root = new HypercoreStorage(await t.tmp(), { columnFamilies: ['cero/local'] })
+  const store = new Corestore(root, { manifestVersion: 2 })
+  t.teardown(async () => {
+    await store.close()
+    await root.close()
+  })
+  const ids = async (storage) => (await storage.get('tasks')).data.map((row) => row.id)
+  const a = Storage.bee(null, { spec, store })
+  const b = Storage.bee(null, { spec, store })
+  await a.ready()
+  await b.ready()
+  await a.put('tasks', { id: 'a', title: 'from a' })
+  await b.put('tasks', { id: 'b', title: 'from b' })
+  t.alike(await ids(a), ['a', 'b'])
+  t.alike(await ids(b), ['a', 'b'])
+  await a.close()
+  await b.close()
+
+  const again = Storage.bee(null, { spec, store })
+  await again.ready()
+  t.alike(await ids(again), ['a', 'b'], 'both rows kept')
+  await again.close()
 })
 
 test('bee: wrong storageKey fails loud, never returns garbage', async (t) => {
