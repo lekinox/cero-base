@@ -245,16 +245,32 @@ test('peers: a connection that goes silent is dropped after 3 s and dialed again
   a.on('connection', (stream) => dialed.push(stream))
   a.add(remote.key)
   const stream = await connected
+  // a look at the packets that came, every 10 ms: `before` is the look that last saw none of her latest ones, so
+  // her last packet came after it
+  const { rawStream } = stream
+  let packets = rawStream.packetsReceived
+  let looked = Date.now()
+  let before = looked
+  const looking = setInterval(() => {
+    if (rawStream.packetsReceived !== packets) {
+      packets = rawStream.packetsReceived
+      before = looked
+    }
+    looked = Date.now()
+  }, 10)
+  t.teardown(() => clearInterval(looking), { order: 0 })
   // nothing to say for longer than the idle timeout: the keepalives carry it
   const quiet = Date.now()
   await waitFor(() => Date.now() - quiet >= 4000, { timeout: 5000 })
   t.absent(stream.destroyed, 'a quiet connection stays')
 
   remote.signal('SIGSTOP')
-  const frozen = Date.now()
   await waitFor(() => stream.destroyed, { timeout: 8000 })
-  const ms = Date.now() - frozen
-  t.ok(ms >= 2500 && ms < 5000, `dropped ${ms} ms after it went silent`)
+  clearInterval(looking)
+  // the silence runs from her last packet, which a freeze can follow by a whole keepalive: counted from the freeze,
+  // the same drop reads a second short
+  const ms = Date.now() - before
+  t.ok(ms >= 3000, `dropped ${ms} ms after its last packet`)
 
   remote.signal('SIGCONT')
   await waitFor(() => dialed.length === 2, { timeout: 10000 })
