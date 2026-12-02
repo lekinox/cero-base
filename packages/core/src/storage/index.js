@@ -3,6 +3,7 @@ import fs from 'fs'
 import Hypercore from 'hypercore'
 import HypercoreStorage from 'hypercore-storage'
 import Corestore from 'corestore'
+import Hyperbee2 from 'hyperbee2'
 import HyperDB from 'hyperdb'
 import ReadyResource from 'ready-resource'
 
@@ -29,7 +30,7 @@ Hypercore.enable(Hypercore.SMALL_WANTS)
  */
 
 /**
- * Local, single-writer storage. Backed by either RocksDB (`rocks`) or a Hyperbee on top of
+ * Local, single-writer storage. Backed by either RocksDB (`rocks`) or a Hyperbee2 on top of
  * corestore (`bee`).
  */
 export class Storage extends ReadyResource {
@@ -96,9 +97,11 @@ export class Storage extends ReadyResource {
       const cf = this.root.rocks.columnFamily(this._cf)
       this.db = HyperDB.rocks(cf, this.spec.database)
     } else {
-      const core = this.store.get({ name: 'local', encryptionKey: this.storageKey })
-      await core.ready()
-      this.db = HyperDB.bee(core, this.spec.database, { extension: false, autoUpdate: true })
+      // on the core a release before Hyperbee2 wrote, which it reads; its own session, as its close closes it
+      const session = this.store.session()
+      const core = session.get({ name: 'local', encryption: this.storageKey })
+      const bee = new Hyperbee2(session, { core, encryption: this.storageKey, autoUpdate: true })
+      this.db = HyperDB.bee(bee, this.spec.database, { autoUpdate: true })
     }
     await this.db.ready()
   }
@@ -326,7 +329,7 @@ export class Storage extends ReadyResource {
   }
 
   /**
-   * Construct a Hyperbee-backed Storage.
+   * Construct a Hyperbee2-backed Storage.
    *
    * @param {string} dir
    * @param {Omit<StorageOpts, 'backend'>} opts

@@ -7,7 +7,6 @@ import { encode, createNotification } from 'blind-push'
 import { cero, open, put, get, receive } from '../../src/index.js'
 import { Handle } from '../../src/handle/index.js'
 import { spec } from '../fixtures/spec/index.js'
-import HyperDB from 'hyperdb'
 import { Database } from '@cero-base/core/database'
 import { Storage } from '@cero-base/core/storage'
 import { addHandles, makeTestnet, waitUntil } from '../helpers/index.js'
@@ -74,9 +73,10 @@ async function counted(act) {
   return { ...seen, rows: seen.rows.size, topics: seen.topics.size }
 }
 
-// the rows `act` reads of the handles: through each index or the collection, by its name
-async function reads(act) {
+// the rows `act` reads of the handles in `db`: through each index or the collection, by its name
+async function reads(db, act) {
   const seen = {}
+  const HyperDB = db.constructor
   const { find } = HyperDB.prototype
   HyperDB.prototype.find = function (name, query, opts) {
     const stream = find.call(this, name, query, opts)
@@ -194,7 +194,7 @@ test('capacity: a page of one type among handles of several types reads its rows
     for (const [type, count] of Object.entries(types)) await addHandles(me, count, 0, type)
     await me._indexing
     let res = null
-    const seen = await reads(async () => {
+    const seen = await reads(me.store.view, async () => {
       res = await get(me.team, { limit: page, reverse: true })
     })
     t.is(res.data.length, page)

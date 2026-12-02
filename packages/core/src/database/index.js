@@ -279,7 +279,7 @@ export class Database extends ReadyResource {
     try {
       await this._boot()
       const heads = await this._replay()
-      if (heads) await this._boot({ heads })
+      if (heads) await this._boot({ land: false, heads })
 
       // before replication can deliver blocks at epochs we haven't learned yet
       await this.rotation.hydrate()
@@ -967,16 +967,18 @@ export class Database extends ReadyResource {
    * seat; a promise made to her is kept all the same, and resolves at this device's row. A claim
    * that left this device nothing is made again once her member row or a promise made to her is
    * new. Rejects `DENIED`, with the reason, once the room shows this writer turned away: its
-   * promise withdrawn.
+   * promise withdrawn. With `own`, a promise made for another of her devices is left to that
+   * device: for one opening a database another of her devices joined, on a view that may hold
+   * the promise and not yet the claim that kept it.
    *
-   * @param {{ timeout?: number }} [opts]
+   * @param {{ timeout?: number, own?: boolean }} [opts]
    * @returns {Promise<void>}
    */
-  async claim({ timeout = 30000 } = {}) {
+  async claim({ timeout = 30000, own = false } = {}) {
     this.guard()
     if (this.bee.writable) return
     try {
-      const { role, promised, against } = await this._member(timeout, () => this._standing())
+      const { role, promised, against } = await this._member(timeout, () => this._standing(own))
       // seated while it waited: a join that was admitted wrote the seat with the member row
       if (this.bee.writable) return
       if (!promised && !can(role, WRITE)) return
@@ -990,7 +992,9 @@ export class Database extends ReadyResource {
       await this.bee.append(wrap(stamp, op), { optimistic: true })
       await this.bee.local.setUserData('cero/claim', against)
       await this.bee.update()
-      await this._member(timeout, () => this._kept(role))
+      // refused where it landed, as when another device of hers kept her promise first: it claims as the room then stands
+      const { kept } = await this._member(timeout, () => this._kept(role))
+      if (!kept) await this.claim({ timeout, own })
     } catch (err) {
       if (this.closing || this.closed) throw CeroError.CLOSED('Database')
       throw err
@@ -1730,9 +1734,9 @@ export class Database extends ReadyResource {
   }
 
   // the member's role, or that of the first promise made to the identity, as apply picks it, and
-  // whether this device has a promise to keep
+  // whether this device has a promise to keep. With `own`, only one made for this device counts
   /** @private */
-  async _standing() {
+  async _standing(own = false) {
     const { data: member } = await this.get('members', this.identity.id)
     const { data: requests } = await this.get('requests')
     // a core that wrote already, its join or an earlier claim, claims once the view holds what it
@@ -1743,29 +1747,42 @@ export class Database extends ReadyResource {
     const landed = device || requests.some((row) => row.id === id)
     if (this.length > 0 && !landed) {
       await this._refused()
-      const read = await this.bee.system.get(this.writerKey)
-      if (!read || read.length < this.length) return null
+      if (!(await this._caught())) return null
     }
-    const mine = (row) => row.promised && b4a.equals(row.identity, this.identity.publicKey)
-    const made = requests.filter(mine)
-    const [first] = made
+    const hers = (row) => row.promised && b4a.equals(row.identity, this.identity.publicKey)
+    const made = requests.filter(hers)
     // a claim that left no row was refused: made again against the same member row and promises,
     // it would be refused again, a block at every launch
     const against = b4a.from(JSON.stringify([member?.role, made.map((row) => row.id)]))
     const claimed = device ? null : await this.bee.local.getUserData('cero/claim')
     if (claimed && b4a.equals(claimed, against)) return null
     // a member's device keeps what it was promised itself, once: its row is the promise kept
-    const own = made.some((row) => b4a.equals(row.key, this.identity.device.publicKey))
-    if (member) return { role: member.role, promised: own && !device, against }
+    const mine = made.filter((row) => b4a.equals(row.key, this.identity.device.publicKey))
+    if (member) return { role: member.role, promised: mine.length > 0 && !device, against }
+    const [first] = own ? mine : made
     return first ? { role: first.role, promised: true, against } : null
   }
 
-  // a claim kept: this device's seat, or its row at a role with none
+  // a claim kept: this device's seat, or its row at a role with none. Applied with neither, it was refused
   /** @private */
   async _kept(role) {
     await this._refused()
-    if (can(role, WRITE)) return this.writable
-    return (await this.get('devices', hid.encode(this.writerKey))).data
+    // read before the seat or the row: a claim applied between the two reads is not taken for refused
+    const caught = await this._caught()
+    const seat = can(role, WRITE)
+    const kept = seat
+      ? this.writable
+      : !!(await this.get('devices', hid.encode(this.writerKey))).data
+    if (kept) return { kept }
+    // seated by the bee, the flag follows
+    return caught && !(seat && this.bee.writable) ? { kept } : null
+  }
+
+  // the view applied every block this device wrote
+  /** @private */
+  async _caught() {
+    const read = await this.bee.system.get(this.writerKey)
+    return !!read && read.length >= this.length
   }
 
   // a writer has a refusal only where it has no request: its join turned away, or what it was

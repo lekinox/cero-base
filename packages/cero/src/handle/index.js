@@ -29,8 +29,9 @@ import { extensionsOf } from '../extensions/index.js'
 
 export { Ref } from '../lib/refs.js'
 
-// how long one step of a close may run before onerror hears its name; the close waits for it all the same
-export const durations = { close: 10000 }
+// `close`: how long one step of a close may run before onerror hears its name; the close waits for it all
+// the same. `carry`: how long a device leaves a promise to the device of hers it was made for
+export const durations = { close: 10000, carry: TIMEOUT }
 
 /**
  * @typedef {import('@cero-base/core/network').Network} Network
@@ -1331,9 +1332,13 @@ export class Handle extends ReadyResource {
       const id = pass ? hid.encode(pass.key) : await this._ask(join.type, invite)
       const writer = (join.writer = await this._loadKeyPair(id))
       const { data: row } = await this.store.get('handles', id)
-      // the keys are on the row before the reply is let go: a restart opens the handle without joining again
+      // the keys, or a denial, are on the row before the reply is let go: a restart opens the handle, or
+      // reads how its join ended, without joining again
       const keep = async (answer) => {
-        if (!(answer instanceof Error)) await this._stand(id, 'joining', keys(answer))
+        if (!(answer instanceof Error)) return this._stand(id, 'joining', keys(answer))
+        // counted before its row says how it ended: a waiter hears that row
+        join.alone = !join.waiting
+        await this._over(id, answer, { invite, writer })
       }
       const spec = pickHandle(this.spec, join.type)
       const { identity, mailbox } = this
@@ -1357,7 +1362,7 @@ export class Handle extends ReadyResource {
       if (this.closing && !OVER[err.code]) err = CeroError.CLOSED('Handle')
       const end = join.end || err
       // counted before its row says how it ended: a waiter hears that row
-      const alone = !join.waiting
+      const alone = join.alone ?? !join.waiting
       // a close pauses the join, anything else ends it, and its row says how
       const report = (err) => this.closing || this._onerror(err)
       if (end.code !== 'CLOSED') {
@@ -1773,8 +1778,15 @@ export class Handle extends ReadyResource {
     this._loading?.set(id, inflight)
     try {
       await child.ready()
-      // let in by a promise, this device seats itself: its claim writes the member row
-      await child.store.claim({ timeout: 0 })
+      // let in by a promise, the device that asked seats itself: its claim writes the member row. One
+      // that enters on the row's keys leaves that promise to it, and takes its seat once she is in. Past
+      // `durations.carry` the device that asked is taken for gone, and this one keeps its promise
+      try {
+        await child.store.claim({ timeout: durations.carry, own: true })
+      } catch (err) {
+        if (err.code !== 'TIMEOUT') throw err
+        await child.store.claim({ timeout: 0 })
+      }
       // admitted once our member row lands; the same apply seats a writer, a reader has no seat
       const member = await admitted(
         child.store,
@@ -1850,6 +1862,8 @@ export class Handle extends ReadyResource {
     }
     // a join another device ended stops here
     for (const join of [...this._joining.values()]) {
+      // its own denial, which it wrote
+      if (join.alone !== undefined) continue
       const { data: row } = await this.store.get('handles', join.id)
       if (row?.invite === join.invite && OVER[row.state?.toUpperCase()]) {
         this._stop(join, ENDS[row.state](row.reason))
@@ -1918,9 +1932,10 @@ export class Handle extends ReadyResource {
         keyPair: /** @type {KeyPair} */ (writer)
       })
       await child.ready()
-      // a writer that never wrote has not claimed yet
+      // a writer that never wrote has not claimed yet. What was promised to the device that joined is
+      // that device's: this one's view may hold the promise and not yet the claim that kept it
       if (!child.store.writable && child.store.length === 0) {
-        await child.store.claim({ timeout: TIMEOUT })
+        await child.store.claim({ timeout: TIMEOUT, own: true })
       }
       this._adopt(child, {})
       return child
@@ -2294,7 +2309,7 @@ export class Handle extends ReadyResource {
       if (!child.store.writable && child.store.length === 0) {
         if (!turn && !(await served(child.store, SERVED))) return null
         try {
-          await child.store.claim({ timeout: TIMEOUT })
+          await child.store.claim({ timeout: TIMEOUT, own: true })
         } catch (err) {
           if (this.closing || child.closing || child.closed) return false
           if (err.code === 'TIMEOUT') {
