@@ -3522,6 +3522,8 @@ test('devices: a rename after a removal was told opens no room this device holds
   const phone = await linkTo(t, a)
   await seats(b.me, 3)
   await del(a.me.devices, phone.me.device.id)
+  // the removal reaches the other device first: until then its pass has nothing new to tell
+  await waitUntil(async () => !(await get(b.me.devices, phone.me.device.id)).data)
   await passed(b.me)
   const room = await open(a.me.team, { name: 'clinic' })
   await waitUntil(async () => (await b.me.store.get('handles', room.id)).data)
