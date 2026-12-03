@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.8.2 (2026-12-03)
+
+### Other
+
+- 🚀 deps: the examples' releases, and hyperbee out of Core
+- 🚀 deps: the minor releases (#114)
+
 ## 3.8.1 (2026-12-02)
 
 ### Bug Fixes
