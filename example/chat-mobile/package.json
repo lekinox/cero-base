@@ -32,14 +32,14 @@
     "bare-path": "^3.1.3",
     "bare-stow-runtime": "^0.1.2",
     "chat-backend": "*",
-    "expo": "~58.1.0",
+    "expo": "~58.1.1",
     "expo-bare-kit": "^0.4.0",
     "expo-clipboard": "~58.0.4",
-    "expo-file-system": "~58.0.15",
+    "expo-file-system": "~58.0.16",
     "react": "19.3.1",
     "react-native": "0.88.1",
     "react-native-bare-kit": "^0.17.1",
-    "react-native-webrtc": "155.0.1"
+    "react-native-webrtc": "155.0.2"
   },
   "devDependencies": {
     "patch-package": "^8.0.1"
