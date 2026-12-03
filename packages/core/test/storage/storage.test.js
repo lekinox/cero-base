@@ -6,7 +6,6 @@ import b4a from 'b4a'
 import { Readable } from 'streamx'
 import Corestore from 'corestore'
 import HypercoreStorage from 'hypercore-storage'
-import Hyperbee from 'hyperbee'
 
 import { Storage } from '../../src/storage/index.js'
 import { observe } from '../helpers/index.js'
@@ -380,20 +379,13 @@ test('bee: rows a release wrote before the store moved to Hyperbee2 are read, an
   const root = new HypercoreStorage(dir, { columnFamilies: ['cero/local'] })
   const store = new Corestore(root, { manifestVersion: 2 })
   const core = store.get({ name: 'local', encryptionKey: key })
-  const old = new Hyperbee(core, {
-    keyEncoding: 'binary',
-    valueEncoding: 'binary',
-    extension: false
-  })
-  const tasks = database.resolveCollection('@cero/tasks')
-  for (const id of ['a', 'b']) {
-    const row = { id, title: `task ${id}`, createdAt: 1, updatedAt: 1 }
-    await old.put(
-      tasks.encodeKey(row),
-      tasks.encodeValue(database.versions.schema, tasks.version, row)
-    )
-  }
-  await old.close()
+  // the blocks the engine before Hyperbee2 wrote for two tasks: its header, then a row each
+  const old = [
+    '0a086879706572626565',
+    '0a050a030a010112050e006100011a0c00010c0202067461736b2061',
+    '0a060a040a02010212050e006200011a0c00010c0202067461736b2062'
+  ]
+  for (const block of old) await core.append(b4a.from(block, 'hex'))
   await store.close()
   await root.close()
 

@@ -206,7 +206,6 @@
     "blind-push-gateway": "^1.0.0",
     "blind-relay": "^1.6.1",
     "brittle": "^4.6.1",
-    "hyperbee": "^2.27.3",
     "hyperswarm": "^4.17.2",
     "protomux-rpc-router": "^1.3.0",
     "typescript": "^7.0.2",
