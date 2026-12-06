@@ -269,6 +269,24 @@ export class EpochAutobee extends Autobee {
     }
   }
 
+  // autobee looks every hinted writer up at once, and each lookup reads and decrypts its own copy
+  // of the tree blocks they share while none is cached: 2,000 writers hinted at a start read each
+  // block 20 times. A tree held whole answers with no wait on a peer: one after another, in key
+  // order, each node of it is read once. One that reads another core, a peer's after a landing or
+  // a remap, may wait on that peer: it keeps autobee's lookups
+  /** @private */
+  async _filterHints(hints) {
+    const { core, context } = this.system.bee
+    if (context.cores.length > 0 || core.contiguousLength < core.length) {
+      return super._filterHints(hints)
+    }
+    const results = []
+    for (const hex of [...hints.keys()].sort()) {
+      await this._filterTracked(b4a.from(hex, 'hex'), hints.get(hex), results)
+    }
+    return results
+  }
+
   // hints read the system bee outside the guarded drain; park and retry like everything else
   /** @private */
   async _applyWakeupHints() {
