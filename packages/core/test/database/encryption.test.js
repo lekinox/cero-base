@@ -4,6 +4,8 @@ import Autobee from 'autobee'
 import autobeeEncryption from 'autobee/lib/encryption.js'
 import crypto from 'hypercore-crypto'
 import c from 'compact-encoding'
+import Corestore from 'corestore'
+import fs from 'fs'
 
 import { Keyring, EpochAutobee, wraps, seal, epochEntries } from '../../src/database/encryption.js'
 import { wrap } from '../../src/database/envelope.js'
@@ -118,6 +120,24 @@ test('canary: upstream drain body is unchanged (our catch wraps it)', (t) => {
     'df13bf437f661202c00a2f48e95b44d239eb54b8dc02ffd6865c189f609c9d4c',
     'autobee._bumpPendingWriters changed upstream — re-check the EpochAutobee wrapper'
   )
+})
+
+test('canary: upstream saved drain time bodies are unchanged (our overrides replace or extend them)', (t) => {
+  const pinned = {
+    // replaced: which writers hold the saved drain time back
+    _hasUnappliedWriters: 'abdd8330104b65f20d3eb211a9f6e9ed65425b56b3d4cc213efb52756ac14d7f',
+    // extended: asks _hasUnappliedWriters, then saves the drain time and the boot record
+    _storeBoot: 'a9ea24def4a3b33137701f9daf1278cf17739f77055f33130ab8936f75d8a236',
+    // extended: hints the writers changed since the saved drain time
+    _drainBootHints: '0782e26e432c19e3db3725fb0b04cc316b1f3aae0d48cc40ba115b3ce57322dd'
+  }
+  for (const [name, hash] of Object.entries(pinned)) {
+    t.is(
+      b4a.toString(crypto.hash(b4a.from(Autobee.prototype[name].toString())), 'hex'),
+      hash,
+      `autobee.${name} changed upstream — re-check the EpochAutobee override`
+    )
+  }
 })
 
 // ─── epoch 0 byte-compat ────────────────────────────────────────────────────
@@ -2737,4 +2757,134 @@ test('rotate: a revoke its database closes under while it reads the seats reject
     (e) => e
   )
   t.is(err?.code, 'CLOSED', `rejects CLOSED, got ${err?.message}`)
+})
+
+const addWriter = (key) => b4a.concat([b4a.from([1]), key])
+const note = () => b4a.concat([b4a.from([0]), crypto.randomBytes(8)])
+const applied = async (bee, key) => (await bee.system.get(key))?.length || 0
+
+async function openBee(t, dir, key, encryptionKey) {
+  const bee = new EpochAutobee(new Corestore(dir), key, {
+    encryptionKey,
+    keyring: new Keyring(),
+    async apply(nodes, view, host) {
+      for (const node of nodes) {
+        if (node.value[0] === 1) await host.addWriter(node.value.subarray(1), { isIndexer: false })
+      }
+    }
+  })
+  t.teardown(() => bee.close().catch(() => {}), { order: 5 })
+  await bee.ready()
+  return bee
+}
+
+function link(a, b) {
+  const s1 = a.replicate(true)
+  const s2 = b.replicate(false)
+  s1.pipe(s2).pipe(s1)
+  s1.on('error', () => {})
+  s2.on('error', () => {})
+  return () => {
+    s1.destroy()
+    s2.destroy()
+  }
+}
+
+// a writer goes away before anyone fetched its block, the device heard of the length; its store is kept
+async function leftBehind(t) {
+  const encryptionKey = crypto.randomBytes(32)
+  const dir = await t.tmp()
+  const goneDir = await t.tmp()
+  const owner = await openBee(t, await t.tmp(), null, encryptionKey)
+  const device = await openBee(t, dir, owner.key, encryptionKey)
+  let gone = await openBee(t, goneDir, owner.key, encryptionKey)
+  const key = gone.local.key
+  await owner.append(addWriter(key))
+
+  const toDevice = link(owner, device)
+  const toGone = link(owner, gone)
+  await waitFor(() => gone.writable)
+  await gone.append(note())
+  await waitFor(async () => (await applied(device, key)) === 1)
+  toGone()
+
+  await gone.append(note())
+  await gone.close()
+  const kept = await t.tmp()
+  fs.cpSync(goneDir, kept, { recursive: true })
+  fs.rmSync(kept + '/CORESTORE')
+  gone = await openBee(t, goneDir, owner.key, encryptionKey)
+  await gone.local.clear(1)
+  const toLost = link(gone, device)
+  await waitFor(() => device.writers.get(key)?.core?.length === 2)
+  toLost()
+  await gone.close()
+
+  // a drain after it, a few ms on
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  await owner.append(note())
+  await waitFor(async () => (await applied(device, owner.local.key)) === 2)
+  await device.update()
+  toDevice()
+  return { owner, device, dir, kept, key, encryptionKey }
+}
+
+test('drain time: a length nobody serves does not hold it back', async (t) => {
+  const { device } = await leftBehind(t)
+  t.is(device._storedPreviousDrain, device.previousDrain, 'saved')
+})
+
+test('drain time: a writer left behind is applied when it comes back after a restart', async (t) => {
+  const { owner, device, dir, kept, key, encryptionKey } = await leftBehind(t)
+  await device.close()
+  const again = await openBee(t, dir, owner.key, encryptionKey)
+  const back = await openBee(t, kept, owner.key, encryptionKey)
+  link(back, again)
+  await waitFor(async () => (await applied(again, key)) === 2)
+  t.pass('its block is applied')
+})
+
+test('drain time: a block held here and not applied is hinted again at the next start', async (t) => {
+  const encryptionKey = crypto.randomBytes(32)
+  const dir = await t.tmp()
+  const owner = await openBee(t, await t.tmp(), null, encryptionKey)
+  const other = await openBee(t, await t.tmp(), owner.key, encryptionKey)
+  const device = await openBee(t, dir, owner.key, encryptionKey)
+  await owner.append(addWriter(other.local.key))
+
+  const toOther = link(owner, other)
+  const toDevice = link(owner, device)
+  await waitFor(() => other.writable)
+  await other.append(note())
+  await waitFor(async () => (await applied(device, other.local.key)) === 1)
+  toDevice()
+  await device.close()
+
+  // the owner writes on a block of the other's the device never gets
+  await other.append(note())
+  await waitFor(async () => (await applied(owner, other.local.key)) === 2)
+  toOther()
+  await owner.append(note())
+
+  // and the device's store receives the owner's block while the room is closed
+  const store = new Corestore(dir)
+  const core = store.get({ key: owner.local.key })
+  await core.ready()
+  const s1 = owner.local.replicate(true)
+  const s2 = core.replicate(false)
+  s1.pipe(s2).pipe(s1)
+  await core.download({ start: 0, end: owner.local.length }).done()
+  s1.destroy()
+  s2.destroy()
+  await store.close()
+
+  const blocked = await openBee(t, dir, owner.key, encryptionKey)
+  await blocked.update()
+  t.is(await applied(blocked, owner.local.key), 1, "the owner's block waits on the other's")
+  await blocked.close()
+
+  const reopened = await openBee(t, dir, owner.key, encryptionKey)
+  link(other, reopened)
+  await waitFor(async () => (await applied(reopened, owner.local.key)) === 2)
+  t.pass("the owner's block applies once the other's arrives")
 })
