@@ -22,7 +22,16 @@ import { Blobs } from '@cero-base/core/blobs'
 import { decodeId, servedType } from '@cero-base/core/blobs/codec'
 import { FileServer } from '@cero-base/core/blobs/server'
 
-import { KEEP_OPEN, LOOKS, NS, PASSES, REFUSALS, SPENT, TIMEOUT } from '../lib/constants.js'
+import {
+  HANDOFF,
+  KEEP_OPEN,
+  LOOKS,
+  NS,
+  PASSES,
+  REFUSALS,
+  SPENT,
+  TIMEOUT
+} from '../lib/constants.js'
 
 import { Ref } from '../lib/refs.js'
 import { extensionsOf } from '../extensions/index.js'
@@ -155,7 +164,13 @@ export class Handle extends ReadyResource {
     /** @private */
     this._sus = parent
       ? null
-      : new Suspendify({ suspend: () => this._sleep(), resume: () => this._wake() })
+      : new Suspendify({
+          // a write no peer took is out of every other device's reach while this one sleeps: they
+          // know its length and none can fetch it. A resume meanwhile leaves the network up
+          presuspend: () => handoff([this, ...this.children], HANDOFF).catch(this._onerror),
+          suspend: () => this._sleep(),
+          resume: () => this._wake()
+        })
     // what its holders tied to it, a watch: gone with the last of them
     /** @private */
     this._owned = new Set()
@@ -2586,6 +2601,31 @@ async function reached(store, id, removed, timeout) {
   } finally {
     clearTimeout(timer)
   }
+}
+
+// resolves once a connected peer holds every block this device wrote to each handle's database,
+// once no peer is left to take them, or past `ms`, whichever is first
+async function handoff(handles, ms) {
+  const cores = handles.map((h) => h.store?.bee?.local).filter((core) => core && !out(core))
+  if (cores.length === 0) return
+  await new Promise((resolve) => {
+    const check = () => cores.every(out) && done()
+    const done = () => {
+      clearTimeout(timer)
+      for (const core of cores) for (const name of HANDED) core.off(name, check)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    for (const core of cores) for (const name of HANDED) core.on(name, check)
+  })
+}
+
+// what may settle a handoff: a peer holding more, a peer gone, the writer closed
+const HANDED = ['remote-contiguous-length', 'peer-remove', 'close']
+
+// a write is out once a peer holds all of it, or there is no peer to take it
+function out(core) {
+  return !!core.closing || core.peers.length === 0 || core.remoteContiguousLength >= core.length
 }
 
 // a file as its url names it to the file server

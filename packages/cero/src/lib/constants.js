@@ -15,3 +15,6 @@ export const KEEP_OPEN = 16
 
 // How many passes left by one member a device looks at, at once.
 export const LOOKS = 16
+
+// How long a device going to the background waits for a peer to take its last write (ms).
+export const HANDOFF = 2000
