@@ -138,6 +138,8 @@ export declare class EpochAutobee extends Autobee {
     private _hasUnappliedWriters;
     /** @private */
     private _storeBoot;
+    /** @private @param {Array<{ key: Uint8Array, length: number }>} list */
+    private _saveHints;
     /** @private */
     private _drainBootHints;
     /** @private */
