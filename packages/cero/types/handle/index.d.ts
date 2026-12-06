@@ -258,11 +258,6 @@ export declare class Handle extends ReadyResource {
     _ac;
     /** @private */
     _offs;
-    _queued: {
-        root: boolean;
-        children: Set<any>;
-    };
-    _indexing: any;
     /** @param {HandleOpts} [opts] */
     constructor(opts?: HandleOpts);
     /**
@@ -325,29 +320,9 @@ export declare class Handle extends ReadyResource {
     /** @private */
     private _disown;
     /** @private */
-    private _link;
-    /** @private */
-    private _invite;
-    /** @private */
-    private _revoke;
-    /** @private */
-    private _answer;
-    /** @private */
-    private _rotate;
-    /** @private */
-    private _dial;
-    /** @private */
-    private _removed;
-    /** @private */
     private _seat;
     /** @private */
     private _tx;
-    /** @private */
-    private _leave;
-    /** @private */
-    private _depart;
-    /** @private */
-    private _ousted;
     /**
      * One holder done with it: a child stays open for the others. With its last, what they tied to it ends and it
      * stays open, idle, so a reopen finds it as it is; the root keeps `keepOpen` of them (16 by default) and one more
@@ -364,150 +339,13 @@ export declare class Handle extends ReadyResource {
      */
     private _end;
     /** @private */
-    private _suspend;
-    /** @private */
-    private _resume;
-    /** @private */
-    private _lifecycle;
-    /** @private */
     private _active;
-    /** @private */
-    private _status;
-    /** @private */
-    private _onStatus;
-    /** @private */
-    private _nearby;
-    /** @private */
-    private _tell;
-    /** @private */
-    private _peers;
-    /** @private */
-    private _nameOf;
-    /** @private */
-    private _onRadio;
-    /** @private */
-    private _onTopics;
-    /** @private */
-    private _topics;
-    /** @private */
-    private _index;
-    /** @private */
-    private _seal;
-    /** @private */
-    private _follow;
-    /** @private */
-    private _put;
-    /** @private */
-    private _drop;
-    /** @private */
-    private _topic;
-    /** @private */
-    private _row;
-    /** @private */
-    private _receive;
     /** @private */
     private _phrase;
     /** @private */
     private _send;
     /** @private */
     private _inbox;
-    /**
-     * @param {Uint8Array} coreKey
-     * @param {object} info
-     * @returns {{ key: Uint8Array, encryptionKey: Uint8Array } | null}
-     * @private
-     */
-    private _resolveCore;
-    /** @private */
-    private _baseBlobs;
-    /** @private */
-    private _makeBlobs;
-    /**
-     * Remember the blob-core key a file id points at so the file server can open the core.
-     *
-     * @param {string} id
-     * @param {number} [stamp]
-     * @private
-     */
-    private _registerBlobCore;
-    /**
-     * The bytes of a file this handle holds, fetched from a peer when this device lacks them.
-     *
-     * @param {string} id
-     * @returns {Promise<Uint8Array>}
-     * @private
-     */
-    private _bytes;
-    /** @private */
-    private _blobCoreKey;
-    /**
-     * Create a new child handle of `type`. Owner-flow — generates a fresh writer, adds it as a
-     * writer + member, and registers the child on the parent's `handles` collection.
-     *
-     * @param {string} type
-     * @param {CreateChildOpts} [opts]
-     * @returns {Promise<Handle>}
-     * @private
-     */
-    private _create;
-    /**
-     * Join a child handle by invite. The caller waits up to `timeout`; the join itself goes on
-     * until it is admitted, denied or expired, across restarts, and the handle then arrives
-     * with the `handle` event.
-     *
-     * @param {string} invite
-     * @param {string} type
-     * @param {JoinChildOpts} [opts]
-     * @returns {Promise<Handle>}
-     * @private
-     */
-    private _join;
-    /** @private */
-    private _left;
-    /** @private */
-    private _landed;
-    /** @private */
-    private _asked;
-    /** @private */
-    private _start;
-    /** @private */
-    private _run;
-    /** @private */
-    private _apart;
-    /** @private */
-    private _take;
-    /** @private */
-    private _passes;
-    /** @private */
-    private _look;
-    /** @private */
-    private _watch;
-    /** @private */
-    private _delPass;
-    /** @private */
-    private _spent;
-    /** @private */
-    private _cancel;
-    /** @private */
-    private _check;
-    /** @private */
-    private _takeBack;
-    /** @private */
-    private _retract;
-    /** @private */
-    private _announce;
-    /** @private */
-    private _forget;
-    /** @private */
-    private _stop;
-    /** @private */
-    private _ask;
-    /** @private */
-    private _stand;
-    /** @private */
-    private _over;
-    /** @private */
-    private _joined;
     /**
      * Open a joined handle with the keys its reply delivered, once this writer is admitted.
      *
@@ -518,90 +356,5 @@ export declare class Handle extends ReadyResource {
      */
     private _enter;
     /** @private */
-    private _sweep;
-    /** @private */
-    private _carryOn;
-    /**
-     * Get an open child by id, or re-open it. Concurrent calls for the same id share one
-     * in-flight load, so the child is built — and `handle` emitted — exactly once.
-     *
-     * @param {string} type
-     * @param {string} id
-     * @returns {Promise<Handle>}
-     * @private
-     */
-    private _load;
-    /**
-     * Reconstruct a child handle by id. Reuses the stored writer keypair if available; otherwise
-     * stores a fresh one, and a device that may write claims its seat with it.
-     *
-     * @param {string} type
-     * @param {string} id
-     * @returns {Promise<Handle>}
-     * @private
-     */
-    private _reopen;
-    /** @private */
     private _room;
-    /** @private */
-    private _sleep;
-    /** @private */
-    private _wake;
-    /** @private */
-    private _adopt;
-    /** @private */
-    private _seats;
-    /** @private */
-    private _prune;
-    /** @private */
-    private _compare;
-    /** @private */
-    private _teach;
-    /** @private */
-    private _record;
-    /** @private */
-    private _mark;
-    /** @private */
-    private _unseat;
-    /** @private */
-    private _pruneAll;
-    /** @private */
-    private _tellClosed;
-    /** @private */
-    private _pass;
-    /** @private */
-    private _marked;
-    /** @private */
-    private _lists;
-    /** @private */
-    private _stamp;
-    /** @private */
-    private _tellOne;
-    /** @private */
-    private _wait;
-    /** @private */
-    private _turns;
-    /** @private */
-    private _tellRoom;
-    /** @private */
-    private _carry;
-    /** @private */
-    private _hookType;
-    /** @private */
-    private _serve;
-    /** @private */
-    private _reserve;
-    /**
-     * @param {string} id
-     * @param {KeyPair | { publicKey: Uint8Array, secretKey: Uint8Array } | null} keyPair
-     * @returns {Promise<void>}
-     * @private
-     */
-    private _saveKeyPair;
-    /**
-     * @param {string} id
-     * @returns {Promise<{ publicKey: Uint8Array, secretKey: Uint8Array } | null>}
-     * @private
-     */
-    private _loadKeyPair;
 }
