@@ -15,7 +15,7 @@ import { EpochAutobee, Keyring } from '../../src/database/encryption.js'
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
 import { Network } from '../../src/network/index.js'
-import { makePeer, makeStore, makeTestnet } from '../helpers/index.js'
+import { admit, makePeer, makeStore, makeTestnet, waitFor } from '../helpers/index.js'
 import { spec } from '../fixtures/spec/index.js'
 
 const encode = (v) => b4a.from(JSON.stringify(v))
@@ -46,6 +46,14 @@ function connect(a, b) {
     s1.destroy()
     s2.destroy()
   }
+}
+
+async function device(t, opts) {
+  const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
+  const db = new Database({ store, identity: await Identity.create(), spec, ...opts })
+  t.teardown(() => db.close().catch(() => {}), { order: 4 })
+  await db.ready()
+  return db
 }
 
 const until = (fn, ms = 15000) =>
@@ -326,6 +334,24 @@ test('hold: a pass that holds a room stops once its bee was swapped, as a view a
   t.is(held, true, 'no writer of the old bee is held against the new one')
 })
 
+// autobee pins the views of the head a device vouches for: every member would hold the admin's view
+test("hold: a member holds no view of the admin's for the head it vouches for", async (t) => {
+  const admin = await device(t, { encryptionKey: Identity.randomBytes(32) })
+  await admin.bootstrap({ name: 'admin' })
+  const member = await device(t, { key: admin.key, encryptionKey: admin.encryptionKey })
+  connect(admin.bee, member.bee)
+  await admit(admin, member)
+  await waitFor(() => member.writable)
+  const { data } = await admin.put('messages', { text: 'hello' })
+  await waitFor(async () => (await member.get('messages', data.id)).data)
+  const { views } = await member.bee.cores({ all: true })
+  const hers = admin.bee.views().map(({ key }) => b4a.toHex(key))
+  t.absent(
+    views.some((key) => hers.includes(b4a.toHex(key))),
+    "the member holds no view core of the admin's"
+  )
+})
+
 test('open: a failed open closes its bee, and a retry opens', async (t) => {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
   const identity = await Identity.create()
@@ -432,4 +458,78 @@ test('landing: what the update hook reads of a view a peer hands over is on the 
   const how = await Promise.race([landed, bound])
   clearTimeout(timer)
   t.is(how, 'landed', 'the landing reads nothing the peer still had to send')
+})
+
+// an untrusted device tracks a bounded number of writers: one that cannot track the admin's hears of
+// her head from another member's log
+test("landing: a device that cannot track the admin's writer catches up from the head another member vouches for", async (t) => {
+  const has = async (db, row) => !!(await db.get('messages', row.id)).data
+  const admin = await device(t, { encryptionKey: Identity.randomBytes(32) })
+  await admin.bootstrap({ name: 'admin' })
+  const room = { key: admin.key, encryptionKey: admin.encryptionKey }
+  const member = await device(t, room)
+  const capped = await device(t, room)
+  connect(admin.bee, member.bee)
+  connect(admin.bee, capped.bee)
+  connect(member.bee, capped.bee)
+  for (const db of [member, capped]) {
+    await admit(admin, db)
+    await waitFor(() => db.writable)
+  }
+
+  // the member wrote last: on the capped device the admin's writer is idle, and let go
+  const { data: hello } = await member.put('messages', { text: 'hello' })
+  await waitFor(() => has(capped, hello))
+  await waitFor(() => capped.bee.writers.get(admin.writerKey) === null)
+  const { writers } = capped.bee
+  t.is(writers.maxUntrustedWriters, 128, 'an untrusted device tracks a bounded number of writers')
+  writers.maxUntrustedWriters = writers.size
+
+  let last = null
+  for (let i = 0; i < 40; i++) last = (await admin.put('messages', { text: 'm' + i })).data
+  await waitFor(() => has(member, last))
+  await member.put('messages', { text: 'seen' })
+  await waitFor(() => has(capped, last))
+  t.pass("it holds the admin's latest write")
+})
+
+// an admin's device that only acks applied the owner's write last: naming the owner would send a
+// device that tracks the admin alone to a head nobody serves
+test('landing: a device that tracks an admin lands on her head once the owner who wrote last is gone', async (t) => {
+  const has = async (db, row) => !!(await db.get('messages', row.id)).data
+  const owner = await device(t, { encryptionKey: Identity.randomBytes(32) })
+  await owner.bootstrap({ name: 'owner' })
+  const room = { key: owner.key, encryptionKey: owner.encryptionKey }
+  const admin = await device(t, room)
+  const member = await device(t, room)
+  const late = await device(t, room)
+  const all = [owner, admin, member, late]
+  for (let i = 0; i < all.length; i++) {
+    for (let j = i + 1; j < all.length; j++) connect(all[i].bee, all[j].bee)
+  }
+  await admit(owner, admin, 'admin')
+  await waitFor(() => admin.writable)
+  for (const db of [member, late]) {
+    await admit(owner, db)
+    await waitFor(() => db.writable)
+  }
+
+  const { data: hers } = await owner.put('messages', { text: 'owner' })
+  for (const db of [admin, member, late]) await waitFor(() => has(db, hers))
+  await owner.close()
+
+  admin.bee.setAcking(true, { threshold: 1 })
+  const { data: hello } = await member.put('messages', { text: 'hello' })
+  await waitFor(() => has(late, hello))
+  await waitFor(() => late.bee.writers.get(member.writerKey) === null)
+  t.ok(late.bee.writers.get(admin.writerKey), "it tracks the admin's writer")
+  late.bee.writers.maxUntrustedWriters = late.bee.writers.size
+
+  let last = null
+  for (let i = 0; i < 40; i++) last = (await member.put('messages', { text: 'm' + i })).data
+  await waitFor(() => has(admin, last))
+  await t.execution(
+    waitFor(() => has(late, last)),
+    "it holds the member's last write, through the admin"
+  )
 })
