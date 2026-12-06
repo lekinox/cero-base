@@ -22,7 +22,16 @@ import { Blobs } from '@cero-base/core/blobs'
 import { decodeId, servedType } from '@cero-base/core/blobs/codec'
 import { FileServer } from '@cero-base/core/blobs/server'
 
-import { KEEP_OPEN, LOOKS, NS, PASSES, REFUSALS, SPENT, TIMEOUT } from '../lib/constants.js'
+import {
+  HANDOFF,
+  KEEP_OPEN,
+  LOOKS,
+  NS,
+  PASSES,
+  REFUSALS,
+  SPENT,
+  TIMEOUT
+} from '../lib/constants.js'
 
 import { Ref } from '../lib/refs.js'
 import { extensionsOf } from '../extensions/index.js'
@@ -151,11 +160,23 @@ export class Handle extends ReadyResource {
     this._blobs = null
     /** @private */
     this._epochBlobs = null
+    // what lets a suspend still waiting on its handoff go, while one waits
+    /** @private */
+    this._letGo = null
     // root only, serializes suspend/resume and converges rapid bounces
     /** @private */
     this._sus = parent
       ? null
-      : new Suspendify({ suspend: () => this._sleep(), resume: () => this._wake() })
+      : new Suspendify({
+          // a write no peer took is out of every other device's reach while this one sleeps: they
+          // know its length and none can fetch it. A resume meanwhile leaves the network up
+          presuspend: () =>
+            handoff([this, ...this.children], HANDOFF, (stop) => (this._letGo = stop)).catch(
+              this._onerror
+            ),
+          suspend: () => this._sleep(),
+          resume: () => this._wake()
+        })
     // what its holders tied to it, a watch: gone with the last of them
     /** @private */
     this._owned = new Set()
@@ -723,6 +744,8 @@ export class Handle extends ReadyResource {
 
   /** @private */
   async _resume() {
+    // back before a write was handed off: the network never went down
+    this._letGo?.()
     await this._lifecycle().resume()
     this.emit('status')
   }
@@ -2586,6 +2609,33 @@ async function reached(store, id, removed, timeout) {
   } finally {
     clearTimeout(timer)
   }
+}
+
+// resolves once a connected peer holds every block this device wrote to each handle's database,
+// once no peer is left to take them, past `ms`, or once `held` hands its stop to a resume
+async function handoff(handles, ms, held) {
+  const cores = handles.map((h) => h.store?.bee?.local).filter((core) => core && !out(core))
+  if (cores.length === 0) return
+  await new Promise((resolve) => {
+    const check = () => cores.every(out) && done()
+    const done = () => {
+      clearTimeout(timer)
+      for (const core of cores) for (const name of HANDED) core.off(name, check)
+      held(null)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    for (const core of cores) for (const name of HANDED) core.on(name, check)
+    held(done)
+  })
+}
+
+// what may settle a handoff: a peer holding more, a peer gone, the writer closed
+const HANDED = ['remote-contiguous-length', 'peer-remove', 'close']
+
+// a write is out once a peer holds all of it, or there is no peer to take it
+function out(core) {
+  return !!core.closing || core.peers.length === 0 || core.remoteContiguousLength >= core.length
 }
 
 // a file as its url names it to the file server
