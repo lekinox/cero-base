@@ -28,6 +28,8 @@ npm test                  # the packages one at a time under Bare, four files at
 npm run test:node         # the same under Node
 npm run test:core         # one package
 npm run test:capacity     # outside the suite, about a minute: a launch, a change and memory from 1,000 to 100,000 handles; -- --max 1000000 adds a million
+npm run test:rooms        # outside the suite, under a minute: one device in 100 to 5,000 rooms, a launch with all closed, one opened and written, 16 opened and closed
+npm run test:members      # outside the suite, about eight minutes: one room of 1,000 to 100,000 members, every device a writer or five, an open, a sync to another device, a write, reads; -- --max 10000 stops there
 npm run test:burst        # outside the suite, about five minutes: one device in 100 rooms, writes at random from 20 others, from 80 at once, then with every room closed, none may be lost; SCENARIO=lone runs one
 npm run lint              # prettier + lunte + docs name only API the source has
 npm run outdated          # what is behind its latest release, by folder, in about a second
