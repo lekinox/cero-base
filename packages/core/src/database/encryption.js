@@ -235,6 +235,8 @@ export class EpochAutobee extends Autobee {
     this._epochParked = false
     /** @private */
     this._epochWake = null
+    /** @private @type {Set<object>} the writers found starved at the last look */
+    this._starved = new Set()
   }
 
   /** @returns {number} the key id new blocks are written with */
@@ -273,11 +275,40 @@ export class EpochAutobee extends Autobee {
   /** @private */
   async _applyWakeupHints() {
     try {
+      await this._makeRoom()
       return await super._applyWakeupHints()
     } catch (err) {
       if (err?.code !== 'UNKNOWN_EPOCH') throw err
       this._epochParked = true
       return []
+    }
+  }
+
+  // an untrusted device tracks a fixed number of writers, and autobee closes one only once nothing it
+  // knows of is left to apply. A device that wrote and went away before anyone fetched it leaves a
+  // length nobody can serve: enough of them fill the set for good, and every other writer's hint is
+  // dropped. One starved at two looks in a row, peers attach in between, gives up its place to a
+  // hinted one, the longest tracked first. Here between rounds, where autobee closes writers too:
+  // a round indexes the pending writers a close edits. An announce or a link tracks it again
+  /** @private */
+  async _makeRoom() {
+    const { writers } = this
+    const was = this._starved
+    this._starved = new Set()
+    if (writers.trusted) return
+
+    for (const w of writers.active.values()) {
+      if (w !== writers.localWriter && starved(w)) this._starved.add(w)
+    }
+
+    let short = writers.active.size - writers.maxUntrustedWriters
+    for (const hex of this._wakeup.hints.keys()) if (!writers.has(hex)) short++
+
+    for (const w of was) {
+      if (short <= 0) return
+      if (!this._starved.has(w)) continue
+      await w.close()
+      short--
     }
   }
 
@@ -299,6 +330,18 @@ export class EpochAutobee extends Autobee {
       this.update().catch(noop)
     }, 0)
   }
+}
+
+// behind, with nothing here left to apply and no peer holding its next block. The writers autobee's
+// refresh leaves alone are not judged: a head, one being opened, one reset by a move
+function starved(w) {
+  if (w.backlog === 0 || w.tail !== null || w.queue.length > 0) return false
+  if (w.isHead || w.opening > 0 || w.systemHead === null) return false
+  if (w.core === null || w.core.contiguousLength > w.length) return false
+  for (const peer of w.core.peers) {
+    if (peer.remoteContiguousLength > w.length || peer.remoteBitfield.get(w.length)) return false
+  }
+  return true
 }
 
 function noop() {}
