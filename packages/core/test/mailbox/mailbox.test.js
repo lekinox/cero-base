@@ -7,7 +7,7 @@ import { Network } from '../../src/network/index.js'
 import { Mailbox } from '../../src/mailbox/index.js'
 import { Inbox, erase } from '../../src/mailbox/inbox.js'
 import { Post } from '../../src/mailbox/post.js'
-import { makeStore, makeTestnet, makeNet, makeMirror, waitFor } from '../helpers/index.js'
+import { makeStore, makeTestnet, makeNet, makeMirror, waitFor, pair } from '../helpers/index.js'
 
 test.configure({ timeout: 90000 })
 
@@ -939,6 +939,127 @@ test('Inbox: a read waiting its turn behind an erase as its inbox closes waits f
   await closing
   t.pass('closed without waiting for it')
 })
+
+// two networks on a link of their own, replicating their stores as every connection does, and a
+// core of the first holding a message to `secret`
+async function linked(t, testnet, secret) {
+  const a = await peer(t, testnet)
+  const b = await peer(t, testnet)
+  const [s1, s2] = pair()
+  const conn = a.inject(s1, { isInitiator: true })
+  b.inject(s2, { isInitiator: false })
+  const core = a.store.get({ name: 'mail' })
+  await core.append(crypto.encrypt(b4a.from('mail'), Mailbox.getAddress(secret)))
+  const { key, discoveryKey } = core
+  await core.close()
+  return { a, b, conn, key, discoveryKey }
+}
+
+// the store's requests from peers for one core: `asked` once one reached it, `answered` once it settled
+function asking(store, discoveryKey) {
+  const ask = { asked: defer(), answered: defer() }
+  const attach = store._attachMaybe
+  store._attachMaybe = function (muxer, dk) {
+    const answering = attach.call(this, muxer, dk)
+    if (b4a.equals(dk, discoveryKey)) {
+      ask.asked.resolve()
+      answering.then(ask.answered.resolve, ask.answered.resolve)
+    }
+    return answering
+  }
+  return ask
+}
+
+test('Mailbox: a peer asking for a core while it is erased neither crashes nor drops the connection', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { a, b, conn, key, discoveryKey } = await linked(t, testnet, crypto.randomBytes(32))
+  const ask = asking(a.store, discoveryKey)
+
+  // the peer asks once the purge closed the core and is about to delete it; when its request
+  // looks the core up, the delete waits for it to find the core still stored and for the core
+  // it opens to read its record, so an open that does not wait for the erase reads across the delete
+  const { storage } = a.store
+  const { hasCore, resumeCore, deleteCore } = storage
+  const entered = defer()
+  const checked = defer()
+  const resumed = defer()
+  const deleted = defer()
+  let deleting = false
+  let checking = false
+  storage.hasCore = async function (dk, opts) {
+    const asked = deleting && !!opts?.ifMigrated
+    if (asked) checking = true
+    const has = await hasCore.call(this, dk, opts)
+    if (asked) checked.resolve(has)
+    return has
+  }
+  storage.resumeCore = async function (dk) {
+    if (!deleting) return resumeCore.call(this, dk)
+    const read = resumeCore.call(this, dk)
+    resumed.resolve(read)
+    const record = await read
+    await deleted.promise
+    return record
+  }
+  storage.deleteCore = async function (ptr) {
+    deleting = true
+    entered.resolve()
+    await ask.asked.promise
+    if (checking) {
+      await checked.promise
+      await resumed.promise
+    }
+    await deleteCore.call(this, ptr)
+    deleting = false
+    deleted.resolve()
+  }
+
+  const erasing = erase(a.store, key)
+  await entered.promise
+  const remote = b.store.get({ key })
+  t.teardown(() => remote.close())
+  await remote.ready()
+
+  t.is(await erasing, true, 'erased')
+  await ask.answered.promise
+  t.absent(await holds(a, key), 'the core is gone from storage')
+  t.absent(a.store.cores.opened(b4a.toHex(discoveryKey)), 'no core left open on its deleted rows')
+  t.absent(conn.destroyed, 'the connection to the peer is kept')
+})
+
+test('Mailbox: a peer asking for a core is not held up by a read of it under way', async (t) => {
+  const testnet = await makeTestnet(t)
+  const secret = crypto.randomBytes(32)
+  const { a, b, key, discoveryKey } = await linked(t, testnet, secret)
+
+  // the read holds its turn on the core, parked where it looks the core up
+  const { storage } = a.store
+  const hasCore = storage.hasCore
+  const parked = defer()
+  const release = defer()
+  storage.hasCore = async function (dk, opts) {
+    if (!opts && b4a.equals(dk, discoveryKey)) {
+      parked.resolve()
+      await release.promise
+    }
+    return hasCore.call(this, dk, opts)
+  }
+  const inbox = new Inbox(a, secret, { box: kept(), onmessage: () => {}, onerror: () => {} })
+  const reading = inbox._unseal(key, { wait: false })
+  await parked.promise
+
+  const remote = b.store.get({ key })
+  t.teardown(() => remote.close())
+  t.ok(await remote.get(0), 'the peer has the message while the read waits')
+  release.resolve()
+  t.alike((await reading).message, b4a.from('mail'), 'then the read goes on')
+})
+
+function defer() {
+  let resolve
+  const promise = new Promise((r) => (resolve = r))
+  return { promise, resolve }
+}
 
 test('Inbox: nothing is erased once the inbox closed', async (t) => {
   const testnet = await makeTestnet(t)
