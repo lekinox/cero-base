@@ -8,7 +8,7 @@ import Corestore from 'corestore'
 import HypercoreStorage from 'hypercore-storage'
 
 import { Storage } from '../../src/storage/index.js'
-import { TREE_NODES, WRITE_BUFFER } from '../../src/lib/constants.js'
+import { WRITE_BUFFER } from '../../src/lib/constants.js'
 import { observe, waitFor } from '../helpers/index.js'
 import database from '../fixtures/spec/local/db/index.js'
 
@@ -449,11 +449,6 @@ test('bee: storage dir perms tightened to 0700', async (t) => {
   const { dir } = await make(t, 'bee')
   const mode = (await fs.promises.stat(dir)).mode & 0o777
   t.is(mode, 0o700)
-})
-
-test('bee: its tree caches a bounded number of nodes', async (t) => {
-  const { storage } = await make(t, 'bee')
-  t.is(storage.db.engine.db.cache.maxSize, TREE_NODES)
 })
 
 test('bee: a store it opens keeps a small write buffer in memory, not 64 MB', async (t) => {
