@@ -312,12 +312,25 @@ export class EpochAutobee extends Autobee {
       if (w === this.writers.localWriter || w.isFrozen || w.core === null) continue
       if (w.length < w.core.length) behind.push({ key: w.key, length: w.core.length })
     }
-    const saved = c.encode(hints, behind)
-    if (this._behind === null || !b4a.equals(saved, this._behind)) {
-      this._behind = saved
-      await this.local.setUserData('cero/hints', saved)
-    }
+    // a writer frozen on an epoch not learned yet is closed: hinted again, it waits for the keyring
+    for (const hex of this._epochStalled) behind.push({ key: b4a.from(hex, 'hex'), length: 0 })
+    // until the head lands, the list still names the writers the head on disk has not applied
+    const old = this._behind ? c.decode(hints, this._behind) : []
+    const now = new Set(behind.map((w) => b4a.toString(w.key, 'hex')))
+    const left = old.filter((h) => !now.has(b4a.toString(h.key, 'hex')))
+    await this._saveHints([...behind, ...left])
     await super._storeBoot()
+    await this._saveHints(behind)
+  }
+
+  /** @private @param {Array<{ key: Uint8Array, length: number }>} list */
+  async _saveHints(list) {
+    // in key order: a list that only shrank saves the same bytes before the head lands
+    list.sort((a, b) => b4a.compare(a.key, b.key))
+    const saved = c.encode(hints, list)
+    if (this._behind !== null && b4a.equals(saved, this._behind)) return
+    this._behind = saved
+    await this.local.setUserData('cero/hints', saved)
   }
 
   /** @private */

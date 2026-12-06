@@ -2763,10 +2763,11 @@ const addWriter = (key) => b4a.concat([b4a.from([1]), key])
 const note = () => b4a.concat([b4a.from([0]), crypto.randomBytes(8)])
 const applied = async (bee, key) => (await bee.system.get(key))?.length || 0
 
-async function openBee(t, dir, key, encryptionKey) {
-  const bee = new EpochAutobee(new Corestore(dir), key, {
+async function openBee(t, dir, key, encryptionKey, { keyring = new Keyring(), fastForward } = {}) {
+  const bee = new EpochAutobee(new Corestore(dir, { manifestVersion: 2 }), key, {
     encryptionKey,
-    keyring: new Keyring(),
+    keyring,
+    fastForward,
     async apply(nodes, view, host) {
       for (const node of nodes) {
         if (node.value[0] === 1) await host.addWriter(node.value.subarray(1), { isIndexer: false })
@@ -2820,8 +2821,9 @@ async function leftBehind(t) {
   toLost()
   await gone.close()
 
-  // a drain after it, a few ms on
-  await new Promise((resolve) => setTimeout(resolve, 5))
+  // a drain after it, the clock moved on
+  const at = Date.now()
+  await waitFor(() => Date.now() > at)
   await owner.append(note())
   await waitFor(async () => (await applied(device, owner.local.key)) === 2)
   await device.update()
@@ -2840,8 +2842,10 @@ test('drain time: a writer left behind is applied when it comes back after a res
   const again = await openBee(t, dir, owner.key, encryptionKey)
   const back = await openBee(t, kept, owner.key, encryptionKey)
   link(back, again)
-  await waitFor(async () => (await applied(again, key)) === 2)
-  t.pass('its block is applied')
+  await t.execution(
+    waitFor(async () => (await applied(again, key)) === 2),
+    'its block is applied'
+  )
 })
 
 test('drain time: a block held here and not applied is hinted again at the next start', async (t) => {
@@ -2885,6 +2889,100 @@ test('drain time: a block held here and not applied is hinted again at the next 
 
   const reopened = await openBee(t, dir, owner.key, encryptionKey)
   link(other, reopened)
-  await waitFor(async () => (await applied(reopened, owner.local.key)) === 2)
-  t.pass("the owner's block applies once the other's arrives")
+  await t.execution(
+    waitFor(async () => (await applied(reopened, owner.local.key)) === 2),
+    "the owner's block applies once the other's arrives"
+  )
+})
+
+// every user data write of the device's core is dropped from the first write named `at` after the
+// writer's block is applied
+function stopAt(bee, key, at) {
+  const set = bee.local.setUserData.bind(bee.local)
+  const flush = bee.system.flush.bind(bee.system)
+  const state = { caught: false, stopped: false }
+  bee.system.flush = async (...args) => {
+    const flushed = await flush(...args)
+    if ((await applied(bee, key)) === 2) state.caught = true
+    return flushed
+  }
+  bee.local.setUserData = (name, value) => {
+    if (state.caught && name === at) state.stopped = true
+    if (state.stopped) return Promise.resolve()
+    return set(name, value)
+  }
+  return state
+}
+
+test('drain time: a writer that came back is kept until the drain time that applied it lands', async (t) => {
+  const { owner, device, dir, kept, key, encryptionKey } = await leftBehind(t)
+  const state = stopAt(device, key, 'autobee/previous-drain')
+  const back = await openBee(t, kept, owner.key, encryptionKey)
+  const cut = link(back, device)
+  await waitFor(() => state.stopped)
+  cut()
+  await device.close()
+
+  const again = await openBee(t, dir, owner.key, encryptionKey)
+  t.is(await applied(again, key), 1, 'not applied in the head on disk')
+  await t.execution(
+    waitFor(async () => (await applied(again, key)) === 2),
+    'applied after the restart'
+  )
+})
+
+test('drain time: a writer frozen on an epoch not learned yet is applied once it is, after a restart', async (t) => {
+  const encryptionKey = crypto.randomBytes(32)
+  const entropy = crypto.randomBytes(32)
+  const holding = () => {
+    const keyring = new Keyring()
+    keyring.add(1, entropy)
+    return keyring
+  }
+  const dir = await t.tmp()
+  const owner = await openBee(t, await t.tmp(), null, encryptionKey, { keyring: holding() })
+  const device = await openBee(t, dir, owner.key, encryptionKey, { fastForward: false })
+  const keyring = holding()
+  const w = await openBee(t, await t.tmp(), owner.key, encryptionKey, { keyring })
+  const key = w.local.key
+  await owner.append(addWriter(key))
+
+  const toDevice = link(owner, device)
+  const toW = link(owner, w)
+  await waitFor(() => w.writable)
+  await w.append(note())
+  await waitFor(async () => (await applied(device, key)) === 1)
+
+  // the owner writes on W's first block, so W is no head here
+  await owner.append(note())
+  await waitFor(async () => (await applied(device, owner.local.key)) === owner.local.length)
+  await waitFor(() => !device.system.heads.some((h) => b4a.equals(h.key, key)))
+
+  keyring.current = 1
+  await w.append(note())
+  await waitFor(async () => (await applied(owner, key)) === 2)
+  await waitFor(() => device._epochStalled.has(b4a.toHex(key)))
+  toW()
+  toDevice()
+
+  // a later hint moves the drain time past W's block, as any peer's announce does
+  const at = Date.now()
+  await waitFor(() => Date.now() > at)
+  device._wakeup.hint({ key: owner.local.key, length: 1 })
+  await waitFor(() => device.previousDrain > at)
+  await device.update()
+  t.is(await applied(device, key), 1, 'frozen before the restart')
+  await device.close()
+
+  const learnt = new Keyring()
+  const again = await openBee(t, dir, owner.key, encryptionKey, {
+    keyring: learnt,
+    fastForward: false
+  })
+  await again.update()
+  learnt.add(1, entropy)
+  await t.execution(
+    waitFor(async () => (await applied(again, key)) === 2),
+    'applied once the key is learnt'
+  )
 })
