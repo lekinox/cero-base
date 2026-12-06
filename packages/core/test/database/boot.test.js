@@ -492,3 +492,44 @@ test("landing: a device that cannot track the admin's writer catches up from the
   await waitFor(() => has(capped, last))
   t.pass("it holds the admin's latest write")
 })
+
+// an admin's device that only acks applied the owner's write last: naming the owner would send a
+// device that tracks the admin alone to a head nobody serves
+test('landing: a device that tracks an admin lands on her head once the owner who wrote last is gone', async (t) => {
+  const has = async (db, row) => !!(await db.get('messages', row.id)).data
+  const owner = await device(t, { encryptionKey: Identity.randomBytes(32) })
+  await owner.bootstrap({ name: 'owner' })
+  const room = { key: owner.key, encryptionKey: owner.encryptionKey }
+  const admin = await device(t, room)
+  const member = await device(t, room)
+  const late = await device(t, room)
+  const all = [owner, admin, member, late]
+  for (let i = 0; i < all.length; i++) {
+    for (let j = i + 1; j < all.length; j++) connect(all[i].bee, all[j].bee)
+  }
+  await admit(owner, admin, 'admin')
+  await waitFor(() => admin.writable)
+  for (const db of [member, late]) {
+    await admit(owner, db)
+    await waitFor(() => db.writable)
+  }
+
+  const { data: hers } = await owner.put('messages', { text: 'owner' })
+  for (const db of [admin, member, late]) await waitFor(() => has(db, hers))
+  await owner.close()
+
+  admin.bee.setAcking(true, { threshold: 1 })
+  const { data: hello } = await member.put('messages', { text: 'hello' })
+  await waitFor(() => has(late, hello))
+  await waitFor(() => late.bee.writers.get(member.writerKey) === null)
+  t.ok(late.bee.writers.get(admin.writerKey), "it tracks the admin's writer")
+  late.bee.writers.maxUntrustedWriters = late.bee.writers.size
+
+  let last = null
+  for (let i = 0; i < 40; i++) last = (await member.put('messages', { text: 'm' + i })).data
+  await waitFor(() => has(admin, last))
+  await t.execution(
+    waitFor(() => has(late, last)),
+    "it holds the member's last write, through the admin"
+  )
+})

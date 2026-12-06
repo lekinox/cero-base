@@ -1238,8 +1238,10 @@ export class Database extends ReadyResource {
   // lands on her head. Not for a candidate's view, whose own stamp speaks for it, nor for the views
   // read: autobee pins that head's views for a mirror, and this device holds only what it reads
   /** @private */
-  _mostRecentTrusted(target, reference) {
-    return reference || target === this.view ? null : this._vouched
+  async _mostRecentTrusted(target, reference) {
+    if (reference || target === this.view) return null
+    // a trusted device names no other: its own head is the one to land on, and it may outlast theirs
+    return (await this._isTrusted(this.writerKey, target)) ? null : this._vouched
   }
 
   // the newest node a trusted device wrote among those applied
