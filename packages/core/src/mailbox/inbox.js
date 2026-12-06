@@ -4,6 +4,7 @@ import crypto from 'hypercore-crypto'
 import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
+import { purge } from '../network/index.js'
 
 const NS = b4a.from('cero/mailbox')
 // a read holds its slot until its message was handled, `timeout` at most to open it and as long
@@ -75,7 +76,7 @@ export function erase(store, key, live = () => true) {
   return exclusive(store, key, async () => {
     if (!live() || store.closing) return false
     if (!(await store.storage.hasCore(crypto.discoveryKey(key)))) return true
-    const [gone] = await store.purge(key)
+    const [gone] = await purge(store, key)
     if (!gone) throw CeroError.CONFLICT(`mailbox: ${b4a.toHex(key)} is still open, not erased`)
     return true
   })
