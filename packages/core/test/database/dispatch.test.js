@@ -1093,10 +1093,9 @@ test('fast-forward: a device vouches for the newest node a trusted device wrote,
   const admin = await second('admin', { createdAt: 1, updatedAt: 1 })
   const { db } = await withRole(t, 'owner', { members: [member.row, admin.row] })
   const { local } = db.bee
-  t.alike(
+  t.absent(
     encoding.decodeOplog(await local.get(local.length - 1)).trusted,
-    [{ key: db.writerKey, length: local.length }],
-    "an owner's device stamps its own head"
+    "an owner's device names no other head: its own is the one to land on"
   )
   await seat(db, member)
   await seat(db, admin)
@@ -1108,7 +1107,7 @@ test('fast-forward: a device vouches for the newest node a trusted device wrote,
     node(admin, 3),
     "an admin's node, which a member's after it does not replace"
   )
-  t.is(db._mostRecentTrusted({}, db.view), null, "a candidate's view is never read for one")
+  t.is(await db._mostRecentTrusted({}, db.view), null, "a candidate's view is never read for one")
 })
 
 test('fast-forward: a core with no member cannot write itself a device row', async (t) => {
