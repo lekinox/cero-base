@@ -309,6 +309,10 @@ whatever its state.
 `encryptionKey` is the handle's secret: never log it or send it anywhere. `cero.watch(me.room)`
 follows the list, a joined handle once you are in. [Network](network.md) covers `cero.activate`.
 
+A row stays fresh while its room is closed on this device. When another device's write reaches this one, over a
+connection to a member who has the room open, Cero opens the room for as long as applying the write takes, four at a
+time, and closes it again, so the fields `handleSync` keeps on the row move without your app opening the room.
+
 ## Next
 
 - [Your devices](identity.md) to be the same member on every device.

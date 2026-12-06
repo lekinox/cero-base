@@ -27,9 +27,10 @@ import { topics } from './topics.js'
 import { status, handoff } from './status.js'
 import { join, keys, pickHandle } from './join.js'
 import { invites, promised, randomNs } from './invites.js'
-import { removals } from './removals.js'
+import { removals, TELLING } from './removals.js'
 import { children } from './children.js'
 import { members, turned } from './members.js'
+import { turns, follow } from './closed.js'
 import { extensionsOf } from '../extensions/index.js'
 
 export { Ref } from '../lib/refs.js'
@@ -194,11 +195,10 @@ export class Handle extends ReadyResource {
     // the closed rooms a pass is telling, by id: an open of one waits for it to close
     /** @private */
     this._tellings = parent ? null : new Map()
-    // the closed rooms no peer served when a pass reached them, by id, and the turns telling them
+    // the rooms closed here opened on their turn, a few at a time: those no peer served when a pass reached them,
+    // by id, and those another device wrote in, by topic
     /** @private */
-    this._waiting = parent ? null : new Map()
-    /** @private */
-    this._waiters = 0
+    this._turns = parent ? null : turns(TELLING)
     /** @private */
     this._telling = null
     // what an extension tells the rooms closed here, through the same pass: `stamp` names it,
@@ -207,6 +207,9 @@ export class Handle extends ReadyResource {
     this._tellers = parent ? null : []
     /** @private */
     this._retell = false
+    // what an extension reads off a room opened for what another device wrote there, onto the room's row
+    /** @private @type {Array<(child: Handle) => Promise<void>> | null} */
+    this._readers = parent ? null : []
     // the device's calls, when the calls() extension runs
     /** @private @type {import('../extensions/calls.js').Calls | null} */
     this._calls = null
@@ -343,6 +346,7 @@ export class Handle extends ReadyResource {
 
   /** @private */
   async _open() {
+    if (!this.parent) this._onclose(follow(this))
     await this.store.ready()
     // a fresh device takes writes only once provisioned, and an operator waits for the open
     if (this._boot) await this.store.bootstrap(this._boot)

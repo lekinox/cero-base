@@ -16,6 +16,9 @@ export const TIMEOUT = 30000
 // How many handles nobody holds stay open for a reopen.
 export const KEEP_OPEN = 16
 
+// How long a device waits for a peer to serve a room closed here, or to hold what it wrote there (ms).
+export const SERVED = 2000
+
 // How many passes left by one member a device looks at, at once.
 export const LOOKS = 16
 

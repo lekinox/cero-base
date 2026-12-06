@@ -1189,10 +1189,11 @@ export class Database extends ReadyResource {
       apply: this._apply.bind(this),
       update: this._update.bind(this)
     })
+    // apply-time hooks (rotation.learn, _skip) must never see this.bee null mid-drain, and a failed open closes it,
+    // a join on a closed network included
+    this.bee = bee
     // swarm BEFORE boot so the boot has peers to pull from, not a cold open
     if (this.network && this.key) this._joinSwarm(bee, crypto.discoveryKey(this.key))
-    // apply-time hooks (rotation.learn, _skip) must never see this.bee null mid-drain, and a failed open closes it
-    this.bee = bee
     await bee.ready()
     this.key = bee.key
     await bee.update()
