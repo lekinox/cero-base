@@ -23,7 +23,7 @@ import * as verbs from './lib/operators.js'
 import { peek } from './lib/peek.js'
 import { address } from './lib/mail.js'
 import { t, schema } from './lib/spec.js'
-import { TIMEOUT } from './lib/constants.js'
+import { TIMEOUT, WRITE_BUFFER } from './lib/constants.js'
 import { commit, flush, lock, nextOf, settle, staging, sweep } from './lib/swap.js'
 
 export { Handle, Ref, Local }
@@ -93,7 +93,7 @@ async function start(dir, spec, opts = {}) {
   // any failure during open must close what opened, or the storage lock leaks
   try {
     await settle(dir)
-    storage = new HypercoreStorage(`${dir}/main`)
+    storage = new HypercoreStorage(`${dir}/main`, { writeBufferSize: WRITE_BUFFER })
     await storage.ready()
     await sweep(dir)
     await held.close()

@@ -7,7 +7,15 @@ import Hyperbee2 from 'hyperbee2'
 import HyperDB from 'hyperdb'
 import ReadyResource from 'ready-resource'
 
-import { ROCKS, BEE, SINGLE, COLLECTION, QUERY_RESERVED } from '../lib/constants.js'
+import {
+  ROCKS,
+  BEE,
+  SINGLE,
+  COLLECTION,
+  QUERY_RESERVED,
+  TREE_NODES,
+  WRITE_BUFFER
+} from '../lib/constants.js'
 import { genId } from '../lib/ids.js'
 import { subscribe, filter, checkFields, checkRequired, stamp } from '../lib/utils.js'
 import { CeroError } from '../lib/errors.js'
@@ -80,7 +88,10 @@ export class Storage extends ReadyResource {
   /** @private */
   async _open() {
     if (this._ownsRoot) {
-      this.root = new HypercoreStorage(this.dir, { columnFamilies: [this._cf] })
+      this.root = new HypercoreStorage(this.dir, {
+        columnFamilies: [this._cf],
+        writeBufferSize: WRITE_BUFFER
+      })
       await this.root.ready()
       await fs.promises.chmod(this.dir, 0o700)
     }
@@ -100,7 +111,12 @@ export class Storage extends ReadyResource {
       // on the core a release before Hyperbee2 wrote, which it reads; its own session, as its close closes it
       const session = this.store.session()
       const core = session.get({ name: 'local', encryption: this.storageKey })
-      const bee = new Hyperbee2(session, { core, encryption: this.storageKey, autoUpdate: true })
+      const bee = new Hyperbee2(session, {
+        core,
+        encryption: this.storageKey,
+        autoUpdate: true,
+        maxCacheSize: TREE_NODES
+      })
       this.db = HyperDB.bee(bee, this.spec.database, { autoUpdate: true })
     }
     await this.db.ready()

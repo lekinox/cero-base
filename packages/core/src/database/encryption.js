@@ -7,6 +7,7 @@ import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
 
 import { CeroError } from '../lib/errors.js'
+import { TREE_NODES } from '../lib/constants.js'
 import { Identity } from '../identity/index.js'
 
 const { AutobeeEncryption } = autobeeEncryption
@@ -223,6 +224,9 @@ export class EpochAutobee extends Autobee {
    */
   constructor(store, key, handlers = {}) {
     super(store, key, handlers)
+    // autobee builds its view and system trees with no cache option
+    this.bee.cache.maxSize = TREE_NODES
+    this.system.bee.cache.maxSize = TREE_NODES
     /** @type {Keyring | null} */
     this.keyring = handlers.keyring || null
     /** @type {Set<string>} the writer blocks read in plain, by `plainId` */
