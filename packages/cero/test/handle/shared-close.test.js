@@ -1,9 +1,13 @@
 import test from 'brittle'
 import b4a from 'b4a'
 import { discoveryKey } from 'hypercore-crypto'
+import Corestore from 'corestore'
+import ReadyResource from 'ready-resource'
 
 import { open, invite, watch, put, get, leave, suspend, resume } from '../../src/lib/operators.js'
 import { durations } from '../../src/handle/index.js'
+import { follow, turns } from '../../src/handle/closed.js'
+import { SERVED } from '../../src/lib/constants.js'
 import { makeTestnet, openHandle, ceroOpen, waitUntil } from '../helpers/index.js'
 
 test.configure({ timeout: 90000 })
@@ -313,7 +317,8 @@ function opens(staff) {
   return seen
 }
 
-const keyOf = (room) => b4a.toHex(room.store.key)
+// the queue keys a room by its id
+const keyOf = (room) => room.id
 
 test('rooms closed here that a member writes in open four at a time, and close again', async (t) => {
   const { staff, units } = await homes(t, 8)
@@ -324,7 +329,7 @@ test('rooms closed here that a member writes in open four at a time, and close a
   staff._readers.push(() => gate)
   await Promise.all(units.map((unit) => put(unit.messages, { text: 'leak' })))
   // a room writes more than once: open or waiting, each counts once
-  const held = (u) => seen.now.has(u.id) || staff._turns.has(keyOf(u))
+  const held = (u) => seen.now.has(u.id) || staff._opens.has(keyOf(u))
   await waitUntil(() => units.every(held))
   release()
   await waitUntil(() => units.every((u) => seen.ids.includes(u.id)) && seen.open === 0)
@@ -341,7 +346,7 @@ test('a room the app holds is left alone when a member writes in it', async (t) 
   await put(unit.messages, { text: 'leak' })
   await waitUntil(async () => (await get(held.messages)).data.length === 1)
   // the write's signal came before its block: once it is read, nothing waits
-  await waitUntil(() => staff._turns.size === 0)
+  await waitUntil(() => staff._opens.size === 0)
   t.is(loads, 0, 'nothing took a hold on it')
   t.absent(held.closing, 'it stays open for the app')
 })
@@ -356,7 +361,7 @@ test('a room the app opens while it is open for its news stays open for the app'
   await put(unit.messages, { text: 'leak' })
   await waitUntil(() => mine !== null)
   const room = await mine
-  await waitUntil(() => staff._turns.size === 0)
+  await waitUntil(() => staff._opens.size === 0)
   t.absent(room.closing, 'still open')
   t.is((await get(room.messages)).data.length, 1, 'and it reads')
   await room.close()
@@ -401,7 +406,7 @@ test('a room with news is not opened while the device sleeps, and is once it res
   await put(unit.messages, { text: 'leak' })
   // its block lands as a connection still carrying the room would bring it
   for (const session of writer.core.allSessions()) session.emit('append')
-  await waitUntil(() => staff._turns.has(keyOf(unit)), 1000)
+  await waitUntil(() => staff._opens.has(keyOf(unit)), 1000)
   t.pass('it waits, unopened, while the device sleeps')
   const seen = opens(staff)
   await resume(staff)
@@ -428,7 +433,7 @@ test('writes landing as a room applies its news are applied in the same open', a
   const [unit] = units
   const seen = opens(staff)
   await Promise.all(['one', 'two', 'three'].map((text) => put(unit.messages, { text })))
-  await waitUntil(() => seen.ids.length && seen.open === 0 && staff._turns.size === 0)
+  await waitUntil(() => seen.ids.length && seen.open === 0 && staff._opens.size === 0)
   t.alike(seen.ids, [unit.id], 'opened once')
 })
 
@@ -488,7 +493,7 @@ test('a room this device left is not opened when a member writes in it', async (
     const [info] = await staff.network.store.storage.getInfos([writer], opts)
     return (info?.head?.length ?? 0) >= unit.store.length
   })
-  await waitUntil(() => staff._turns.size === 0)
+  await waitUntil(() => staff._opens.size === 0)
   t.alike(seen.ids, [], 'nothing opened')
   t.alike(errors, [], 'nothing reported')
 })
@@ -506,4 +511,125 @@ test('a write heard as the device closes opens nothing and reports nothing', asy
   await closing
   t.is(loads, 0, 'nothing opened')
   t.alike(errors, [], 'nothing reported')
+})
+
+test('a room a pass is telling is read once the pass is done', async (t) => {
+  const { staff, units } = await homes(t, 1)
+  const [unit] = units
+  let release = null
+  staff._tellings.set(unit.id, new Promise((resolve) => (release = resolve)))
+  const seen = opens(staff)
+  await put(unit.messages, { text: 'leak' })
+  const writer = discoveryKey(unit.store.writerKey)
+  const opts = { auth: false, head: true, hints: false }
+  await waitUntil(async () => {
+    const [info] = await staff.network.store.storage.getInfos([writer], opts)
+    return (info?.head?.length ?? 0) >= unit.store.length && staff._opens.size > 0
+  })
+  t.alike(seen.ids, [], 'not while the pass tells it')
+  staff._tellings.delete(unit.id)
+  release()
+  await waitUntil(() => seen.ids.includes(unit.id) && seen.open === 0)
+  t.pass('read once the pass is done')
+})
+
+// a root of its own, over a store that hears a writer of a room, whose database is `db`
+async function signalled(t, db) {
+  const a = new Corestore(await t.tmp())
+  const b = new Corestore(await t.tmp())
+  const queue = turns(4)
+  // the two writers' appends land as the room waits its turn, so one read walks both
+  queue.pause()
+  const errors = []
+  const child = { _refs: 1, store: db, _end: async () => {}, close: async () => {} }
+  const root = {
+    store: {
+      store: b,
+      get: async () => ({ data: { type: 'team', encryptionKey: b4a.alloc(32), state: 'in' } })
+    },
+    _opens: queue,
+    closing: false,
+    _loading: new Map(),
+    _tellings: new Map(),
+    children: new Set(),
+    _load: async () => child,
+    _readers: [],
+    _onerror: (err) => errors.push(err)
+  }
+  const stop = follow(root)
+  const writers = []
+  for (const name of ['w1', 'w2']) {
+    const w = a.get({ name })
+    await w.ready()
+    await w.append(b4a.from(name))
+    const here = b.get({ key: w.key, userData: { referrer: b4a.alloc(32, 7) } })
+    await here.ready()
+    writers.push(here)
+  }
+  const s1 = a.replicate(true)
+  const s2 = b.replicate(false)
+  s1.pipe(s2).pipe(s1)
+  t.teardown(async () => {
+    stop()
+    s1.destroy()
+    s2.destroy()
+    await Promise.all([a.close(), b.close()])
+  })
+  await waitUntil(() => writers.every((w) => w.length === 1))
+  // the follower reads each writer's referrer before it hears it: once these reads come back, so have its
+  for (const w of writers) await w.getUserData('referrer')
+  return { queue, errors }
+}
+
+test('a room whose database closes between two reads of what it applied throws nowhere', async (t) => {
+  const db = new ReadyResource()
+  let gets = 0
+  db.bee = {
+    system: {
+      get: async () => {
+        if (gets++ === 0) {
+          db.closing = true
+          db.bee = null
+        }
+        return { length: 100 }
+      }
+    }
+  }
+  const { queue, errors } = await signalled(t, db)
+  queue.resume()
+  await waitUntil(() => gets >= 1 && queue.size === 0)
+  t.is(gets, 1, 'the walk stopped at the closed database')
+  t.alike(errors, [])
+})
+
+test('a room that closes as its view is read arms nothing after', async (t) => {
+  const db = new ReadyResource()
+  let gets = 0
+  let release = null
+  const read = new Promise((resolve) => (release = resolve))
+  db.bee = {
+    system: {
+      get: async () => {
+        gets++
+        await read
+        return { length: 0 }
+      }
+    }
+  }
+  const { queue } = await signalled(t, db)
+  queue.resume()
+  await waitUntil(() => gets === 1)
+  const armed = []
+  const set = globalThis.setTimeout
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms === SERVED) armed.push(ms)
+    return set(fn, ms, ...args)
+  }
+  t.teardown(() => (globalThis.setTimeout = set))
+  db.emit('close')
+  release()
+  await waitUntil(() => queue.size === 0)
+  t.alike(armed, [], 'no timer armed once it ended')
+  const left = ['update', 'apply', 'close'].map((name) => db.listenerCount(name))
+  t.alike(left, [0, 0, 0], 'and no listener left')
 })
