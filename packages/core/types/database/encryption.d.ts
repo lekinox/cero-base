@@ -131,6 +131,8 @@ export declare class EpochAutobee extends Autobee {
     /** @private */
     private _bumpPendingWriters;
     /** @private */
+    private _filterHints;
+    /** @private */
     private _applyWakeupHints;
     /** @private */
     private _scheduleEpochWake;
