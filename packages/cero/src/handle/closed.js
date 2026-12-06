@@ -63,7 +63,7 @@ export function turns(limit) {
  */
 export function follow(root) {
   const store = root.store.store
-  const rooms = new Map() // room key, hex → the room's key and the length each writer grew to, until it applied it
+  const rooms = new Map() // handle id → the length each writer grew to, until the room applied it
   // a core a room's writer writes to names the room: autobee keeps the room's key on it as `referrer`, a view none
   const hook = (core) => {
     const session = new Hypercore({ core, weak: true })
@@ -80,20 +80,22 @@ export function follow(root) {
   store.watch(hook)
   return () => store.unwatch(hook)
 
+  // a room is keyed by its id: one turn of it at a time
   function hear(key, writer, length) {
-    const hex = b4a.toHex(key)
-    const room = rooms.get(hex) || { key, wants: new Map() }
-    rooms.set(hex, room)
-    want(room.wants, writer, length)
-    root._turns.add(hex, () => read(hex))
+    const id = hid.encode(key)
+    const wants = rooms.get(id) || new Map()
+    rooms.set(id, wants)
+    want(wants, writer, length)
+    root._opens.add(id, () => read(id))
   }
 
   // what lands as the room applies is waited for in this turn; what lands once it applied, in the next
-  async function read(hex) {
-    const room = rooms.get(hex)
-    if (!room) return
+  async function read(id) {
+    const wants = rooms.get(id)
+    if (!wants) return
     try {
-      const id = hid.encode(room.key)
+      // a pass telling the room a removal waits for a peer longer than a turn here: this one waits for it
+      while (root._tellings.has(id)) await root._tellings.get(id)
       // a root closing opens nothing more
       if (root.closing || busy(root, id)) return
       // a room left or removed, or whose keys this device lacks, says so on its row
@@ -101,21 +103,22 @@ export function follow(root) {
       if (!topical(row)) return
       const child = await root._load(row.type, id)
       try {
-        const applied = await caughtUp(child.store, room.wants)
-        rooms.delete(hex)
+        const applied = await caughtUp(child.store, wants)
+        rooms.delete(id)
         if (applied) for (const reader of root._readers) await reader(child)
       } finally {
-        await (child._refs > 1 ? child.close() : child._end())
+        // ended only when nobody else has it: a holder of its own, or a pass telling it
+        await (child._refs > 1 || root._tellings.has(id) ? child.close() : child._end())
       }
     } catch (err) {
       if (!root.closing) root._onerror(err)
     } finally {
-      if (rooms.get(hex) === room) rooms.delete(hex)
+      if (rooms.get(id) === wants) rooms.delete(id)
     }
   }
 }
 
-// open here, opening, or opened by a pass telling it a removal, which waits for a peer longer than a turn here
+// open here, opening, or opened by a pass telling it a removal
 function busy(root, id) {
   return (
     root._loading.has(id) || root._tellings.has(id) || [...root.children].some((c) => c.id === id)
@@ -135,7 +138,9 @@ function caughtUp(db, wants) {
     let timer = null
     let checking = false
     let again = false
+    let ended = false
     const done = (yes) => {
+      ended = true
       clearTimeout(timer)
       db.off('update', check)
       db.off('apply', check)
@@ -151,9 +156,12 @@ function caughtUp(db, wants) {
       try {
         do {
           again = false
-          if (db.closing || db.closed) return done(false)
+          if (ended) return
+          if (stopped(db)) return done(false)
           if (await applied(db, wants)) return done(true)
         } while (again)
+        if (ended) return
+        if (stopped(db)) return done(false)
         clearTimeout(timer)
         timer = setTimeout(last, SERVED)
       } catch (err) {
@@ -170,8 +178,14 @@ function caughtUp(db, wants) {
   })
 }
 
+// a database closing, or with no bee, applies nothing more
+function stopped(db) {
+  return !!db.closing || db.closed || !db.bee
+}
+
 async function applied(db, wants) {
   for (const { key, length } of wants.values()) {
+    if (stopped(db)) return false
     const info = await db.bee.system.get(key)
     if ((info?.length ?? 0) < length) return false
   }

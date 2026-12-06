@@ -32,6 +32,7 @@ export declare const removals: {
     /** @private */
     _wait(id: any, stamp: any, marked: any): void;
     /** @private */
+    _turns(): Promise<void>;
+    /** @private */
     _tellRoom(id: any, stamp: any, marked: any, turn: any): Promise<any>;
 };
-export declare const TELLING = 4;

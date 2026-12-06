@@ -6,7 +6,7 @@ import { Identity } from '@cero-base/core/identity'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import hid from 'hypercore-id-encoding'
 import { admission } from '@cero-base/core/utils'
-import { NS, SERVED, TIMEOUT } from '../lib/constants.js'
+import { NS, TIMEOUT } from '../lib/constants.js'
 import { pickHandle } from './join.js'
 import { sameBytes } from './topics.js'
 
@@ -231,8 +231,8 @@ export const removals = {
       return child ? this._prune(child, stamp) : false
     }
     if (this._tellings.has(id)) return false
-    if (!turn && this._turns.has(id)) {
-      this._wait(id, stamp, marked)
+    if (!turn && this._waiting.has(id)) {
+      this._waiting.set(id, { stamp, marked })
       return false
     }
     const telling = this._tellRoom(id, stamp, marked, turn)
@@ -247,12 +247,25 @@ export const removals = {
 
   /** @private */
   _wait(id, stamp, marked) {
-    this._turns.add(id, async () => {
-      if (this.closing) return
-      await this._tellOne(id, stamp, marked, true).catch((err) => {
-        if (!this.closing) this._onerror(err)
-      })
-    })
+    this._waiting.set(id, { stamp, marked })
+    if (this._waiters >= TELLING) return
+    this._waiters++
+    this._turns()
+  },
+
+  /** @private */
+  async _turns() {
+    try {
+      while (this._waiting.size && !this.closing) {
+        const [[id, { stamp, marked }]] = this._waiting
+        this._waiting.delete(id)
+        await this._tellOne(id, stamp, marked, true).catch((err) => {
+          if (!this.closing) this._onerror(err)
+        })
+      }
+    } finally {
+      this._waiters--
+    }
   },
 
   // null when no peer serves it yet, or holds what it was told: set aside for a turn
@@ -320,11 +333,14 @@ function built(spec) {
   return hash(b4a.from(JSON.stringify(handles.map(({ meta = {} }) => [meta.version, meta.since]))))
 }
 
-// the closed rooms a pass tells at once, and those opened on their turn at once; the keypairs it
-// reads at a time
-export const TELLING = 4
+// the closed rooms a pass tells at once, and those that wait for a peer at once; the keypairs it
+// reads at a time; how long a pass waits for a peer to serve a room, or to hold what it wrote
+// there, before it sets it aside
+const TELLING = 4
 
 const PAGE = 1000
+
+const SERVED = 2000
 
 // whether a peer serves a room within `timeout`: its members reach the view
 function served(store, timeout) {

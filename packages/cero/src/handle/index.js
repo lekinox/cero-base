@@ -19,7 +19,7 @@ import { CeroError } from '@cero-base/core/errors'
 import { Blobs } from '@cero-base/core/blobs'
 import { FileServer } from '@cero-base/core/blobs/server'
 
-import { HANDOFF, KEEP_OPEN, NS, TIMEOUT } from '../lib/constants.js'
+import { HANDOFF, KEEP_OPEN, NS, OPENS, TIMEOUT } from '../lib/constants.js'
 
 import { Ref } from '../lib/refs.js'
 import { files } from './files.js'
@@ -27,7 +27,7 @@ import { topics } from './topics.js'
 import { status, handoff } from './status.js'
 import { join, keys, pickHandle } from './join.js'
 import { invites, promised, randomNs } from './invites.js'
-import { removals, TELLING } from './removals.js'
+import { removals } from './removals.js'
 import { children } from './children.js'
 import { members, turned } from './members.js'
 import { turns, follow } from './closed.js'
@@ -195,10 +195,14 @@ export class Handle extends ReadyResource {
     // the closed rooms a pass is telling, by id: an open of one waits for it to close
     /** @private */
     this._tellings = parent ? null : new Map()
-    // the rooms closed here opened on their turn, a few at a time: those no peer served when a pass reached them,
-    // by id, and those another device wrote in, by topic
+    // the closed rooms no peer served when a pass reached them, by id, and the turns telling them
     /** @private */
-    this._turns = parent ? null : turns(TELLING)
+    this._waiting = parent ? null : new Map()
+    /** @private */
+    this._waiters = 0
+    // the rooms closed here another device wrote in, by id, opened a few at a time until they applied it
+    /** @private */
+    this._opens = parent ? null : turns(OPENS)
     /** @private */
     this._telling = null
     // what an extension tells the rooms closed here, through the same pass: `stamp` names it,
