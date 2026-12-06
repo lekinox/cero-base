@@ -147,6 +147,21 @@ export const epochEntries = c.array({
   }
 })
 
+/** @type {import('compact-encoding').Encoder<Array<{ key: Uint8Array, length: number }>>} */
+const hints = c.array({
+  preencode(state, h) {
+    c.fixed32.preencode(state, h.key)
+    c.uint.preencode(state, h.length)
+  },
+  encode(state, h) {
+    c.fixed32.encode(state, h.key)
+    c.uint.encode(state, h.length)
+  },
+  decode(state) {
+    return { key: c.fixed32.decode(state), length: c.uint.decode(state) }
+  }
+})
+
 /**
  * Per-database registry of rotation epochs.
  */
@@ -235,6 +250,8 @@ export class EpochAutobee extends Autobee {
     this._epochParked = false
     /** @private */
     this._epochWake = null
+    /** @private @type {Uint8Array | null} the writers behind at the last drain, as saved */
+    this._behind = null
   }
 
   /** @returns {number} the key id new blocks are written with */
@@ -279,6 +296,35 @@ export class EpochAutobee extends Autobee {
       this._epochParked = true
       return []
     }
+  }
+
+  // the writers behind are saved apart: one nobody serves would hold the drain time back for good
+  /** @private */
+  _hasUnappliedWriters() {
+    return false
+  }
+
+  // writers behind are hinted at the next start: a device coming back announces nothing it wrote
+  /** @private */
+  async _storeBoot() {
+    const behind = []
+    for (const w of this.writers.active.values()) {
+      if (w === this.writers.localWriter || w.isFrozen || w.core === null) continue
+      if (w.length < w.core.length) behind.push({ key: w.key, length: w.core.length })
+    }
+    const saved = c.encode(hints, behind)
+    if (this._behind === null || !b4a.equals(saved, this._behind)) {
+      this._behind = saved
+      await this.local.setUserData('cero/hints', saved)
+    }
+    await super._storeBoot()
+  }
+
+  /** @private */
+  async _drainBootHints() {
+    await super._drainBootHints()
+    this._behind = await this.local.getUserData('cero/hints')
+    if (this._behind) this._wakeup.hint(c.decode(hints, this._behind))
   }
 
   // a stalled core produces no wake-up of its own, only wakeup() re-adds it. The keyring learns

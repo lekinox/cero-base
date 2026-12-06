@@ -114,6 +114,8 @@ export declare class EpochAutobee extends Autobee {
     _epochParked;
     /** @private */
     _epochWake;
+    /** @private @type {Uint8Array | null} the writers behind at the last drain, as saved */
+    _behind;
     /**
      * @param {import('corestore')} store
      * @param {Uint8Array | null} key
@@ -132,6 +134,12 @@ export declare class EpochAutobee extends Autobee {
     private _bumpPendingWriters;
     /** @private */
     private _applyWakeupHints;
+    /** @private */
+    private _hasUnappliedWriters;
+    /** @private */
+    private _storeBoot;
+    /** @private */
+    private _drainBootHints;
     /** @private */
     private _scheduleEpochWake;
 }
