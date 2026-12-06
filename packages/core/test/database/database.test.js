@@ -59,6 +59,27 @@ async function bootstrapped(t, opts = {}) {
   return { db, store, identity }
 }
 
+test('open: on a network already closed it rejects CLOSED and leaves no core open', async (t) => {
+  const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
+  const testnet = await makeTestnet(t)
+  const identity = await Identity.create()
+  const encryptionKey = Identity.randomBytes(32)
+  // a database this device holds, so an open joins its topic
+  const first = new Database({ store, identity, spec, encryptionKey })
+  await first.ready()
+  await first.bootstrap({ name: 'first' })
+  const { key } = first
+  await first.close()
+  const network = new Network({ bootstrap: testnet.bootstrap, store })
+  await network.ready()
+  await network.close()
+  const db = new Database({ store, network, identity, spec, encryptionKey, key })
+  const err = await db.ready().catch((e) => e)
+  t.is(err?.code, 'CLOSED')
+  await waitFor(() => store.cores.size === 0)
+  t.pass('every core it opened is closed')
+})
+
 // ─── construction validation ──────────────────────────────────────────────
 
 test('constructor: rejects missing store', async (t) => {

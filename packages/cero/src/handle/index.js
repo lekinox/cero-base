@@ -19,7 +19,7 @@ import { CeroError } from '@cero-base/core/errors'
 import { Blobs } from '@cero-base/core/blobs'
 import { FileServer } from '@cero-base/core/blobs/server'
 
-import { HANDOFF, KEEP_OPEN, NS, TIMEOUT } from '../lib/constants.js'
+import { HANDOFF, KEEP_OPEN, NS, OPENS, TIMEOUT } from '../lib/constants.js'
 
 import { Ref } from '../lib/refs.js'
 import { files } from './files.js'
@@ -30,6 +30,7 @@ import { invites, promised, randomNs } from './invites.js'
 import { removals } from './removals.js'
 import { children } from './children.js'
 import { members, turned } from './members.js'
+import { turns, follow } from './closed.js'
 import { extensionsOf } from '../extensions/index.js'
 
 export { Ref } from '../lib/refs.js'
@@ -199,6 +200,9 @@ export class Handle extends ReadyResource {
     this._waiting = parent ? null : new Map()
     /** @private */
     this._waiters = 0
+    // the rooms closed here another device wrote in, by id, opened a few at a time until they applied it
+    /** @private */
+    this._opens = parent ? null : turns(OPENS)
     /** @private */
     this._telling = null
     // what an extension tells the rooms closed here, through the same pass: `stamp` names it,
@@ -207,6 +211,9 @@ export class Handle extends ReadyResource {
     this._tellers = parent ? null : []
     /** @private */
     this._retell = false
+    // what an extension reads off a room opened for what another device wrote there, onto the room's row
+    /** @private @type {Array<(child: Handle) => Promise<void>> | null} */
+    this._readers = parent ? null : []
     // the device's calls, when the calls() extension runs
     /** @private @type {import('../extensions/calls.js').Calls | null} */
     this._calls = null
@@ -343,6 +350,7 @@ export class Handle extends ReadyResource {
 
   /** @private */
   async _open() {
+    if (!this.parent) this._onclose(follow(this))
     await this.store.ready()
     // a fresh device takes writes only once provisioned, and an operator waits for the open
     if (this._boot) await this.store.bootstrap(this._boot)

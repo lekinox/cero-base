@@ -238,11 +238,15 @@ export declare class Handle extends ReadyResource {
     /** @private */
     _waiters;
     /** @private */
+    _opens;
+    /** @private */
     _telling;
     /** @private @type {Array<{ stamp: () => Promise<string | null>, tell: (child: Handle) => Promise<void> }> | null} */
     _tellers;
     /** @private */
     _retell;
+    /** @private @type {Array<(child: Handle) => Promise<void>> | null} */
+    _readers;
     /** @private @type {import('../extensions/calls.js').Calls | null} */
     _calls;
     store: Database;

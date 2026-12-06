@@ -3497,6 +3497,9 @@ test('devices: a room this device holds no writer in is opened by its pass, whic
   await seats(b.me, 3)
   await waitUntil(async () => (await b.me.store.get('handles', room.id)).data)
 
+  let reads = 0
+  const load = b.me._load.bind(b.me)
+  b.me._load = (type, id) => (reads++, load(type, id))
   const seen = await tally(async () => {
     await del(a.me.devices, phone.me.device.id)
     // the removal reaches the other device first: until then its pass has nothing new to tell
@@ -3504,7 +3507,9 @@ test('devices: a room this device holds no writer in is opened by its pass, whic
     await passed(b.me)
     await toldOf(room, phone)
   })
-  t.is(seen.opened, 1, 'the device without a writer there opens it')
+  // the write that lands as the pass tells it is read onto its row once the pass is done, by one short open
+  t.is(seen.opened - reads, 1, 'the device without a writer there opens it once')
+  t.is(reads, 1, 'and once more to read the write that landed as it did')
   t.is(seen.lists, 0, 'through the index by state')
   // the seat is written on that device and gets to this one by replication
   t.ok(await waitUntil(() => sits(room, b)), 'and takes a seat')

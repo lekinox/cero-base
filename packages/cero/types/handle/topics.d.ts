@@ -35,4 +35,5 @@ export declare const topics: {
         row: object | null;
     }>;
 };
+export declare function topical(row: any): boolean;
 export declare function sameBytes(a: any, b: any): boolean;

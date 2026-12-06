@@ -2,6 +2,7 @@ import test from 'brittle'
 import AbortController from 'bare-abort-controller'
 import process from 'process'
 import b4a from 'b4a'
+import { discoveryKey } from 'hypercore-crypto'
 import { promises as fs, rmSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -1159,6 +1160,48 @@ test('handleSync: syncs custom fields', async (t) => {
   })
   t.is(row.name, 'general', 'name still synced')
   t.is(row.status, 'open', 'custom field synced to the handles row')
+})
+
+// a household and a staff device share a lobby, which carries the connection, as a community room does
+test('handleSync: a room held closed here takes the status a member sets, the app never opening it', async (t) => {
+  const { spec, extensions } = await buildSpec(t, 'his-closed', handleStatusSchema, [handleStatus])
+  const testnet = await makeTestnet(t)
+  const device = async () => {
+    const opts = { bootstrap: testnet.bootstrap, extensions, keepOpen: 0 }
+    const me = await cero(await t.tmp(), spec, opts)
+    t.teardown(() => me.close().catch(() => {}), { order: 5 })
+    return me
+  }
+  const home = await device()
+  const staff = await device()
+  const lobby = await open(home.room)
+  await open(staff.room, await cero.invite(lobby))
+  const unit = await open(home.room)
+  await set(unit.profile, { name: 'unit 7', status: 'ok' })
+  const joined = await open(staff.room, await cero.invite(unit))
+  await waitUntil(async () => (await get(staff.handles, unit.id)).data?.status === 'ok')
+  await joined.close()
+  const closed = () => ![...staff.children].some((h) => h.id === unit.id)
+  t.ok(closed(), 'the unit is closed on the staff device')
+
+  const before = staff.store.length
+  await set(unit.profile, { name: 'unit 7', status: 'leak' })
+  // the block is on the staff device's disk: what is left is to apply it
+  const writer = discoveryKey(unit.store.writerKey)
+  await waitUntil(async () => {
+    const opts = { auth: false, head: true, hints: false }
+    const [info] = await staff.network.store.storage.getInfos([writer], opts)
+    return (info?.head?.length ?? 0) >= unit.store.length
+  })
+  await waitUntil(
+    async () => (await get(staff.handles, unit.id)).data?.status === 'leak',
+    10000
+  ).catch(() => {})
+  const { data: row } = await get(staff.handles, unit.id)
+  t.is(row.status, 'leak', "the staff list shows the unit's new status")
+  t.is(staff.store.length, before + 1, 'in one write')
+  await waitUntil(closed)
+  t.pass('and the unit is closed again')
 })
 
 // ─── disposers ──────────────────────────────────────────────────────────────
