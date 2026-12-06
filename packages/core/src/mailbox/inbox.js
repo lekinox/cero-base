@@ -4,7 +4,7 @@ import crypto from 'hypercore-crypto'
 import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
-import { purge } from '../network/index.js'
+import { purge } from '../network/purge.js'
 
 const NS = b4a.from('cero/mailbox')
 // a read holds its slot until its message was handled, `timeout` at most to open it and as long

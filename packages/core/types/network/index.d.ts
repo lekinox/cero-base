@@ -2,15 +2,6 @@ import ReadyResource from 'ready-resource';
 import { Discovery } from './discovery.js';
 /** @type {(topic: Uint8Array, channel: string | null) => Uint8Array} */
 export declare function channelTopic(topic: Uint8Array<ArrayBufferLike>, channel: string): Uint8Array<ArrayBufferLike>;
-/**
- * Purge a core of a store a network replicates, never while a peer's request for it is under way.
- * One purge of a core at a time.
- *
- * @param {import('corestore')} store
- * @param {Uint8Array} key
- * @returns {Promise<Uint8Array[]>} The discovery keys purged, as `store.purge`.
- */
-export declare function purge(store: import('corestore'), key: Uint8Array): Promise<Uint8Array[]>;
 export type NetworkOpts = {
     /**
      * Custom DHT bootstrap nodes.
