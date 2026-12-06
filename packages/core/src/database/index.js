@@ -135,6 +135,8 @@ export class Database extends ReadyResource {
     this._applied = false
     /** @private */
     this._landed = false
+    /** @private @type {{ key: Uint8Array, length: number } | null} */
+    this._vouched = null
     /** @private */
     this._hooked = 0 // update hooks run: a view move none follows is announced on its own
     /** @private */
@@ -1183,6 +1185,7 @@ export class Database extends ReadyResource {
       // landing, the read waits on that peer inside the drain, for good once she has gone, and no close ends it
       warmup: (view) => this.dispatcher.version(view),
       isTrusted: this._isTrusted.bind(this),
+      mostRecentTrusted: this._mostRecentTrusted.bind(this),
       apply: this._apply.bind(this),
       update: this._update.bind(this)
     })
@@ -1231,6 +1234,26 @@ export class Database extends ReadyResource {
     }
   }
 
+  // a flush stamps it into this device's log, so a peer that cannot track the admin's writer still
+  // lands on her head. Not for a candidate's view, whose own stamp speaks for it, nor for the views
+  // read: autobee pins that head's views for a mirror, and this device holds only what it reads
+  /** @private */
+  _mostRecentTrusted(target, reference) {
+    return reference || target === this.view ? null : this._vouched
+  }
+
+  // the newest node a trusted device wrote among those applied
+  /** @private */
+  async _vouch(nodes, view) {
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const { key, length } = nodes[i]
+      if (i < nodes.length - 1 && b4a.equals(key, nodes[i + 1].key)) continue
+      if (!(await this._isTrusted(key, view))) continue
+      this._vouched = { key, length }
+      return
+    }
+  }
+
   // unwrap once so the dispatcher sees op bytes and the stamp each was written with
   /** @private */
   async _apply(nodes, view, host) {
@@ -1259,6 +1282,7 @@ export class Database extends ReadyResource {
     const { landed, changed } = await this.dispatcher.apply(ready, view, host)
     // a reorder may have dropped the epoch written under
     await this.rotation.pick(view)
+    await this._vouch(nodes, view)
     if (landed.length > 0) this._landed = true
     this._notify(landed, changed)
   }

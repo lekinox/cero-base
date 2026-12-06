@@ -275,6 +275,8 @@ export declare class Database extends ReadyResource {
     _applied;
     /** @private */
     _landed;
+    /** @private @type {{ key: Uint8Array, length: number } | null} */
+    _vouched;
     /** @private */
     _hooked;
     /** @private */
@@ -693,6 +695,10 @@ export declare class Database extends ReadyResource {
     private _replay;
     /** @private */
     private _isTrusted;
+    /** @private */
+    private _mostRecentTrusted;
+    /** @private */
+    private _vouch;
     /** @private */
     private _apply;
     /** @private */
