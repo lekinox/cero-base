@@ -7,6 +7,9 @@ export const SPENT = 'spent'
 export const ASKS = 'owed'
 export const PASSES = 'seats'
 
+// RocksDB's default memtable is 64 MB a column family: a device that writes little holds days of writes in memory
+export const WRITE_BUFFER = 4 * 1024 * 1024
+
 // Writer-admission / pairing timeout (ms).
 export const TIMEOUT = 30000
 

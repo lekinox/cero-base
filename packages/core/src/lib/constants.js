@@ -64,3 +64,5 @@ export const ASKS = 'owed'
 export const PASSES = 'seats'
 // what a room keeps of one
 export const MAX_PASS = 64 * 1024
+// RocksDB's default memtable is 64 MB a column family: a device that writes little holds days of writes in memory
+export const WRITE_BUFFER = 4 * 1024 * 1024
