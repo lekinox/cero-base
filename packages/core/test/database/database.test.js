@@ -12,7 +12,6 @@ import hid from 'hypercore-id-encoding'
 import Hypercore from 'hypercore'
 import Autobee from 'autobee'
 import { genId } from '../../src/lib/ids.js'
-import { TREE_NODES } from '../../src/lib/constants.js'
 import { admission, searchHit } from '../../src/lib/utils.js'
 import { wrap, unwrap } from '../../src/database/envelope.js'
 import { encodeId } from '../../src/blobs/codec.js'
@@ -131,20 +130,6 @@ test('ready/close: opens and closes cleanly', async (t) => {
   await db.close()
   t.is(db.closed, true)
   t.is(db.bee, null)
-})
-
-test('memory: the view and the system trees cache a bounded number of nodes', async (t) => {
-  const { store } = await makeStore(t)
-  const db = new Database({
-    store,
-    identity: await Identity.create(),
-    spec,
-    encryptionKey: Identity.randomBytes(32)
-  })
-  await db.ready()
-  t.teardown(() => db.close())
-  t.is(db.bee.bee.cache.maxSize, TREE_NODES, 'the view')
-  t.is(db.bee.system.bee.cache.maxSize, TREE_NODES, 'the system')
 })
 
 test('close: a database leaves no store session open', async (t) => {

@@ -53,21 +53,6 @@ test.configure({ timeout: 90000 })
 
 // ─── channel ──────────────────────────────────────────────────────────────
 
-test('memory: a device keeps a few MB of writes in memory, not a 64 MB memtable', async (t) => {
-  const { me } = await ceroOpen(t)
-  const core = me.store.store.get({ name: 'ballast' })
-  await core.ready()
-  t.teardown(() => core.close())
-  const block = b4a.alloc(1024, 1)
-  for (let i = 0; i < 16; i++) await core.append(new Array(1024).fill(block))
-  const property = async (name) => Number(await me._storage.db.getProperty(`rocksdb.${name}`))
-  await waitUntil(async () => (await property('num-immutable-mem-table')) === 0)
-  t.ok(
-    (await property('cur-size-active-mem-table')) < 8 * 1024 * 1024,
-    '16 MB written, the memtable flushed'
-  )
-})
-
 test('channel: opt threads to the network', async (t) => {
   const { me } = await ceroOpen(t, { channel: 'dev' })
   t.is(me.network.channel, 'dev', 'channel reached Network')
@@ -895,6 +880,21 @@ test('channel stamp: an un-stamped storage adopts any channel', async (t) => {
 })
 
 // ─── construction ─────────────────────────────────────────────────────────
+
+test('memory: a device keeps a few MB of writes in memory, not a 64 MB memtable', async (t) => {
+  const { me } = await ceroOpen(t)
+  const core = me.store.store.get({ name: 'ballast' })
+  await core.ready()
+  t.teardown(() => core.close())
+  const block = b4a.alloc(1024, 1)
+  for (let i = 0; i < 16; i++) await core.append(new Array(1024).fill(block))
+  const property = async (name) => Number(await me._storage.db.getProperty(`rocksdb.${name}`))
+  await waitUntil(async () => (await property('num-immutable-mem-table')) === 0)
+  t.ok(
+    (await property('cur-size-active-mem-table')) < 8 * 1024 * 1024,
+    '16 MB written, the memtable flushed'
+  )
+})
 
 test('cero: a failed open releases the storage lock so a retry succeeds', async (t) => {
   const testnet = await makeTestnet(t)

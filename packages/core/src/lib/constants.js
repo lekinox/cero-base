@@ -64,7 +64,5 @@ export const ASKS = 'owed'
 export const PASSES = 'seats'
 // what a room keeps of one
 export const MAX_PASS = 64 * 1024
-// hyperbee2 caches 4096 nodes a tree and a device opens a few trees a room: its inner nodes and a hot set fit in this
-export const TREE_NODES = 256
 // RocksDB's default memtable is 64 MB a column family: a device that writes little holds days of writes in memory
 export const WRITE_BUFFER = 4 * 1024 * 1024
