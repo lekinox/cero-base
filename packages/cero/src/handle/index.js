@@ -160,6 +160,9 @@ export class Handle extends ReadyResource {
     this._blobs = null
     /** @private */
     this._epochBlobs = null
+    // what lets a suspend still waiting on its handoff go, while one waits
+    /** @private */
+    this._letGo = null
     // root only, serializes suspend/resume and converges rapid bounces
     /** @private */
     this._sus = parent
@@ -167,7 +170,10 @@ export class Handle extends ReadyResource {
       : new Suspendify({
           // a write no peer took is out of every other device's reach while this one sleeps: they
           // know its length and none can fetch it. A resume meanwhile leaves the network up
-          presuspend: () => handoff([this, ...this.children], HANDOFF).catch(this._onerror),
+          presuspend: () =>
+            handoff([this, ...this.children], HANDOFF, (stop) => (this._letGo = stop)).catch(
+              this._onerror
+            ),
           suspend: () => this._sleep(),
           resume: () => this._wake()
         })
@@ -738,6 +744,8 @@ export class Handle extends ReadyResource {
 
   /** @private */
   async _resume() {
+    // back before a write was handed off: the network never went down
+    this._letGo?.()
     await this._lifecycle().resume()
     this.emit('status')
   }
@@ -2604,8 +2612,8 @@ async function reached(store, id, removed, timeout) {
 }
 
 // resolves once a connected peer holds every block this device wrote to each handle's database,
-// once no peer is left to take them, or past `ms`, whichever is first
-async function handoff(handles, ms) {
+// once no peer is left to take them, past `ms`, or once `held` hands its stop to a resume
+async function handoff(handles, ms, held) {
   const cores = handles.map((h) => h.store?.bee?.local).filter((core) => core && !out(core))
   if (cores.length === 0) return
   await new Promise((resolve) => {
@@ -2613,10 +2621,12 @@ async function handoff(handles, ms) {
     const done = () => {
       clearTimeout(timer)
       for (const core of cores) for (const name of HANDED) core.off(name, check)
+      held(null)
       resolve()
     }
     const timer = setTimeout(done, ms)
     for (const core of cores) for (const name of HANDED) core.on(name, check)
+    held(done)
   })
 }
 

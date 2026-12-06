@@ -2,6 +2,7 @@
 // back: they know its new length and none holds the block
 import test from 'brittle'
 import { cero, put } from '../../src/index.js'
+import { HANDOFF } from '../../src/lib/constants.js'
 import { ceroOpen, makeTestnet, waitUntil } from '../helpers/index.js'
 
 test.configure({ timeout: 90000 })
@@ -79,4 +80,19 @@ test('suspend: a peer that never takes the last write does not hold the device a
   for (const { name, before } of added) {
     t.is(writer.listenerCount(name), before, `no ${name} listener left`)
   }
+})
+
+test('suspend: a resume while the suspend waits lets it go at once', async (t) => {
+  const { a, go } = await pair(t)
+  await put(a.messages, { text: 'last' })
+
+  const suspending = cero.suspend(a)
+  const start = Date.now()
+  await cero.resume(a)
+  const took = Date.now() - start
+  await suspending
+  go()
+
+  t.ok(took < HANDOFF, `resume took ${took} ms, the wait is ${HANDOFF}`)
+  t.absent(a.network.suspended, 'the network stays up')
 })

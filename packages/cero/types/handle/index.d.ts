@@ -216,6 +216,8 @@ export declare class Handle extends ReadyResource {
     /** @private */
     _epochBlobs;
     /** @private */
+    _letGo;
+    /** @private */
     _sus;
     /** @private */
     _owned;
