@@ -152,7 +152,7 @@ export const topics = {
 // a push is heard only for a handle this identity is in or joining, with its keys
 const TOPICAL = new Set(['in', 'joining'])
 
-function topical(row) {
+export function topical(row) {
   return !!row?.encryptionKey && TOPICAL.has(row.state || 'in')
 }
 

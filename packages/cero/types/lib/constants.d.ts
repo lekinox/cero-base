@@ -9,5 +9,6 @@ export declare const PASSES = "seats";
 export declare const WRITE_BUFFER: number;
 export declare const TIMEOUT = 30000;
 export declare const KEEP_OPEN = 16;
+export declare const SERVED = 2000;
 export declare const LOOKS = 16;
 export declare const HANDOFF = 2000;

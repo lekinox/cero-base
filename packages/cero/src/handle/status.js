@@ -108,6 +108,7 @@ export const status = {
 
   /** @private */
   async _sleep() {
+    this._turns.pause()
     if (this.closing || this.closed) return
     await this._bluetooth?.suspend().catch(this._onerror)
     await this.network.suspend().catch(this._onerror)
@@ -122,6 +123,7 @@ export const status = {
     if (this.closing) return
     await this.network.resume().catch(this._onerror)
     await this._bluetooth?.resume().catch(this._onerror)
+    this._turns.resume()
   }
 }
 

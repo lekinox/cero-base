@@ -3175,7 +3175,7 @@ test('devices: a room no peer holds the telling of is tried once more on its tur
   }
   t.teardown(() => (Database.prototype.heard = heard))
   await del(me.devices, phone.me.device.id)
-  await waitUntil(() => tries >= 2 && me._waiters === 0)
+  await waitUntil(() => tries >= 2 && me._turns.size === 0)
   await me._telling
   t.is(tries, 2, 'tried by the pass and once more on its turn')
   const { data: row } = await me.local.store.get('handle-keypairs', seen.id)
