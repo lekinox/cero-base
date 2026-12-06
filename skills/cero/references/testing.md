@@ -39,7 +39,8 @@ packages/core/test/
   manual/               probes and benches, not part of the suite
 packages/cero/test/
   cero/ handle/ lib/ local/ extensions/ rpc/ build/
-  manual/               capacity.js, one process of `npm run test:capacity`, not part of the suite
+  manual/               capacity.js, rooms.js, members.js: processes of `npm run test:capacity`, `test:rooms`,
+                        `test:members`, not part of the suite
 ```
 
 Imports from a nested file go one level up: `../../src/...`, `../helpers/index.js`,
