@@ -66,7 +66,9 @@ await cero.resume(me) // back in front
 ```
 
 They are the app's lifecycle, so they take `me`: on a handle they throw `INVALID`. Between the two,
-`status.suspended` is `true` on `me` and on every handle. Both are cheap and safe to repeat.
+`status.suspended` is `true` on `me` and on every handle. `suspend` gives a write no peer has taken
+yet up to 2 s to reach a connected one before it pauses, and a `resume` ends that wait at once. Both
+are safe to repeat.
 
 ```js
 // React Native; me from cero(ipc, spec)
