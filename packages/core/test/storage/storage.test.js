@@ -8,7 +8,8 @@ import Corestore from 'corestore'
 import HypercoreStorage from 'hypercore-storage'
 
 import { Storage } from '../../src/storage/index.js'
-import { observe } from '../helpers/index.js'
+import { WRITE_BUFFER } from '../../src/lib/constants.js'
+import { observe, waitFor } from '../helpers/index.js'
 import database from '../fixtures/spec/local/db/index.js'
 
 const spec = {
@@ -448,6 +449,20 @@ test('bee: storage dir perms tightened to 0700', async (t) => {
   const { dir } = await make(t, 'bee')
   const mode = (await fs.promises.stat(dir)).mode & 0o777
   t.is(mode, 0o700)
+})
+
+test('bee: a store it opens keeps a small write buffer in memory, not 64 MB', async (t) => {
+  const { storage } = await make(t, 'bee')
+  const core = storage.store.get({ name: 'ballast' })
+  await core.ready()
+  const block = b4a.alloc(1024, 1)
+  for (let i = 0; i < 16; i++) await core.append(new Array(1024).fill(block))
+  const property = async (name) => Number(await storage.root.db.getProperty(`rocksdb.${name}`))
+  await waitFor(async () => (await property('num-immutable-mem-table')) === 0)
+  t.ok(
+    (await property('cur-size-active-mem-table')) <= 2 * WRITE_BUFFER,
+    '16 MB written, the memtable flushed'
+  )
 })
 
 test('storageKey validation: rocks backend and bad lengths rejected', (t) => {
