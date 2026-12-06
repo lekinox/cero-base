@@ -114,6 +114,8 @@ export declare class EpochAutobee extends Autobee {
     _epochParked;
     /** @private */
     _epochWake;
+    /** @private @type {Set<object>} the writers found starved at the last look */
+    _starved;
     /**
      * @param {import('corestore')} store
      * @param {Uint8Array | null} key
@@ -132,6 +134,8 @@ export declare class EpochAutobee extends Autobee {
     private _bumpPendingWriters;
     /** @private */
     private _applyWakeupHints;
+    /** @private */
+    private _makeRoom;
     /** @private */
     private _scheduleEpochWake;
 }
