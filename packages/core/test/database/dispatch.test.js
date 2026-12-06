@@ -3,6 +3,7 @@ import b4a from 'b4a'
 import z32 from 'z32'
 import crypto from 'hypercore-crypto'
 import c from 'compact-encoding'
+import encoding from 'autobee/lib/encoding.js'
 
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
@@ -1085,6 +1086,29 @@ test("fast-forward: only an admin's or an owner's device is trusted", async (t) 
     "a member's device is not trusted"
   )
   t.ok(await db.bee.trusted.isTrusted(admin.writer.publicKey, db.view), "an admin's is")
+})
+
+test('fast-forward: a device vouches for the newest node a trusted device wrote, and for no candidate', async (t) => {
+  const member = await second('member', { createdAt: 1, updatedAt: 1 })
+  const admin = await second('admin', { createdAt: 1, updatedAt: 1 })
+  const { db } = await withRole(t, 'owner', { members: [member.row, admin.row] })
+  const { local } = db.bee
+  t.alike(
+    encoding.decodeOplog(await local.get(local.length - 1)).trusted,
+    [{ key: db.writerKey, length: local.length }],
+    "an owner's device stamps its own head"
+  )
+  await seat(db, member)
+  await seat(db, admin)
+  const node = ({ writer }, length) => ({ key: writer.publicKey, length })
+  await db._vouch([node(admin, 3), node(member, 4), node(member, 5)], db.view)
+  await db._vouch([node(member, 6)], db.view)
+  t.alike(
+    db._vouched,
+    node(admin, 3),
+    "an admin's node, which a member's after it does not replace"
+  )
+  t.is(db._mostRecentTrusted({}, db.view), null, "a candidate's view is never read for one")
 })
 
 test('fast-forward: a core with no member cannot write itself a device row', async (t) => {
