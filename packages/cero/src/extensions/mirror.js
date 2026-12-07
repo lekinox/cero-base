@@ -33,7 +33,7 @@ export async function mirror(from, row, fields, to, id) {
       // a file takes a seat to add: a reader's row keeps the one it has, and takes the rest
       out[k] = prev
     } else {
-      const data = await from.handle._files.bytes(file)
+      const data = await from.handle._bytes(file)
       const { type } = decodeId(file)
       const copy = { data, type, name: row[k]?.name ?? null, from: file }
       out[k] = (await put(to.handle.files, copy)).data.id
