@@ -1356,10 +1356,10 @@ test('closing a child prunes its blob core keys from the root', async (t) => {
   const { data: file } = await put(room.files, { data: b4a.from('x'), type: 'text/plain' })
   await get(room.files, file.id)
   const hex = b4a.toHex(decodeId(file.id).coreKey)
-  t.ok(me._coreKeys.has(hex), 'blob core registered while open')
+  t.ok(me._files._keys.has(hex), 'blob core registered while open')
 
   await room.close()
-  t.absent(me._coreKeys.has(hex), 'pruned on close')
+  t.absent(me._files._keys.has(hex), 'pruned on close')
 })
 
 test('storage dir perms tightened to 0700', async (t) => {
@@ -2257,14 +2257,14 @@ test('cero(): a blob core resolving after close does not re-register its key', a
   })
 
   const blobs = team.blobs // lazily created — its open now parks on the gate
-  const closing = team.close() // prunes _coreKeys, then waits on the blob store
+  const closing = team.close() // prunes the root's keys, then waits on the blob store
   release()
   await closing
   await new Promise((r) => setTimeout(r, 0)) // let the ready() continuation run
 
   t.ok(blobs.key, 'the blob core did open')
   t.absent(
-    me._coreKeys.has(b4a.toHex(blobs.key)),
+    me._files._keys.has(b4a.toHex(blobs.key)),
     "a late blob open must not resurrect the closed handle's key on the root"
   )
 })

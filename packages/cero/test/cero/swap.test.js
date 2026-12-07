@@ -237,7 +237,7 @@ test('link: a close once the new device has its seat ends it CLOSED, the incomin
   accepting = cero.accept(a.me, await asked(a.me))
   await t.exception(linking, /CLOSED/)
   await closing
-  t.absent(incoming._fileServer, 'its file server closed with it')
+  t.absent(incoming._files._server, 'its file server closed with it')
   t.absent(fs.existsSync(`${dir}/main.next`), 'nothing left beside it')
 })
 
