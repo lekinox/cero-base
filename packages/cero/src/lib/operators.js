@@ -27,7 +27,7 @@ import { LANES } from './line.js'
  */
 function resolveFile(handle, id, name) {
   const { type, blobId } = decodeId(id)
-  const file = { id, type, size: blobId.byteLength, url: handle._files.link(id) }
+  const file = { id, type, size: blobId.byteLength, url: handle._link(id) }
   if (name != null) file.name = name
   return file
 }
@@ -195,7 +195,7 @@ function resolveRow(ref, row) {
   if (ref.handle.rpc) return ref.handle._resolveRow(ref.name, ref.handle._refInfo(ref.name), row)
   const handle = ref.handle
   const resolve = (id, name, stamp) => {
-    handle._files.register(id, stamp)
+    handle._registerBlobCore(id, stamp)
     return resolveFile(handle, id, name)
   }
   if (ref.name === 'files') {
