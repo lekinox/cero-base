@@ -610,6 +610,8 @@ export class Handle extends ReadyResource {
     return this.store.tx((batch) => {
       const tx = Object.create(this)
       tx.store = batch
+      // a file put in the batch lands in the handle's own blob store, which its close closes
+      Object.defineProperty(tx, 'blobs', { get: () => this.blobs })
       for (const name of Object.keys(this.store.refs)) {
         tx[name] = new Ref(tx, name, this[name].kind, this[name].schema)
       }
