@@ -1720,6 +1720,22 @@ test('files: reading its own files adds nothing to the root registry', async (t)
   t.is(me._coreKeys.size, size, 'one entry for the core, none per file')
 })
 
+test('files: a first file put in a tx leaves the file server as its room closes', async (t) => {
+  const { me } = await openHandle(t, { opts: { keepOpen: 0 } })
+  const room = await me._create('team', { name: 'T' })
+  const { url } = await room._tx(
+    async (tx) => (await put(tx.files, { data: b4a.from('x'), type: 'text/plain' })).data
+  )
+  const served = async () => {
+    const res = await fetch(url)
+    await res.arrayBuffer()
+    return res.status
+  }
+  t.is(await served(), 200, 'served while the room is open')
+  await room.close()
+  t.is(await served(), 404, 'its blob core is not served once the room closed')
+})
+
 test('watch: changes carry file fields resolved on both sides', async (t) => {
   const { me } = await openHandle(t)
 
