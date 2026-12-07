@@ -1,5 +1,34 @@
 # Changelog
 
+## 3.8.3 (2026-12-07)
+
+### Bug Fixes
+
+- a file first written in a tx is closed with its handle (#130)
+- a non-admin device lands on the admin's state (#124)
+- the last write goes out before a suspend (#119)
+- no crash when a peer asks for a message's core as it is erased (#116)
+
+### Refactoring
+
+- a handle's files as a class (#127)
+- the handle file split by concern (#125)
+
+### Performance
+
+- a 4 MB write buffer a store (#117)
+
+### Chores
+
+- checks for exports, Bare's globals and scale (#128)
+- purge stays internal, corestore pinned (#122)
+
+### Other
+
+- 🚀 revert: the handle split and the files class (#129)
+- 🚀 test: rooms and members benchmarks (#123)
+- build(deps): bump actions/setup-node from 7.1.0 to 7.2.0 (#120)
+
 ## 3.8.2 (2026-12-03)
 
 ### Other
