@@ -11,7 +11,7 @@
   ],
   "scripts": {
     "format": "prettier . --write",
-    "lint": "prettier . --check && lunte && node scripts/docs.js",
+    "lint": "prettier . --check && lunte packages && lunte --env node scripts services e2e && node scripts/docs.js && node scripts/exports.js",
     "outdated": "node scripts/outdated.js",
     "build:skill": "node scripts/skill.js",
     "build": "npm run build -w chat-backend",
