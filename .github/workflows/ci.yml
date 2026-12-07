@@ -80,6 +80,8 @@ jobs:
           cache: npm
       - run: npm ci -w packages/core -w packages/cero -w packages/tools --include-workspace-root --ignore-scripts
       - run: npm rebuild bare
+      # the runs start the runtime's own binary, which an install without scripts leaves not executable
+      - run: chmod +x node_modules/bare-runtime-*/bin/bare
       - run: npm run test:rooms
       - run: npm run test:capacity
 
