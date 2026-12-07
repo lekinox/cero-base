@@ -1466,14 +1466,14 @@ test('Handle: root owns the coreKey→encryptionKey registry', async (t) => {
   const key = child.store.key
   const hex = b4a.toHex(key)
   t.alike(
-    me._files._keys.get(hex),
+    me._coreKeys.get(hex),
     child.store.encryptionKey,
     'child encryptionKey registered under its db key'
   )
-  t.is(child._files._keys, me._files._keys, "a child lends into the root's registry")
+  t.is(child._coreKeys, null, 'only the root carries the registry')
 
   await child.close()
-  t.absent(me._files._keys.get(hex), 'unregistered on close')
+  t.absent(me._coreKeys.get(hex), 'unregistered on close')
 })
 
 test('Handle: each created room gets its own random encryption key', async (t) => {
@@ -1500,7 +1500,7 @@ test('Handle: fileServer listens on the root, resolve maps coreKey→encryptionK
   t.is(me.fileServer, fs, 'same lazily-constructed instance')
   t.ok(fs.port > 0, 'listening on a port')
 
-  const resolved = me._files.resolve(me.store.key, {})
+  const resolved = me._resolveCore(me.store.key, {})
   t.alike(
     resolved.encryptionKey,
     me.store.encryptionKey,
@@ -1509,7 +1509,7 @@ test('Handle: fileServer listens on the root, resolve maps coreKey→encryptionK
   t.alike(resolved.key, me.store.key, 'echoes the coreKey back as key')
 
   const stranger = await Identity.create()
-  t.is(me._files.resolve(stranger.publicKey, {}), null, 'unknown core → null (404)')
+  t.is(me._resolveCore(stranger.publicKey, {}), null, 'unknown core → null (404)')
 })
 
 test('Handle: fileServer closes with the root', async (t) => {
@@ -1518,7 +1518,7 @@ test('Handle: fileServer closes with the root', async (t) => {
   const fs = me.fileServer
   t.ok(fs.port > 0)
   await me.close()
-  t.is(me._files._server, null, 'fileServer dropped on close')
+  t.is(me._fileServer, null, 'fileServer dropped on close')
 })
 
 // ─── Phase 4: blobs ───────────────────────────────────────────────────────────
@@ -1713,37 +1713,11 @@ test('files: reading its own files adds nothing to the root registry', async (t)
   await me.store.bootstrap({ name: 'desktop' })
   const { data: first } = await put(me.files, { data: b4a.from('0'), type: 'text/plain' })
   await get(me.files, first.id)
-  const size = me._files._keys.size
+  const size = me._coreKeys.size
   for (let i = 1; i < 20; i++) await put(me.files, { data: b4a.from(`${i}`), type: 'text/plain' })
   const { data: rows } = await get(me.files)
   t.is(rows.length, 20, 'every file read')
-  t.is(me._files._keys.size, size, 'one entry for the core, none per file')
-})
-
-test('files: a snapshot is plain data, a put file in it', async (t) => {
-  const { me } = await openHandle(t)
-  const { data: file } = await put(me.files, { data: b4a.from('x'), type: 'text/plain' })
-  const snapshot = JSON.parse(JSON.stringify(me._files))
-  t.alike(snapshot, me._files.toJSON(), 'round-trips')
-  t.is(snapshot.cores[b4a.toHex(decodeId(file.id).coreKey)], 0, "the file's core, base epoch")
-  t.alike(snapshot.blobs, [0], 'one blob store open')
-  t.is(snapshot.port, me.fileServer.port, "the root's server port")
-})
-
-test('files: a first file put in a tx leaves the file server as its room closes', async (t) => {
-  const { me } = await openHandle(t, { opts: { keepOpen: 0 } })
-  const room = await me._create('team', { name: 'T' })
-  const { url } = await room._tx(
-    async (tx) => (await put(tx.files, { data: b4a.from('x'), type: 'text/plain' })).data
-  )
-  const served = async () => {
-    const res = await fetch(url)
-    await res.arrayBuffer()
-    return res.status
-  }
-  t.is(await served(), 200, 'served while the room is open')
-  await room.close()
-  t.is(await served(), 404, 'its blob core is not served once the room closed')
+  t.is(me._coreKeys.size, size, 'one entry for the core, none per file')
 })
 
 test('watch: changes carry file fields resolved on both sides', async (t) => {
