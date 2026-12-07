@@ -6,6 +6,7 @@
 //
 //   N=300 npx brittle-bare test/manual/bench-write.mjs
 import test from 'brittle'
+import process from 'process'
 
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'

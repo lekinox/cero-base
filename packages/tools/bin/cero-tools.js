@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import process from 'process'
 import { dial } from '../src/transport.js'
 import { connect } from '../src/connect.js'
 import { formatHandles, formatState, formatError, formatEvent, formatStats } from '../src/format.js'

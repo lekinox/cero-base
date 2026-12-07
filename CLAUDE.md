@@ -31,7 +31,7 @@ npm run test:capacity     # outside the suite, about a minute: a launch, a chang
 npm run test:rooms        # outside the suite, under a minute: one device in 100 to 5,000 rooms, a launch with all closed, one opened and written, 16 opened and closed
 npm run test:members      # outside the suite, about eight minutes: one room of 1,000 to 100,000 members, every device a writer or five, an open, a sync to another device, a write, reads; -- --max 10000 stops there
 npm run test:burst        # outside the suite, about five minutes: one device in 100 rooms, writes at random from 20 others, from 80 at once, then with every room closed, none may be lost; SCENARIO=lone runs one
-npm run lint              # prettier + lunte + docs name only API the source has
+npm run lint              # prettier + lunte (only the globals Bare has) + docs name only API the source has + each package exports what scripts/exports.json lists
 npm run outdated          # what is behind its latest release, by folder, in about a second
 npm run build:types --workspaces --if-present   # regenerate types/ from JSDoc, commit the result
 npm run build:skill                             # regenerate skills/cero/references from docs/, commit the result
