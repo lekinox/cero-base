@@ -2,8 +2,6 @@ import ReadyResource from 'ready-resource';
 import { Identity } from '@cero-base/core/identity';
 import { Database } from '@cero-base/core/database';
 import { Mailbox } from '@cero-base/core/mailbox';
-import { Blobs } from '@cero-base/core/blobs';
-import { FileServer } from '@cero-base/core/blobs/server';
 export { Ref } from '../lib/refs.js';
 export declare const durations: {
     close: number;
@@ -202,19 +200,11 @@ export declare class Handle extends ReadyResource {
     /** @private */
     _looks;
     /** @private */
-    _coreKeys;
-    /** @private */
     _offJoins;
     /** @private */
     _departing;
     /** @private */
     _leaving;
-    /** @private */
-    _fileServer;
-    /** @private */
-    _blobs;
-    /** @private */
-    _epochBlobs;
     /** @private */
     _letGo;
     /** @private */
@@ -247,6 +237,8 @@ export declare class Handle extends ReadyResource {
     _calls;
     store: Database;
     /** @private */
+    _files;
+    /** @private */
     _pair;
     /** @private */
     _boot;
@@ -271,18 +263,17 @@ export declare class Handle extends ReadyResource {
     /** @private */
     private _onclose;
     /**
-     * Lazily-built file server for this identity. Root-only — child handles
-     * reach it through `this.root.fileServer`.
+     * Lazily-built file server for this identity, the root's on every handle.
      *
-     * @returns {FileServer}
+     * @returns {import('@cero-base/core/blobs/server').FileServer}
      */
-    get fileServer(): FileServer;
+    get fileServer(): import('@cero-base/core/blobs/server').FileServer;
     /**
      * Lazily-built blob store for THIS handle's writing device, at the current rotation epoch.
      *
-     * @returns {Blobs}
+     * @returns {import('@cero-base/core/blobs').Blobs}
      */
-    get blobs(): Blobs;
+    get blobs(): import('@cero-base/core/blobs').Blobs;
     /** The handle type of a child, null on the root. */
     get type(): string;
     /**

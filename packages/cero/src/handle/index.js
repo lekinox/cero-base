@@ -7,7 +7,7 @@ import Suspendify from 'suspendify'
 
 import { Identity } from '@cero-base/core/identity'
 import { Database } from '@cero-base/core/database'
-import { blobEpochKey, epochEntries } from '@cero-base/core/database/encryption'
+import { epochEntries } from '@cero-base/core/database/encryption'
 import { Pairing, Pass } from '@cero-base/core/pairing'
 import { read } from '../push/index.js'
 import { Invite } from '@cero-base/core/invite'
@@ -16,13 +16,11 @@ import { seal, unseal, decodeAddress } from '../lib/mail.js'
 import hid from 'hypercore-id-encoding'
 import { filter, can, WRITE } from '@cero-base/core/utils'
 import { CeroError } from '@cero-base/core/errors'
-import { Blobs } from '@cero-base/core/blobs'
-import { FileServer } from '@cero-base/core/blobs/server'
 
 import { HANDOFF, KEEP_OPEN, NS, TIMEOUT } from '../lib/constants.js'
 
 import { Ref } from '../lib/refs.js'
-import { files } from './files.js'
+import { Files } from './files.js'
 import { topics } from './topics.js'
 import { status, handoff } from './status.js'
 import { join, keys, pickHandle } from './join.js'
@@ -143,19 +141,11 @@ export class Handle extends ReadyResource {
     /** @private */
     this._looks = parent ? null : new Map() // room open here → its reads of its passes, and the look at each room they name
     /** @private */
-    this._coreKeys = parent ? null : new Map()
-    /** @private */
     this._offJoins = null
     /** @private */
     this._departing = parent ? null : new Map()
     /** @private */
     this._leaving = parent ? null : new Map()
-    /** @private */
-    this._fileServer = null
-    /** @private */
-    this._blobs = null
-    /** @private */
-    this._epochBlobs = null
     // what lets a suspend still waiting on its handoff go, while one waits
     /** @private */
     this._letGo = null
@@ -231,6 +221,13 @@ export class Handle extends ReadyResource {
       onerror: this._onerror
     })
     /** @private */
+    this._files = new Files({
+      db: this.store,
+      network,
+      root: parent ? parent.root._files : null,
+      onerror: this._onerror
+    })
+    /** @private */
     this._pair = null
     /** @private */
     this._boot = opts.bootstrap || null
@@ -282,37 +279,21 @@ export class Handle extends ReadyResource {
   }
 
   /**
-   * Lazily-built file server for this identity. Root-only — child handles
-   * reach it through `this.root.fileServer`.
+   * Lazily-built file server for this identity, the root's on every handle.
    *
-   * @returns {FileServer}
+   * @returns {import('@cero-base/core/blobs/server').FileServer}
    */
   get fileServer() {
-    if (this.parent) return this.root.fileServer
-    if (!this._fileServer) {
-      this._fileServer = new FileServer({
-        store: this.store.store,
-        resolve: (coreKey, info) => this._resolveCore(coreKey, info)
-      })
-    }
-    return this._fileServer
+    return this._files.server
   }
 
   /**
    * Lazily-built blob store for THIS handle's writing device, at the current rotation epoch.
    *
-   * @returns {Blobs}
+   * @returns {import('@cero-base/core/blobs').Blobs}
    */
   get blobs() {
-    const stamp = this.store.keyring.current
-    if (!stamp) return this._baseBlobs()
-    let blobs = this._epochBlobs?.get(stamp)
-    if (!blobs) {
-      const entropy = this.store.keyring.entropy(stamp)
-      blobs = this._makeBlobs(`blobs-${stamp}`, blobEpochKey(entropy), stamp)
-      ;(this._epochBlobs ??= new Map()).set(stamp, blobs)
-    }
-    return blobs
+    return this._files.blobs
   }
 
   /** The handle type of a child, null on the root. */
@@ -348,9 +329,8 @@ export class Handle extends ReadyResource {
     if (this._boot) await this.store.bootstrap(this._boot)
     this._pair = new Pairing({ mailbox: this.mailbox, db: this.store })
     await this._pair.ready()
-    this.root._coreKeys.set(b4a.toHex(this.store.key), this.store.encryptionKey)
+    await this._files.open()
     if (!this.parent) {
-      await this.fileServer.listen()
       await this.mailbox.ready()
       const prune = this.store.onUpdate('devices', () => {
         this._pruneAll().catch(this._onerror)
@@ -389,12 +369,6 @@ export class Handle extends ReadyResource {
       () => this.root._calls?.hangup(this).catch(this._onerror),
       this._onerror
     )
-    this.root._coreKeys.delete(b4a.toHex(this.store.key))
-    if (this._blobs?.key) this.root._coreKeys.delete(b4a.toHex(this._blobs.key))
-    for (const b of this._epochBlobs?.values() || []) {
-      if (b.key) this.root._coreKeys.delete(b4a.toHex(b.key))
-    }
-    for (const hex of this._blobKeys || []) this.root._coreKeys.delete(hex)
     this._disown()
     for (const r of [...this._kept]) r.destroy?.()
     this._kept.clear()
@@ -415,14 +389,12 @@ export class Handle extends ReadyResource {
             ['mirroring', () => this.network.closePeering()]
           ]
         : []),
-      ['the blobs', () => this._blobs?.close()],
-      ...[...(this._epochBlobs?.values() || [])].map((b) => ['the blobs', () => b.close()]),
+      ...(root ? [] : [['the files', () => this._files.close()]]),
       ...[...(this.children || [])].map((c) => [`a ${c.type}`, () => c._end()]),
       ...[...(this._pending || [])].map((c) => [`a ${c.type}`, () => c._end()]),
       ...[...(this._ending || [])].map((c) => [`a ${c.type}`, () => c.closing]),
       ['pairing', () => this._pair?.close()]
     ]
-    this._epochBlobs = null
     this.children?.clear()
 
     if (!root) {
@@ -432,14 +404,10 @@ export class Handle extends ReadyResource {
       )
     } else {
       const store = this.store.store
-      const files = async () => {
-        await this._fileServer?.close()
-        this._fileServer = null
-      }
       steps.push(
         ['bluetooth', () => this._bluetooth?.close()],
         ['the local store', () => this.local.close()],
-        ['the file server', files],
+        ['the files', () => this._files.close()],
         ['the database', () => this.store.close()],
         ['the network', () => this.network.close()],
         ['the store', () => store.close()],
@@ -732,7 +700,7 @@ export class Handle extends ReadyResource {
   }
 }
 
-Object.assign(Handle.prototype, files, topics, status, join, invites, removals, children, members)
+Object.assign(Handle.prototype, topics, status, join, invites, removals, children, members)
 
 // the keys a pairing reply delivered, as a handle opens with them
 function delivered({ key, encryptionKey, epochs, writer }) {
