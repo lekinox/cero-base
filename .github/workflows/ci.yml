@@ -69,6 +69,22 @@ jobs:
       - run: npm run build:test --if-present -w @cero-base/${{ matrix.package }}
       - run: npm run test:${{ matrix.runtime }}${{ matrix.script }} -w @cero-base/${{ matrix.package }}
 
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci -w packages/core -w packages/cero -w packages/tools --include-workspace-root --ignore-scripts
+      - run: npm rebuild bare
+      # the runs start the runtime's own binary, which an install without scripts leaves not executable
+      - run: chmod +x node_modules/bare-runtime-*/bin/bare
+      - run: npm run test:rooms
+      - run: npm run test:capacity
+
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 15
