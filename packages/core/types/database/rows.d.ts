@@ -56,11 +56,23 @@ export declare function follow<T>(listen: (mark: () => void) => () => void, step
 /**
  * The rows of a collection a query keeps, in order, held as the view moves: the first read takes every row, each
  * one after takes only the rows that changed since, so a read costs what changed and not what the collection
- * holds. A view that was replaced is read whole again.
+ * holds. A view that was replaced is read whole again. Reads run one at a time, so many readers share one list.
  *
  * @param {string} col
  * @param {Record<string, unknown> | null} where  The query's conditions, without `reverse` and `limit`.
- * @returns {(view: object) => Promise<Row[] | null>}  The rows, owned by the list: copy before handing them
- *   on. Null when nothing the query keeps has changed.
+ * @returns {(view: object) => Promise<{ rows: Row[], version: number }>}  The rows, owned by the list: copy
+ *   them in the same turn, before handing them on. `version` rises when what the query keeps has changed.
  */
-export declare function liveList(col: string, where: Record<string, unknown> | null): (view: object) => Promise<Row[] | null>;
+export declare function liveList(col: string, where: Record<string, unknown> | null): (view: object) => Promise<{
+    rows: Row[];
+    version: number;
+}>;
+/**
+ * A copy of a row for a caller to keep and change: the row a list holds stays as the view gave it. Bytes are
+ * not copied, as a read from the view hands them.
+ *
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
+export declare function owned<T>(value: T): T;

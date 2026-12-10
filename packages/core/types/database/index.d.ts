@@ -302,6 +302,8 @@ export declare class Database extends ReadyResource {
     _refMap;
     /** @private @type {Map<string, { op: string, name: string, touch: string }>} */
     _opInfo;
+    /** @private @type {Map<string, { rows: (view: object) => Promise<{ rows: Row[], version: number }>, watchers: number }>}  The whole collections live lists keep, by collection path. */
+    _lists;
     /** @private @type {Map<string, string>} */
     _pushes;
     keyPair: import("../index.js").KeyPair;
@@ -574,15 +576,25 @@ export declare class Database extends ReadyResource {
      */
     watch(name: string, query?: Query): import('streamx').Readable;
     /**
-     * A query that reads a whole collection, answered from its rows kept in memory: read once, then only the rows
-     * that changed since. Null for a query an index or a bound already answers with a short read.
+     * What a query that reads a whole collection asks of its rows. Null for a query an index or a bound already
+     * answers with a short read.
      *
      * @private
      * @param {string} name
-     * @param {Query} [query]
-     * @returns {(() => Promise<{ data: Row[], total: number, size: number } | null>) | null}
+     * @param {string | Query} [query]
+     * @returns {{ col: string, where: Record<string, unknown> | null, reverse?: boolean, limit?: number } | null}
      */
-    private _list;
+    private _scan;
+    /**
+     * A read of a whole collection answered from the rows a live list over it keeps, so it costs no read of the
+     * view. The rows are copies, the caller's to change. Null when no list keeps the collection.
+     *
+     * @private
+     * @param {string} name
+     * @param {string | Query} [query]
+     * @returns {Promise<ListResult | null>}
+     */
+    private _fromList;
     /**
      * Delta subscription: batches of `{ prev, next }` row pairs instead of full snapshots.
      *

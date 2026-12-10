@@ -3,7 +3,7 @@ import b4a from 'b4a'
 
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
-import { liveList } from '../../src/database/rows.js'
+import { liveList, owned } from '../../src/database/rows.js'
 import { makeStore, waitFor } from '../helpers/index.js'
 import { spec } from '../fixtures/spec/index.js'
 
@@ -19,7 +19,7 @@ async function bootstrapped(t) {
   return { db }
 }
 
-test('watch: a list kept from the rows that changed reads as get() does after every write', async (t) => {
+test('watch: a list kept from the rows that changed, and a get served from it, read as the view does after every write', async (t) => {
   const { db } = await bootstrapped(t)
   const watched = [
     ['records', undefined],
@@ -42,10 +42,14 @@ test('watch: a list kept from the rows that changed reads as get() does after ev
   }
   const agree = async () => {
     for (const [i, [name, query]] of watched.entries()) {
-      const want = JSON.stringify(await db.get(name, query))
+      const want = JSON.stringify(await db._read(db.view, name, query))
+      if (JSON.stringify(await db.get(name, query)) !== want) {
+        t.fail(`get ${name} ${JSON.stringify(query)} reads other than the view`)
+        return false
+      }
       const same = () => JSON.stringify(latest[i]) === want || null
       if (await waitFor(same, { timeout: 3000 }).catch(() => false)) continue
-      t.fail(`${name} ${JSON.stringify(query)} reads other than get()`)
+      t.fail(`${name} ${JSON.stringify(query)} reads other than the view`)
       return false
     }
     return true
@@ -123,7 +127,7 @@ test('watch: rows with one index sit by id as the view sorts ids, by their bytes
     })
   }
   const list = liveList('@cero/any', null)
-  const ids = async () => (await list(view)).map((row) => row.id)
+  const ids = async () => (await list(view)).rows.map((row) => row.id)
   t.alike(await ids(), ['z', 'ｆ'])
 
   changed = [{ id: '😀' }, { id: 'A' }]
@@ -147,7 +151,7 @@ test('watch: a list that fell behind reads its own changes, not what another lis
   await db.put('records', { text: 'second' })
   await ahead(db.view)
   await db.put('records', { text: 'third' })
-  const rows = await behind(db.view)
+  const { rows } = await behind(db.view)
   t.alike(
     rows.map((row) => row.text),
     ['first', 'second', 'third']
@@ -186,4 +190,113 @@ test('watch: a list goes on from a view built again, and does not say the same r
   await db.put('records', { text: 'after' })
   await waitFor(() => seen.at(-1) === 4 || null)
   t.alike(seen, [3, 4])
+})
+
+test('watch: reads of one list run one at a time, so a row that moved is not kept twice', async (t) => {
+  const key = b4a.alloc(32)
+  const still = { id: 'y', index: 3 }
+  const moved = { 1: { id: 'x', index: 1 }, 2: { id: 'x', index: 5 }, 3: { id: 'x', index: 9 } }
+  let length = 1
+  let diffs = 0
+  let open = null
+  const gate = new Promise((resolve) => (open = resolve))
+  const view = {
+    engine: { head: () => ({ key, length }) },
+    find: () => ({ toArray: async () => [moved[length], still] }),
+    snapshot: () => {
+      const to = length
+      return {
+        diff: async function* (col, { from }) {
+          diffs++
+          await gate
+          yield { left: moved[from.length], right: moved[to] }
+        },
+        close: async () => {}
+      }
+    }
+  }
+  const list = liveList('@cero/any', null)
+  await list(view)
+
+  length = 2
+  const first = list(view)
+  while (diffs === 0) await null
+  length = 3
+  const second = list(view)
+  for (let i = 0; i < 20; i++) await null
+  open()
+  await first
+  t.alike((await second).rows, [still, moved[3]])
+})
+
+test('get: a whole read is served from the rows a live list keeps, while one does', async (t) => {
+  const { db } = await bootstrapped(t)
+  for (let i = 0; i < 5; i++) await db.put('records', { text: `r${i}` })
+  let whole = 0
+  const View = db.view.constructor
+  const find = View.prototype.find
+  View.prototype.find = function (path, ...rest) {
+    if (path === '@cero/records') whole++
+    return find.call(this, path, ...rest)
+  }
+  t.teardown(() => (View.prototype.find = find))
+  const texts = async (query) => (await db.get('records', query)).data.map((row) => row.text)
+
+  await texts()
+  t.is(whole, 1, 'with no list, from the view')
+
+  let length = 0
+  const streams = [db.watch('records'), db.watch('records', { reverse: true })]
+  streams[0].on('data', ({ data }) => (length = data.length))
+  streams[1].resume()
+  await waitFor(() => length === 5 || null)
+  await db.put('records', { text: 'r5' })
+  whole = 0
+  t.alike(await texts(), ['r0', 'r1', 'r2', 'r3', 'r4', 'r5'], 'a write is read right after it')
+  t.alike(await texts({ search: 'r5' }), ['r5'])
+  t.alike(await texts({ reverse: true, limit: 2 }), ['r5', 'r4'])
+  streams[0].destroy()
+  await texts()
+  t.is(whole, 0, 'with a list, no read of the whole collection')
+
+  streams[1].destroy()
+  await texts()
+  t.is(whole, 1, 'the lists gone, from the view again')
+})
+
+test('watch: a list says nothing when a write changes no row it keeps', async (t) => {
+  const { db } = await bootstrapped(t)
+  await db.put('records', { text: 'match' })
+  const seen = []
+  const stream = db.watch('records', { search: 'match' })
+  t.teardown(() => stream.destroy())
+  stream.on('data', ({ data }) => seen.push(data.length))
+  await waitFor(() => seen.length === 1 || null)
+
+  await db.put('records', { text: 'other' })
+  await db.put('records', { text: 'match too' })
+  await waitFor(() => seen.at(-1) === 2 || null)
+  t.alike(seen, [1, 2])
+})
+
+test("get: rows served from a live list are the caller's to change", async (t) => {
+  const { db } = await bootstrapped(t)
+  await db.put('records', { text: 'kept' })
+  const seen = []
+  const stream = db.watch('records')
+  t.teardown(() => stream.destroy())
+  stream.on('data', ({ data }) => seen.push(data))
+  await waitFor(() => seen.length === 1 || null)
+
+  const { data } = await db.get('records')
+  data[0].text = 'changed by the caller'
+  t.is((await db.get('records')).data[0].text, 'kept')
+  t.is(seen[0][0].text, 'kept')
+
+  const nested = { list: [{ a: 1 }], bytes: b4a.from('b') }
+  const copy = owned(nested)
+  copy.list[0].a = 2
+  copy.list.push({ a: 3 })
+  t.alike(nested.list, [{ a: 1 }], 'lists and rows inside a row are copied too')
+  t.is(copy.bytes, nested.bytes, 'bytes are not')
 })

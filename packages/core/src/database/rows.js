@@ -2,7 +2,7 @@ import b4a from 'b4a'
 import { Readable } from 'streamx'
 
 import { bounded } from '../lib/wait.js'
-import { filter } from '../lib/utils.js'
+import { filter, inTurn } from '../lib/utils.js'
 
 /**
  * @typedef {Record<string, unknown> & { id: string, index?: number }} Row
@@ -93,28 +93,30 @@ export function follow(listen, step) {
 /**
  * The rows of a collection a query keeps, in order, held as the view moves: the first read takes every row, each
  * one after takes only the rows that changed since, so a read costs what changed and not what the collection
- * holds. A view that was replaced is read whole again.
+ * holds. A view that was replaced is read whole again. Reads run one at a time, so many readers share one list.
  *
  * @param {string} col
  * @param {Record<string, unknown> | null} where  The query's conditions, without `reverse` and `limit`.
- * @returns {(view: object) => Promise<Row[] | null>}  The rows, owned by the list: copy before handing them
- *   on. Null when nothing the query keeps has changed.
+ * @returns {(view: object) => Promise<{ rows: Row[], version: number }>}  The rows, owned by the list: copy
+ *   them in the same turn, before handing them on. `version` rises when what the query keeps has changed.
  */
 export function liveList(col, where) {
   const keeps = (row) => row !== null && (where === null || filter([row], where).length > 0)
   let rows = null
   let at = null
-  return async (view) => {
+  let version = 0
+  let reading = null
+  const read = async (view) => {
     const head = view.engine.head()
     const known = rows !== null && at !== null && at.view === view && head !== null
     if (!known || !b4a.equals(at.head.key, head.key)) {
       const all = await view.find(col, {}).toArray()
       const next = where ? filter(all, where) : all
       if (next.length > 1) next.sort(byIndex)
-      const same = rows !== null && JSON.stringify(rows) === JSON.stringify(next)
+      if (rows === null || JSON.stringify(rows) !== JSON.stringify(next)) version++
       rows = next
       at = head && { head, view }
-      return same ? null : rows
+      return
     }
     const changes = await changedSince(view, col, at.head, head)
     at = { head, view }
@@ -127,8 +129,32 @@ export function liveList(col, where) {
       if (next) place(rows, next)
       changed = true
     }
-    return changed ? rows : null
+    if (changed) version++
   }
+  return async (view) => {
+    await (reading = inTurn(reading, () => read(view)))
+    return { rows, version }
+  }
+}
+
+/**
+ * A copy of a row for a caller to keep and change: the row a list holds stays as the view gave it. Bytes are
+ * not copied, as a read from the view hands them.
+ *
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
+export function owned(value) {
+  if (Array.isArray(value)) return value.map(owned)
+  if (value === null || typeof value !== 'object') return value
+  if (Object.getPrototypeOf(value) !== Object.prototype) return value
+  const copy = { ...value }
+  for (const key in copy) {
+    const inner = copy[key]
+    if (inner !== null && typeof inner === 'object') copy[key] = owned(inner)
+  }
+  return copy
 }
 
 /** @type {WeakMap<object, Map<string, { from: number, to: number, key: Uint8Array, changes: Promise<Array<{ prev: Row | null, next: Row | null }>> }>>} */

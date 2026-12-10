@@ -327,13 +327,14 @@ const operators = {
         wire.destroy()
       }
     })
-    // a list arrives as the part that changed: the rows it keeps stay the same objects for the app
+    // a list arrives as the part that changed: the rows it keeps stay the same objects for the app,
+    // and each snapshot is a list of its own, the app's to sort
     let list = []
     wire.on('data', (frame) => {
       const res = this._read(name, one, frame)
       if (!one) {
         list = list.slice(0, frame.start).concat(res.data, list.slice(frame.start + frame.drop))
-        res.data = list
+        res.data = list.slice()
       }
       out.push(res)
     })

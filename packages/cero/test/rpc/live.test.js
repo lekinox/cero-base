@@ -2,7 +2,9 @@ import test from 'brittle'
 import b4a from 'b4a'
 import { Duplex } from 'streamx'
 
-import { put, set, get, del, watch } from '../../src/index.js'
+import { encodeId } from '@cero-base/core/blobs/codec'
+
+import { put, set, get, del, open, watch } from '../../src/index.js'
 import { serve } from '../../src/rpc/server.js'
 import { connect } from '../../src/rpc/client.js'
 import { changedPart } from '../../src/lib/resolved.js'
@@ -174,4 +176,103 @@ test('rpc: the part of a list that changed lies between what both lists start an
   t.alike(part([a, b], [a, b]), [2, 0, []], 'the same list changes nothing')
   t.alike(part([a, b], []), [0, 2, []], 'an emptied list')
   t.alike(part([a, b], [c, d]), [0, 2, [c, d]], 'a list with nothing kept is sent whole')
+})
+
+const text = (name) => ({ data: b4a.from(name), type: 'text/plain', name })
+
+// the snapshots of a watched ref, newest last
+function snapshots(t, ref) {
+  const seen = []
+  const stream = watch(ref)
+  t.teardown(() => stream.destroy())
+  stream.on('data', ({ data }) => seen.push(data))
+  return seen
+}
+
+test('rpc: each snapshot of a watched list is a list of its own, the app may sort it', async (t) => {
+  const { client } = await openPair(t)
+  for (const name of ['a', 'b', 'c']) await put(client.messages, { text: name })
+  const seen = snapshots(t, client.messages)
+  await waitUntil(() => seen.length === 1)
+  seen[0].reverse()
+
+  await put(client.messages, { text: 'd' })
+  await waitUntil(() => seen.at(-1).length === 4)
+  t.alike(
+    seen.at(-1).map((row) => row.text),
+    ['a', 'b', 'c', 'd']
+  )
+})
+
+for (const side of ['worker', 'window']) {
+  test(`live list: a watched list of files keeps in the ${side} the files that did not change`, async (t) => {
+    const { me, client } = await openPair(t)
+    const root = side === 'worker' ? me : client
+    for (const name of ['a', 'b', 'c']) await put(root.files, text(name))
+    const seen = snapshots(t, root.files)
+    await waitUntil(() => seen.length === 1)
+    const first = seen[0].slice()
+    seen[0].reverse()
+
+    await put(root.files, text('d'))
+    await waitUntil(() => seen.at(-1).length === 4)
+    t.ok(
+      first.every((file) => seen.at(-1).includes(file)),
+      'the three files are the rows read before'
+    )
+    t.alike(
+      seen.at(-1).map((file) => file.id),
+      (await get(root.files)).data.map((file) => file.id),
+      'in order, whatever the app did to the list it was handed'
+    )
+    t.ok(
+      seen.at(-1).every((file) => file.url && file.size === 1),
+      'and every file is resolved'
+    )
+  })
+}
+
+test('live list: a file no key serves yet is tried again at the next snapshot, and every file once a closing handle took keys', async (t) => {
+  const { me } = await openPair(t)
+  const far = encodeId(
+    b4a.alloc(32, 7),
+    { blockOffset: 0, blockLength: 1, byteOffset: 0, byteLength: 3 },
+    'text/plain'
+  )
+  // its own file first, so the key of its own files is held already
+  await put(me.files, text('own'))
+  await me.store.call('add-file', { id: far, name: 'far', stamp: 0, from: null })
+  const had = new Set(me._coreKeys.keys())
+  const served = () => [...me._coreKeys.keys()].find((key) => !had.has(key))
+
+  // the epoch its key comes from has not reached this device
+  me._blobCoreKey = () => null
+  const seen = snapshots(t, me.files)
+  await waitUntil(() => seen.length === 1)
+  t.absent(served(), 'no key yet')
+
+  delete me._blobCoreKey
+  await put(me.files, text('a'))
+  await waitUntil(() => seen.at(-1).length === 3)
+  const entry = served()
+  t.ok(entry, 'tried again once a snapshot followed')
+
+  const team = await open(me.team, { name: 'team' })
+  await team.store.call('add-file', { id: far, name: 'far', stamp: 0, from: null })
+  await get(team.files)
+  // closed for good, as a handle pushed out past keepOpen is
+  await team._end()
+  t.absent(me._coreKeys.has(entry), 'the team took the key as it closed')
+
+  await put(me.files, text('b'))
+  await waitUntil(() => seen.at(-1).length >= 4)
+  t.ok(me._coreKeys.has(entry), 'served again once a snapshot followed')
+  t.alike(
+    seen
+      .at(-1)
+      .map((file) => file.name)
+      .sort(),
+    ['a', 'b', 'far', 'own'],
+    'and the list holds each file once'
+  )
 })

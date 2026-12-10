@@ -38,7 +38,7 @@ import {
   inTurn
 } from '../lib/utils.js'
 import { wrap, unwrap } from './envelope.js'
-import { byIndex, diffRows, follow, liveList } from './rows.js'
+import { byIndex, diffRows, follow, liveList, owned } from './rows.js'
 import { EpochAutobee, Keyring, loadEpochs, plainId } from './encryption.js'
 import { CeroError } from '../lib/errors.js'
 import { Identity } from '../identity/index.js'
@@ -181,6 +181,8 @@ export class Database extends ReadyResource {
     this._refMap = buildRefs(this.ns, this.refs)
     /** @private @type {Map<string, { op: string, name: string, touch: string }>} */
     this._opInfo = new Map()
+    /** @private @type {Map<string, { rows: (view: object) => Promise<{ rows: Row[], version: number }>, watchers: number }>}  The whole collections live lists keep, by collection path. */
+    this._lists = new Map()
     /** @private @type {Map<string, string>} */
     this._pushes = new Map()
     for (const [name, ref] of this._refMap) {
@@ -658,7 +660,7 @@ export class Database extends ReadyResource {
   async get(name, query) {
     this.guard()
     while (this._rebuilding) await this._rebuilding
-    return this._read(this.view, name, query)
+    return (await this._fromList(name, query)) ?? this._read(this.view, name, query)
   }
 
   /**
@@ -837,42 +839,75 @@ export class Database extends ReadyResource {
    */
   watch(name, query) {
     this.guard()
-    const list = this._list(name, query)
-    if (list) return follow((mark) => this.onUpdate(name, mark), list)
-    return subscribe({ get: () => this.get(name, query), watch: (fn) => this.onUpdate(name, fn) })
-  }
-
-  /**
-   * A query that reads a whole collection, answered from its rows kept in memory: read once, then only the rows
-   * that changed since. Null for a query an index or a bound already answers with a short read.
-   *
-   * @private
-   * @param {string} name
-   * @param {Query} [query]
-   * @returns {(() => Promise<{ data: Row[], total: number, size: number } | null>) | null}
-   */
-  _list(name, query) {
-    const ref = this.ref(name)
-    if (ref.kind !== COLLECTION || typeof query === 'string') return null
-    const plan = query ? this._plan(name, query) : { path: ref.col, sorted: false, rest: {} }
-    if (plan.path !== ref.col || plan.sorted) return null
-    const { reverse, limit, ...where } = plan.rest
-    const read = liveList(ref.col, hasKeys(where) ? where : null)
+    const scan = this._scan(name, query)
+    if (!scan) {
+      return subscribe({ get: () => this.get(name, query), watch: (fn) => this.onUpdate(name, fn) })
+    }
+    const kept = scan.where
+      ? null
+      : this._lists.get(scan.col) || { rows: liveList(scan.col, null), watchers: 0 }
+    const rowsOf = kept ? kept.rows : liveList(scan.col, scan.where)
+    let seen = 0
     let last = ''
-    return async () => {
+    const read = async () => {
       this.guard()
       while (this._rebuilding) await this._rebuilding
-      const rows = await read(this.view)
-      if (rows === null) return null
-      const ordered = reverse ? rows.slice().reverse() : rows.slice()
-      const data = limit === undefined ? ordered : ordered.slice(0, limit)
-      const result = { data, total: rows.length, size: data.length }
-      if (limit === undefined) return result
+      const { rows, version } = await rowsOf(this.view)
+      if (version === seen) return null
+      seen = version
+      const result = page(rows, scan)
+      if (scan.limit === undefined) return result
       const text = JSON.stringify(result)
       if (text === last) return null
       last = text
       return result
     }
+    return follow((mark) => {
+      const off = this.onUpdate(name, mark)
+      if (kept && kept.watchers++ === 0) this._lists.set(scan.col, kept)
+      return () => {
+        off()
+        if (kept && --kept.watchers === 0) this._lists.delete(scan.col)
+      }
+    }, read)
+  }
+
+  /**
+   * What a query that reads a whole collection asks of its rows. Null for a query an index or a bound already
+   * answers with a short read.
+   *
+   * @private
+   * @param {string} name
+   * @param {string | Query} [query]
+   * @returns {{ col: string, where: Record<string, unknown> | null, reverse?: boolean, limit?: number } | null}
+   */
+  _scan(name, query) {
+    const ref = this.ref(name)
+    if (ref.kind !== COLLECTION || typeof query === 'string') return null
+    const plan = query ? this._plan(name, query) : { path: ref.col, sorted: false, rest: {} }
+    if (plan.path !== ref.col || plan.sorted) return null
+    const { reverse, limit, ...where } = plan.rest
+    return { col: ref.col, where: hasKeys(where) ? where : null, reverse, limit }
+  }
+
+  /**
+   * A read of a whole collection answered from the rows a live list over it keeps, so it costs no read of the
+   * view. The rows are copies, the caller's to change. Null when no list keeps the collection.
+   *
+   * @private
+   * @param {string} name
+   * @param {string | Query} [query]
+   * @returns {Promise<ListResult | null>}
+   */
+  async _fromList(name, query) {
+    if (this._lists.size === 0) return null
+    const scan = this._scan(name, query)
+    const kept = scan && this._lists.get(scan.col)
+    if (!kept) return null
+    const { rows } = await kept.rows(this.view)
+    const result = page(scan.where ? filter(rows, scan.where) : rows, scan)
+    result.data = result.data.map(owned)
+    return result
   }
 
   /**
@@ -1714,6 +1749,17 @@ function addHook(hooks, op, hook) {
     const index = registered.indexOf(hook)
     if (index >= 0) registered.splice(index, 1)
   }
+}
+
+/**
+ * @param {Row[]} rows  The rows a query keeps, in reading order. Not changed.
+ * @param {{ reverse?: boolean, limit?: number }} window
+ * @returns {{ data: Row[], total: number, size: number }}
+ */
+function page(rows, { reverse, limit }) {
+  const ordered = reverse ? rows.slice().reverse() : rows.slice()
+  const data = limit === undefined ? ordered : ordered.slice(0, limit)
+  return { data, total: rows.length, size: data.length }
 }
 
 /**
