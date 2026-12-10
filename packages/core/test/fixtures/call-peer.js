@@ -25,7 +25,7 @@ if (mode === 'call') {
   call.on('peer', () => console.log('connected'))
   call.set([key])
 } else {
-  const peers = new Peers(dht, keyPair)
+  const peers = new Peers({ dht, keyPair })
   await peers.ready()
   console.log('ready')
   peers.on('connection', () => console.log('connected'))

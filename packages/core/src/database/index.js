@@ -292,6 +292,7 @@ export class Database extends ReadyResource {
   /** @private */
   async _open() {
     await this.store.ready()
+    await this.identity.ready()
     if (this.network) await this.network.ready()
     await this._onWriter(async (local) => {
       await loadEpochs(this.keyring, local)

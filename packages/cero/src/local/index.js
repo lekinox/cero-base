@@ -33,8 +33,10 @@ export class Local extends ReadyResource {
 
     this.dir = dir
     this.spec = spec
-    this.store = Storage.bee(dir, {
+    this.store = new Storage({
+      dir,
       spec: { database: spec.local.database, meta: spec.meta.local },
+      backend: 'bee',
       root,
       store,
       storageKey

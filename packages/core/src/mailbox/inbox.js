@@ -106,15 +106,19 @@ export async function trackErase(pending, store, key, live) {
  */
 export class Inbox extends ReadyResource {
   /**
-   * @param {import('../network/index.js').Network} network
-   * @param {Uint8Array} secret
-   * @param {{ box: import('./index.js').Box, onmessage: (message: Uint8Array) => unknown, onerror: (err: Error) => void, keep?: boolean, timeout?: number, after?: Promise<void>[], siblings?: () => Inbox[] }} opts  `after`: closes to wait for before it opens. `siblings`: the other inboxes on its box at its address, as of the call.
+   * @param {{ network: import('../network/index.js').Network, secret: Uint8Array, box: import('./index.js').Box, onmessage: (message: Uint8Array) => unknown, onerror: (err: Error) => void, keep?: boolean, timeout?: number, after?: Promise<void>[], siblings?: () => Inbox[] }} opts  `after`: closes to wait for before it opens. `siblings`: the other inboxes on its box at its address, as of the call.
    */
-  constructor(
+  constructor({
     network,
     secret,
-    { box, onmessage, onerror, keep = true, timeout = 30000, after = [], siblings = () => [] }
-  ) {
+    box,
+    onmessage,
+    onerror,
+    keep = true,
+    timeout = 30000,
+    after = [],
+    siblings = () => []
+  }) {
     super()
     this.network = network
     this.keyPair = keyPair(secret)

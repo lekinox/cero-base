@@ -50,7 +50,7 @@ function connect(a, b) {
 
 async function device(t, opts) {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const db = new Database({ store, identity: await Identity.create(), spec, ...opts })
+  const db = new Database({ store, identity: new Identity(), spec, ...opts })
   t.teardown(() => db.close().catch(() => {}), { order: 4 })
   await db.ready()
   return db
@@ -308,7 +308,7 @@ test('hold: a pass that holds a room stops once its bee was swapped, as a view a
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
   const db = new Database({
     store,
-    identity: await Identity.create(),
+    identity: new Identity(),
     spec,
     encryptionKey: Identity.randomBytes(32),
     keyPair: Identity.randomKeyPair()
@@ -354,7 +354,8 @@ test("hold: a member holds no view of the admin's for the head it vouches for", 
 
 test('open: a failed open closes its bee, and a retry opens', async (t) => {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const opts = {
     store,
     identity,
@@ -401,7 +402,7 @@ test('landing: what the update hook reads of a view a peer hands over is on the 
   await discovery.flush()
   const b = new Database({
     store,
-    identity: await Identity.create(),
+    identity: new Identity(),
     network,
     spec,
     key: a.db.key,

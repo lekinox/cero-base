@@ -635,7 +635,12 @@ export class Pairing extends ReadyResource {
       if (!expired(row)) {
         if (!posts.has(row.id)) {
           const { network } = this.mailbox
-          const post = new Post(network, row.reply, answer(row), { mirrors: network.mirrors })
+          const post = new Post({
+            network,
+            address: row.reply,
+            message: answer(row),
+            mirrors: network.mirrors
+          })
           post.invite = row.invite
           posts.set(row.id, post)
           const done = row.promised ? null : settled
@@ -680,6 +685,7 @@ export class Pairing extends ReadyResource {
     const { parsed, stamp } = joinable(mailbox, invite, { identity, spec, writer })
     if (mailbox.closing || mailbox.closed) throw CeroError.CLOSED('join')
     if (!mailbox.opened) await mailbox.ready()
+    if (!identity.opened) await identity.ready()
     const mine = parsed.own ? Mailbox.keyPair(writer.secretKey) : null
     let resolve
     let fail
@@ -724,7 +730,13 @@ export class Pairing extends ReadyResource {
     const core = coreOf(network.store, writer)
     const reads = timeout > 0 ? { timeout: Math.min(timeout, 30000) } : {}
     const inbox = mailbox.receive(writer.secretKey, onreply, { keep: false, ...reads })
-    const post = new Post(network, parsed.key, null, { core, mirrors: network.mirrors })
+    const post = new Post({
+      network,
+      address: parsed.key,
+      message: null,
+      core,
+      mirrors: network.mirrors
+    })
     const stop = (err) => {
       inbox.close().catch(safetyCatch)
       fail(err)
@@ -770,6 +782,7 @@ export class Pairing extends ReadyResource {
     const { parsed, stamp } = joinable(mailbox, invite, { identity, spec, writer })
     if (mailbox.closing || mailbox.closed) throw CeroError.CLOSED('join')
     if (!mailbox.opened) await mailbox.ready()
+    if (!identity.opened) await identity.ready()
     const core = coreOf(mailbox.network.store, writer)
     try {
       await written(core, spec, stamp, parsed, identity, writer)
@@ -818,7 +831,13 @@ export class Pairing extends ReadyResource {
         cancels.set(id, appending)
       }
       await appending
-      post = new Post(network, parsed.key, null, { core, mirrors: network.mirrors })
+      post = new Post({
+        network,
+        address: parsed.key,
+        message: null,
+        core,
+        mirrors: network.mirrors
+      })
       await Promise.race([post.ready().then(() => post.delivered), closed])
     } finally {
       mailbox.off('close', onclose)

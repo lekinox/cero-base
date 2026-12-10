@@ -6,7 +6,7 @@ import z32 from 'z32'
 import { Blobs, encodeId } from '../../src/blobs/index.js'
 import { FileServer } from '../../src/blobs/server.js'
 import { Identity } from '../../src/identity/index.js'
-import { makeStore, fetch } from '../helpers/index.js'
+import { makeStore, fetch, lifecycle } from '../helpers/index.js'
 import { getEncoding } from '../../src/lib/spec/index.js'
 
 async function putBytes(t, bytes) {
@@ -17,6 +17,28 @@ async function putBytes(t, bytes) {
   const blobId = await blobs.put(bytes)
   return { blobs, store, blobId }
 }
+
+// ─── construction ─────────────────────────────────────────────────────────
+
+test(`lifecycle: new FileServer({ … }), ready opens it and close closes it, each once`, async (t) => {
+  const { store } = await makeStore(t)
+  await lifecycle(t, new FileServer({ store, resolve: () => null }))
+})
+
+test('lifecycle: it listens once ready, and one closed before that never listened', async (t) => {
+  const { store } = await makeStore(t)
+  const server = new FileServer({ store, resolve: () => null })
+  t.is(server.server.listening, null, 'not listening before ready')
+  await server.ready()
+  t.ok(server.server.listening, 'listening once ready')
+  await server.close()
+  const unused = new FileServer({ store, resolve: () => null })
+  await unused.close()
+  t.is(unused.server.listening, null)
+  t.is(unused.closed, true)
+})
+
+// ─── serving ──────────────────────────────────────────────────────────────
 
 test('file-server: GET link(id) returns the exact bytes + content-type', async (t) => {
   const data = b4a.from('hello world')
@@ -30,7 +52,7 @@ test('file-server: GET link(id) returns the exact bytes + content-type', async (
 
   const server = new FileServer({ store, resolve })
   t.teardown(() => server.close(), { order: 1 })
-  await server.listen()
+  await server.ready()
   t.ok(server.port > 0, 'listening on a port')
 
   const res = await fetch(server.getLink(id))
@@ -51,7 +73,7 @@ test('file-server: a stored type that is not safe in a header is served without 
   const resolve = () => ({ key: blobs.key, encryptionKey: blobs.encryptionKey })
   const server = new FileServer({ store, resolve })
   t.teardown(() => server.close(), { order: 1 })
-  await server.listen()
+  await server.ready()
 
   const res = await fetch(server.getLink(id))
   t.is(res.status, 200)
@@ -67,7 +89,7 @@ test('file-server: resolve -> null yields 404', async (t) => {
 
   const server = new FileServer({ store, resolve: () => null })
   t.teardown(() => server.close(), { order: 1 })
-  await server.listen()
+  await server.ready()
 
   const res = await fetch(server.getLink(id))
   t.is(res.status, 404)
@@ -83,7 +105,7 @@ test('file-server: close tears down the server', async (t) => {
     b4a.equals(coreKey, blobs.key) ? { key: coreKey, encryptionKey: blobs.encryptionKey } : null
 
   const server = new FileServer({ store, resolve })
-  await server.listen()
+  await server.ready()
   const url = server.getLink(id)
 
   t.is((await fetch(url)).status, 200, 'serves while open')

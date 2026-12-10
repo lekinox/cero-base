@@ -225,9 +225,9 @@ test('link: a close once the new device has its seat ends it CLOSED, the incomin
   const hook = (root) => {
     if (!accepting) return
     incoming = root
-    const listen = root.fileServer.listen.bind(root.fileServer)
-    root.fileServer.listen = async () => {
-      await listen()
+    const ready = root.fileServer.ready.bind(root.fileServer)
+    root.fileServer.ready = async () => {
+      await ready()
       closing = me.close()
     }
   }

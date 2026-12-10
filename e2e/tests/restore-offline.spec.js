@@ -42,7 +42,9 @@ test('a phrase no device answers for waits for one, Cancel goes back to setup, a
 
 // an app stores a recovery before it looks for a device of the profile: found looking, a quit keeps it
 async function looking(testnet, phrase) {
-  const { topic } = await Identity.create({ seed: Identity.toSeed(phrase) })
+  const identity = new Identity({ seed: Identity.toSeed(phrase) })
+  await identity.ready()
+  const { topic } = identity
   const node = testnet.createNode()
   try {
     await expect

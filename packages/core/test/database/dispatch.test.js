@@ -36,7 +36,8 @@ test.configure({ timeout: 60000 })
 
 async function bootstrapped(t, opts = {}) {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = opts.identity || (await Identity.create())
+  const identity = opts.identity || new Identity()
+  await identity.ready()
   const db = new Database({
     store,
     identity,
@@ -70,7 +71,8 @@ test('add-writer with a forged proof is rejected (no device row, writer not admi
 
 test("add-writer: a proof another identity signed seats nothing, the master's rank aside", async (t) => {
   const { db, identity } = await withRole(t, 'owner')
-  const stranger = await Identity.create()
+  const stranger = new Identity()
+  await stranger.ready()
   const writer = Identity.randomKeyPair().publicKey
   const { seated, host } = seating()
   const op = {
@@ -87,20 +89,20 @@ test("add-writer: a proof another identity signed seats nothing, the master's ra
 // ─── writer/member authorization ──────────────────────────────────────────
 
 // another device of `identity`, with a writer of its own to seat
-function linked(identity) {
+async function linked(identity) {
   const device = Identity.randomKeyPair()
   const proof = identity.link(device.publicKey)
-  return {
-    identity: Identity.from({ ...identity, device, proof }),
-    writer: Identity.randomKeyPair()
-  }
+  const other = new Identity({ ...identity, device, proof })
+  await other.ready()
+  return { identity: other, writer: Identity.randomKeyPair() }
 }
 
 // a second member: an identity whose device keypair is also its writer, so one keypair seats
 // it and signs for it
 async function second(role, extra = {}) {
   const writer = Identity.randomKeyPair()
-  const identity = await Identity.create({ device: writer })
+  const identity = new Identity({ device: writer })
+  await identity.ready()
   return {
     identity,
     writer,
@@ -139,7 +141,7 @@ function seat(db, { identity, writer }) {
 
 test("add-writer: a reader's other device takes no seat", async (t) => {
   const { db, identity } = await withRole(t, 'reader')
-  const phone = linked(identity)
+  const phone = await linked(identity)
   t.is((await seat(db, phone))?.code, 'REFUSED', 'a reader cannot seat a device')
   t.absent((await db.get('devices', phone.writer.id)).data, 'no row')
 })
@@ -147,13 +149,13 @@ test("add-writer: a reader's other device takes no seat", async (t) => {
 test('add-writer: in the root a device linked by a removed one stands while seated, and one the removed signs after stays out', async (t) => {
   for (const root of [true, false]) {
     const { db, identity } = await withRole(t, 'owner', { root })
-    const phone = linked(identity)
-    const laptop = linked(phone.identity)
+    const phone = await linked(identity)
+    const laptop = await linked(phone.identity)
     t.is(await seat(db, phone), null)
     t.is(await seat(db, laptop), null)
     t.is(await apply(db, laptop.writer.publicKey, 'del-device', { id: phone.writer.id }), null)
-    const tablet = linked(laptop.identity)
-    const late = linked(phone.identity)
+    const tablet = await linked(laptop.identity)
+    const late = await linked(phone.identity)
     t.is(
       (await seat(db, tablet))?.code,
       root ? undefined : 'REFUSED',
@@ -165,7 +167,7 @@ test('add-writer: in the root a device linked by a removed one stands while seat
 
 test("add-writer: a member's other device seats itself", async (t) => {
   const { db, identity } = await withRole(t, 'member')
-  const phone = linked(identity)
+  const phone = await linked(identity)
   t.is(await seat(db, phone), null)
   const { data: device } = await db.get('devices', phone.writer.id)
   t.is(device?.memberId, identity.id, 'seated under the member')
@@ -292,7 +294,8 @@ test('del-member: every row one removal drops derives a row of its own', async (
   const { db } = await withRole(t, 'owner', {
     after: { del: ({ name, id, put }) => put('messages', { text: `gone ${name} ${id}` }) }
   })
-  const other = await Identity.create()
+  const other = new Identity()
+  await other.ready()
   const tx = db.view.transaction()
   const ts = Date.now()
   const member = { id: other.id, key: crypto.randomBytes(32), role: 'member', createdAt: ts }
@@ -378,7 +381,7 @@ test("del-writer: an owner removes a member's writer", async (t) => {
 
 test('del-writer: a member can remove its own writer (self)', async (t) => {
   const { db, identity } = await withRole(t, 'member')
-  const phone = linked(identity)
+  const phone = await linked(identity)
   await seat(db, phone)
   t.is(await apply(db, db.writerKey, 'del-writer', delWriterOp(phone.writer.publicKey)), null)
   t.absent((await db.get('devices', phone.writer.id)).data, 'self-removal allowed')
@@ -388,14 +391,14 @@ test("del-writer: a removed device's key stays out: no new writer, no device it 
   const { db, identity } = await withRole(t, 'owner')
   // minted first: a write through db rebuilds the view without the seats applied straight into it
   const invite = await minted(db, { reuse: true })
-  const phone = linked(identity)
+  const phone = await linked(identity)
   await seat(db, phone)
   await apply(db, db.writerKey, 'del-writer', delWriterOp(phone.writer.publicKey))
   // the chain is static, so the removal is kept beside the members' and read on every admission
   const again = { identity: phone.identity, writer: Identity.randomKeyPair() }
   t.is((await seat(db, again))?.code, 'REFUSED', 'not with a fresh writer')
   t.absent((await db.get('devices', again.writer.id)).data)
-  const child = linked(phone.identity)
+  const child = await linked(phone.identity)
   t.is((await seat(db, child))?.code, 'REFUSED', 'nor a device it attests')
   const writer = Identity.randomKeyPair().publicKey
   const join = joinOp(db, invite, { identity: phone.identity, writer })
@@ -447,7 +450,7 @@ test('removal: its record says who: the admin who removed her, herself when she 
   t.is(await as('del-member', { id: v.id }), null)
   t.is((await removal(db, v.id))?.by, id, 'removed by the admin')
 
-  const phone = linked(owner)
+  const phone = await linked(owner)
   await seat(db, phone)
   t.is(await apply(db, db.writerKey, 'del-writer', delWriterOp(phone.writer.publicKey)), null)
   const key = hid.encode(phone.identity.device.publicKey)
@@ -463,8 +466,8 @@ test('removal: who removed is the same on every device, and after the view is ap
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const b = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
-  const c = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, identity: new Identity() })
+  const c = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, b.db, 'admin')
   await admit(a.db, c.db)
   await waitFor(() => b.db.writable && c.db.writable)
@@ -520,7 +523,7 @@ test("del-device: a member cannot remove another member's device; its own it can
   t.is((await apply(db, db.writerKey, 'del-device', { id: b.writer.id }))?.code, 'REFUSED')
   t.ok((await db.get('devices', b.writer.id)).data, 'its device stays')
 
-  const phone = linked(identity)
+  const phone = await linked(identity)
   await seat(db, phone)
   t.is(await apply(db, db.writerKey, 'del-device', { id: phone.writer.id }), null)
   t.absent((await db.get('devices', phone.writer.id)).data, 'its own device goes')
@@ -539,8 +542,8 @@ const seated = async (db, device) => (await db.get('devices', device.writer.id))
 // a room, a phone its owner linked, and a tablet the phone linked before it was lost
 async function lost(t, opts) {
   const { db, identity } = await withRole(t, 'owner', opts)
-  const phone = linked(identity)
-  return { db, identity, phone, tablet: linked(phone.identity) }
+  const phone = await linked(identity)
+  return { db, identity, phone, tablet: await linked(phone.identity) }
 }
 
 test('revoke: a device the removed one had linked, told as standing, keeps its seat, and the removed one loses its own', async (t) => {
@@ -567,17 +570,18 @@ test('revoke: a standing device sits in a room it never sat in and links another
 
   t.is(await seat(db, tablet), null)
   t.ok(await seated(db, tablet), 'it claims a seat')
-  const laptop = linked(tablet.identity)
+  const laptop = await linked(tablet.identity)
   t.is(await seat(db, laptop), null)
   t.ok(await seated(db, laptop), 'a device it links claims one')
-  const watch = linked(tablet.identity)
+  const watch = await linked(tablet.identity)
   const joins = watch.writer.publicKey
   await apply(db, joins, 'join', joinOp(db, open, { identity: watch.identity, writer: joins }))
   t.ok(await seated(db, watch), 'or joins')
   const waits = async () => {
     const device = Identity.randomKeyPair()
     const writer = Identity.randomKeyPair().publicKey
-    const identity = await Identity.bare(device)
+    const identity = new Identity({ device, bare: true })
+    await identity.ready()
     await apply(db, writer, 'join', joinOp(db, asks, { identity, writer }))
     return { device, id: hid.encode(writer) }
   }
@@ -586,7 +590,7 @@ test('revoke: a standing device sits in a room it never sat in and links another
   t.is(await apply(db, tablet.writer.publicKey, 'accept', { id: one.id, proof: link }), null)
   t.ok((await db.get('devices', one.id)).data, 'and one it accepts is seated')
 
-  const late = linked(phone.identity)
+  const late = await linked(phone.identity)
   t.is((await seat(db, late))?.rule, 'removed', 'no claim through the removed key')
   t.absent(await seated(db, late))
   const writer = Identity.randomKeyPair().publicKey
@@ -609,7 +613,7 @@ test('revoke: the standing told later replace those told before, and the removed
   t.is(await seat(db, tablet), null, 'told as standing, it claims again')
   t.alike((await told(db, identity)).removed, keys(phone), 'the key removed before stays removed')
 
-  const other = linked(identity)
+  const other = await linked(identity)
   t.is(await tell(db, db.writerKey, [phone, other], []), null)
   t.alike((await told(db, identity)).removed, keys(phone, other), 'each kept once')
   t.absent(await seated(db, tablet), 'left out of what was told last, it is out again')
@@ -650,7 +654,7 @@ test('revoke: a device of a member with no seat in the room tells it with a proo
   const b = await second('member')
   const { db, identity, phone } = await lost(t)
   await seat(db, phone)
-  const laptop = linked(identity)
+  const laptop = await linked(identity)
   const core = laptop.writer.publicKey
   const proof = (who, writer = core) => who.identity.sign(admission(db.key, writer, writer))
   const telling = (signed) => ({ removed: keys(phone), standing: keys(laptop), proof: signed })
@@ -688,7 +692,7 @@ const seatless = (db, who, removed, standing) => {
 
 test('revoke: a device of the identity with no seat in the room removes a sibling with none either, which tells nothing after', async (t) => {
   const { db, identity, phone, tablet } = await lost(t)
-  const laptop = linked(identity)
+  const laptop = await linked(identity)
   t.is(await seatless(db, laptop, [phone], [laptop, tablet]), null)
   t.alike((await told(db, identity)).removed, keys(phone), 'the room keeps the removal')
   t.is(await owed(db), 1, 'the removed one may hold the key through the root: a rotation is owed')
@@ -703,7 +707,7 @@ test('revoke: a device of the identity with no seat in the room removes a siblin
 
 test('revoke: a removed device the room has not heard of tells first, with a proof, as a seated one can, and cuts the sibling it names', async (t) => {
   const { db, identity, phone } = await lost(t)
-  const laptop = linked(identity)
+  const laptop = await linked(identity)
   t.is(await seatless(db, phone, [laptop], [phone]), null, 'the room holds no removal of it yet')
   t.alike((await told(db, identity)).removed, keys(laptop))
   const refused = await seatless(db, laptop, [phone], [laptop])
@@ -733,7 +737,7 @@ test('revoke: one telling adds at most 64 removed keys of an identity, as many a
 
 test('revoke: a device that fills its identity removals before the room hears of its own is still taken out by a sibling that tells it', async (t) => {
   const { db, identity, phone } = await lost(t)
-  const laptop = linked(identity)
+  const laptop = await linked(identity)
   const core = phone.writer.publicKey
   const proof = phone.identity.sign(admission(db.key, core, core))
   const made = b4a.concat(Array.from({ length: 64 }, () => Identity.randomKeyPair().publicKey))
@@ -750,7 +754,7 @@ test('revoke: a device that fills its identity removals before the room hears of
 
 test('revoke: a device with no row in the room tells itself among those that stand, so a sibling can always take it out', async (t) => {
   const { db, identity, phone } = await lost(t)
-  const laptop = linked(identity)
+  const laptop = await linked(identity)
   const made = b4a.concat(Array.from({ length: 64 }, () => Identity.randomKeyPair().publicKey))
   const core = phone.writer.publicKey
   const proof = phone.identity.sign(admission(db.key, core, core))
@@ -763,7 +767,7 @@ test('revoke: a device with no row in the room tells itself among those that sta
 
 test('revoke: a room its first batch made with more than 64 removals of an identity is still told who stands', async (t) => {
   const { db, identity } = await lost(t)
-  const laptop = linked(identity)
+  const laptop = await linked(identity)
   const many = b4a.concat(Array.from({ length: 65 }, () => Identity.randomKeyPair().publicKey))
   const host = { ...noHost, genesis: true }
   t.is(await apply(db, db.writerKey, 'revoke', { removed: many }, host), null)
@@ -774,8 +778,8 @@ test('revoke: a room its first batch made with more than 64 removals of an ident
 
 test('revoke: a device whose row keeps no key, or no member, tells with a proof as one with no row does', async (t) => {
   const { db, identity, phone } = await lost(t)
-  const laptop = linked(identity)
-  const watch = linked(identity)
+  const laptop = await linked(identity)
+  const watch = await linked(identity)
   await seat(db, laptop)
   await seat(db, watch)
   await db.view.insert(`@${db.ns}/devices`, { ...(await seated(db, laptop)), key: null })
@@ -816,8 +820,8 @@ test('revoke: a seat keeps the chain it was verified with, which its device cann
   t.is(await apply(db, tablet.writer.publicKey, 'set-device', { ...mine, updatedAt: 3 }), null)
   t.alike((await seated(db, tablet)).chain, chain, 'it never comes off the wire')
 
-  const old = linked(phone.identity)
-  const older = linked(phone.identity)
+  const old = await linked(phone.identity)
+  const older = await linked(phone.identity)
   await seat(db, old)
   await seat(db, older)
   await db.view.insert(`@${db.ns}/devices`, { ...(await seated(db, old)), chain: null })
@@ -835,8 +839,8 @@ async function hers(t) {
   const open = await minted(db, { reuse: true })
   const asks = await minted(db, { confirm: true, reuse: true })
   await seat(db, { identity: member, writer })
-  const phone = linked(member)
-  const tablet = linked(phone.identity)
+  const phone = await linked(member)
+  const tablet = await linked(phone.identity)
   await seat(db, phone)
   await seat(db, tablet)
   return { db, writer: writer.publicKey, as, open, asks, phone, tablet }
@@ -858,7 +862,8 @@ test('revoke: a list of standing keys passes only what its own identity removed:
   t.is((await refusal(db, hid.encode(joins)))?.reason, 'removed', 'no join')
   const device = Identity.randomKeyPair()
   const waits = Identity.randomKeyPair().publicKey
-  const bare = await Identity.bare(device)
+  const bare = new Identity({ device, bare: true })
+  await bare.ready()
   await apply(db, waits, 'join', joinOp(db, asks, { identity: bare, writer: waits }))
   const proof = tablet.identity.link(device.publicKey)
   const refused = await apply(db, writer, 'accept', { id: hid.encode(waits), proof })
@@ -884,21 +889,22 @@ test('revoke: the joins that wait or were promised through a key told removed go
   const { db } = await withRole(t, 'owner')
   const asks = await addressed(db, { confirm: true, reuse: true })
   const open = await addressed(db, { reuse: true })
-  const stranger = await Identity.create()
-  const phone = linked(stranger)
-  const tablet = linked(phone.identity)
+  const stranger = new Identity()
+  await stranger.ready()
+  const phone = await linked(stranger)
+  const tablet = await linked(phone.identity)
   const join = async (invite, { identity, writer }) => {
     const key = writer.publicKey
     await apply(db, key, 'join', named(db, invite, { identity, writer: key }))
     return key
   }
   // a device the phone linked asks in and waits, then her first device comes in and sits
-  const waits = await join(asks, linked(phone.identity))
+  const waits = await join(asks, await linked(phone.identity))
   const sits = await join(open, { identity: stranger, writer: Identity.randomKeyPair() })
   t.is(await claimed(db, stranger, sits), null)
-  const laptop = linked(phone.identity)
+  const laptop = await linked(phone.identity)
   const cut = await join(open, laptop)
-  const kept = await join(open, linked(tablet.identity))
+  const kept = await join(open, await linked(tablet.identity))
   const waiting = await promise(db, waits)
   t.is(waiting?.admitted, false, 'one waits')
   t.ok((await promise(db, cut))?.promised, 'one is promised')
@@ -926,9 +932,9 @@ test('revoke: a telling by one who may remove spends the invites that let in on 
   const invite = await addressed(db, { reuse: true })
   const asks = await addressed(db, { confirm: true, reuse: true })
   await seat(db, { identity: member, writer })
-  t.is(await tell(db, writer.publicKey, [linked(member)], []), null)
+  t.is(await tell(db, writer.publicKey, [await linked(member)], []), null)
   t.ok(await live(db, invite), 'a member without the right to remove spends nothing')
-  t.is(await tell(db, db.writerKey, [linked(owner)], []), null)
+  t.is(await tell(db, db.writerKey, [await linked(owner)], []), null)
   t.absent(await live(db, invite), 'one who may remove spends it')
   t.is((await spent(db, b4a.toHex(invite.id)))?.reason, 'removed')
   t.ok(await live(db, asks), 'and one that waits for an accept stays')
@@ -956,14 +962,14 @@ test('revoke: a telling spends the invites only when it removes a key the room d
   t.is(await tell(db, db.writerKey, [phone], [tablet]), null)
   t.ok(await live(db, invite), 'a telling that only adds a standing key spends nothing')
 
-  const old = linked(identity)
+  const old = await linked(identity)
   t.is(await seat(db, old), null)
   t.is(await apply(db, db.writerKey, 'del-device', { id: old.writer.id }), null)
   const kept = await mint()
   t.is(await tell(db, db.writerKey, [old], [tablet]), null)
   t.ok(await live(db, kept), 'nor one that tells a key a removal already took')
 
-  t.is(await tell(db, db.writerKey, [linked(identity)], [tablet]), null)
+  t.is(await tell(db, db.writerKey, [await linked(identity)], [tablet]), null)
   t.absent(await live(db, kept), 'one that adds a removed key spends them')
   t.is((await spent(db, b4a.toHex(kept.id)))?.reason, 'removed')
 })
@@ -971,7 +977,7 @@ test('revoke: a telling spends the invites only when it removes a key the room d
 test('revoke: a key its member removed without the right to remove is new to a telling by one who may, which spends the invites once', async (t) => {
   const { db, member, writer, as } = await withMember(t, 'member')
   await seat(db, { identity: member, writer })
-  const phone = linked(member)
+  const phone = await linked(member)
   await seat(db, phone)
   const invite = await written(db)
   t.is(await as('del-device', { id: phone.writer.id }), null)
@@ -987,7 +993,7 @@ test('revoke: a key her identity told while she might not remove is new to her n
   const b = await second('member', { createdAt: 1, updatedAt: 1 })
   const { db } = await withRole(t, 'owner', { members: [b.row] })
   await seat(db, b)
-  const phone = linked(b.identity)
+  const phone = await linked(b.identity)
   const invite = await written(db)
   t.is(await tell(db, b.writer.publicKey, [phone], []), null)
   t.ok(await live(db, invite), 'told by a member, nothing is spent')
@@ -1003,12 +1009,12 @@ test('revoke: what a room was told is the same on every device, and after the vi
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const b = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, b.db)
   await waitFor(() => b.db.writable)
 
-  const phone = linked(a.identity)
-  const tablet = linked(phone.identity)
+  const phone = await linked(a.identity)
+  const tablet = await linked(phone.identity)
   await a.db.call('revoke', { removed: keys(phone), standing: keys(tablet) })
   await waitFor(async () => told(b.db, a.identity))
   const rows = async (db) => [await told(db, a.identity), (await db.get('devices')).data]
@@ -1025,7 +1031,7 @@ test('revoke: a room below the version that brings it is told nothing: its devic
   const routes = { ...since.routes, '@cero/revoke': spec.meta.version + 1 }
   const older = { ...spec, meta: { ...spec.meta, since: { ...since, routes } } }
   const { db, identity } = await bootstrapped(t, { spec: older })
-  const lists = { removed: keys(linked(identity)), standing: null }
+  const lists = { removed: keys(await linked(identity)), standing: null }
   await t.exception(db.call('revoke', lists), /UNSUPPORTED/)
   const ctx = { view: db.view, host: noHost, key: db.writerKey, dbKey: db.key, stamp: db.version }
   const value = db.spec.dispatch.encode('@cero/revoke', lists)
@@ -1040,8 +1046,8 @@ test('revoke: a room below the version that brings it is told nothing: its devic
 // a removed device could serve a stale or forked head and we would boot onto it
 test('fast-forward: a head is only trusted while its writer is a device', async (t) => {
   const { db, identity } = await withRole(t, 'owner')
-  const live = linked(identity)
-  const gone = linked(identity)
+  const live = await linked(identity)
+  const gone = await linked(identity)
 
   await seat(db, live)
   await seat(db, gone)
@@ -1058,7 +1064,8 @@ test('fast-forward: a head is only trusted while its writer is a device', async 
 test("fast-forward: a reader's device is never trusted", async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await minted(db, { role: 'reader' })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', joinOp(db, invite, { identity, writer }))
   t.is((await db.get('devices', hid.encode(writer))).data?.memberId, identity.id, 'it has a row')
@@ -1124,7 +1131,8 @@ test('fast-forward: an empty reference trusts only the genesis writer', async (t
 
   // a fresh db pre-bootstrap: its view has no device rows yet
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const fresh = new Database({ store, identity, spec, encryptionKey: Identity.randomBytes(32) })
   await fresh.ready()
   t.teardown(() => fresh.close().catch(() => {}), { order: 5 })
@@ -1192,7 +1200,8 @@ test('fast-forward: a trust read that never settles keeps no process alive', asy
 
 test("opening a bee with the wrong encryption key cannot decode another peer's rows", async (t) => {
   const { store: storeA } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const idA = await Identity.create()
+  const idA = new Identity()
+  await idA.ready()
   const a = new Database({
     store: storeA,
     identity: idA,
@@ -1205,7 +1214,8 @@ test("opening a bee with the wrong encryption key cannot decode another peer's r
   await a.put('messages', { text: 'secret' })
 
   const { store: storeB } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const idB = await Identity.create()
+  const idB = new Identity()
+  await idB.ready()
   const wrongKey = Identity.randomBytes(32)
   const b = new Database({
     store: storeB,
@@ -1225,7 +1235,8 @@ test("opening a bee with the wrong encryption key cannot decode another peer's r
 // ─── identity verification: tamper detection ──────────────────────────────
 
 test('Identity.verify rejects a proof signed over different bytes', async (t) => {
-  const id = await Identity.create()
+  const id = new Identity()
+  await id.ready()
   const original = b4a.from('hello world')
   const tampered = b4a.from('hello WORLD')
   const proof = id.sign(original)
@@ -1434,7 +1445,8 @@ test('apply: one refused op discards its whole batch, on every peer', async (t) 
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
 
-  const bIdentity = await Identity.create()
+  const bIdentity = new Identity()
+  await bIdentity.ready()
   const b = await makePeer(t, testnet, {
     identity: bIdentity,
     topic,
@@ -1481,7 +1493,8 @@ test('apply: a discarded batch admits no writer — host effects roll back with 
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
 
-  const bIdentity = await Identity.create()
+  const bIdentity = new Identity()
+  await bIdentity.ready()
   const b = await makePeer(t, testnet, {
     identity: bIdentity,
     topic,
@@ -1607,7 +1620,9 @@ test('add-invite: a reader mints none, not even at its own rank', async (t) => {
 test('add-invite / set-invite: device keys ride only on a seat that lets in on its own, the kind a removal spends', async (t) => {
   const { db, as } = await withMember(t)
   const keys = Identity.randomKeyPair().publicKey
-  const seat = { to: (await Identity.create()).id, secret: Identity.randomBytes(32), keys }
+  const her = new Identity()
+  await her.ready()
+  const seat = { to: her.id, secret: Identity.randomBytes(32), keys }
   t.absent(await as('add-invite', inviteRow('seat', seat)), 'a seat names her devices')
   t.alike((await db.get('invites', 'seat')).data.keys, keys)
 
@@ -1698,7 +1713,8 @@ function seating() {
 test('join: apply admits the member, seats its writer and spends the invite', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await minted(db)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const { seated, host } = seating()
   t.is(await apply(db, writer, 'join', joinOp(db, invite, { identity, writer }), host), null)
@@ -1715,7 +1731,8 @@ test('join: apply admits the member, seats its writer and spends the invite', as
 test('join: removing a member drops the keys it was still owed', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await minted(db)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', joinOp(db, invite, { identity, writer }))
   t.is(await apply(db, db.writerKey, 'del-member', { id: identity.id }), null)
@@ -1725,7 +1742,8 @@ test('join: removing a member drops the keys it was still owed', async (t) => {
 test('join: a reader gets a device record, no seat', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await minted(db, { role: 'reader' })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const { seated, host } = seating()
   t.is(await apply(db, writer, 'join', joinOp(db, invite, { identity, writer }), host), null)
@@ -1737,7 +1755,8 @@ test('join: a reader gets a device record, no seat', async (t) => {
 test('join: a forged join admits nobody', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await minted(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const other = Invite.create({ key: db.key, address: db.address })
   const forged = {
@@ -1791,7 +1810,8 @@ test('join: one that names its invite opens with the secret on its row, live or 
   const invite = await addressed(db)
   const id = b4a.toHex(invite.id)
   const { secret } = (await db.get('invites', id)).data
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   t.is(await apply(db, writer, 'join', named(db, invite, { identity, writer })), null)
   const { data: owed } = await db.get('requests', hid.encode(writer))
@@ -1799,7 +1819,8 @@ test('join: one that names its invite opens with the secret on its row, live or 
   t.is(owed.invite, id, 'owed its keys, under it')
   t.alike((await spent(db, id))?.secret, secret, 'spent, the secret stays')
 
-  const other = await Identity.create()
+  const other = new Identity()
+  await other.ready()
   const late = Identity.randomKeyPair().publicKey
   const reply = crypto.randomBytes(32)
   await apply(db, late, 'join', named(db, invite, { identity: other, writer: late, reply }))
@@ -1811,7 +1832,8 @@ test('join: one that names its invite opens with the secret on its row, live or 
 
 test("join: one that names an invite is skipped where its row holds no secret, or isn't there", async (t) => {
   const { db } = await withRole(t, 'owner')
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   // the invite as a device that lacks its row has it, and as one whose row kept no secret
   const absent = Invite.create({ key: db.key, address: Mailbox.getAddress(crypto.randomBytes(32)) })
@@ -1841,7 +1863,8 @@ test('join: one on an invite whose row holds a secret is skipped unless it names
   const { db } = await withRole(t, 'owner')
   const invite = await addressed(db)
   const id = b4a.toHex(invite.id)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   // sealed to the room's address, as a join on an invite with none of its own
   const unnamed = () => joinOp(db, invite, { identity, writer })
@@ -1861,7 +1884,8 @@ test('join: one whose box holds another invite than it names is skipped', async 
   const { db } = await withRole(t, 'owner')
   const one = await addressed(db, { reuse: true })
   const two = await addressed(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   // a join on `two`, sealed to the address of `one` and naming it
   const crossed = { ...joinOp(db, two, { identity, writer, address: one.address }), invite: one.id }
@@ -1896,7 +1920,8 @@ const promise = async (db, writer) => (await db.get('requests', hid.encode(write
 test('promise: a join on an invite with its own address writes no member and no seat until its device claims', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await addressed(db)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const { seated, host } = seating()
   t.is(await apply(db, writer, 'join', named(db, invite, { identity, writer }), host), null)
@@ -1929,7 +1954,8 @@ test('promise: a join on an invite with its own address writes no member and no 
 test("promise: a reader's completes with a member row and no seat", async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await addressed(db, { role: 'reader' })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const { seated, host } = seating()
   await apply(db, writer, 'join', named(db, invite, { identity, writer }), host)
@@ -1944,7 +1970,8 @@ test("promise: one made to a member is kept by her other device at the role she 
   const b = await second('member')
   const { db } = await withRole(t, 'owner', { members: [b.row] })
   const invite = await addressed(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const first = Identity.randomKeyPair().publicKey
   const { seated, host } = seating()
   const once = await addressed(db, { role: 'reader' })
@@ -1954,7 +1981,7 @@ test("promise: one made to a member is kept by her other device at the role she 
   const { data: reader } = await db.get('members', identity.id)
   t.is(reader?.role, 'reader')
 
-  const phone = linked(identity)
+  const phone = await linked(identity)
   const writer = phone.writer.publicKey
   await apply(db, writer, 'join', named(db, invite, { identity: phone.identity, writer }), host)
   t.is((await promise(db, writer))?.role, 'member', 'a reader already, her device is promised')
@@ -1966,7 +1993,7 @@ test("promise: one made to a member is kept by her other device at the role she 
   t.alike((await db.get('members', identity.id)).data, reader, 'her row as it was, its role too')
 
   t.is(await seat(db, b), null)
-  const tablet = linked(b.identity)
+  const tablet = await linked(b.identity)
   const other = tablet.writer.publicKey
   await apply(db, other, 'join', named(db, invite, { identity: tablet.identity, writer: other }))
   t.ok((await promise(db, other))?.promised)
@@ -1974,7 +2001,8 @@ test("promise: one made to a member is kept by her other device at the role she 
   t.is((await db.get('devices', hid.encode(other))).data?.memberId, b.id)
   t.alike(seated, [hid.encode(other)], "a writer's other device is seated")
 
-  const stranger = await Identity.create()
+  const stranger = new Identity()
+  await stranger.ready()
   const stray = Identity.randomKeyPair().publicKey
   await apply(db, stray, 'join', named(db, invite, { identity: stranger, writer: stray }), host)
   t.is(await claimed(db, stranger, stray, host), null)
@@ -1985,28 +2013,30 @@ test("promise: one made to a member is kept by her other device at the role she 
 test("promise: one made for a reader's device is kept by that device alone: another device of hers, nothing promised to it, is refused", async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await addressed(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const first = Identity.randomKeyPair().publicKey
   const once = await addressed(db, { role: 'reader' })
   await apply(db, first, 'join', named(db, once, { identity, writer: first }))
   t.is(await claimed(db, identity, first), null)
   t.is(await apply(db, db.writerKey, 'del-request', { id: hid.encode(first) }), null)
 
-  const promised = linked(identity)
+  const promised = await linked(identity)
   const writer = promised.writer.publicKey
   await apply(db, writer, 'join', named(db, invite, { identity: promised.identity, writer }))
   t.ok((await promise(db, writer))?.promised, 'a device of hers is promised')
 
-  const other = linked(identity)
+  const other = await linked(identity)
   t.is((await seat(db, other))?.code, 'REFUSED', 'another, its chain valid, stands on nothing')
   t.absent((await db.get('devices', hid.encode(other.writer.publicKey))).data, 'no device row')
   t.is(await seat(db, promised), null, 'the device it was made for keeps it')
   t.is((await db.get('devices', hid.encode(writer))).data?.memberId, identity.id)
 
-  const stranger = await Identity.create()
+  const stranger = new Identity()
+  await stranger.ready()
   const stray = Identity.randomKeyPair().publicKey
   await apply(db, stray, 'join', named(db, invite, { identity: stranger, writer: stray }))
-  const phone = linked(stranger)
+  const phone = await linked(stranger)
   t.is(await seat(db, phone), null, 'no member yet, any device of hers keeps what she was promised')
   t.is((await db.get('members', stranger.id)).data?.role, 'member')
 })
@@ -2015,14 +2045,15 @@ test('promise: another device of the identity completes it at the earliest role,
   const { db } = await withRole(t, 'owner')
   const invite = await addressed(db, { role: 'reader', reuse: true })
   const later = await addressed(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const first = Identity.randomKeyPair().publicKey
   const other = Identity.randomKeyPair().publicKey
   await apply(db, first, 'join', named(db, invite, { identity, writer: first }))
   await apply(db, other, 'join', named(db, later, { identity, writer: other }))
   t.is((await promise(db, other))?.role, 'member', 'a second promise, at another role')
 
-  const phone = linked(identity)
+  const phone = await linked(identity)
   const { seated, host } = seating()
   t.is(await seat(db, phone), null, 'a device that never joined claims')
   t.is((await db.get('members', identity.id)).data?.role, 'reader', 'at the first promise')
@@ -2040,7 +2071,8 @@ test('promise: another device of the identity completes it at the earliest role,
 test('promise: accepting a waiting join on an invite with its own address promises at the accepted role', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await addressed(db, { confirm: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   const { seated, host } = seating()
@@ -2067,7 +2099,8 @@ test("promise: an accept with a proof promises with the chain, which the linked 
   const invite = await addressed(db, { confirm: true, reuse: true })
   const open = await addressed(db, { reuse: true })
   const device = Identity.randomKeyPair()
-  const bare = await Identity.bare(device)
+  const bare = new Identity({ device, bare: true })
+  await bare.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   await apply(db, writer, 'join', named(db, invite, { identity: bare, writer }))
@@ -2083,12 +2116,13 @@ test("promise: an accept with a proof promises with the chain, which the linked 
   t.alike(seated, [])
 
   // another device of the same identity, let in by an invite
-  const tablet = linked(identity)
+  const tablet = await linked(identity)
   const other = tablet.writer.publicKey
   await apply(db, other, 'join', named(db, open, { identity: tablet.identity, writer: other }))
   t.ok((await promise(db, other))?.promised)
 
-  const phone = Identity.from({ ...identity, device, proof })
+  const phone = new Identity({ ...identity, device, proof })
+  await phone.ready()
   t.is(await claimed(db, phone, writer, host), null)
   const { data: row } = await db.get('devices', id)
   t.is(row?.memberId, identity.id, 'seated under the accepter')
@@ -2105,7 +2139,8 @@ test("promise: an accept with a proof promises with the chain, which the linked 
 test('promise: a revoked invite withdraws the promises made under it, and a removal takes her own', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await addressed(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', named(db, invite, { identity, writer }))
   t.is(await apply(db, db.writerKey, 'del-invite', { id: b4a.toHex(invite.id) }), null)
@@ -2114,7 +2149,8 @@ test('promise: a revoked invite withdraws the promises made under it, and a remo
   t.is((await claimed(db, identity, writer))?.code, 'REFUSED', 'a claim made after finds nothing')
   t.absent((await db.get('members', identity.id)).data, 'no member')
 
-  const stranger = await Identity.create()
+  const stranger = new Identity()
+  await stranger.ready()
   const stray = Identity.randomKeyPair().publicKey
   t.is((await claimed(db, stranger, stray))?.code, 'REFUSED', 'no promise, no member: refused')
 
@@ -2124,7 +2160,7 @@ test('promise: a revoked invite withdraws the promises made under it, and a remo
   const again = await addressed(db, { reuse: true })
   await apply(db, mine, 'join', named(db, again, { identity: b.identity, writer: mine }))
   t.is(await claimed(db, b.identity, mine), null)
-  const tablet = linked(b.identity)
+  const tablet = await linked(b.identity)
   const other = tablet.writer.publicKey
   await apply(db, other, 'join', named(db, again, { identity: tablet.identity, writer: other }))
   t.ok((await promise(db, other))?.promised)
@@ -2144,7 +2180,8 @@ test('removal: one by a member who may remove spends the invites that let in on 
   const once = await addressed(db)
   const asked = await addressed(db, { reuse: true, confirm: true })
   const plain = await minted(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', named(db, open, { identity, writer }))
   t.is(await claimed(db, identity, writer), null)
@@ -2163,7 +2200,8 @@ test('removal: one by a member who may remove spends the invites that let in on 
   t.is((await refusal(db, hid.encode(again)))?.reason, 'removed', 'and hears why')
   t.is((await claimed(db, identity, again))?.code, 'REFUSED')
 
-  const other = await Identity.create()
+  const other = new Identity()
+  await other.ready()
   const next = Identity.randomKeyPair().publicKey
   await apply(db, next, 'join', named(db, asked, { identity: other, writer: next }))
   t.is(await apply(db, db.writerKey, 'accept', { id: hid.encode(next) }), null)
@@ -2173,7 +2211,8 @@ test('removal: one by a member who may remove spends the invites that let in on 
 test('removal: a leave spends nothing, and removed after she left her invite is spent all the same', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await addressed(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', named(db, invite, { identity, writer }))
   t.is(await claimed(db, identity, writer), null)
@@ -2195,17 +2234,18 @@ test('removal: a device taken out by one who may remove spends them too, and a m
   await seat(db, gone)
   t.is(await apply(db, gone.writer.publicKey, 'del-member', { id: gone.id }), null)
   await seat(db, { identity: member, writer })
-  const mine = linked(member)
+  const mine = await linked(member)
   await seat(db, mine)
   t.is(await as('del-writer', delWriterOp(mine.writer.publicKey)), null)
   t.ok(await live(db, invite), 'her own device, without the right to remove')
   t.is(await as('del-member', { id: gone.id }), null)
   t.ok(await live(db, invite), 'nor one who left, taken out by her')
-  const nobody = await Identity.create()
+  const nobody = new Identity()
+  await nobody.ready()
   t.is(await apply(db, db.writerKey, 'del-member', { id: nobody.id }), null)
   t.ok(await live(db, invite), 'nor a removal of nobody')
 
-  const phone = linked(owner)
+  const phone = await linked(owner)
   await seat(db, phone)
   t.is(await apply(db, db.writerKey, 'del-writer', delWriterOp(phone.writer.publicKey)), null)
   t.absent(await live(db, invite), 'a device, by one who may remove')
@@ -2215,10 +2255,12 @@ test('removal: a device taken out by one who may remove spends them too, and a m
 test('removal: a promise under an invite it spends is withdrawn like a deny, unless its device claimed', async (t) => {
   const { db, id } = await withMember(t, 'member')
   const invite = await addressed(db, { reuse: true })
-  const late = await Identity.create()
+  const late = new Identity()
+  await late.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', named(db, invite, { identity: late, writer }))
-  const here = await Identity.create()
+  const here = new Identity()
+  await here.ready()
   const sat = Identity.randomKeyPair().publicKey
   await apply(db, sat, 'join', named(db, invite, { identity: here, writer: sat }))
   t.is(await claimed(db, here, sat), null)
@@ -2239,7 +2281,7 @@ test('removal: the invite it spends is spent on every device, a join under it tu
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const b = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, b.db, 'admin')
   await waitFor(() => b.db.writable)
 
@@ -2255,7 +2297,7 @@ test('removal: the invite it spends is spent on every device, a join under it tu
     await db.bee.append(wrap(stamp, op), { optimistic: true })
     return hid.encode(db.writerKey)
   }
-  const c = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const c = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await join(c)
   await c.db.claim()
   await waitFor(async () => (await b.db.get('members', c.identity.id)).data)
@@ -2285,7 +2327,8 @@ test("promise: a device removed takes its writer's request with it, and what its
   const invite = await addressed(db, { reuse: true })
   // one that waits for an accept, which a removal leaves: a member's device is let in at once
   const asked = await addressed(db, { reuse: true, confirm: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const again = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', named(db, invite, { identity, writer }))
@@ -2293,7 +2336,8 @@ test("promise: a device removed takes its writer's request with it, and what its
   // the same device let in once more on another writer, and another device of the member, which
   // her phrase made: its chain does not pass through the first
   await apply(db, again, 'join', named(db, asked, { identity, writer: again }))
-  const tablet = await Identity.create({ seed: identity.seed })
+  const tablet = new Identity({ seed: identity.seed })
+  await tablet.ready()
   const other = Identity.randomKeyPair().publicKey
   await apply(db, other, 'join', named(db, asked, { identity: tablet, writer: other }))
   t.ok(await promise(db, writer), 'seated, its promise not settled yet')
@@ -2310,7 +2354,8 @@ test("promise: a device removed takes its writer's request with it, and what its
 test('deny: a promise is withdrawn by one who may remove, with its reason, and by nobody below', async (t) => {
   const { db, as } = await withMember(t, 'member')
   const invite = await addressed(db)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   const reply = crypto.randomBytes(32)
@@ -2339,12 +2384,13 @@ test('promise: a device removed takes the requests that stand on its key, linked
   const invite = await addressed(db, { confirm: true, reuse: true })
   const open = await addressed(db)
   // another device of the owner, seated, links a bare device; the owner's first links one too
-  const phone = linked(identity)
+  const phone = await linked(identity)
   t.is(await seat(db, phone), null)
   const asks = async () => {
     const device = Identity.randomKeyPair()
     const writer = Identity.randomKeyPair().publicKey
-    const bare = await Identity.bare(device)
+    const bare = new Identity({ device, bare: true })
+    await bare.ready()
     await apply(db, writer, 'join', named(db, invite, { identity: bare, writer }))
     return { device, writer, id: hid.encode(writer) }
   }
@@ -2357,7 +2403,8 @@ test('promise: a device removed takes the requests that stand on its key, linked
   t.is(await apply(db, db.writerKey, 'accept', { id: direct.id, proof: own }), null)
 
   // a stranger who waits, then comes in through another invite on the same device
-  const stranger = await Identity.create()
+  const stranger = new Identity()
+  await stranger.ready()
   const waits = Identity.randomKeyPair().publicKey
   const sits = Identity.randomKeyPair().publicKey
   await apply(db, waits, 'join', named(db, invite, { identity: stranger, writer: waits }))
@@ -2381,7 +2428,8 @@ test('promise: a device removed takes the requests that stand on its key, linked
 test('accept: a waiting join whose device key was removed since is refused', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await addressed(db, { confirm: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   await apply(db, writer, 'join', named(db, invite, { identity, writer }))
@@ -2397,8 +2445,9 @@ test('accept: a waiting join stands on the chain it proved: a device earlier on 
   const invite = await addressed(db, { confirm: true, reuse: true })
   const open = await addressed(db)
   // her tablet, linked by her first device, asks in and waits; the first comes in by another invite
-  const stranger = await Identity.create()
-  const tablet = linked(stranger)
+  const stranger = new Identity()
+  await stranger.ready()
+  const tablet = await linked(stranger)
   const waits = tablet.writer.publicKey
   const id = hid.encode(waits)
   await apply(db, waits, 'join', named(db, invite, { identity: tablet.identity, writer: waits }))
@@ -2422,7 +2471,8 @@ test('accept: a waiting join stands on the chain it proved: a device earlier on 
 
 test('promise: a join keeps its proof for its chain alone: its seat keeps no chain, a linked one keeps its link', async (t) => {
   const { db, identity } = await withRole(t, 'owner')
-  const stranger = await Identity.create()
+  const stranger = new Identity()
+  await stranger.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', named(db, await addressed(db), { identity: stranger, writer }))
   const row = await promise(db, writer)
@@ -2433,14 +2483,16 @@ test('promise: a join keeps its proof for its chain alone: its seat keeps no cha
 
   const device = Identity.randomKeyPair()
   const other = Identity.randomKeyPair().publicKey
-  const bare = await Identity.bare(device)
+  const bare = new Identity({ device, bare: true })
+  await bare.ready()
   const invite = await addressed(db, { confirm: true })
   await apply(db, other, 'join', named(db, invite, { identity: bare, writer: other }))
   const proof = identity.link(device.publicKey)
   t.is(await apply(db, db.writerKey, 'accept', { id: hid.encode(other), proof }), null)
   t.alike(linkOf((await promise(db, other)).proof), proof, 'a link replaces it with its chain')
 
-  const guest = await Identity.create()
+  const guest = new Identity()
+  await guest.ready()
   const late = Identity.randomKeyPair().publicKey
   const asks = await addressed(db, { confirm: true })
   await apply(db, late, 'join', named(db, asks, { identity: guest, writer: late }))
@@ -2454,7 +2506,8 @@ test('promise: a join keeps its proof for its chain alone: its seat keeps no cha
 test('join: a removed member comes back only through an invite minted after its removal', async (t) => {
   const { db } = await withRole(t, 'owner')
   const before = await minted(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const first = Identity.randomKeyPair().publicKey
   await apply(db, first, 'join', joinOp(db, before, { identity, writer: first }))
   t.ok((await db.get('members', identity.id)).data, 'joined')
@@ -2479,7 +2532,8 @@ test('join: a removed member comes back only through an invite minted after its 
 test('join: a writer bound to another member is refused', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await minted(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = db.writerKey
   const err = await apply(db, writer, 'join', joinOp(db, invite, { identity, writer }))
   t.is(err?.code, 'REFUSED')
@@ -2490,7 +2544,8 @@ test('join: a writer bound to another member is refused', async (t) => {
 test('join: a known member on another device keeps its record; a reusable invite stays', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await minted(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const first = Identity.randomKeyPair().publicKey
   await apply(db, first, 'join', joinOp(db, invite, { identity, writer: first }))
   const record = (await db.get('members', identity.id)).data
@@ -2508,7 +2563,8 @@ test('join: a known member on another device keeps its record; a reusable invite
 test('confirm: a join waits as a request; accepting it is capped by the invite and the accepter', async (t) => {
   const { db, as } = await withMember(t, 'member')
   const invite = await minted(db, { role: 'member', confirm: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   t.is(await apply(db, writer, 'join', joinOp(db, invite, { identity, writer })), null)
@@ -2529,7 +2585,8 @@ test('confirm: a join waits as a request; accepting it is capped by the invite a
 test('confirm: an invite above the accepter admits at most its rank', async (t) => {
   const { db, as } = await withMember(t, 'member')
   const invite = await minted(db, { role: 'admin', confirm: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   await apply(db, writer, 'join', joinOp(db, invite, { identity, writer }))
@@ -2541,7 +2598,8 @@ test('confirm: an invite above the accepter admits at most its rank', async (t) 
 test('confirm: accepting or denying needs INVITE; only a join writes a request', async (t) => {
   const { db, as } = await withMember(t, 'reader')
   const invite = await minted(db, { confirm: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   await apply(db, writer, 'join', joinOp(db, invite, { identity, writer }))
@@ -2565,7 +2623,8 @@ test("cancel-join: the joiner takes its waiting join back from its own core, nev
   const { db, as } = await withMember(t, 'member')
   const invite = await minted(db, { confirm: true, reuse: true })
   const join = async () => {
-    const identity = await Identity.create()
+    const identity = new Identity()
+    await identity.ready()
     const writer = Identity.randomKeyPair().publicKey
     t.is(await apply(db, writer, 'join', joinOp(db, invite, { identity, writer })), null)
     return { identity, writer, id: hid.encode(writer) }
@@ -2596,12 +2655,14 @@ test('deny: a reader turns no join away', async (t) => {
   // minted first: a write through db rebuilds the view without the joins applied straight into it
   const readers = await minted(db, { role: 'reader' })
   const gated = await minted(db, { confirm: true })
-  const reader = await Identity.create()
+  const reader = new Identity()
+  await reader.ready()
   const own = Identity.randomKeyPair().publicKey
   await apply(db, own, 'join', joinOp(db, readers, { identity: reader, writer: own }))
   t.is((await db.get('devices', hid.encode(own))).data?.memberId, reader.id, 'a reader device')
 
-  const joiner = await Identity.create()
+  const joiner = new Identity()
+  await joiner.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   await apply(db, writer, 'join', joinOp(db, gated, { identity: joiner, writer }))
@@ -2620,13 +2681,15 @@ test('join: a reader writes nothing, not through an optimistic op either', async
   // minted first: a write through db rebuilds the view without the joins applied straight into it
   const readers = await minted(db, { role: 'reader' })
   const gated = await minted(db, { confirm: true })
-  const reader = await Identity.create()
+  const reader = new Identity()
+  await reader.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', joinOp(db, readers, { identity: reader, writer }))
   const { data: device } = await db.get('devices', hid.encode(writer))
   t.is(device?.memberId, reader.id, 'its device has a row')
 
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const joiner = Identity.randomKeyPair().publicKey
   const id = hid.encode(joiner)
   await apply(db, joiner, 'join', joinOp(db, gated, { identity, writer: joiner }))
@@ -2640,7 +2703,8 @@ test('join: a reader writes nothing, not through an optimistic op either', async
 test('confirm: revoking the invite turns its waiting joins away', async (t) => {
   const { db } = await withRole(t, 'owner')
   const invite = await minted(db, { confirm: true, reuse: true, expires: 99 })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', joinOp(db, invite, { identity, writer }))
   t.is(await apply(db, db.writerKey, 'del-invite', { id: b4a.toHex(invite.id) }), null)
@@ -2656,7 +2720,8 @@ test('join: a spent or revoked invite turns its joins away; one the room never h
   const revoked = await minted(db, { reuse: true })
   const stranger = Invite.create({ key: db.key, address: db.address })
   const join = async (invite) => {
-    const identity = await Identity.create()
+    const identity = new Identity()
+    await identity.ready()
     const writer = Identity.randomKeyPair().publicKey
     t.is(await apply(db, writer, 'join', joinOp(db, invite, { identity, writer })), null)
     return hid.encode(writer)
@@ -2677,7 +2742,8 @@ test('join: a writer has a request or a refusal, never both', async (t) => {
   const open = await minted(db, { reuse: true })
   const revoked = await minted(db, { reuse: true })
   await db.call('del-invite', { id: b4a.toHex(revoked.id) })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const joiner = (writer) => (invite) =>
     apply(db, writer, 'join', joinOp(db, invite, { identity, writer }))
 
@@ -2702,7 +2768,8 @@ const refused = (db) => db.view.find(`@${db.ns}/refusals`, {}).toArray()
 
 // a join on `invite` from a writer of its own, as `op` seals it: the writer's id
 async function joined(db, invite, { op = joinOp, identity, ...ctx } = {}) {
-  identity ??= await Identity.create()
+  identity ??= new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const value = db.spec.dispatch.encode(`@${db.ns}/join`, op(db, invite, { identity, writer }))
   await db.dispatcher.dispatch(value, {
@@ -2721,7 +2788,8 @@ test("refusal: a hundred joins on one spent invite leave one row, the newest joi
   const revoked = await addressed(db, { reuse: true })
   await db.call('del-invite', { id: b4a.toHex(revoked.id) })
   await joined(db, once)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
 
   let newest
   for (let i = 0; i < 100; i++) newest = await joined(db, once, { identity })
@@ -2797,7 +2865,7 @@ test('refusal: the joins a spent invite turned away leave the same row on every 
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const b = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, b.db, 'admin')
   await waitFor(() => b.db.writable)
 
@@ -2808,7 +2876,7 @@ test('refusal: the joins a spent invite turned away leave the same row on every 
   await a.db.call('del-invite', { id })
   let newest
   for (let i = 0; i < 3; i++) {
-    const { db } = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+    const { db } = await makePeer(t, testnet, { ...room, identity: new Identity() })
     const payload = sealJoin(invite, db.identity, db.writerKey, crypto.randomBytes(32))
     await waitFor(() => spent(db, id))
     const op = db.spec.dispatch.encode(`@${db.ns}/join`, payload)
@@ -2830,7 +2898,8 @@ test('refusal: the joins a spent invite turned away leave the same row on every 
 
 // an identity the room let in and then took out
 async function ousted(db, invite) {
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   await joined(db, invite, { identity })
   await apply(db, db.writerKey, 'del-member', { id: identity.id })
   return identity
@@ -2887,7 +2956,8 @@ test('accept: with a proof, the joiner is admitted as a device of the accepter, 
   const { db, identity } = await withRole(t, 'owner')
   const invite = await minted(db, { confirm: true })
   const device = Identity.randomKeyPair()
-  const bare = await Identity.bare(device)
+  const bare = new Identity({ device, bare: true })
+  await bare.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   t.is(await apply(db, writer, 'join', joinOp(db, invite, { identity: bare, writer })), null)
@@ -2908,10 +2978,12 @@ test('accept: with a proof, the joiner is admitted as a device of the accepter, 
 
 test("accept: a proof must chain the request's key to the accepter's own identity", async (t) => {
   const { db, identity } = await withRole(t, 'owner')
-  const other = await Identity.create()
+  const other = new Identity()
+  await other.ready()
   const invite = await minted(db, { confirm: true, reuse: true })
   const device = Identity.randomKeyPair()
-  const bare = await Identity.bare(device)
+  const bare = new Identity({ device, bare: true })
+  await bare.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   await apply(db, writer, 'join', joinOp(db, invite, { identity: bare, writer }))
@@ -2929,10 +3001,11 @@ test("accept: a proof must chain the request's key to the accepter's own identit
 test('accept: a proof through a device removed since the join seats nothing', async (t) => {
   const { db, identity } = await withRole(t, 'owner')
   const invite = await minted(db, { confirm: true })
-  const phone = linked(identity)
+  const phone = await linked(identity)
   await seat(db, phone)
   const device = phone.identity.device
-  const bare = await Identity.bare(device)
+  const bare = new Identity({ device, bare: true })
+  await bare.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   await apply(db, writer, 'join', joinOp(db, invite, { identity: bare, writer }))
@@ -2949,7 +3022,8 @@ test('del-refusal: answering a refused join needs INVITE', async (t) => {
   const { db, as } = await withMember(t, 'reader')
   const invite = await minted(db)
   await db.call('del-invite', { id: b4a.toHex(invite.id) })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   await apply(db, writer, 'join', joinOp(db, invite, { identity, writer }))
@@ -3137,7 +3211,8 @@ test('poison op: garbage bytes from an admitted writer are skipped on every peer
   const a = await makePeer(t, testnet, { topic, onerror: (err) => aErrs.push(err) })
   await a.db.bootstrap({ name: 'a' })
 
-  const bIdentity = await Identity.create()
+  const bIdentity = new Identity()
+  await bIdentity.ready()
   const b = await makePeer(t, testnet, {
     identity: bIdentity,
     topic,
@@ -3231,7 +3306,8 @@ test('missing action hook: a replicated action surfaces via onerror, apply conti
   })
   await a.db.bootstrap({ name: 'a' })
 
-  const bIdentity = await Identity.create()
+  const bIdentity = new Identity()
+  await bIdentity.ready()
   const b = await makePeer(t, testnet, {
     identity: bIdentity,
     topic,
@@ -3733,9 +3809,10 @@ test('owed: a join, a new device and a promise owe no rotation; a seat dropped, 
   const left = await second('member')
   const { db, rotate } = await owing(t, { members: [b.row, left.row] })
   const invite = await addressed(db, { reuse: true })
-  const joiner = await Identity.create()
+  const joiner = new Identity()
+  await joiner.ready()
   const writer = Identity.randomKeyPair().publicKey
-  const phone = linked(b.identity)
+  const phone = await linked(b.identity)
   const id = hid.encode(phone.writer.publicKey)
 
   t.is(await seat(db, b), null)
@@ -3765,7 +3842,8 @@ test('owed: a promise withdrawn owes a rotation: denied, its invite revoked, swe
   const { db, rotate } = await owing(t)
   const invite = await addressed(db, { reuse: true })
   const letIn = async () => {
-    const identity = await Identity.create()
+    const identity = new Identity()
+    await identity.ready()
     const writer = Identity.randomKeyPair().publicKey
     t.is(await apply(db, writer, 'join', named(db, invite, { identity, writer })), null)
     return { identity, writer, id: hid.encode(writer) }
@@ -3804,7 +3882,8 @@ test('owed: a rotation clears it where every device it names is seated or promis
   const b = await second('member')
   const { db, rotate } = await owing(t, { members: [b.row] })
   const invite = await addressed(db)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const seated = hid.encode(b.writer.publicKey)
   t.is(await seat(db, b), null)
@@ -3829,7 +3908,8 @@ test('owed: a rotation clears it where every device it names is seated or promis
 test('deny: one that lands after the claim it raced drops the request, with no refusal and nothing owed', async (t) => {
   const { db } = await withMember(t, 'member')
   const invite = await addressed(db, { reuse: true })
-  const here = await Identity.create()
+  const here = new Identity()
+  await here.ready()
   const sat = Identity.randomKeyPair().publicKey
   await apply(db, sat, 'join', named(db, invite, { identity: here, writer: sat }))
   t.is(await claimed(db, here, sat), null, 'the claim lands first')
@@ -3845,7 +3925,8 @@ test('deny: one that lands after the claim it raced drops the request, with no r
 test('del-request: a promise no device claimed is withdrawn only by one who may remove', async (t) => {
   const { db, as } = await withMember(t, 'member')
   const invite = await addressed(db)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const id = hid.encode(writer)
   await apply(db, writer, 'join', named(db, invite, { identity, writer }))
@@ -3864,11 +3945,14 @@ test('removal: a promise no device claimed goes with it, its single-use invite u
   const once = await addressed(db)
   const many = await addressed(db, { reuse: true })
   const asked = await addressed(db, { confirm: true })
-  const x = await Identity.create()
+  const x = new Identity()
+  await x.ready()
   const xw = Identity.randomKeyPair().publicKey
-  const y = await Identity.create()
+  const y = new Identity()
+  await y.ready()
   const yw = Identity.randomKeyPair().publicKey
-  const z = await Identity.create()
+  const z = new Identity()
+  await z.ready()
   const zw = Identity.randomKeyPair().publicKey
   await apply(db, xw, 'join', named(db, once, { identity: x, writer: xw }))
   await apply(db, yw, 'join', named(db, many, { identity: y, writer: yw }))
@@ -3893,7 +3977,8 @@ test('removal: a promise that goes with its device or its member leaves a refusa
   const invite = await addressed(db, { reuse: true })
   // one that waits for an accept, which a removal leaves: a member's device is let in at once
   const asked = await addressed(db, { reuse: true, confirm: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   const again = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', named(db, invite, { identity, writer }))
@@ -3905,7 +3990,8 @@ test('removal: a promise that goes with its device or its member leaves a refusa
   t.is((await refusal(db, hid.encode(again)))?.reason, 'removed', 'made to a device removed')
   t.absent(await refusal(db, hid.encode(writer)), 'the device that sat has none')
 
-  const tablet = await Identity.create({ seed: identity.seed })
+  const tablet = new Identity({ seed: identity.seed })
+  await tablet.ready()
   const other = Identity.randomKeyPair().publicKey
   await apply(db, other, 'join', named(db, asked, { identity: tablet, writer: other }))
   t.ok((await promise(db, other))?.promised)
@@ -3918,7 +4004,8 @@ test('removal: one who left, let back in by an accept on a single-use invite old
   const { db, id } = await withMember(t, 'member')
   const first = await addressed(db, { reuse: true })
   const once = await addressed(db)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', named(db, first, { identity, writer }))
   t.is(await claimed(db, identity, writer), null)
@@ -3951,7 +4038,8 @@ test("ask-key: a seated device asks, a reader's too, and its row says where its 
   const { db } = await withRole(t, 'owner', { members: [b.row] })
   const readers = await minted(db, { role: 'reader' })
   const reader = Identity.randomKeyPair().publicKey
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   t.is(await apply(db, reader, 'join', joinOp(db, readers, { identity, writer: reader })), null)
   t.is(await seat(db, b), null)
   const id = hid.encode(b.writer.publicKey)
@@ -3972,7 +4060,7 @@ test('ask-key: a device of nobody, of a removed member, or one removed writes no
   const b = await second('member')
   const gone = await second('member')
   const { db } = await withRole(t, 'owner', { members: [b.row, gone.row] })
-  const phone = linked(b.identity)
+  const phone = await linked(b.identity)
   for (const device of [b, gone, phone]) t.is(await seat(db, device), null)
 
   const stranger = Identity.randomKeyPair().publicKey
@@ -4007,7 +4095,7 @@ test('ask-key: a removal of the device, of its member, or her leaving takes its 
   const b = await second('member')
   const left = await second('member')
   const { db } = await withRole(t, 'owner', { members: [b.row, left.row] })
-  const phone = linked(b.identity)
+  const phone = await linked(b.identity)
   const devices = [b, left, phone]
   for (const device of devices) t.is(await seat(db, device), null)
   for (const { writer } of devices) t.is(await ask(db, writer.publicKey), null)
@@ -4072,8 +4160,8 @@ test('ask-key: the same log gives the same rows on every device, a reader asking
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const b = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
-  const r = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, identity: new Identity() })
+  const r = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, b.db)
   await admit(a.db, r.db, 'reader')
   await waitFor(() => b.db.writable)
@@ -4103,7 +4191,8 @@ test('ask-key: the same log gives the same rows on every device, a reader asking
 test('removal: one who left, let back in by an accept on a reusable invite older than her leaving, keeps her promise through it', async (t) => {
   const { db, id } = await withMember(t, 'member')
   const again = await addressed(db, { reuse: true })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', named(db, again, { identity, writer }))
   t.is(await claimed(db, identity, writer), null)
@@ -4133,7 +4222,8 @@ test('removal: below the version whose requests say a member accepted them, an a
   const { db, id } = await withMember(t, 'member', [], { spec: { ...spec, meta } })
   const first = await addressed(db, { reuse: true })
   const once = await addressed(db)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', named(db, first, { identity, writer }))
   t.is(await claimed(db, identity, writer), null)
@@ -4154,11 +4244,13 @@ test('removal: below the version whose requests say a member accepted them, an a
 
 test("to: an invite made to a member lets in her devices alone, and anyone else's join is turned away 'denied'", async (t) => {
   const { db } = await withRole(t, 'owner')
-  const her = await Identity.create()
+  const her = new Identity()
+  await her.ready()
   const invite = await addressed(db, { to: her.id })
   t.is((await live(db, invite))?.to, her.id, 'on its row')
 
-  const other = await Identity.create()
+  const other = new Identity()
+  await other.ready()
   const first = await joined(db, invite, { op: named, identity: other })
   t.absent((await db.get('requests', first)).data, 'nothing promised to another identity')
   t.is((await refusal(db, first))?.reason, 'denied', 'who hears why')
@@ -4170,7 +4262,7 @@ test("to: an invite made to a member lets in her devices alone, and anyone else'
   )
   t.ok(await live(db, invite), 'and the invite stays')
 
-  const phone = linked(her)
+  const phone = await linked(her)
   const writer = phone.writer.publicKey
   await apply(db, writer, 'join', named(db, invite, { identity: phone.identity, writer }))
   t.ok((await promise(db, writer))?.promised, 'a device linked under her is let in')
@@ -4181,11 +4273,14 @@ test("to: an invite made to a member lets in her devices alone, and anyone else'
 test('to: one that ends unused owes a rotation, revoked or spent by a removal, and one she used owes none', async (t) => {
   const { db, id } = await withMember(t)
   db.rotation._audit = async () => {}
-  const her = await Identity.create()
+  const her = new Identity()
+  await her.ready()
   const used = await addressed(db, { to: her.id })
   const plain = await addressed(db)
   const revoked = await addressed(db, { to: her.id })
-  const waiting = await addressed(db, { to: (await Identity.create()).id })
+  const other = new Identity()
+  await other.ready()
+  const waiting = await addressed(db, { to: other.id })
   const writer = Identity.randomKeyPair().publicKey
   await apply(db, writer, 'join', named(db, used, { identity: her, writer }))
   t.is(await claimed(db, her, writer), null)
@@ -4213,7 +4308,8 @@ test('to: a room below the version that brings it keeps none on an invite, which
     since: { ...since, types: { ...since.types, '@cero/invite': invite } }
   }
   const { db } = await withRole(t, 'owner', { spec: { ...spec, meta } })
-  const her = await Identity.create()
+  const her = new Identity()
+  await her.ready()
   const row = (made) => inviteRow(b4a.toHex(made.id), { to: her.id })
   const add = (made, stamp) =>
     db.dispatcher.dispatch(db.spec.dispatch.encode('@cero/add-invite', row(made)), {
@@ -4244,7 +4340,9 @@ const passRow = (id, to, extra = {}) => ({ id, to, pass: b4a.alloc(8, 1), create
 
 test('add-pass: a member who writes leaves one under her own name, a reader or a stranger none, and none past 64 KB', async (t) => {
   const { db, id, as } = await withMember(t)
-  const her = (await Identity.create()).id
+  const other = new Identity()
+  await other.ready()
+  const her = other.id
   t.is(await as('add-pass', passRow('one', her, { by: her })), null)
   const [row] = await passes(db)
   t.is(row.to, her, 'for the member it names')

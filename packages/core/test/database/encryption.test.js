@@ -438,7 +438,8 @@ test('rotate: a recovered device reads with the epochs its root hands it, then i
 
   // a fresh device with nothing but the seed: the identity re-derived under a new device key,
   // which no envelope in the log is sealed to
-  const recoveredId = await Identity.create({ seed: a.identity.seed })
+  const recoveredId = new Identity({ seed: a.identity.seed })
+  await recoveredId.ready()
   const blind = await makePeer(t, testnet, {
     topic,
     identity: recoveredId,
@@ -486,7 +487,8 @@ test('rotate: a recovered device reads with the epochs its root hands it, then i
 
 test('rotate: a reader follows rotations on the device that joined; another needs its root', async (t) => {
   const { a, testnet, topic, encryptionKey } = await makeRoom(t, [])
-  const readerId = await Identity.create()
+  const readerId = new Identity()
+  await readerId.ready()
   const phone = await makePeer(t, testnet, {
     topic,
     identity: readerId,
@@ -506,7 +508,7 @@ test('rotate: a reader follows rotations on the device that joined; another need
   const key = Identity.randomKeyPair()
   const laptop = await makePeer(t, testnet, {
     topic,
-    identity: Identity.from({ ...readerId, device: key, proof: readerId.link(key.publicKey) }),
+    identity: new Identity({ ...readerId, device: key, proof: readerId.link(key.publicKey) }),
     encryptionKey,
     key: a.db.key,
     epochs: phone.db.keyring.all()
@@ -522,7 +524,8 @@ test('rotate: a member syncs a rotated room through a blind mirror, writer offli
   const encryptionKey = Identity.randomBytes(32)
 
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const aId = await Identity.create()
+  const aId = new Identity()
+  await aId.ready()
   const aNet = new Network({ bootstrap: testnet.bootstrap, store, mirrors: [mirror] })
   await aNet.ready()
   const aDisc = aNet.join(topic)
@@ -539,7 +542,8 @@ test('rotate: a member syncs a rotated room through a blind mirror, writer offli
   await a.bootstrap({ name: 'a' })
   // B joins from another device while A is online, so the rotation seals to it; its join is on
   // the mirror, where A's later nodes link it
-  const bId = await Identity.create()
+  const bId = new Identity()
+  await bId.ready()
   const opts = { topic, identity: bId, encryptionKey, key: a.key, mirrors: [mirror] }
   const first = await makePeer(t, testnet, opts)
   await admit(a, first.db, 'reader')
@@ -1050,7 +1054,9 @@ test('rotate: sealed to the devices a seat names while it is open, and to none o
     members: [b]
   } = await makeRoom(t, ['member'])
   const key = Identity.randomKeyPair().publicKey
-  const to = (await Identity.create()).id
+  const her = new Identity()
+  await her.ready()
+  const to = her.id
   const secret = Identity.randomBytes(32)
   const seat = { role: 'member', createdAt: 1, to, secret }
   await a.db.call('add-invite', { ...seat, id: 'seat', keys: key })
@@ -1076,7 +1082,9 @@ test('rotate: sealed to the devices a seat names while it is open, and to none o
 test('rotate: a key sealed to a seat nobody took yet owes no other, and the key check adds none', async (t) => {
   const { a } = await makeRoom(t, ['member'])
   const key = Identity.randomKeyPair().publicKey
-  const to = (await Identity.create()).id
+  const her = new Identity()
+  await her.ready()
+  const to = her.id
   const seat = { role: 'member', createdAt: 1, to, secret: Identity.randomBytes(32) }
   await a.db.call('add-invite', { ...seat, id: 'seat', keys: key })
   await a.db.rotate()
@@ -1225,7 +1233,8 @@ test('rotate: a removed device of a member reads nothing written after the rotat
   // the member's other device reads on
   const { a, testnet, topic, encryptionKey } = await makeRoom(t, [])
 
-  const memberId = await Identity.create()
+  const memberId = new Identity()
+  await memberId.ready()
   const phone = Identity.randomKeyPair()
   const dev1 = await makePeer(t, testnet, {
     topic,
@@ -1235,7 +1244,7 @@ test('rotate: a removed device of a member reads nothing written after the rotat
   })
   const dev2 = await makePeer(t, testnet, {
     topic,
-    identity: Identity.from({ ...memberId, device: phone, proof: memberId.link(phone.publicKey) }),
+    identity: new Identity({ ...memberId, device: phone, proof: memberId.link(phone.publicKey) }),
     encryptionKey,
     key: a.db.key
   })
@@ -1264,7 +1273,7 @@ test('rotate: the first device removal rotates by itself, sealing the removed on
   const proof = a.identity.link(phone.publicKey)
   const dev = await makePeer(t, testnet, {
     topic,
-    identity: Identity.from({ ...a.identity, seed: null, device: phone, proof }),
+    identity: new Identity({ ...a.identity, seed: null, device: phone, proof }),
     encryptionKey,
     key: a.db.key
   })
@@ -1286,7 +1295,7 @@ test('rotate: a revoke by an owner that cuts a seat carries its rotation, sealed
   const proof = a.identity.link(phone.publicKey)
   const dev = await makePeer(t, testnet, {
     topic,
-    identity: Identity.from({ ...a.identity, seed: null, device: phone, proof }),
+    identity: new Identity({ ...a.identity, seed: null, device: phone, proof }),
     encryptionKey,
     key: a.db.key
   })
@@ -1315,7 +1324,7 @@ test('rotate: a revoke by an owner that cuts a seat carries its rotation, sealed
 async function promised(t, testnet) {
   const host = await makePeer(t, testnet)
   await host.db.bootstrap({ name: 'host' })
-  const pairing = new Pairing({ mailbox: new Mailbox(host.network), db: host.db })
+  const pairing = new Pairing({ mailbox: new Mailbox({ network: host.network }), db: host.db })
   await pairing.ready()
   t.teardown(() => pairing.close().catch(() => {}), { order: 0 })
   t.teardown(() => pairing.mailbox.close().catch(() => {}), { order: 1 })
@@ -1324,9 +1333,10 @@ async function promised(t, testnet) {
   const network = new Network({ bootstrap: testnet.bootstrap, store })
   await network.ready()
   t.teardown(() => network.close().catch(() => {}), { order: 6 })
-  const mailbox = new Mailbox(network)
+  const mailbox = new Mailbox({ network })
   t.teardown(() => mailbox.close().catch(() => {}), { order: 1 })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const join = async (opts, as = identity) => {
     const reply = await Pairing.join(mailbox, await pairing.invite(opts), { identity: as, spec })
     const { key, encryptionKey, epochs, writer: keyPair } = reply
@@ -1422,13 +1432,16 @@ test('rotate: a device linked through a device that is then removed is not seale
   // another device of the host's identity, seated: the one that links
   const device = Identity.randomKeyPair()
   const proof = host.identity.link(device.publicKey)
-  const linker = Identity.from({ ...host.identity, device, proof })
+  const linker = new Identity({ ...host.identity, device, proof })
+  await linker.ready()
   const { key, encryptionKey } = host.db
   const b = await makePeer(t, testnet, { topic: host.topic, identity: linker, key, encryptionKey })
   await b.db.claim()
 
   const phone = Identity.randomKeyPair()
-  join({ confirm: true }, await Identity.bare(phone)).catch(() => {})
+  const bare = new Identity({ device: phone, bare: true })
+  await bare.ready()
+  join({ confirm: true }, bare).catch(() => {})
   const waiting = async () => (await host.db.get('requests', { admitted: false })).data[0]
   const { id } = await waitFor(waiting)
   // the host answers no more: the promise stays as apply leaves it
@@ -1454,7 +1467,8 @@ test('rotate: a device linked through a device that is then removed is not seale
   // a promise through a device its identity then tells the room is removed, as apply left it
   const lost = Identity.randomKeyPair()
   const link = host.identity.link(lost.publicKey)
-  const through = Identity.from({ ...host.identity, device: lost, proof: link })
+  const through = new Identity({ ...host.identity, device: lost, proof: link })
+  await through.ready()
   const told = { ...row, proof: through.link(phone.publicKey) }
   t.ok(await rotation._stands(told), 'a promise through a device nobody removed stands')
   await host.db.call('revoke', { removed: lost.publicKey, standing: phone.publicKey })
@@ -1557,13 +1571,15 @@ const seats = (...peers) => peers.map((p) => hid.encode(p.db.writerKey)).sort()
 
 // a member's two devices in the owner's room, the second linked by her identity
 async function twoDevices(t, { a, testnet, topic, encryptionKey }, role) {
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const phone = Identity.randomKeyPair()
-  const linked = Identity.from({
+  const linked = new Identity({
     ...identity,
     device: phone,
     proof: identity.link(phone.publicKey)
   })
+  await linked.ready()
   const opts = { topic, encryptionKey, key: a.db.key }
   const first = await makePeer(t, testnet, { ...opts, identity })
   const second = await makePeer(t, testnet, { ...opts, identity: linked })
@@ -2125,7 +2141,7 @@ test('rotate: a remover demoted while away rotates, sealed to two devices, and a
     encryptionKey
   } = await makeRoom(t, ['admin', 'member', 'member'])
   for (const p of [a, kept]) {
-    const pairing = new Pairing({ mailbox: new Mailbox(p.network), db: p.db })
+    const pairing = new Pairing({ mailbox: new Mailbox({ network: p.network }), db: p.db })
     await pairing.ready()
     t.teardown(() => pairing.close().catch(() => {}), { order: 0 })
   }
@@ -2422,7 +2438,8 @@ test('rotate: a join and a new device owe nothing, and cause no rotation on the 
   await admit(a.db, m.db, 'member')
   const device = Identity.randomKeyPair()
   const proof = a.identity.link(device.publicKey)
-  const linked = Identity.from({ ...a.identity, seed: null, device, proof })
+  const linked = new Identity({ ...a.identity, seed: null, device, proof })
+  await linked.ready()
   const d = await makePeer(t, testnet, { ...opts, identity: linked })
   await waitFor(async () => (await d.db.get('members', a.identity.id)).data)
   await d.db.claim()
@@ -2716,7 +2733,8 @@ test('rotate: a revoke its database closes under while it reads the seats reject
   await host.db.bootstrap({ name: 'host' })
   const device = Identity.randomKeyPair()
   const proof = host.identity.link(device.publicKey)
-  const linker = Identity.from({ ...host.identity, device, proof })
+  const linker = new Identity({ ...host.identity, device, proof })
+  await linker.ready()
   const { key, encryptionKey } = host.db
   const b = await makePeer(t, testnet, { topic: host.topic, identity: linker, key, encryptionKey })
   await b.db.claim()

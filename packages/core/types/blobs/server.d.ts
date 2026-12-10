@@ -1,3 +1,4 @@
+import ReadyResource from 'ready-resource';
 export type Resolved = {
     key: Buffer;
     encryptionKey: Buffer | null;
@@ -6,9 +7,9 @@ export type Resolved = {
  * @typedef {{ key: Buffer, encryptionKey: Buffer | null }} Resolved
  */
 /**
- * HTTP server that turns a string file id into a renderable localhost URL.
+ * HTTP server that turns a string file id into a renderable localhost URL. It listens once ready.
  */
-export declare class FileServer {
+export declare class FileServer extends ReadyResource {
     resolve: (coreKey: Buffer, info: object) => Resolved | null | Promise<Resolved | null>;
     /** @type {import('hypercore-blob-server')} */
     server: import('hypercore-blob-server');
@@ -23,7 +24,8 @@ export declare class FileServer {
     });
     /** @returns {number} */
     get port(): number;
-    listen(): Promise<void>;
+    /** @private */
+    private _open;
     /**
      * Build a renderable localhost URL for a string file id.
      *
@@ -31,5 +33,6 @@ export declare class FileServer {
      * @returns {string}
      */
     getLink(id: string): string;
-    close(): Promise<void>;
+    /** @private */
+    private _close;
 }

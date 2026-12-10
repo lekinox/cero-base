@@ -10,10 +10,14 @@ declare class RPCPeer extends ReadyResource {
     framed: import('framed-stream');
     rpc: object;
     /**
-     * @param {import('streamx').Duplex} ipc           Duplex IPC stream (e.g. a socket or pipe).
-     * @param {import('./index.js').Spec} spec         Spec object exposing `rpc` and `schema`.
+     * @param {object} opts
+     * @param {import('streamx').Duplex} opts.ipc           Duplex IPC stream (e.g. a socket or pipe).
+     * @param {import('./index.js').Spec} opts.spec         Spec object exposing `rpc` and `schema`.
      */
-    constructor(ipc: import('streamx').Duplex, spec: import('./index.js').Spec);
+    constructor({ ipc, spec }?: {
+        ipc: import('streamx').Duplex;
+        spec: import('./index.js').Spec;
+    });
     /** @private */
     private _open;
     /** @private */

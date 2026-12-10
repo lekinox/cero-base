@@ -44,6 +44,7 @@ A single file: `cd packages/core && npx brittle-bare test/database/database.test
 
 - Runs on Node and Bare. Import built-ins plainly, never with a `node:` prefix. Bare has no Node globals: import `process` (the imports map picks bare-process), `AbortController` from bare-abort-controller, and `fetch` from the test helpers.
 - Use the `cero.` facade in app code and examples: `cero.put`, `cero.get`, `cero.open`. No aliased named imports.
+- Every Core primitive is built the same way: `new X({ … })` with one options object, then `await x.ready()`. No static factories, no positional arguments.
 - Short names: `writer`, not `writerPubkey`. Function declarations for module helpers, no underscore prefix on them. Class privates keep `_`.
 - Comments only where the why is not obvious, one line, no narration of what the code does, no version numbers, no history of past bugs, no section labels.
 - No compatibility or legacy code. There is no production app yet; fix the root cause and delete the old path.

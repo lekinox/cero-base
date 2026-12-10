@@ -10,7 +10,8 @@ test.configure({ timeout: 90000 })
 
 async function peer(t, testnet, opts = {}) {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = opts.identity || (await Identity.create())
+  const identity = opts.identity || new Identity()
+  await identity.ready()
   const network = new Network({ bootstrap: testnet.bootstrap, store, mirrors: opts.mirrors })
   await network.ready()
   const db = new Database({
@@ -43,7 +44,7 @@ test('mirrors: B syncs a room the writer only mirrored — writer offline', asyn
 
   // B opens the same room with only the mirror as a path to A's data
   const b = await peer(t, testnet, {
-    identity: await Identity.create(),
+    identity: new Identity(),
     key: a.db.key,
     encryptionKey: a.db.encryptionKey,
     mirrors: [mirror]
@@ -67,7 +68,7 @@ test('mirrors: a joiner boots from the mirror even when the writer reached it on
   await network.suspend()
   const a = new Database({
     store,
-    identity: await Identity.create(),
+    identity: new Identity(),
     network,
     spec,
     encryptionKey: Identity.randomBytes(32)

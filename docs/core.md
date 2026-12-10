@@ -9,7 +9,20 @@ import { Identity, Network, Database, Mailbox, Pairing, Storage, Blobs } from '@
 import { RPCServer, RPCClient } from '@cero-base/core/rpc'
 ```
 
-Stay on Cero for an app. Drop to Core for a tool that speaks the same protocol without schemas and handles, a test of one primitive, or a mirror or relay that needs the network alone. Each primitive but `Identity` is a `ReadyResource`: construct it, `await x.ready()`, `await x.close()`. Each has its subpath too: `@cero-base/core/identity`, `/network`, `/database`, `/mailbox`, `/pairing`, `/invite`, `/storage`, `/blobs`, `/rpc`.
+Stay on Cero for an app. Drop to Core for a tool that speaks the same protocol without schemas and handles, a test of one primitive, or a mirror or relay that needs the network alone. Each has its subpath too: `@cero-base/core/identity`, `/network`, `/database`, `/mailbox`, `/pairing`, `/invite`, `/storage`, `/blobs`, `/rpc`.
+
+## One shape
+
+Every primitive is built the same way: `new` with one options object, `ready()` to open it, `close()` when you are done with it.
+
+```js
+const network = new Network({ store })
+await network.ready()
+// use it
+await network.close()
+```
+
+A primitive that needs another takes it whole, by its name: `new Mailbox({ network })`, `new Pairing({ mailbox, db })`.
 
 ## Identity
 
@@ -19,26 +32,30 @@ A user identity, as one of its devices holds it. The seed writes the identity ke
 import b4a from 'b4a'
 import { Identity } from '@cero-base/core'
 
-const identity = await Identity.create() // 12 words; { words: 24 } for 24
+const identity = new Identity() // 12 words; { words: 24 } for 24
+await identity.ready()
 const phrase = identity.toPhrase() // show it once, the user writes it down
-const same = await Identity.create({ seed: Identity.toSeed(phrase) }) // another device: same id, its own key
+const same = new Identity({ seed: Identity.toSeed(phrase) }) // another device: same id, its own key
+await same.ready()
 
 const message = b4a.from('hi')
 const proof = identity.sign(message)
 Identity.verify(proof, message, same.publicKey) // { identity, device }
 ```
 
+Read its fields after `ready()`: before it, the ones it derives (`id`, `topic` and, from a seed, its keys and proof) are `null`. None changes after. An identity holds nothing open, so it needs no `close()`.
+
 | Member                                                                 | Does                                                                                                                                                                 |
 | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Identity.create({ seed, words, device })`                             | The identity a 16- or 32-byte `seed` writes, or a fresh one: `words` 12 (default) or 24. `device` is this device's keypair, a fresh one by default.                  |
-| `Identity.from({ publicKey, encryptionKey, device, proof, seed })`     | The identity as a stored or linked device holds it. `INVALID` unless `proof` chains `device` to it.                                                                  |
+| `new Identity({ seed, words, device })`                                | The identity a 16- or 32-byte `seed` writes, or a fresh one: `words` 12 (default) or 24. `device` is this device's keypair, a fresh one by default.                  |
+| `new Identity({ publicKey, encryptionKey, device, proof, seed })`      | The identity as a stored or linked device holds it. `INVALID` unless `proof` chains `device` to it.                                                                  |
+| `new Identity({ device, bare: true })`                                 | A device with no identity yet: its own key stands for the identity until one attests it. A fresh keypair by default.                                                 |
 | `Identity.toSeed(phrase)`, `Identity.toPhrase(seed)`                   | Phrase to seed and back. `INVALID` for a phrase that is not BIP-39.                                                                                                  |
 | `identity.toPhrase()`                                                  | Its phrase. `INVALID` on a linked device, which never has the seed.                                                                                                  |
 | `id`, `publicKey`, `seed`, `encryptionKey`, `topic`, `device`, `proof` | Its z32 id and public key; the seed, `null` on a linked device; a symmetric key from the seed; the swarm topic it announces on; this device's keypair and proof.     |
 | `identity.sign(data)`                                                  | A proof over `data`: this device's signature, under its chain to the identity.                                                                                       |
 | `Identity.verify(proof, data, publicKey)`                              | `{ identity, device }`: whom the proof chains to and who signed, or `null`. `data` `null` checks the chain alone; `publicKey` is the identity expected, any without. |
 | `identity.link(publicKey)`                                             | A proof for a new device of the identity, attested by this one.                                                                                                      |
-| `Identity.bare(device)`                                                | A device with no identity yet: its own key stands for the identity until one attests it. A fresh keypair by default.                                                 |
 | `Identity.chain(proof)`                                                | The keys a proof chains through, the identity first; empty when it is not a proof.                                                                                   |
 | `Identity.seal(publicKey, message)`, `identity.unseal(box)`            | A box only that device opens; its bytes, or `null` when it does not open.                                                                                            |
 | `Identity.randomKeyPair()`                                             | A fresh `{ publicKey, secretKey, id }`, for a device or a writer.                                                                                                    |
@@ -101,7 +118,8 @@ import { Identity, Network, Database } from '@cero-base/core'
 import { spec } from './spec/index.js' // from build(), with a room type holding messages
 
 const store = new Corestore(new HypercoreStorage('./data'), { manifestVersion: 2 })
-const identity = await Identity.create()
+const identity = new Identity()
+await identity.ready()
 const network = new Network({ store })
 const db = new Database({
   store,
@@ -189,7 +207,7 @@ import b4a from 'b4a'
 import { Identity, Mailbox } from '@cero-base/core'
 
 // network: a Network, as above
-const mailbox = new Mailbox(network, { onerror: console.error })
+const mailbox = new Mailbox({ network, onerror: console.error })
 await mailbox.ready()
 
 const secret = Identity.randomBytes(32) // yours to keep: whoever holds it receives
@@ -205,7 +223,7 @@ await mailbox.send(address, b4a.from('hi'))
 await inbox.close() // stop receiving
 ```
 
-- **Kept until stored.** The outbox keeps a message until a device or a mirror stored it, the inbox until `onmessage` resolves. Persistent boxes, `new Mailbox(network, { inbox, outbox })`, each any `{ list, get, put, del }`, keep that across a restart. A message may arrive twice, never not at all; once handled, it is not handed over again, though a mirror still holds it. The inbox remembers what it handled at an address for 30 days: one a mirror still announces after that comes again.
+- **Kept until stored.** The outbox keeps a message until a device or a mirror stored it, the inbox until `onmessage` resolves. Persistent boxes, `new Mailbox({ network, inbox, outbox })`, each any `{ list, get, put, del }`, keep that across a restart. A message may arrive twice, never not at all; once handled, it is not handed over again, though a mirror still holds it. The inbox remembers what it handled at an address for 30 days: one a mirror still announces after that comes again.
 - **No message in the boxes.** The outbox keeps a message sealed to its address; the inbox keeps which core it came in, and reads it from there.
 - **A throwing `onmessage`** keeps the message and reports to `onerror`, the constructor option.
 - **A slow `onmessage`.** Sixteen messages are read and handled at a time; one still being handled after 30 seconds stays in the inbox and makes room for the next. `receive(secret, onmessage, { timeout })` sets those 30 seconds, and how long an announced message has to arrive.
@@ -224,9 +242,10 @@ A device sets up once, then pairs per database:
 import { Identity, Network, Mailbox } from '@cero-base/core'
 
 // once per device: who you are, how you connect, where replies arrive. store: a Corestore
-const identity = await Identity.create()
+const identity = new Identity()
+await identity.ready()
 const network = new Network({ store })
-const mailbox = new Mailbox(network)
+const mailbox = new Mailbox({ network })
 ```
 
 ```js
@@ -299,7 +318,7 @@ for await (const { data: requests } of room.watch('requests', { admitted: false 
 
 - Requests are rows of `requests`, by the joiner's writer id, with the `role` they ask for: they survive a restart and the first member to answer settles it for all. The rows also hold admitted joins until their keys are read (`admitted: true`), hence the filter.
 - `pairing.accept(id)` admits the joiner at the invite's role. `pairing.accept(id, { role })` can grant a lower one: `INVALID` for a role that is not a rank or is above the invite's, `REFUSED` above your own. It throws `EXPIRED` once the invite has expired.
-- `pairing.accept(id, { proof })` admits the joiner as a device of your own identity, not as a member: `proof` is `identity.link(request.key)`, your device attesting theirs. Apply checks the chain ends at the request's key under your identity (`REFUSED` otherwise), seats the writer under your member with the proof on its device row, and the reply carries that `proof`. A joiner with no identity yet joins as `Identity.bare(device)` and becomes `Identity.from({ publicKey, encryptionKey, device, proof })` from the reply.
+- `pairing.accept(id, { proof })` admits the joiner as a device of your own identity, not as a member: `proof` is `identity.link(request.key)`, your device attesting theirs. Apply checks the chain ends at the request's key under your identity (`REFUSED` otherwise), seats the writer under your member with the proof on its device row, and the reply carries that `proof`. A joiner with no identity yet joins as `new Identity({ device, bare: true })` and becomes `new Identity({ publicKey, encryptionKey, device, proof })` from the reply.
 - `pairing.deny(id, reason)` turns the joiner away; their `Pairing.join` rejects with `DENIED` and your reason.
 - Both throw `UNKNOWN` for an id nothing waits under: answered already, here or on another device, or not seen yet.
 - `pairing.revoke(invite)` takes the code or the id of its `invites` row, needs the remove permission and turns the invite's waiting requests away too.
@@ -370,7 +389,7 @@ await call.close()
 
 Both devices dial, and of two connections opening at once both keep the newer; a connection that still carries packets is never replaced, and another dialing in meanwhile is turned away, so a device that comes back is reached once its old connection has been silent 3 s, plus a retry. Only the keys held are let in. A connection that drops is dialed again after 0.5 s, 1 s, then every 2 s, each plus up to 250 ms, for as long as the key is held; one that carried packets for 5 s starts that over. A dial goes through a relay after 3 failed tries, after 8 s without a connection, after a holepunch error, and from the start behind a randomizing NAT. Each side sends a keepalive every second, and a connection with no packet for 3 s, or no hello 3 s after it opens, is dropped. A network change dials the waiting devices at once. The port takes datagrams from this host only, and sends what comes from the other device to the local port pinned, or else to the one that last sent to it. Until the other end opens, the newest 32 signals and 64 datagrams wait, and so do the newest 64 datagrams that come before the app has sent any. A signal from the other end that is not JSON or is over 64 KiB closes that bridge. A key pair holds one `Call` at a time on a DHT; another can take it once the first is closed.
 
-`Call` is made of two parts, exported beside it. `new Peers(dht, keyPair, { relayThrough })` holds the connections: `add(key)`, `remove(key)`, `set(keys)`, `keys`, `connections`, `connecting(key)`, `suspend()`, `resume()`, `'connection'` and `'disconnection'` events with the stream, and `'gone'` with the key once no connection to it is open or opening. `new Bridge(stream, { id, udx })` is one call's port over one open connection, `udx` the DHT's: `port`, `opened`, `signal({ type, sdp })`, `level(level)`, `close()`, and `'open'`, `'signal'`, `'level'` and `'close'` events. A release before `level` ignores it, as a channel ignores a message it does not declare. A connection carries up to 256 bridges, one per `id`.
+`Call` is made of two parts, exported beside it. `new Peers({ dht, keyPair, relayThrough })` holds the connections: `add(key)`, `remove(key)`, `set(keys)`, `keys`, `connections`, `connecting(key)`, `suspend()`, `resume()`, `'connection'` and `'disconnection'` events with the stream, and `'gone'` with the key once no connection to it is open or opening. `new Bridge({ stream, id, udx })` is one call's port over one open connection, `udx` the DHT's: `port`, `opened`, `signal({ type, sdp })`, `level(level)`, `close()`, and `'open'`, `'signal'`, `'level'` and `'close'` events. A release before `level` ignores it, as a channel ignores a message it does not declare. A connection carries up to 256 bridges, one per `id`.
 
 ## Storage
 
@@ -380,20 +399,22 @@ Local tables on a Hyperbee or RocksDB, with the same operators as a `Database`, 
 import { Storage } from '@cero-base/core'
 import { spec } from './spec/index.js' // from build(), with a local block holding drafts
 
-const local = Storage.bee('./local', {
-  spec: { database: spec.local.database, meta: spec.meta.local }
+const local = new Storage({
+  dir: './local',
+  spec: { database: spec.local.database, meta: spec.meta.local },
+  backend: 'bee'
 })
 await local.ready()
 await local.put('drafts', { text: 'hi' })
 const { data } = await local.get('drafts', { limit: 10 })
 ```
 
-| Member                                                | Does                                                                                                                                                            |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Storage.bee(dir, { spec, root, store, storageKey })` | A Hyperbee in its own Corestore under `dir`, or in `store`. `storageKey`, 32 bytes, encrypts it at rest.                                                        |
-| `Storage.rocks(dir, { spec, root })`                  | A RocksDB column family in `dir`'s storage. No `storageKey`.                                                                                                    |
-| `put`, `set`, `get`, `del`, `watch`                   | As on a `Database`, with the same queries; `total` can be `null` when `limit` filled the page, and `total: true` counts it. No hooks, actions, `tx` or indexes. |
-| `suspend()`, `resume()`                               | Pause the store under it, and everything else on that store; come back.                                                                                         |
+| Member                                                                | Does                                                                                                                                                            |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new Storage({ dir, spec, backend: 'bee', root, store, storageKey })` | A Hyperbee in its own Corestore under `dir`, or in `store`. `storageKey`, 32 bytes, encrypts it at rest.                                                        |
+| `new Storage({ dir, spec, backend: 'rocks', root })`                  | A RocksDB column family in `dir`'s storage. No `storageKey`.                                                                                                    |
+| `put`, `set`, `get`, `del`, `watch`                                   | As on a `Database`, with the same queries; `total` can be `null` when `limit` filled the page, and `total: true` counts it. No hooks, actions, `tx` or indexes. |
+| `suspend()`, `resume()`                                               | Pause the store under it, and everything else on that store; come back.                                                                                         |
 
 From a Cero build, its `spec` is `{ database: spec.local.database, meta: spec.meta.local }`. In Cero, the device's local `Storage` is a bee in the same Corestore under `dir/main`, holding the seed, the handle writer keypairs, pending joins, mail, the channel and the `local` scope.
 
@@ -422,7 +443,7 @@ const bytes = await blobs.get(blobId)
 
 With a `network`, `store` is the network's store or a session of it (`INVALID` otherwise): a network replicates its own store only.
 
-`encodeId(coreKey, blobId, type)` and `decodeId(id)`, from `@cero-base/core/blobs/codec`, turn that into the one-string file id Cero stores. `FileServer`, from `@cero-base/core/blobs/server`, serves a file id at a local url: `new FileServer({ store, resolve })`, `listen()`, `getLink(id)`, `close()`. `cero.put(room.files, …)` is these three plus a `files` row.
+`encodeId(coreKey, blobId, type)` and `decodeId(id)`, from `@cero-base/core/blobs/codec`, turn that into the one-string file id Cero stores. `FileServer`, from `@cero-base/core/blobs/server`, serves a file id at a local url, listening once ready: `new FileServer({ store, resolve })`, `ready()`, `getLink(id)`, `close()`. `cero.put(room.files, …)` is these three plus a `files` row.
 
 ## RPC
 
@@ -435,9 +456,9 @@ import * as schema from './schema/index.js' // and the hyperschema build it uses
 
 // ipcA and ipcB: the two ends of a duplex pipe
 const spec = { rpc: HRPC, schema }
-const server = new RPCServer(ipcA, spec)
+const server = new RPCServer({ ipc: ipcA, spec })
 server.rpc.onPing(async (m) => `pong:${m}`)
-const client = new RPCClient(ipcB, spec)
+const client = new RPCClient({ ipc: ipcB, spec })
 await server.ready()
 await client.ready()
 await client.rpc.ping('hi') // 'pong:hi'

@@ -329,7 +329,8 @@ test('send → inbox: any value arrives with its verified sender', async (t) => 
 })
 
 test('seal: a message carries an id of its own, under the signature', async (t) => {
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const to = Mailbox.getAddress(Identity.randomBytes(32))
   const bytes = seal(identity, to, 'hi')
   t.is(unseal(to, bytes).id, unseal(to, bytes).id, 'the same message, the same id')
@@ -450,7 +451,8 @@ test('send: an address that is not one is INVALID', async (t) => {
 })
 
 test('unseal: an id of another length is dropped, however it was signed', async (t) => {
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const to = Mailbox.getAddress(Identity.randomBytes(32))
   const id = Identity.randomBytes(15)
   const data = c.encode(c.any, 'shifted')

@@ -14,7 +14,8 @@ import {
   connectPair,
   randomTopic,
   streamFromChunks,
-  streamToBuffer
+  streamToBuffer,
+  lifecycle
 } from '../helpers/index.js'
 
 test.configure({ timeout: 60000 })
@@ -27,14 +28,14 @@ async function makeBlobs(t, opts = {}) {
   return { blobs, store }
 }
 
-// ─── construction validation ──────────────────────────────────────────────
+// ─── construction ─────────────────────────────────────────────────────────
 
-test('construction: store is required', (t) => {
-  t.exception.all(() => new Blobs({}), /store is required/)
+test('constructor: store is required', (t) => {
+  t.exception.all(() => new Blobs(), /store is required/)
   t.exception.all(() => new Blobs({ encryptionKey: b4a.alloc(32, 1) }), /store is required/)
 })
 
-test('construction: refuses a store its network does not replicate', async (t) => {
+test('constructor: refuses a store its network does not replicate', async (t) => {
   const { store } = await makeStore(t)
   const { store: other } = await makeStore(t)
   const network = new Network({ store })
@@ -46,22 +47,26 @@ test('construction: refuses a store its network does not replicate', async (t) =
   )
 })
 
-test('construction: encryptionKey is required, the identity never stands in', async (t) => {
+test('constructor: encryptionKey is required, the identity never stands in', async (t) => {
   const { store } = await makeStore(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   t.exception.all(() => new Blobs({ store, identity }), /encryptionKey is required/)
 })
 
-test('construction: accepts explicit encryptionKey', async (t) => {
+test('constructor: accepts explicit encryptionKey', async (t) => {
   const { store } = await makeStore(t)
   const encryptionKey = b4a.alloc(32, 1)
   const blobs = new Blobs({ store, encryptionKey })
   t.alike(blobs.encryptionKey, encryptionKey)
 })
 
-// ─── lifecycle ────────────────────────────────────────────────────────────
+test(`lifecycle: new Blobs({ … }), ready opens it and close closes it, each once`, async (t) => {
+  const { store } = await makeStore(t)
+  await lifecycle(t, new Blobs({ store, encryptionKey: Identity.randomBytes(32) }))
+})
 
-test('ready/close: opens and closes cleanly', async (t) => {
+test('lifecycle: its core, key and id are there while it is open', async (t) => {
   const { store } = await makeStore(t)
   const blobs = new Blobs({ store, encryptionKey: Identity.randomBytes(32) })
   await blobs.ready()
@@ -70,22 +75,6 @@ test('ready/close: opens and closes cleanly', async (t) => {
   t.ok(blobs.discoveryKey)
   t.is(typeof blobs.id, 'string')
   t.ok(blobs.hyperblobs)
-  await blobs.close()
-  t.is(blobs.closed, true)
-})
-
-test('ready is idempotent', async (t) => {
-  const { blobs } = await makeBlobs(t)
-  await blobs.ready()
-  await blobs.ready()
-  t.is(blobs.opened, true)
-})
-
-test('close is idempotent', async (t) => {
-  const { store } = await makeStore(t)
-  const blobs = new Blobs({ store, encryptionKey: Identity.randomBytes(32) })
-  await blobs.ready()
-  await blobs.close()
   await blobs.close()
   t.is(blobs.closed, true)
 })

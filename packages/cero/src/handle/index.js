@@ -356,7 +356,7 @@ export class Handle extends ReadyResource {
     await this._pair.ready()
     this.root._coreKeys.set(b4a.toHex(this.store.key), this.store.encryptionKey)
     if (!this.parent) {
-      await this.fileServer.listen()
+      await this.fileServer.ready()
       await this.mailbox.ready()
       const prune = this.store.onUpdate('devices', () => {
         this._pruneAll().catch(this._onerror)

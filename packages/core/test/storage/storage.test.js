@@ -9,7 +9,7 @@ import HypercoreStorage from 'hypercore-storage'
 
 import { Storage } from '../../src/storage/index.js'
 import { WRITE_BUFFER } from '../../src/lib/constants.js'
-import { observe, waitFor } from '../helpers/index.js'
+import { observe, waitFor, lifecycle } from '../helpers/index.js'
 import database from '../fixtures/spec/local/db/index.js'
 
 const spec = {
@@ -31,23 +31,32 @@ const backends = ['rocks', 'bee']
 
 async function make(t, backend) {
   const dir = await t.tmp()
-  const storage = Storage[backend](dir, { spec })
+  const storage = new Storage({ dir, spec, backend })
   await storage.ready()
   t.teardown(() => storage.close())
   return { storage, dir }
 }
 
-// ─── factories + lifecycle ───────────────────────────────────────────────────
+// ─── construction ────────────────────────────────────────────────────────────
+
+test('constructor: a spec, a backend and a dir, a root or a store are required', (t) => {
+  const dir = '/tmp/x'
+  t.exception.all(() => new Storage(), /dir, root, or store is required/)
+  t.exception.all(() => new Storage({ spec, backend: 'bee' }), /dir, root, or store is required/)
+  for (const backend of backends) {
+    t.exception.all(
+      () => new Storage({ dir: '', spec, backend }),
+      /dir, root, or store is required/
+    )
+    t.exception.all(() => new Storage({ dir, backend }), /spec\.database/)
+  }
+  t.exception.all(() => new Storage({ dir, spec }), /backend must be "rocks" or "bee"/)
+  t.exception.all(() => new Storage({ dir, spec, backend: 'disk' }), /backend must be/)
+})
 
 for (const backend of backends) {
-  test(`[${backend}] ready/close: opens and closes cleanly`, async (t) => {
-    const dir = await t.tmp()
-    const storage = Storage[backend](dir, { spec })
-    await storage.ready()
-    t.is(storage.opened, true)
-    t.is(storage.closed, false)
-    await storage.close()
-    t.is(storage.closed, true)
+  test(`[${backend}] lifecycle: new Storage({ … }), ready opens it and close closes it, each once`, async (t) => {
+    await lifecycle(t, new Storage({ dir: await t.tmp(), spec, backend }))
   })
 
   test(`[${backend}] backend reports correct value`, async (t) => {
@@ -80,15 +89,6 @@ for (const backend of backends) {
     await storage.put('drafts', { text: 'after' })
     const { data } = await storage.get('drafts')
     t.alike(data.map((row) => row.text).sort(), ['after', 'before'])
-  })
-
-  test(`[${backend}] close is idempotent`, async (t) => {
-    const dir = await t.tmp()
-    const storage = Storage[backend](dir, { spec })
-    await storage.ready()
-    await storage.close()
-    await storage.close()
-    t.is(storage.closed, true)
   })
 
   // ─── put / set on single ───────────────────────────────────────────────────
@@ -296,13 +296,13 @@ for (const backend of backends) {
 
   test(`[${backend}] persistence: data survives close + reopen`, async (t) => {
     const dir = await t.tmp()
-    const s1 = Storage[backend](dir, { spec })
+    const s1 = new Storage({ dir, spec, backend })
     await s1.ready()
     await s1.put('drafts', { id: 'persists', text: 'hi' })
     await s1.set('settings', { entropy: b4a.from('keep') })
     await s1.close()
 
-    const s2 = Storage[backend](dir, { spec })
+    const s2 = new Storage({ dir, spec, backend })
     await s2.ready()
     t.teardown(() => s2.close())
     const draft = await s2.get('drafts', 'persists')
@@ -315,7 +315,7 @@ for (const backend of backends) {
 
   test(`[${backend}] methods after close throw`, async (t) => {
     const dir = await t.tmp()
-    const storage = Storage[backend](dir, { spec })
+    const storage = new Storage({ dir, spec, backend })
     await storage.ready()
     await storage.close()
     await t.exception.all(() => storage.put('drafts', { text: 'no' }), /closed/i)
@@ -324,7 +324,7 @@ for (const backend of backends) {
 
   test(`[${backend}] methods before ready throw NOT_READY`, async (t) => {
     const dir = await t.tmp()
-    const storage = Storage[backend](dir, { spec }) // constructed, never ready()
+    const storage = new Storage({ dir, spec, backend }) // constructed, never ready()
     await t.exception.all(() => storage.get('settings'), /not ready/i)
     await t.exception.all(() => storage.put('drafts', { text: 'x' }), /not ready/i)
     let code
@@ -343,20 +343,6 @@ for (const backend of backends) {
   })
 }
 
-// ─── constructor validation (backend-agnostic) ─────────────────────────────
-
-test('rocks: rejects missing spec', (t) => {
-  t.exception.all(() => Storage.rocks('/tmp/x', {}), /spec\.database/)
-})
-
-test('bee: rejects missing spec', (t) => {
-  t.exception.all(() => Storage.bee('/tmp/x', {}), /spec\.database/)
-})
-
-test('rocks: rejects empty dir', (t) => {
-  t.exception.all(() => Storage.rocks('', { spec }), /dir, root, or store is required/)
-})
-
 // ─── storageKey (encryption at rest) ─────────────────────────────────────────
 
 async function diskContains(dir, needle) {
@@ -374,20 +360,20 @@ test('bee: storageKey encrypts rows at rest', async (t) => {
   const marker = 'plaintext-canary-for-at-rest-scan'
 
   const plainDir = await t.tmp()
-  const plain = Storage.bee(plainDir, { spec })
+  const plain = new Storage({ dir: plainDir, spec, backend: 'bee' })
   await plain.ready()
   await plain.put('drafts', { text: marker })
   await plain.close()
   t.ok(await diskContains(plainDir, marker), 'control: plaintext store leaks the marker')
 
   const dir = await t.tmp()
-  const enc = Storage.bee(dir, { spec, storageKey: key })
+  const enc = new Storage({ dir, spec, storageKey: key, backend: 'bee' })
   await enc.ready()
   const { data } = await enc.put('drafts', { text: marker })
   await enc.close()
   t.absent(await diskContains(dir, marker), 'encrypted store does not leak the marker')
 
-  const again = Storage.bee(dir, { spec, storageKey: key })
+  const again = new Storage({ dir, spec, storageKey: key, backend: 'bee' })
   await again.ready()
   t.teardown(() => again.close())
   const back = await again.get('drafts', data.id)
@@ -411,14 +397,14 @@ test('bee: rows a release wrote before the store moved to Hyperbee2 are read, an
   await root.close()
 
   const titles = async (storage) => (await storage.get('tasks')).data.map((row) => row.title)
-  const storage = Storage.bee(dir, { spec, storageKey: key })
+  const storage = new Storage({ dir, spec, storageKey: key, backend: 'bee' })
   await storage.ready()
   t.alike(await titles(storage), ['task a', 'task b'], 'its rows are read')
   await storage.del('tasks', 'a')
   await storage.put('tasks', { id: 'c', title: 'task c' })
   await storage.close()
 
-  const again = Storage.bee(dir, { spec, storageKey: key })
+  const again = new Storage({ dir, spec, storageKey: key, backend: 'bee' })
   await again.ready()
   t.teardown(() => again.close())
   t.alike(await titles(again), ['task b', 'task c'], 'with what was deleted and written since')
@@ -432,8 +418,8 @@ test('bee: two storages on one store each read what the other wrote, and neither
     await root.close()
   })
   const ids = async (storage) => (await storage.get('tasks')).data.map((row) => row.id)
-  const a = Storage.bee(null, { spec, store })
-  const b = Storage.bee(null, { spec, store })
+  const a = new Storage({ spec, store, backend: 'bee' })
+  const b = new Storage({ spec, store, backend: 'bee' })
   await a.ready()
   await b.ready()
   await a.put('tasks', { id: 'a', title: 'from a' })
@@ -443,7 +429,7 @@ test('bee: two storages on one store each read what the other wrote, and neither
   await a.close()
   await b.close()
 
-  const again = Storage.bee(null, { spec, store })
+  const again = new Storage({ spec, store, backend: 'bee' })
   await again.ready()
   t.alike(await ids(again), ['a', 'b'], 'both rows kept')
   await again.close()
@@ -451,12 +437,12 @@ test('bee: two storages on one store each read what the other wrote, and neither
 
 test('bee: wrong storageKey fails loud, never returns garbage', async (t) => {
   const dir = await t.tmp()
-  const enc = Storage.bee(dir, { spec, storageKey: b4a.alloc(32, 7) })
+  const enc = new Storage({ dir, spec, storageKey: b4a.alloc(32, 7), backend: 'bee' })
   await enc.ready()
   await enc.put('drafts', { text: 'secret' })
   await enc.close()
 
-  const wrong = Storage.bee(dir, { spec, storageKey: b4a.alloc(32, 8) })
+  const wrong = new Storage({ dir, spec, storageKey: b4a.alloc(32, 8), backend: 'bee' })
   await t.exception.all(async () => {
     await wrong.ready()
     await wrong.get('drafts')
@@ -485,10 +471,16 @@ test('bee: a store it opens keeps a small write buffer in memory, not 64 MB', as
   )
 })
 
-test('storageKey validation: rocks backend and bad lengths rejected', (t) => {
+test('constructor: a storageKey is 32 bytes, on the bee backend alone', (t) => {
   const key = b4a.alloc(32, 1)
-  t.exception.all(() => Storage.rocks('/tmp/x', { spec, storageKey: key }), /bee backend/)
-  t.exception.all(() => Storage.bee('/tmp/x', { spec, storageKey: b4a.alloc(16) }), /32 bytes/)
+  t.exception.all(
+    () => new Storage({ dir: '/tmp/x', spec, storageKey: key, backend: 'rocks' }),
+    /bee backend/
+  )
+  t.exception.all(
+    () => new Storage({ dir: '/tmp/x', spec, storageKey: b4a.alloc(16), backend: 'bee' }),
+    /32 bytes/
+  )
 })
 
 for (const backend of backends) {

@@ -107,7 +107,7 @@ export class Server extends RPCServer {
   constructor(ipc, spec, { storage, ...opts } = {}) {
     if (!spec) throw CeroError.REQUIRED('spec')
     if (!storage) throw CeroError.REQUIRED('storage')
-    super(ipc, spec)
+    super({ ipc, spec })
     if (spec.local?.schema && !spec.local.codec) bindCodec(spec.local)
     this.storage = storage
     /** @private */
@@ -186,7 +186,7 @@ export class Server extends RPCServer {
     const opts = { ...this.opts, ...how, signal: this._stop.signal }
     this.me = await cero(this.storage, this.spec, opts)
     try {
-      await this.me.fileServer.listen()
+      await this.me.fileServer.ready()
       this._wireData()
       this._wireHandles()
       this._wireVerbs()

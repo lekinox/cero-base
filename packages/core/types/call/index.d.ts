@@ -45,10 +45,10 @@ export declare class Bridge extends EventEmitter {
     /** @private */
     _onclose;
     /**
-     * @param {import('@hyperswarm/secret-stream')} stream  An open connection.
-     * @param {{ id: Uint8Array, udx: import('udx-native') }} opts  `id` names the call on both ends; `udx` makes the socket, the DHT's.
+     * @param {{ stream: import('@hyperswarm/secret-stream'), id: Uint8Array, udx: import('udx-native') }} opts  `stream` is an open connection; `id` names the call on both ends; `udx` makes the socket, the DHT's.
      */
-    constructor(stream: import('@hyperswarm/secret-stream'), { id, udx }: {
+    constructor({ stream, id, udx }: {
+        stream: import('@hyperswarm/secret-stream');
         id: Uint8Array;
         udx: import('udx-native');
     });

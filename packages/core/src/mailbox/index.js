@@ -28,6 +28,7 @@ const EMPTY = b4a.alloc(0)
  * @property {(id: string) => Promise<unknown>} del
  *
  * @typedef {object} MailboxOpts
+ * @property {import('../network/index.js').Network} network  Messages travel as cores in its store.
  * @property {Box} [inbox]                   Keeps a received message until it was handled.
  * @property {Box} [outbox]                  Keeps a sent message until a device or a mirror stored it.
  * @property {(err: Error) => void} [onerror] Called when a message fails to be handled or sent.
@@ -41,14 +42,13 @@ const EMPTY = b4a.alloc(0)
  * message may arrive twice, never not at all.
  */
 export class Mailbox extends ReadyResource {
-  /**
-   * @param {import('../network/index.js').Network} network  Messages travel as cores in its store.
-   * @param {MailboxOpts} [opts]
-   */
-  constructor(
+  /** @param {MailboxOpts} opts */
+  constructor({
     network,
-    { inbox = memory(), outbox = memory(), onerror = (err) => console.error(err) } = {}
-  ) {
+    inbox = memory(),
+    outbox = memory(),
+    onerror = (err) => console.error(err)
+  } = {}) {
     super()
     if (!network) throw CeroError.REQUIRED('network')
     if (typeof inbox.get !== 'function') throw CeroError.INVALID('inbox box has no get(id)')
@@ -134,7 +134,9 @@ export class Mailbox extends ReadyResource {
       }
       return found
     }
-    const inbox = new Inbox(this.network, secret, {
+    const inbox = new Inbox({
+      network: this.network,
+      secret,
       box: this.inbox,
       onmessage,
       onerror: this.onerror,
@@ -184,7 +186,7 @@ export class Mailbox extends ReadyResource {
 
   /** @private */
   _deliver({ id, name, address, message, mirrors, keep = true, sealed = false }) {
-    const post = new Post(this.network, address, message, { mirrors, name, sealed })
+    const post = new Post({ network: this.network, address, message, mirrors, name, sealed })
     this._track(post)
     deliver(post, () => this.outbox.del(id))
       .then(() => keep || this._erase(post.key).catch(this.onerror))

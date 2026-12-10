@@ -29,7 +29,8 @@ import {
   waitForMirrored,
   admit,
   withRole,
-  pair
+  pair,
+  lifecycle
 } from '../helpers/index.js'
 import { spec } from '../fixtures/spec/index.js'
 import { spec as next } from '../fixtures/spec/next/index.js'
@@ -40,7 +41,8 @@ test.configure({ timeout: 60000 })
 
 async function makeDb(t, opts = {}) {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = opts.identity || (await Identity.create())
+  const identity = opts.identity || new Identity()
+  await identity.ready()
   const db = new Database({
     store,
     identity,
@@ -69,7 +71,8 @@ test('constructor: refuses a store its network does not replicate', async (t) =>
   const { store } = await makeStore(t)
   const { store: other } = await makeStore(t)
   const network = new Network({ store })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const opts = { identity, network, spec, encryptionKey: Identity.randomBytes(32) }
   t.exception.all(() => new Database({ store: other, ...opts }), /INVALID/)
   t.ok(new Database({ store: store.namespace('x'), ...opts }), 'a session of its store is fine')
@@ -82,13 +85,15 @@ test('constructor: rejects missing identity', async (t) => {
 
 test('constructor: rejects missing spec', async (t) => {
   const { store } = await makeStore(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   t.exception.all(() => new Database({ store, identity }), /spec/)
 })
 
 test('constructor: rejects spec without dispatch', async (t) => {
   const { store } = await makeStore(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   t.exception.all(
     () => new Database({ store, identity, spec: { database: spec.database } }),
     /spec/
@@ -97,13 +102,15 @@ test('constructor: rejects spec without dispatch', async (t) => {
 
 test('constructor: rejects a missing encryption key, the identity never stands in', async (t) => {
   const { store } = await makeStore(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   t.exception.all(() => new Database({ store, identity, spec }), /encryptionKey is required/)
 })
 
 test('constructor: refuses the device keypair as the writer', async (t) => {
   const { store } = await makeStore(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const keyPair = identity.device
   t.exception.all(
     () => new Database({ store, identity, spec, keyPair, encryptionKey: Identity.randomBytes(32) }),
@@ -118,9 +125,16 @@ test('constructor: mints a device keypair of its own by default', async (t) => {
 
 // ─── lifecycle ────────────────────────────────────────────────────────────
 
-test('ready/close: opens and closes cleanly', async (t) => {
+test(`lifecycle: new Database({ … }), ready opens it and close closes it, each once`, async (t) => {
   const { store } = await makeStore(t)
-  const identity = await Identity.create()
+  const encryptionKey = Identity.randomBytes(32)
+  await lifecycle(t, new Database({ store, identity: new Identity(), spec, encryptionKey }))
+})
+
+test('lifecycle: its bee, key and discovery key are there while it is open', async (t) => {
+  const { store } = await makeStore(t)
+  const identity = new Identity()
+  await identity.ready()
   const db = new Database({ store, identity, spec, encryptionKey: Identity.randomBytes(32) })
   await db.ready()
   t.is(db.opened, true)
@@ -132,12 +146,23 @@ test('ready/close: opens and closes cleanly', async (t) => {
   t.is(db.bee, null)
 })
 
+test('lifecycle: ready readies the identity it is given', async (t) => {
+  const { store } = await makeStore(t)
+  const identity = new Identity()
+  const db = new Database({ store, identity, spec, encryptionKey: Identity.randomBytes(32) })
+  t.teardown(() => db.close())
+  await db.ready()
+  t.is(identity.opened, true)
+  await db.bootstrap({ name: 'first' })
+  t.is((await db.get('members', identity.id)).data.role, 'owner')
+})
+
 test('close: a database leaves no store session open', async (t) => {
   const { store } = await makeStore(t)
   const before = store.corestores.size
   const db = new Database({
     store,
-    identity: await Identity.create(),
+    identity: new Identity(),
     spec,
     encryptionKey: Identity.randomBytes(32)
   })
@@ -156,7 +181,8 @@ test('close: one database does not destroy the network-shared wakeup', async (t)
   await network.ready()
   t.teardown(() => network.close().catch(() => {}), { order: 9 })
 
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const mk = async (namespace) => {
     const db = new Database({
       store,
@@ -190,7 +216,8 @@ test('replicate: N databases on one store replicate it once per connection', asy
   await network.ready()
   t.teardown(() => network.close().catch(() => {}), { order: 9 })
 
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const mkDb = async (ns) => {
     const db = new Database({
       store,
@@ -244,16 +271,6 @@ test('close: a write that waited its turn rejects CLOSED to its caller, and to n
   t.alike(unheld, [], 'and no rejection is left for the runtime to report')
 })
 
-test('close is idempotent', async (t) => {
-  const { store } = await makeStore(t)
-  const identity = await Identity.create()
-  const db = new Database({ store, identity, spec, encryptionKey: Identity.randomBytes(32) })
-  await db.ready()
-  await db.close()
-  await db.close()
-  t.is(db.closed, true)
-})
-
 // a database whose only device is gone: its key and identity, and nobody to replicate it from
 async function abandoned(t, testnet) {
   const { db: gone, identity, network } = await makePeer(t, testnet)
@@ -281,7 +298,8 @@ test('bootstrap recovering: times out instead of hanging when no peer replicates
 // writer is dead, and the recovered history must stay canonical.
 test('bootstrap recovering: fresh core recovers from a passive reader after every writer died', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
@@ -289,7 +307,8 @@ test('bootstrap recovering: fresh core recovers from a passive reader after ever
   await a.db.put('messages', { text: 'pre-disaster' })
 
   // passive reader (mirror stand-in): unrelated identity, never a writer
-  const reader = await Identity.create()
+  const reader = new Identity()
+  await reader.ready()
   const o = await makePeer(t, testnet, {
     identity: reader,
     topic,
@@ -662,7 +681,8 @@ test('put: accepts declared + system fields', async (t) => {
 
 async function teamDb(t, after = {}) {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const db = new Database({
     store,
     identity,
@@ -728,7 +748,7 @@ test('call: rows an action hook writes get the same ids on every peer', async (t
   const a = await makePeer(t, testnet, { topic, spec: spec.handles.team, after })
   await a.db.bootstrap({ name: 'a' })
   const b = await makePeer(t, testnet, {
-    identity: await Identity.create(),
+    identity: new Identity(),
     topic,
     spec: spec.handles.team,
     key: a.db.key,
@@ -858,7 +878,8 @@ test('apply event: zero cost when nobody listens', async (t) => {
 // tests above (shared identity, recovering peer, waitUntil on B).
 test('apply event: fires for REMOTE ops with the remote writerKey (two-peer)', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
   const a = await makePeer(t, testnet, { identity, topic })
   await a.db.bootstrap({ name: 'a' })
@@ -1510,7 +1531,8 @@ test('bootstrap: post-bootstrap puts replicate identity', async (t) => {
 
 test('claim: same identity on second db claims against its member record', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
@@ -1531,7 +1553,8 @@ test('claim: same identity on second db claims against its member record', async
 
 test('claim: a close at any step of it rejects CLOSED', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
   const a = await makePeer(t, testnet, { identity, topic })
   await a.db.bootstrap({ name: 'a' })
@@ -1636,7 +1659,8 @@ test('claim: a device refused for good appends its claim once, and again only on
   const invite = Invite.create({ key: a.db.key, address: Mailbox.getAddress(secret), own: true })
   const row = { id: b4a.toHex(invite.id), role: 'member', createdAt: 1, secret, reuse: true }
   const stamp = await a.db.write([['add-invite', row]])
-  const tablet = await Identity.create({ seed: b.identity.seed })
+  const tablet = new Identity({ seed: b.identity.seed })
+  await tablet.ready()
   const kp = Identity.randomKeyPair()
   const core = a.store.get({
     keyPair: kp,
@@ -1668,7 +1692,8 @@ async function promisedReader(t) {
   await a.db.bootstrap({ name: 'a' })
   const shared = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
   const first = await makePeer(t, testnet, shared)
-  const tablet = await Identity.create({ seed: first.identity.seed })
+  const tablet = new Identity({ seed: first.identity.seed })
+  await tablet.ready()
   const other = await makePeer(t, testnet, { ...shared, identity: tablet })
 
   const { Invite } = await import('../../src/pairing/invite.js')
@@ -2134,7 +2159,8 @@ test('"update" event fires on commit', async (t) => {
 
 test('replication: two databases converge on testnet', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
@@ -2162,7 +2188,8 @@ test('replication: two databases converge on testnet', async (t) => {
 
 test('replication: put propagates A → B', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
@@ -2190,7 +2217,8 @@ test('replication: put propagates A → B', async (t) => {
 
 test('replication: set on single propagates A → B', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
@@ -2218,7 +2246,8 @@ test('replication: set on single propagates A → B', async (t) => {
 
 test('replication: del propagates A → B (row disappears)', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
@@ -2254,7 +2283,8 @@ test('replication: del propagates A → B (row disappears)', async (t) => {
 
 test('replication: concurrent puts from two writers — both rows visible to both', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
@@ -2262,7 +2292,8 @@ test('replication: concurrent puts from two writers — both rows visible to bot
 
   // Give B its own writer keypair (different identity, just used as a writer).
   // Encryption key must be shared so B can decrypt the autobee state.
-  const bIdentity = await Identity.create()
+  const bIdentity = new Identity()
+  await bIdentity.ready()
   const b = await makePeer(t, testnet, {
     identity: bIdentity,
     topic,
@@ -2305,13 +2336,15 @@ test('replication: concurrent puts from two writers — both rows visible to bot
 
 test('replication: addWriter promotes B → B can put → A sees', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
   await a.db.bootstrap({ name: 'a' })
 
-  const bIdentity = await Identity.create()
+  const bIdentity = new Identity()
+  await bIdentity.ready()
   const b = await makePeer(t, testnet, {
     identity: bIdentity,
     topic,
@@ -2339,13 +2372,15 @@ test('replication: addWriter promotes B → B can put → A sees', async (t) => 
 
 test('replication: removeWriter — B can no longer write', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
   await a.db.bootstrap({ name: 'a' })
 
-  const bIdentity = await Identity.create()
+  const bIdentity = new Identity()
+  await bIdentity.ready()
   const b = await makePeer(t, testnet, {
     identity: bIdentity,
     topic,
@@ -2375,7 +2410,8 @@ test('replication: removeWriter — B can no longer write', async (t) => {
 
 test('replication: bootstrap recovery — same identity, second device, no fork', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
@@ -2422,7 +2458,8 @@ test('replication: bootstrap recovery — same identity, second device, no fork'
 
 test('replication: claim() — same identity, second device, admitted by A’s member entry', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
@@ -2492,13 +2529,15 @@ test('replication: heard once another device writes over what this one wrote, no
 test('replication: after("put") on A fires for B-originated writes', async (t) => {
   // hooks run at apply, so every peer runs them on every op, whoever wrote it
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
   await a.db.bootstrap({ name: 'a' })
 
-  const bIdentity = await Identity.create()
+  const bIdentity = new Identity()
+  await bIdentity.ready()
   const b = await makePeer(t, testnet, {
     identity: bIdentity,
     topic,
@@ -2570,13 +2609,15 @@ test('replication: a reader leaves on its own, without a writer seat', async (t)
 
 test('replication: a before hook refuses replicated writes on the peer that has it', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
   await a.db.bootstrap({ name: 'a' })
 
-  const bIdentity = await Identity.create()
+  const bIdentity = new Identity()
+  await bIdentity.ready()
   const b = await makePeer(t, testnet, {
     identity: bIdentity,
     topic,
@@ -2623,7 +2664,8 @@ test('replication: a before hook refuses replicated writes on the peer that has 
 
 test('replication: eventually-consistent — B sees all 5 rows put by A before joining', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
@@ -2653,14 +2695,17 @@ test('replication: eventually-consistent — B sees all 5 rows put by A before j
 
 test('replication: three-peer — A puts, both B and C receive', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
   await a.db.bootstrap({ name: 'a' })
 
-  const bIdentity = await Identity.create()
-  const cIdentity = await Identity.create()
+  const bIdentity = new Identity()
+  await bIdentity.ready()
+  const cIdentity = new Identity()
+  await cIdentity.ready()
 
   const b = await makePeer(t, testnet, {
     identity: bIdentity,
@@ -2707,11 +2752,11 @@ async function skipped(t, testnet, { mirrors } = {}) {
   const a = await makePeer(t, testnet, { topic, mirrors })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, mirrors, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const b = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, b.db)
   await b.network.suspend()
 
-  const c = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const c = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, c.db)
   await waitFor(() => c.db.writable)
   await c.db.tx(async (tx) => {
@@ -2821,7 +2866,7 @@ test('replication: with no mirror a member holds the room', { timeout: 120000 },
   const listed = await within(b.db.get('messages'), 10000)
   t.is(listed?.data.length, total, 'b lists the whole history with a offline')
 
-  const joiner = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const joiner = await makePeer(t, testnet, { ...room, identity: new Identity() })
   t.ok(await current(joiner.db, total), 'a joiner catches up from b with a offline')
 })
 
@@ -2837,7 +2882,7 @@ test('replication: with mirrors a member stays sparse', { timeout: 120000 }, asy
   const listed = await within(b.db.get('messages'), 10000)
   t.is(listed?.data.length, total, 'b lists the whole history through the mirror')
 
-  const joiner = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const joiner = await makePeer(t, testnet, { ...room, identity: new Identity() })
   t.ok(await current(joiner.db, total), 'a joiner catches up through the mirror')
 
   const core = b.store.get({ key: writer.key, active: false })
@@ -2853,10 +2898,10 @@ test('replication: a member holds a writer only as far as the room applied it', 
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const s = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const s = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, s.db)
   const applied = { key: s.db.writerKey, length: s.db.length }
-  const b = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await waitFor(async () => (await b.db.get('members', s.identity.id)).data)
   const db = await reopen(t, testnet, b, room)
 
@@ -2932,7 +2977,7 @@ test('known: a database remembers the devices it replicated with, and dials them
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const b = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, b.db)
   await waitFor(() => knows(a.db, b) && knows(b.db, a))
   t.pass('each remembers the other')
@@ -2953,11 +2998,11 @@ test('known: the list keeps the latest devices up to presence.known, and none at
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
   const b = await makePeer(t, testnet, {
     ...room,
-    identity: await Identity.create(),
+    identity: new Identity(),
     presence: { known: 0 }
   })
   await admit(a.db, b.db)
-  const c = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const c = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, c.db)
   await waitFor(() => knows(c.db, a) && knows(c.db, b) && knows(a.db, c))
   t.is(a.db.known.length, 1, 'the one met last')
@@ -2970,9 +3015,9 @@ test('known: a device that lost its seat keeps none, and starts again when the s
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const b = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, b.db)
-  const c = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const c = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, c.db)
   await waitFor(() => knows(c.db, a) && knows(a.db, c) && knows(a.db, b))
 
@@ -2995,7 +3040,7 @@ test('known: a device met over an injected stream is not kept: its key there may
   await a.db.bootstrap({ name: 'a' })
   const room = { key: a.db.key, encryptionKey: a.db.encryptionKey }
   // a network of its own: the stream is the only way between them
-  const b = await makePeer(t, await makeTestnet(t), { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, await makeTestnet(t), { ...room, identity: new Identity() })
   const [s1, s2] = pair()
   a.network.inject(s1, { isInitiator: true })
   b.network.inject(s2, { isInitiator: false })
@@ -3011,7 +3056,7 @@ test('known: a list that changes while the database re-boots throws nothing, and
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const b = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, b.db)
   await waitFor(() => knows(a.db, b))
 
@@ -3052,7 +3097,7 @@ test('known: a mirror is not kept among the devices', async (t) => {
     topic: a.topic,
     key: a.db.key,
     encryptionKey: a.db.encryptionKey,
-    identity: await Identity.create(),
+    identity: new Identity(),
     mirrors: [mirror.publicKey]
   })
   await admit(a.db, b.db)
@@ -3068,8 +3113,10 @@ test('known: a mirror is not kept among the devices', async (t) => {
 // yet, so b.writable === false — the precondition for whenWritable timeout
 // and add-writer tests.
 async function pairOnTestnet(t, testnet) {
-  const idA = await Identity.create()
-  const idB = await Identity.create()
+  const idA = new Identity()
+  await idA.ready()
+  const idB = new Identity()
+  await idB.ready()
   const topic = randomTopic()
   const a = await makePeer(t, testnet, { identity: idA, topic })
   await a.db.bootstrap({ name: 'a' })
@@ -3161,7 +3208,8 @@ test('a warning from the store reaches onerror', async (t) => {
 test('presence: the last opened or updated database holds the slot', async (t) => {
   const testnet = await makeTestnet(t)
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const open = async (opts) => {
     const db = new Database({
       store,
@@ -3217,7 +3265,8 @@ test('presence: the last opened or updated database holds the slot', async (t) =
 
 test('presence: a replicated update ranks the database it lands in', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   // x hosts two databases; y opens both but only shared searches
@@ -3276,7 +3325,8 @@ test('presence: a replicated update ranks the database it lands in', async (t) =
 test('presence: an action that changes no row ranks its database, as any local write does', async (t) => {
   const testnet = await makeTestnet(t)
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const open = async (opts) => {
     const db = new Database({
       store,
@@ -3346,7 +3396,7 @@ test('apply: builtin timestamps are deterministic across peers', async (t) => {
   // joins after a clock-skew window — its apply of A's history runs later
   await new Promise((r) => setTimeout(r, 150))
   const b = await makePeer(t, testnet, {
-    identity: await Identity.create(),
+    identity: new Identity(),
     topic,
     key: a.db.key,
     encryptionKey: a.db.encryptionKey
@@ -3396,7 +3446,8 @@ test('write: dry-run state is discarded — only the real apply mutates the view
 
 test('apply: claim-path device timestamps are deterministic across peers', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
 
   const a = await makePeer(t, testnet, { identity, topic })
@@ -3404,7 +3455,7 @@ test('apply: claim-path device timestamps are deterministic across peers', async
 
   const phone = Identity.randomKeyPair()
   const b = await makePeer(t, testnet, {
-    identity: Identity.from({ ...identity, device: phone, proof: identity.link(phone.publicKey) }),
+    identity: new Identity({ ...identity, device: phone, proof: identity.link(phone.publicKey) }),
     topic,
     key: a.db.key,
     encryptionKey: a.db.encryptionKey
@@ -3473,7 +3524,7 @@ test('apply: set-device timestamps replicate identically', async (t) => {
   const id = devices[0].id
 
   const b = await makePeer(t, testnet, {
-    identity: await Identity.create(),
+    identity: new Identity(),
     topic,
     key: a.db.key,
     encryptionKey: a.db.encryptionKey
@@ -3599,7 +3650,7 @@ test('gate: enveloped ops replicate and apply across peers', async (t) => {
   const { data: row } = await a.db.put('messages', { text: 'wire' })
 
   const b = await makePeer(t, testnet, {
-    identity: await Identity.create(),
+    identity: new Identity(),
     topic,
     key: a.db.key,
     encryptionKey: a.db.encryptionKey
@@ -3677,7 +3728,7 @@ async function unnamed(t) {
   const a = await makePeer(t, testnet, { topic })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const b = await makePeer(t, testnet, { ...room, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, identity: new Identity() })
   await admit(a.db, b.db)
   await waitFor(() => b.db.writable)
   for (let i = 0; i < 5; i++) await b.db.put('messages', { text: `b.${i}` })
@@ -3999,7 +4050,7 @@ async function away(t, { mine = rebuilt({ version: spec.meta.version + 1 }), the
   const a = await makePeer(t, testnet, { topic, spec: mine })
   await a.db.bootstrap({ name: 'a' })
   const room = { topic, key: a.db.key, encryptionKey: a.db.encryptionKey }
-  const b = await makePeer(t, testnet, { ...room, spec: mine, identity: await Identity.create() })
+  const b = await makePeer(t, testnet, { ...room, spec: mine, identity: new Identity() })
   await admit(a.db, b.db)
   const after = {
     put: (ctx) => ctx.name === 'messages' && ctx.put('records', { text: 'hooked' })
@@ -4008,7 +4059,7 @@ async function away(t, { mine = rebuilt({ version: spec.meta.version + 1 }), the
     ...room,
     spec: theirs,
     after,
-    identity: await Identity.create()
+    identity: new Identity()
   })
   await admit(a.db, c.db, 'admin')
   await waitFor(() => b.db.writable && c.db.writable)
@@ -4075,7 +4126,8 @@ test('gate: a batch applied between a landing and its check leaves the row of th
 
 test('gate: ops skipped while nothing else had applied are applied once this build reaches them', async (t) => {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const first = new Database({ store, identity, spec, encryptionKey: Identity.randomBytes(32) })
   await first.ready()
   const { key, keyPair, encryptionKey, version } = first
@@ -4092,7 +4144,8 @@ test('gate: ops skipped while nothing else had applied are applied once this bui
 
 test('gate: a read while a landed view is applied again waits for it, and never sees a row missing', async (t) => {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const db = new Database({ store, identity, spec, encryptionKey: Identity.randomBytes(32) })
   await db.ready()
   t.teardown(() => db.close().catch(() => {}))
@@ -4695,7 +4748,8 @@ test('version: a device on the next build writes as the version, bytes the build
 
 test('version: a second device on the next build claims its seat as the version', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
   const a = await makePeer(t, testnet, { identity, topic })
   await a.db.bootstrap({ name: 'a' })
@@ -4720,7 +4774,8 @@ const named = () =>
 
 test("version: an owner's device recovering on a newer release raises the version before it writes its device row", async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const topic = randomTopic()
   const a = await makePeer(t, testnet, { identity, topic })
   await a.db.bootstrap({ name: 'a' })
@@ -5256,7 +5311,7 @@ test('changes: replicated writes surface on the peer', async (t) => {
   await a.db.bootstrap({ name: 'a' })
 
   const b = await makePeer(t, testnet, {
-    identity: await Identity.create(),
+    identity: new Identity(),
     topic,
     key: a.db.key,
     encryptionKey: a.db.encryptionKey
@@ -5625,7 +5680,8 @@ test('apply: a block written without the room key lands a join and nothing else'
   const invite = Invite.create({ key: db.key, address: db.address })
   await db.call('add-invite', { id: b4a.toHex(invite.id), role: 'member', createdAt: 1 })
 
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const kp = Identity.randomKeyPair()
   const core = store.get({
     keyPair: kp,
@@ -5660,7 +5716,8 @@ test('apply: a join written without the room key at a newer version freezes nobo
     reuse: true
   })
 
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const kp = Identity.randomKeyPair()
   const core = store.get({
     keyPair: kp,

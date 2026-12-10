@@ -417,7 +417,8 @@ test('nearby: a device claiming someone else is not shown as them', async (t) =>
   const radio = makeMockBluetooth()
   const a = await open(t, { channel: 'forged', bluetooth: { on: true, backend: radio } })
   const b = await open(t, { channel: 'forged', bluetooth: { on: true, backend: radio } })
-  const victim = await Identity.create()
+  const victim = new Identity()
+  await victim.ready()
   await waitUntil(() => linked(a))
 
   b._bluetooth._say({ ...b._bluetooth._info, id: victim.id, name: 'mallory' })
