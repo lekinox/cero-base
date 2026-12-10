@@ -33,7 +33,15 @@ export declare function subscribe<T>({ get, watch }: {
     get: () => Promise<T> | T;
     watch: (fn: () => void) => (() => void) | void;
 }): import('streamx').Readable<T>;
-export declare function searchHit(row: any, term: any, fields: any): boolean;
+/**
+ * Whether every term is a substring of a searched field.
+ *
+ * @param {Record<string, unknown>} row
+ * @param {string} term
+ * @param {string[]} [fields]
+ * @returns {boolean}
+ */
+export declare function searchHit(row: Record<string, unknown>, term: string, fields?: string[]): boolean;
 /**
  * The in-memory query grammar over rows: equality on any non-reserved field,
  * id ranges, `search`, then `reverse` and `limit`.
@@ -44,13 +52,6 @@ export declare function searchHit(row: any, term: any, fields: any): boolean;
  * @returns {T[]}
  */
 export declare function filter<T extends Record<string, unknown>>(rows: T[], query?: Record<string, unknown>): T[];
-/**
- * Run `cb` when `signal` aborts — or immediately if it already has.
- *
- * @param {AbortSignal | undefined} signal
- * @param {() => void} cb
- * @returns {(() => void) | undefined}
- */
 /**
  * Run `fn` once `prev` has ended, however it ended: one after the other. `fn` is awaited as it starts, so when
  * it fails at once, as a write on a database that closed while it waited, the promise that rejects is the one the
@@ -63,7 +64,14 @@ export declare function filter<T extends Record<string, unknown>>(rows: T[], que
  * @returns {Promise<T>}
  */
 export declare function inTurn<T>(prev: Promise<unknown> | null | undefined, fn: () => Promise<T> | T): Promise<T>;
-export declare function onAbort(signal: any, cb: any): () => any;
+/**
+ * Run `cb` when `signal` aborts — or immediately if it already has.
+ *
+ * @param {AbortSignal | undefined} signal
+ * @param {() => void} cb
+ * @returns {(() => void) | undefined}
+ */
+export declare function onAbort(signal: AbortSignal | undefined, cb: () => void): (() => void) | undefined;
 /** @type {<T>(row: T, createdAt?: number | null, ts?: number) => T & { createdAt: number, updatedAt: number }} */
 export declare function stamp<T>(row: T, createdAt: number, ts?: number): T & {
     createdAt: number;

@@ -5,26 +5,26 @@ import z32 from 'z32'
 import hid from 'hypercore-id-encoding'
 
 import {
-  SINGLE,
-  COLLECTION,
   ACTION,
-  COUNTERS,
-  VERSION,
-  BUILT,
-  OWED,
-  EPOCHS,
-  REMOVALS,
-  REFUSALS,
-  SPENT,
-  ASKS,
-  PASSES,
-  MAX_PASS,
-  RANK,
   ADMIN,
-  OWNER,
-  INVITE,
-  REMOVE,
+  ASKS,
   ASSIGN,
+  BUILT,
+  COLLECTION,
+  COUNTERS,
+  EPOCHS,
+  INVITE,
+  MAX_PASS,
+  OWED,
+  OWNER,
+  PASSES,
+  RANK,
+  REFUSALS,
+  REMOVALS,
+  REMOVE,
+  SINGLE,
+  SPENT,
+  VERSION,
   WRITE
 } from '../lib/constants.js'
 import {
@@ -39,6 +39,7 @@ import {
   stamp
 } from '../lib/utils.js'
 import { CeroError } from '../lib/errors.js'
+import { keyId } from '../lib/keys.js'
 import { getEncoding } from '../lib/spec/index.js'
 import { decodeId } from '../blobs/codec.js'
 import { Identity } from '../identity/index.js'
@@ -47,37 +48,11 @@ import { keyPair } from '../mailbox/inbox.js'
 import { wraps } from './encryption.js'
 
 const Join = getEncoding('@cero/join')
-
-// wire fields are variable-length: reject wrong sizes before sodium and hid throw on them
 const isKey = (b) => b?.byteLength === 32
-
-function sealed(wrapped) {
-  try {
-    c.decode(wraps, wrapped)
-    return true
-  } catch {
-    return false
-  }
-}
-
-// the first of reads started together, once all settled: none runs on past a refusal, and each
-// of the others throws where it is awaited, as it would read one after another
-async function together(read, ...others) {
-  await Promise.allSettled([read, ...others])
-  return read
-}
-
-// member and device have their own set handlers, every other collection upserts via add-
+const MAX_REMOVED = 64
+const UNSETTLED = new Set(['asking', 'joining'])
 export const BESPOKE = new Set(['member', 'device'])
 
-// what a member who may not write sets on her own row, as profileSync mirrors it
-const PROFILE = ['name', 'avatar']
-const profile = (row, op) => ({
-  ...row,
-  ...Object.fromEntries(PROFILE.filter((f) => f in op).map((f) => [f, op[f]]))
-})
-
-// the request type of each of Cero's routes that writes no ref's row
 const REQUESTS = {
   'add-writer': 'writer',
   'del-writer': 'writer',
@@ -90,15 +65,6 @@ const REQUESTS = {
   'add-pass': 'pass'
 }
 
-// the device keys a request stands on: its own, and those of the chain its join proved or a link
-// wrote for it
-export const chainOf = ({ key, proof }) => [...Identity.chain(proof).slice(1), key]
-
-// the chain a link wrote, which a seat keeps and an answer carries: a join's proof signs its join,
-// and alone verifies as nothing
-export const linkOf = (proof) => (Identity.verify(proof, null) ? proof : null)
-
-// where an identity stands in a handle, and where each state leads: one with none is over
 const STATES = {
   asking: ['joining', 'denied', 'expired', 'cancelled'],
   joining: ['in', 'denied'],
@@ -111,11 +77,63 @@ const STATES = {
   cancelled: []
 }
 
-// on its way in: such a row is not deleted. A leave ends by deleting its row
-const UNSETTLED = new Set(['asking', 'joining'])
+const AUTH_OPS = new Set([
+  'add-writer',
+  'del-writer',
+  'revoke',
+  'add-member',
+  'set-member',
+  'del-member',
+  'add-device',
+  'set-device',
+  'del-device',
+  'join',
+  'accept'
+])
 
-// a handles row with no state is `in`. One that is over is asked again under another invite, and
-// a denied one is let in under its own, by another device of the identity
+export const chainOf = ({ key, proof }) => [...Identity.chain(proof).slice(1), key]
+export const linkOf = (proof) => (Identity.verify(proof, null) ? proof : null)
+export const leftId = (memberId) => `left:${memberId}`
+export const toldId = (memberId) => `told:${memberId}`
+export const seatChain = (device) => [
+  hid.decode(device.memberId),
+  ...keysOf(device.chain),
+  device.key
+]
+
+/**
+ * 32-byte keys back to back, or none when they are not that.
+ *
+ * @param {Uint8Array | null} [bytes]
+ * @returns {Uint8Array[]}
+ */
+export function keysOf(bytes) {
+  if (!bytes?.byteLength || bytes.byteLength % 32) return []
+  const keys = new Array(bytes.byteLength >> 5)
+  for (let i = 0; i < keys.length; i++) {
+    keys[i] = bytes.subarray(i << 5, (i + 1) << 5)
+  }
+  return keys
+}
+
+const has = (keys, key) => keys.some((k) => b4a.equals(k, key))
+
+/**
+ * Refuses the op unless `ok`: a refusal discards the writer's batch on every peer.
+ *
+ * @param {unknown} allowed
+ * @param {string} rule  The rule a refusal names.
+ * @param {string} [message]
+ */
+function must(allowed, rule, message) {
+  if (!allowed) throw CeroError.REFUSED(rule, message)
+}
+
+async function together(read, ...others) {
+  await Promise.allSettled([read, ...others])
+  return read
+}
+
 function moves(was, row) {
   const to = row.state || 'in'
   if (!STATES[to]) return false
@@ -127,31 +145,13 @@ function moves(was, row) {
   return from === 'denied' && to === 'joining' && row.invite === was.invite
 }
 
-// a member who left, apart from one removed and from a revoked device, in the removals: ids never hold ':'
-export const leftId = (memberId) => `left:${memberId}`
-
-// what an identity's devices told a room of its device keys, in the removals too
-export const toldId = (memberId) => `told:${memberId}`
-const MAX_REMOVED = 64
-
-/**
- * 32-byte keys back to back, or none when they are not that.
- *
- * @param {Uint8Array | null} [buf]
- * @returns {Uint8Array[]}
- */
-export function keysOf(buf) {
-  if (!buf?.byteLength || buf.byteLength % 32) return []
-  return Array.from({ length: buf.byteLength / 32 }, (_, i) => buf.subarray(i * 32, i * 32 + 32))
+function isIdentity(id) {
+  try {
+    return isKey(hid.decode(id))
+  } catch {
+    return false
+  }
 }
-const has = (keys, key) => keys.some((k) => b4a.equals(k, key))
-
-// the chain a seat stands on, its identity first
-export const seatChain = (device) => [
-  hid.decode(device.memberId),
-  ...keysOf(device.chain),
-  device.key
-]
 
 /**
  * Build the hyperdispatch router for a spec: wires membership, builtin, and
@@ -191,58 +191,116 @@ export function makeDispatcher({
   read
 }) {
   const router = new spec.dispatch.Router()
+  const refs = spec.meta?.refs || {}
+  const since = spec.meta?.since
+  const encodingVersions = spec.meta?.encoding
 
-  const col = (name) => `@${ns}/${name}`
-  const countersCol = `@${ns}/${COUNTERS}`
-  const removals = `@${ns}/${REMOVALS}`
-  const refusals = `@${ns}/${REFUSALS}`
-  const spent = `@${ns}/${SPENT}`
-  const asks = `@${ns}/${ASKS}`
-  const passes = `@${ns}/${PASSES}`
-  const getMember = (view, id) => view.get(`@${ns}/members`, { id })
-  const getDevice = (view, id) => view.get(`@${ns}/devices`, { id })
-
-  const getSignerRole = async (view, writerKey) => {
-    if (!writerKey) return null
-    const d = await getDevice(view, hid.encode(writerKey))
-    return d?.memberId ? ((await getMember(view, d.memberId))?.role ?? null) : null
+  const collections = new Map()
+  const col = (name) => {
+    let path = collections.get(name)
+    if (path === undefined) {
+      path = `@${ns}/${name}`
+      collections.set(name, path)
+    }
+    return path
   }
-  const isIdentity = (id) => {
-    try {
-      return isKey(hid.decode(id))
-    } catch {
-      return false
+  const countersCol = col(COUNTERS)
+  const removals = col(REMOVALS)
+  const refusals = col(REFUSALS)
+  const spent = col(SPENT)
+  const asks = col(ASKS)
+  const passes = col(PASSES)
+  const membersCol = col('members')
+  const devicesCol = col('devices')
+  const invites = col('invites')
+  const requests = col('requests')
+  const epochsCol = col(EPOCHS)
+  const upgrade = `@${ns}/upgrade`
+
+  const allRows = (view, path) => view.find(path, {}).toArray()
+  const rowOf = (view, path, id) => view.get(path, { id })
+  const deleteRow = (view, path, id) => view.delete(path, { id })
+  const getMember = (view, id) => rowOf(view, membersCol, id)
+  const getDevice = (view, id) => rowOf(view, devicesCol, id)
+  const memberDevices = async (view, memberId) =>
+    (await allRows(view, devicesCol)).filter((d) => d.memberId === memberId)
+  const seatWriter = (ctx, writer) => ctx.host.addWriter(writer, { isIndexer: true })
+
+  const fileFields = new Map([['files', ['id']]])
+  const routeMeta = new Map()
+  const addMeta = (route, type, name, label = name) => {
+    const fields = type ? since?.types[type] : null
+    const entries = fields ? Object.entries(fields) : []
+    let maxField = 0
+    for (const [, version] of entries) {
+      if (version > maxField) maxField = version
+    }
+    routeMeta.set(route, {
+      name,
+      thing: label ?? route,
+      fields,
+      routeSince: since?.routes[route] ?? 0,
+      maxField,
+      entries
+    })
+  }
+  for (const [name, info] of Object.entries(refs)) {
+    col(name)
+    if (info.files?.length) fileFields.set(name, info.files)
+    if (info.kind === ACTION) {
+      addMeta(`@${ns}/${name}`, !info.live ? info.schema : null, null, name)
+      continue
+    }
+    const verb = info.verb || name
+    const schema = !info.live && info.kind !== 'handle' ? info.schema : null
+    for (const op of ['add', 'set', 'del']) {
+      addMeta(
+        `@${ns}/${op}-${verb}`,
+        op === 'del' ? null : schema,
+        op === 'del' ? null : name,
+        name
+      )
     }
   }
-  // a writer stays with the member it was admitted for: nothing moves it to another
+  for (const [route, type] of Object.entries(REQUESTS)) {
+    addMeta(`@${ns}/${route}`, `@${ns}/${type}`, null)
+  }
+
+  const roleCache = new Map()
+  let lastView = null
+  let lastHead = null
+  let lastBuilt = null
+  let lastVersion = null
+  const sameHead = (view, head) =>
+    lastView === view &&
+    head &&
+    lastHead &&
+    head.length === lastHead.length &&
+    b4a.equals(head.key, lastHead.key)
+
+  const writerIdOf = (ctx) => ctx.writerId ?? (ctx.key ? keyId(ctx.key) : null)
+
+  async function author(ctx) {
+    const writerId = writerIdOf(ctx)
+    if (ctx.auth && writerId) {
+      const cached = ctx.auth.get(writerId)
+      if (cached !== undefined) return cached
+    }
+    const memberId = writerId ? ((await getDevice(ctx.view, writerId))?.memberId ?? null) : null
+    const role = memberId ? ((await getMember(ctx.view, memberId))?.role ?? null) : null
+    const who = role ? { memberId, role } : { memberId: null, role: null }
+    if (ctx.auth && writerId && role) ctx.auth.set(writerId, who)
+    return who
+  }
+
+  const roleOf = async (ctx) => (await author(ctx)).role
   const boundElsewhere = async (view, writer, memberId) => {
-    const device = await getDevice(view, hid.encode(writer))
+    const device = await getDevice(view, keyId(writer))
     return !!device && device.memberId !== memberId
   }
-  const getSignerMember = async (view, key) =>
-    (key ? (await getDevice(view, hid.encode(key)))?.memberId : null) ?? null
-  const canRemoveMember = async (view, signerKey, targetMemberId) => {
-    const r = await getSignerRole(view, signerKey)
-    if (!can(r, REMOVE)) return false
-    const tRole = targetMemberId ? (await getMember(view, targetMemberId))?.role : null
-    return !tRole || outranks(r, tRole)
-  }
-  // without this owner the others would have nobody who outranks them all
   const orphans = async (view, id) => {
-    const others = (await view.find(`@${ns}/members`, {}).toArray()).filter((m) => m.id !== id)
+    const others = (await allRows(view, membersCol)).filter((m) => m.id !== id)
     return others.length > 0 && !others.some((m) => m.role === OWNER)
-  }
-
-  // every peer mints the same ids: the node's seed and a count within it, past any id the
-  // collection already holds, so no row written before can make a derived one an overwrite
-  function minter(seed) {
-    let n = 0
-    return async (view, name) => {
-      while (true) {
-        const id = z32.encode(crypto.hash([seed, c.encode(c.uint, n++)]).subarray(0, 16))
-        if (!(await view.get(name, { id }))) return id
-      }
-    }
   }
 
   async function bump(view, name) {
@@ -250,13 +308,26 @@ export function makeDispatcher({
     await view.insert(countersCol, { name, value })
     return value
   }
-
-  // set where someone who may hold the keys is taken out, decided again by each rotation that lands
   const owe = (view, value = 1) => view.insert(countersCol, { name: OWED, value })
+  const versionOf = async (view) => (await view.get(countersCol, { name: VERSION }))?.value ?? start
+  const hasSince = async (view, type, field) =>
+    since?.types[`@${ns}/${type}`]?.[field] <= (await versionOf(view))
 
-  // every reader decodes a file id it renders: one that does not decode never lands
+  const built = async (view) => {
+    const row = await Promise.all(
+      BUILT.map(async (name) => (await view.get(countersCol, { name }))?.value ?? null)
+    )
+    return row[0] === null && !(await view.findOne(devicesCol, {})) ? null : row
+  }
+
+  const recordRemoval = async (ctx, id, by, extra) => {
+    const index = (await ctx.view.get(countersCol, { name: 'invites' }))?.value ?? 0
+    await ctx.view.insert(removals, { id, index, by, ...extra })
+  }
+
   function checkFiles(name, row) {
-    const fields = name === 'files' ? ['id'] : (spec.meta?.refs?.[name]?.files ?? [])
+    const fields = fileFields.get(name)
+    if (!fields) return
     for (const field of fields) {
       if (row[field] == null) continue
       try {
@@ -267,19 +338,16 @@ export function makeDispatcher({
     }
   }
 
-  // `stored` is the row under the id, or its read, when the caller has it with nothing written since
   async function insert(view, name, op, stored) {
     checkFiles(name, op)
     if (name !== COUNTERS) {
       const existing = await (stored ?? (op.id != null ? view.get(col(name), op) : null))
-      // an overwrite keeps when the row was first written, whatever the op carries
       if (existing?.createdAt) op.createdAt = existing.createdAt
       op.index = existing?.index ?? (await bump(view, name))
     }
     await view.insert(col(name), op)
   }
 
-  // a ctx write runs no hooks: one writing its own ref would recurse
   const pick = (op, ctx) => {
     if (ctx.nested) return null
     const before = hooks('before', op)
@@ -288,84 +356,39 @@ export function makeDispatcher({
   }
 
   const refName = (ref) => (typeof ref === 'string' ? ref : ref?.name)
-  const single = (name) => spec.meta?.refs?.[name]?.kind === SINGLE
-  // a name with no route, a counter or an epoch among them, fails to encode
-  const verbOf = (name) => spec.meta?.refs?.[name]?.verb || name
-  const stored = (view, name, id) =>
-    single(name) ? view.findOne(col(name), {}) : view.get(col(name), { id })
+  const isSingle = (name) => refs[name]?.kind === SINGLE
+  const verbOf = (name) => refs[name]?.verb || name
+  const storedOf = (view, name, id) =>
+    isSingle(name) ? view.findOne(col(name), {}) : rowOf(view, col(name), id)
 
-  // the database's version: its row, or the start for a database that never wrote one
-  const versionOf = async (view) => (await view.get(countersCol, { name: VERSION }))?.value ?? start
+  function encode(route, value, stamp) {
+    if (route !== upgrade) {
+      const routeInfo = routeMeta.get(route)
+      const routeSince = routeInfo ? routeInfo.routeSince : (since?.routes[route] ?? 0)
+      if (routeSince > stamp) {
+        throw CeroError.UNSUPPORTED(`'${routeInfo?.thing ?? route}'`)
+      }
+      if (routeInfo && routeInfo.maxField > stamp) {
+        for (const [field, version] of routeInfo.entries) {
+          if (version > stamp && value?.[field]) {
+            throw CeroError.UNSUPPORTED(`'${field}' in '${routeInfo.thing}'`)
+          }
+        }
+      }
+    }
+    return spec.dispatch.encode(route, value, { version: encodingVersions?.[stamp] })
+  }
 
-  // the build that applied a view, as the view holds it: null for an empty view, nulls for one a
-  // build from before the row applied
-  const built = async (view) => {
-    const row = await Promise.all(
-      BUILT.map(async (name) => (await view.get(countersCol, { name }))?.value ?? null)
-    )
-    if (row[0] === null && !(await view.findOne(`@${ns}/devices`, {}))) return null
+  function cut(route, value, stamp) {
+    const routeInfo = routeMeta.get(route)
+    if (!routeInfo || routeInfo.maxField <= stamp) return { ...value }
+    const row = {}
+    for (const field in value) {
+      if ((routeInfo.fields?.[field] ?? 0) <= stamp) row[field] = value[field]
+    }
     return row
   }
 
-  // each route's request type, and for a ref's add and set the ref its row is stored in
-  const routes = new Map()
-  for (const [name, info] of Object.entries(spec.meta?.refs || {})) {
-    if (info.live || info.kind === 'handle' || !info.schema) continue
-    if (info.kind === ACTION) {
-      routes.set(`@${ns}/${name}`, { type: info.schema, name: null })
-      continue
-    }
-    for (const verb of ['add', 'set']) {
-      routes.set(`@${ns}/${verb}-${info.verb || name}`, { type: info.schema, name })
-    }
-  }
-  for (const [route, type] of Object.entries(REQUESTS)) {
-    routes.set(`@${ns}/${route}`, { type: `@${ns}/${type}`, name: null })
-  }
-  const since = spec.meta?.since
-  const upgrade = `@${ns}/upgrade`
-
-  // the ref or action each route writes, as a refusal names it
-  const things = new Map()
-  for (const [name, info] of Object.entries(spec.meta?.refs || {})) {
-    if (info.kind === ACTION) {
-      things.set(`@${ns}/${name}`, name)
-      continue
-    }
-    for (const verb of ['add', 'set', 'del']) {
-      things.set(`@${ns}/${verb}-${info.verb || name}`, name)
-    }
-  }
-
-  // the bytes a build at `stamp` writes; the upgrade is named at every version, as decode reads it
-  function encode(route, value, stamp) {
-    if (route !== upgrade) supported(route, value, stamp)
-    return spec.dispatch.encode(route, value, { version: spec.meta?.encoding?.[stamp] })
-  }
-
-  // a write naming what its stamp does not have is refused on its device: left out, it would be
-  // lost without a word. A field is named by a value the encoding writes: nothing, false, 0 and ''
-  // are how it reads where it was never written, so a row read and written back names none
-  function supported(route, value, stamp) {
-    const name = things.get(route) ?? route
-    if ((since?.routes[route] ?? 0) > stamp) throw CeroError.UNSUPPORTED(`'${name}'`)
-    const fields = since?.types[routes.get(route)?.type] ?? {}
-    for (const f of Object.keys(fields)) {
-      if (fields[f] > stamp && value?.[f]) {
-        throw CeroError.UNSUPPORTED(`'${f}' in '${name}'`)
-      }
-    }
-  }
-
-  // a row without the fields its stamp has none for, which apply keeps as stored
-  function cut(route, value, stamp) {
-    const fields = since?.types[routes.get(route)?.type] ?? {}
-    return Object.fromEntries(Object.entries(value).filter(([f]) => (fields[f] ?? 0) <= stamp))
-  }
-
-  // what the op's author could not name, decided from its stamp and the schema before any hook
-  // sees it: a route newer than the stamp, or one this build does not know, refuses its batch on
-  // every build, and a newer field keeps what is stored
   async function decode(value, stamp, view) {
     let op
     try {
@@ -374,602 +397,658 @@ export function makeDispatcher({
       if (err?.code !== 'HANDLER_NOT_FOUND_BY_ID') throw err
       throw CeroError.REFUSED('route', `${err.message}: a route this build does not know`)
     }
-    // the op that moves the version is named at every version, or nothing could move it
     if (op.name === upgrade) return op
-    if ((since?.routes[op.name] ?? 0) > stamp) {
-      throw CeroError.REFUSED('route', `${op.name} is newer than its op`)
+    const routeInfo = routeMeta.get(op.name)
+    const routeSince = routeInfo ? routeInfo.routeSince : (since?.routes[op.name] ?? 0)
+    must(!(routeSince > stamp), 'route', `${op.name} is newer than its op`)
+    if (!routeInfo || routeInfo.maxField <= stamp) return op
+    const row = routeInfo.name ? await storedOf(view, routeInfo.name, op.value.id) : null
+    for (const [field, version] of routeInfo.entries) {
+      if (version > stamp) op.value[field] = row?.[field] ?? null
     }
-    const route = routes.get(op.name)
-    const fields = route ? since?.types[route.type] : null
-    const newer = fields ? Object.keys(fields).filter((f) => fields[f] > stamp) : []
-    if (newer.length === 0) return op
-    const row = route.name ? await stored(view, route.name, op.value.id) : null
-    for (const f of newer) op.value[f] = row?.[f] ?? null
     return op
   }
 
-  // the operators developers know, bound to this op. A write is dispatched as the op's writer
-  // would append it, so the same rank and `own` rules judge it
-  function operators(ctx) {
-    const current = (name, id) => stored(ctx.view, name, id)
-    // held to the fields as a direct write is, before the encoder drops or chokes on one
-    const held = (name, row, stored) => {
-      checkFields(name, spec.meta?.refs?.[name], row)
-      checkRequired(name, spec.meta?.refs?.[name], stored)
-      return stored
+  function mintId(ctx) {
+    let count = 0
+    let seed = null
+    return async (view, name) => {
+      if (!seed) {
+        const node = ctx.node
+        seed = node
+          ? crypto.hash([node.key, c.encode(c.uint, node.length), node.value])
+          : crypto.hash([ctx.key, ctx.raw])
+      }
+      for (;;) {
+        const id = z32.encode(crypto.hash([seed, c.encode(c.uint, count++)]).subarray(0, 16))
+        if (!(await rowOf(view, name, id))) return id
+      }
     }
-    // as of the op it runs in: what that op's stamp has no field for keeps what is stored
-    const write = async (name, verb, row) => {
+  }
+
+  function operators(ctx) {
+    ctx.mint ??= mintId(ctx)
+    const mint = ctx.mint
+    const send = async (name, verb, next) => {
       ctx.touched?.push(name)
-      const value = spec.dispatch.encode(`@${ns}/${verb}-${verbOf(name)}`, row)
+      const value = spec.dispatch.encode(`@${ns}/${verb}-${verbOf(name)}`, next)
       return router.dispatch(await decode(value, ctx.stamp, ctx.view), { ...ctx, nested: true })
+    }
+    const write = (name, verb, row, next) => {
+      checkFields(name, refs[name], row)
+      checkRequired(name, refs[name], next)
+      return send(name, verb, next)
     }
     return {
       get: (ref, query) => read(ctx.view, refName(ref), query),
       put: async (ref, row) => {
         const name = refName(ref)
-        if (single(name)) {
-          await write(name, 'set', held(name, row, stamp(row, null, ctx.ts)))
-          return { data: await current(name) }
-        }
-        const id = row.id ?? (await ctx.mint(ctx.view, col(name)))
-        const stored = stamp({ ...row, id }, null, ctx.ts)
-        await write(name, 'add', held(name, row, stored))
-        return { data: await current(name, id) }
+        const single = isSingle(name)
+        const id = single ? undefined : (row.id ?? (await mint(ctx.view, col(name))))
+        await write(
+          name,
+          single ? 'set' : 'add',
+          row,
+          stamp(single ? row : { ...row, id }, null, ctx.ts)
+        )
+        return { data: await storedOf(ctx.view, name, id) }
       },
-      // an upsert, as the set operator appends it
       set: async (ref, row) => {
         const name = refName(ref)
-        if (!single(name) && !row.id) throw CeroError.INVALID(`set('${name}') needs an id`)
-        const verb = single(name) || BESPOKE.has(verbOf(name)) ? 'set' : 'add'
-        const was = await current(name, row.id)
-        return write(name, verb, held(name, row, stamp({ ...was, ...row }, was?.createdAt, ctx.ts)))
+        const single = isSingle(name)
+        if (!single && !row.id) throw CeroError.INVALID(`set('${name}') needs an id`)
+        const was = await storedOf(ctx.view, name, row.id)
+        const verb = single || BESPOKE.has(verbOf(name)) ? 'set' : 'add'
+        return write(name, verb, row, stamp({ ...was, ...row }, was?.createdAt, ctx.ts))
       },
       del: (ref, id) => {
         const name = refName(ref)
-        return write(name, 'del', { id: single(name) ? '' : id })
+        return send(name, 'del', { id: isSingle(name) ? '' : id })
       }
     }
   }
 
-  // the writer as the view stands, null for a core no member owns yet: a join, a claim, genesis
-  async function author(ctx) {
-    const memberId = await getSignerMember(ctx.view, ctx.key)
-    const role = memberId ? ((await getMember(ctx.view, memberId))?.role ?? null) : null
-    return role ? { memberId, role } : { memberId: null, role: null }
-  }
-
-  // hooks run inside the op's transaction on every peer, so their verdict is part of the op.
-  // Resolves to the row that landed, which a before hook may have changed. With a `rule`, a
-  // member's removal or change of rank: her rank allows it, as `meta.ranked` says, or a rule on
-  // members answers 'grant' (never a bare true, every rule's "no objection"), and a false refuses
-  // either. Decided before anything moves, so a refusal leaves her as she was. An op that read
-  // `who` writes, with nothing written since, hands it in
-  async function hooked(fns, meta, ctx, write, { rule = null, who = null } = {}) {
-    if (!fns) {
-      if (rule && !meta.ranked) throw CeroError.REFUSED(rule)
-      await write(meta.row)
-      return meta.row
-    }
-    const writer = who ?? (await author(ctx))
-    const base = { id: null, row: null, existing: null, ...meta }
-    const device = ctx.key ? hid.encode(ctx.key) : null
-    const hctx = { ...base, ...writer, device, ts: ctx.ts ?? 0, ...operators(ctx) }
-    const granted = await fire(fns.before, hctx, true)
-    // a grant widens rank among the room's writers only: never for a reader, nor for someone who
-    // is no member at all, whatever a rule wrote on ctx
-    const grant = granted && Boolean(writer.memberId) && can(writer.role, WRITE)
-    if (rule && !meta.ranked && !grant) throw CeroError.REFUSED(rule)
-    await write(hctx.row)
-    // once every row of the op landed: a join's after hooks write as a member
-    ctx.later.push(async () => {
-      Object.assign(hctx, await author(ctx))
-      await fire(fns.after, hctx, false)
-    })
-    return hctx.row
-  }
-
-  // a builtin row lands as a schema ref's does, through its ref's hooks. An op that read the row
-  // under its id, or who writes it, with nothing written since, hands them in
-  async function save(ctx, op, name, row, { stored, who } = {}) {
-    const fns = pick(op, ctx)
-    if (fns) stored ??= ctx.view.get(col(name), { id: row.id })
-    const meta = { op, name, id: row.id, row, existing: fns ? await stored : null }
-    // a before hook may write, or change the row: what it lands over is read again
-    if (fns?.before.length) stored = undefined
-    return hooked(fns, meta, ctx, (r) => insert(ctx.view, name, r, stored), { who })
-  }
-
-  // a seat taken again, as a linked device's own claim does, keeps the chain its link wrote. With
-  // it go the device keys of the proof it was `verified` with, which a removal told later is read by
-  async function seat(ctx, writer, memberId, ts, key, proof, verified) {
-    const id = hid.encode(writer)
-    proof ??= (await getDevice(ctx.view, id))?.proof ?? null
-    const keys = Identity.chain(verified).slice(1)
-    const chain = keys.length ? b4a.concat(keys) : null
-    const row = { id, memberId, createdAt: ts, updatedAt: ts, key, proof, chain }
-    return save(ctx, 'put', 'devices', row)
-  }
-
-  // deleting a row that is not there changes nothing, and fires nothing
-  async function drop(ctx, name, id) {
-    const fns = pick('del', ctx)
-    const existing = fns ? await ctx.view.get(col(name), { id }) : null
-    const meta = { op: 'del', name, id, existing }
-    await hooked(existing ? fns : null, meta, ctx, () => ctx.view.delete(col(name), { id }))
-  }
-
-  // a rule that errors must not diverge peers: a throw refuses exactly like a false verdict.
-  // Resolves to whether one granted
-  async function fire(fns, hctx, vote) {
+  async function fire(registered, hookCtx, vote) {
     let granted = false
-    for (const fn of fns) {
+    for (const fn of registered) {
       let verdict
       try {
-        verdict = await fn(hctx)
+        verdict = await fn(hookCtx)
       } catch (err) {
         throw CeroError.REFUSED('hook', err.message)
       }
-      if (vote && verdict === false) throw CeroError.REFUSED('hook')
+      must(!vote || verdict !== false, 'hook')
       if (verdict === 'grant') granted = true
     }
     return granted
   }
 
-  // a demoted member keeps its writer seat, so rows are gated by role; a writer with no
-  // member row is not a member and writes nothing. Resolves to who she is
-  const requireWrite = async (ctx) => {
-    const who = await author(ctx)
-    if (!can(who.role, WRITE)) throw CeroError.REFUSED('write')
-    return who
+  async function hooked(registered, meta, ctx, write, { rule = null, who = null } = {}) {
+    if (!registered) {
+      must(!rule || meta.ranked, rule)
+      await write(meta.row)
+      return meta.row
+    }
+    const writer = who ?? (await author(ctx))
+    const hookCtx = {
+      id: null,
+      row: null,
+      existing: null,
+      ...meta,
+      ...writer,
+      device: writerIdOf(ctx),
+      ts: ctx.ts ?? 0,
+      ...operators(ctx)
+    }
+    const granted = await fire(registered.before, hookCtx, true)
+    must(
+      !rule || meta.ranked || (granted && Boolean(writer.memberId) && can(writer.role, WRITE)),
+      rule
+    )
+    await write(hookCtx.row)
+    if (registered.after.length) {
+      ctx.later ??= []
+      ctx.later.push(async () => {
+        Object.assign(hookCtx, await author(ctx))
+        await fire(registered.after, hookCtx, false)
+      })
+    }
+    return hookCtx.row
   }
 
-  // own: the author may change their rows, anyone with REMOVE may moderate the rest
-  const requireOwn = (who, existing) => {
-    if (existing?.memberId == null || existing.memberId === who.memberId) return
-    if (!can(who.role, REMOVE)) throw CeroError.REFUSED('own')
+  async function save(ctx, op, name, row, { stored, who } = {}) {
+    const registered = pick(op, ctx)
+    if (registered) stored ??= rowOf(ctx.view, col(name), row.id)
+    const meta = { op, name, id: row.id, row, existing: registered ? await stored : null }
+    if (registered?.before.length) stored = undefined
+    return hooked(registered, meta, ctx, (r) => insert(ctx.view, name, r, stored), { who })
+  }
+
+  async function seat(ctx, writer, memberId, ts, deviceKey, proof, verified) {
+    const id = keyId(writer)
+    const keys = Identity.chain(verified).slice(1)
+    return save(ctx, 'put', 'devices', {
+      id,
+      memberId,
+      createdAt: ts,
+      updatedAt: ts,
+      key: deviceKey,
+      proof: proof ?? (await getDevice(ctx.view, id))?.proof ?? null,
+      chain: keys.length ? b4a.concat(keys) : null
+    })
+  }
+
+  async function drop(ctx, name, id) {
+    const registered = pick('del', ctx)
+    const existing = registered ? await rowOf(ctx.view, col(name), id) : null
+    await hooked(existing ? registered : null, { op: 'del', name, id, existing }, ctx, () =>
+      deleteRow(ctx.view, col(name), id)
+    )
+  }
+
+  const requireWrite = async (ctx) => {
+    const who = await author(ctx)
+    must(can(who.role, WRITE), 'write')
+    return who
+  }
+  const requireOwn = (who, existing) =>
+    must(
+      existing?.memberId == null || existing.memberId === who.memberId || can(who.role, REMOVE),
+      'own'
+    )
+
+  const load = async (ctx, name, id, single, needed) => {
+    const path = col(name)
+    let stored = null
+    if (needed) stored = single ? ctx.view.findOne(path, {}) : rowOf(ctx.view, path, id)
+    const who = await together(requireWrite(ctx), stored)
+    return { path, who, stored, existing: await stored }
   }
 
   const upsert = (name, kind, own) => async (op, ctx) => {
-    if (kind !== COLLECTION) {
-      const fns = pick('set', ctx)
-      const stored = fns ? ctx.view.findOne(col(name), {}) : null
-      const who = await together(requireWrite(ctx), stored)
-      op.memberId = who.memberId
-      const meta = { op: 'set', name, row: op, existing: await stored }
-      const write = (row) => {
-        checkFiles(name, row)
-        return ctx.view.insert(col(name), row)
-      }
-      return hooked(fns, meta, ctx, write, { who })
-    }
-    const stored = ctx.view.get(col(name), { id: op.id })
-    const who = await together(requireWrite(ctx), stored)
+    const single = kind !== COLLECTION
+    const registered = single ? pick('set', ctx) : null
+    const { path, who, stored, existing } = await load(
+      ctx,
+      name,
+      op.id,
+      single,
+      !single || registered
+    )
     op.memberId = who.memberId
-    // add on an existing id is an overwrite, same ownership rule as set
-    if (own) requireOwn(who, await stored)
+    if (single) {
+      return hooked(
+        registered,
+        { op: 'set', name, row: op, existing },
+        ctx,
+        (row) => {
+          checkFiles(name, row)
+          return ctx.view.insert(path, row)
+        },
+        { who }
+      )
+    }
+    if (own) requireOwn(who, existing)
     await save(ctx, 'put', name, op, { stored, who })
   }
+
   const update = (name, own) => async (op, ctx) => {
-    const stored = ctx.view.get(col(name), { id: op.id })
-    const who = await together(requireWrite(ctx), stored)
-    const existing = await stored
+    const { who, existing } = await load(ctx, name, op.id, false, true)
     if (!existing) return
     if (own) requireOwn(who, existing)
-    // memberId is attribution: derived here, never merged off the wire
-    const row = { ...existing, ...op, memberId: who.memberId }
-    await save(ctx, 'set', name, row, { stored: existing, who })
+    await save(
+      ctx,
+      'set',
+      name,
+      { ...existing, ...op, memberId: who.memberId },
+      { stored: existing, who }
+    )
   }
-  const remove = (name, own) => async (op, ctx) => {
-    const fns = pick('del', ctx)
-    const stored = own || fns ? ctx.view.get(col(name), { id: op.id }) : null
-    const who = await together(requireWrite(ctx), stored)
-    const existing = await stored
-    if (own) requireOwn(who, existing)
-    const meta = { op: 'del', name, id: op.id, existing }
-    return hooked(fns, meta, ctx, () => ctx.view.delete(col(name), op), { who })
-  }
-  // only REFUSED aborts a batch: every peer derives it. A body that does not decode skips one node
-  const isRefusal = (err) => err?.isCeroError === true && err.code === 'REFUSED'
 
-  // an op's after hooks run once all its rows landed; its ctx writes count on its node's mint
+  const remove =
+    (name, own, single = false) =>
+    async (op, ctx) => {
+      const registered = pick('del', ctx)
+      const { path, who, existing } = await load(ctx, name, op.id, single, own || registered)
+      if (own) requireOwn(who, existing)
+      const meta = single ? { op: 'del', name, existing } : { op: 'del', name, id: op.id, existing }
+      return hooked(registered, meta, ctx, () => ctx.view.delete(path, single ? {} : op), { who })
+    }
+
   const add = (verb, fn) =>
     router.add(`@${ns}/${verb}`, async (op, ctx) => {
-      const later = []
-      await fn(op, { ...ctx, later, mint: ctx.mint ?? minter(ctx.seed) })
-      for (const run of later) await run()
+      if (AUTH_OPS.has(verb)) {
+        ctx.auth = null
+        ctx.onAuthDirty?.()
+      }
+      const outerLater = ctx.later
+      ctx.later = null
+      try {
+        await fn(op, ctx)
+        if (ctx.later) {
+          for (let i = 0; i < ctx.later.length; i++) await ctx.later[i]()
+        }
+      } finally {
+        ctx.later = outerLater
+      }
     })
 
-  // a device seats only itself: the row's device key is the one its own proof ends at, and a
-  // rotation seals to it
-  add('add-writer', async (op, ctx) => {
-    if (!isKey(op.master) || !isKey(op.writer) || !ctx.key) return
-    if (!b4a.equals(op.writer, ctx.key)) return
-    const signed = Identity.verify(op.proof, admission(ctx.dbKey, op.writer, ctx.key), op.master)
-    if (!signed) return
-    if (!(await stands(ctx.view, Identity.chain(op.proof)))) throw CeroError.REFUSED('removed')
-    const { genesis } = ctx.host
-    const memberId = hid.encode(op.master)
-    const ts = op.ts || 0
-    const known = await getMember(ctx.view, memberId)
-    const made = genesis ? [] : await promised(ctx.view, op.master)
-    // a member stands on what this device was promised, or every device she links would take a
-    // row on one promise; who is no member yet, on any made to her
-    const mine = made.find((row) => b4a.equals(row.key, signed.device))
-    const owed = known ? mine : made[0]
-    if (!genesis && !can(known?.role, INVITE) && !owed) throw CeroError.REFUSED('invite')
-    // only a device of the signer's own identity: another member's device seats itself through
-    // its join, or any key the signer holds would act as them.
-    // Always an indexer: autobee gc's caught-up non-indexer sessions and they miss later appends
-    if (op.memberId && op.memberId !== memberId) throw CeroError.REFUSED('member')
-    if (await boundElsewhere(ctx.view, op.writer, memberId)) throw CeroError.REFUSED('member')
-    // a promise kept: the member it was made to, at the role of the first one made. One made to
-    // a member is kept at the role she holds
-    const role = known ? known.role : made[0]?.role
-    if (role && !known) {
-      const member = { id: memberId, key: op.writer, role, createdAt: ts, updatedAt: ts }
-      await save(ctx, 'put', 'members', member)
+  async function stands(view, [identity, ...keys], telling) {
+    const memberId = keyId(identity)
+    const told = await rowOf(view, removals, toldId(memberId))
+    const removed = [...keysOf(told?.removed), ...keysOf(telling?.removed)]
+    let cutAt = -1
+    for (let i = 0; i < keys.length; i++) {
+      const removal = await rowOf(view, removals, keyId(keys[i]))
+      if (removal && removal.by !== memberId) return false
+      if (removal || has(removed, keys[i])) cutAt = i
     }
-    if (genesis || can(role, WRITE)) await ctx.host.addWriter(op.writer, { isIndexer: true })
-    // a linked device's seat keeps the chain its promise carries. The promises stay: a member
-    // who may invite settles one once it sees it kept
-    await seat(ctx, op.writer, memberId, ts, signed.device, linkOf(mine?.proof), op.proof)
-  })
+    if (cutAt < 0) return true
+    const standing = root
+      ? (await memberDevices(view, memberId)).filter((d) => d.key).map((d) => d.key)
+      : keysOf(telling ? telling.standing : told?.standing)
+    return keys.slice(cutAt + 1).some((k) => has(standing, k))
+  }
 
-  // a device goes with its seat and its key: by its own member, or one who may remove her
-  async function unseat(ctx, id, device) {
-    const by = await getSignerMember(ctx.view, ctx.key)
-    if (device?.memberId !== by) {
-      if (!(await canRemoveMember(ctx.view, ctx.key, device?.memberId))) {
-        throw CeroError.REFUSED('remove')
-      }
-    }
-    const may = can(await getSignerRole(ctx.view, ctx.key), REMOVE)
-    await ctx.host.removeWriter(hid.decode(id))
-    await revoke(ctx, device, by, may)
-    await drop(ctx, 'devices', id)
-    await ctx.view.delete(asks, { id })
-    if (device) await owe(ctx.view)
-    // with the seat go the keys its writer was still owed, and what its device key was promised:
-    // a rotation is sealed to the promised
-    const own = await ctx.view.get(requests, { id })
-    await (device ? forget(ctx, own) : withdraw(ctx, own))
-    const stood = (row) => chainOf(row).some((key) => b4a.equals(key, device.key))
-    for (const row of device?.key ? await ctx.view.find(requests, {}).toArray() : []) {
-      // waiting or promised: one admitted at its join has a seat of its own to lose
-      if (row.admitted && !row.promised) continue
-      if (stood(row)) await withdraw(ctx, row)
-    }
-    if (device && may) await shut(ctx)
+  const requestStands = (view, row) => stands(view, [row.identity, ...chainOf(row)])
+
+  async function sat(view, { identity, key: deviceKey }) {
+    const devices = await memberDevices(view, keyId(identity))
+    return devices.some((d) => d.key && b4a.equals(d.key, deviceKey))
   }
-  // a removal by someone who may remove spends the invites that let in on their own: one the
-  // removed held, or saw, brings nobody in after it. Those that wait for an accept stay. A promise
-  // no device claimed goes too, its invite used up or not, unless a member accepted it
-  async function shut(ctx) {
-    for (const invite of await ctx.view.find(invites, {}).toArray()) {
-      if (invite.secret && !invite.confirm) await spend(ctx, invite, 'removed')
-    }
-    for (const row of await ctx.view.find(requests, {}).toArray()) {
-      if (!row.promised || row.accepted || (await ctx.view.get(invites, { id: row.invite }))) {
-        continue
-      }
-      if ((await ctx.view.get(spent, { id: row.invite }))?.confirm) continue
-      if (!(await sat(ctx.view, row))) await withdraw(ctx, row)
-    }
+
+  async function promised(view, identity) {
+    return (await allRows(view, requests))
+      .filter((row) => row.promised && b4a.equals(row.identity, identity))
+      .sort((a, b) => a.index - b.index)
   }
-  // a request goes: a promise among them was handed the keys, so a rotation is owed
+
   async function forget(ctx, row) {
     if (!row) return
     await drop(ctx, 'requests', row.id)
     if (row.promised) await owe(ctx.view)
   }
-  // a promise goes with the member or device it stood on: one no device claimed hears why, so
-  // its claim ends
+
+  async function refuse(
+    ctx,
+    { id, reply, expires, invite, identity = null },
+    reason,
+    last = false
+  ) {
+    if (await rowOf(ctx.view, requests, id)) return
+    if (last) {
+      for (const row of await allRows(ctx.view, refusals)) {
+        const same = identity ? row.identity && b4a.equals(row.identity, identity) : row.spent
+        if (row.invite === invite && same) await deleteRow(ctx.view, refusals, row.id)
+      }
+    }
+    await ctx.view.insert(refusals, {
+      id,
+      reply,
+      reason,
+      expires,
+      invite,
+      spent: last && !identity,
+      identity
+    })
+  }
+
   async function withdraw(ctx, row) {
     if (!row?.promised || (await sat(ctx.view, row))) return forget(ctx, row)
     await forget(ctx, row)
     await refuse(ctx, row, 'removed')
   }
+
+  async function withdrawMatching(ctx, matches) {
+    for (const row of await allRows(ctx.view, requests)) {
+      if ((!row.admitted || row.promised) && (await matches(row))) await withdraw(ctx, row)
+    }
+  }
+
+  async function clearSeat(ctx, id) {
+    await ctx.host.removeWriter(hid.decode(id))
+    await drop(ctx, 'devices', id)
+    await deleteRow(ctx.view, asks, id)
+  }
+
+  async function evictDevice(ctx, id, forgetRequest = true) {
+    await clearSeat(ctx, id)
+    await owe(ctx.view)
+    if (forgetRequest) await forget(ctx, await rowOf(ctx.view, requests, id))
+    else await drop(ctx, 'requests', id)
+  }
+
+  async function spend(ctx, invite, reason) {
+    await drop(ctx, 'invites', invite.id)
+    await ctx.view.insert(spent, {
+      id: invite.id,
+      reason,
+      expires: invite.expires || 0,
+      secret: invite.secret,
+      confirm: invite.confirm
+    })
+    if (invite.to && reason !== 'spent') await owe(ctx.view)
+    for (const request of await allRows(ctx.view, requests)) {
+      if (request.invite !== invite.id) continue
+      const kept =
+        request.admitted &&
+        (!request.promised ||
+          reason === 'spent' ||
+          (reason === 'removed' && (request.accepted || (await sat(ctx.view, request)))))
+      if (kept) continue
+      await forget(ctx, request)
+      await refuse(ctx, request, reason)
+    }
+  }
+
+  async function shut(ctx) {
+    for (const invite of await allRows(ctx.view, invites)) {
+      if (invite.secret && !invite.confirm) await spend(ctx, invite, 'removed')
+    }
+    for (const row of await allRows(ctx.view, requests)) {
+      if (
+        !row.promised ||
+        row.accepted ||
+        (await rowOf(ctx.view, invites, row.invite)) ||
+        (await rowOf(ctx.view, spent, row.invite))?.confirm ||
+        (await sat(ctx.view, row))
+      ) {
+        continue
+      }
+      await withdraw(ctx, row)
+    }
+  }
+
+  async function unseat(ctx, id, device) {
+    const { memberId: by, role } = await author(ctx)
+    if (device?.memberId !== by) {
+      const targetRole = device?.memberId
+        ? (await getMember(ctx.view, device.memberId))?.role
+        : null
+      must(can(role, REMOVE) && (!targetRole || outranks(role, targetRole)), 'remove')
+    }
+    const mayRemove = can(role, REMOVE)
+    if (device?.key) await recordRemoval(ctx, keyId(device.key), by, { spent: mayRemove })
+    if (device) {
+      await evictDevice(ctx, id)
+      if (device.key) await withdrawMatching(ctx, (row) => has(chainOf(row), device.key))
+      if (mayRemove) await shut(ctx)
+    } else {
+      await clearSeat(ctx, id)
+      await withdraw(ctx, await rowOf(ctx.view, requests, id))
+    }
+  }
+
+  add('add-writer', async (op, ctx) => {
+    if (!isKey(op.master) || !isKey(op.writer) || !ctx.key || !b4a.equals(op.writer, ctx.key)) {
+      return
+    }
+    const signed = Identity.verify(op.proof, admission(ctx.dbKey, op.writer, ctx.key), op.master)
+    if (!signed) return
+    must(await stands(ctx.view, Identity.chain(op.proof)), 'removed')
+    const { genesis } = ctx.host
+    const memberId = keyId(op.master)
+    const ts = op.ts || 0
+    const known = await getMember(ctx.view, memberId)
+    const made = genesis ? [] : await promised(ctx.view, op.master)
+    const mine = made.find((row) => b4a.equals(row.key, signed.device))
+    must(genesis || can(known?.role, INVITE) || (known ? mine : made[0]), 'invite')
+    must(
+      (!op.memberId || op.memberId === memberId) &&
+        !(await boundElsewhere(ctx.view, op.writer, memberId)),
+      'member'
+    )
+    const role = known ? known.role : made[0]?.role
+    if (role && !known) {
+      await save(ctx, 'put', 'members', {
+        id: memberId,
+        key: op.writer,
+        role,
+        createdAt: ts,
+        updatedAt: ts
+      })
+    }
+    if (genesis || can(role, WRITE)) await seatWriter(ctx, op.writer)
+    await seat(ctx, op.writer, memberId, ts, signed.device, linkOf(mine?.proof), op.proof)
+  })
+
   add('del-writer', async (op, ctx) => {
     if (!isKey(op.writer)) return
-    const id = hid.encode(op.writer)
+    const id = keyId(op.writer)
     await unseat(ctx, id, await getDevice(ctx.view, id))
   })
 
-  // a removed device's key, and any device it attests after, stays out: its chain is static, so
-  // the removal is kept here, beside the members', with whether it spent the open invites
-  async function revoke(ctx, device, by, spent) {
-    if (!device?.key) return
-    const minted = (await ctx.view.get(countersCol, { name: 'invites' }))?.value ?? 0
-    await ctx.view.insert(removals, { id: hid.encode(device.key), index: minted, by, spent })
-  }
-  // a chain, its identity first, stands unless it passes a removed device key. A key its identity
-  // removed, told or taken out by a device of hers, is passed by a key after it that stands: in
-  // the root one seated, in a room one she told stands; one another member removed, or whose
-  // record says not who, cuts whatever she told. With `telling`, as it will once she tells those
-  // lists too
-  async function stands(view, [identity, ...keys], telling) {
-    const memberId = hid.encode(identity)
-    const told = await view.get(removals, { id: toldId(memberId) })
-    const removed = [...keysOf(told?.removed), ...keysOf(telling?.removed)]
-    let cut = -1
-    for (const [i, key] of keys.entries()) {
-      const removal = await view.get(removals, { id: hid.encode(key) })
-      if (removal && removal.by !== memberId) return false
-      if (removal || has(removed, key)) cut = i
-    }
-    if (cut < 0) return true
-    const standing = root
-      ? (await view.find(`@${ns}/devices`, {}).toArray())
-          .filter((d) => d.memberId === memberId && d.key)
-          .map((d) => d.key)
-      : keysOf(telling ? telling.standing : told?.standing)
-    return keys.slice(cut + 1).some((key) => has(standing, key))
-  }
-
-  // the chain of the device that tells: its seat's, or for a member's device with none here, a
-  // reader's other one, or one whose row keeps no key, the chain of the proof its identity signs
-  // over the core it tells from
-  async function teller(op, ctx) {
-    if (!ctx.key) return null
-    const device = await getDevice(ctx.view, hid.encode(ctx.key))
-    if (device?.memberId && device.key) return seatChain(device)
-    const chain = Identity.chain(op.proof)
-    if (!Identity.verify(op.proof, admission(ctx.dbKey, ctx.key, ctx.key), chain[0])) return null
-    return (await getMember(ctx.view, hid.encode(chain[0]))) ? chain : null
-  }
-
-  // a device tells the room which device keys of its identity are removed and which stand. For
-  // its identity alone: the removed add up, the standing replace those told before, and the seats
-  // of the identity whose chain no longer stands go, with the joins that wait or were promised
-  // through one. Told by someone who may remove, a key no removal that spent the open invites
-  // covers is a removal by her
   add('revoke', async (op, ctx) => {
-    const chain = await teller(op, ctx)
-    if (!chain) throw CeroError.REFUSED('device')
-    if (!(await stands(ctx.view, chain))) throw CeroError.REFUSED('removed')
-    const memberId = hid.encode(chain[0])
+    let chain = null
+    if (ctx.key) {
+      const device = await getDevice(ctx.view, writerIdOf(ctx))
+      if (device?.memberId && device.key) {
+        chain = seatChain(device)
+      } else {
+        const proofChain = Identity.chain(op.proof)
+        if (
+          Identity.verify(op.proof, admission(ctx.dbKey, ctx.key, ctx.key), proofChain[0]) &&
+          (await getMember(ctx.view, keyId(proofChain[0])))
+        ) {
+          chain = proofChain
+        }
+      }
+    }
+    must(chain, 'device')
+    must(await stands(ctx.view, chain), 'removed')
+    const memberId = keyId(chain[0])
     const id = toldId(memberId)
-    const told = await ctx.view.get(removals, { id })
+    const told = await rowOf(ctx.view, removals, id)
     const before = keysOf(told?.removed)
     const added = keysOf(op.removed).filter((key) => !has(before, key))
     const removed = [...before, ...added]
-    const rowed = (await ctx.view.find(`@${ns}/devices`, {}).toArray())
-      .filter((d) => d.memberId === memberId && d.key)
-      .map((d) => d.key)
-    // one with no row here is known by what it tells: itself among those that stand
+    const mine = (await memberDevices(ctx.view, memberId)).filter((d) => d.key)
     const own = chain[chain.length - 1]
-    if (!has(rowed, own) && !has(keysOf(op.standing), own)) {
-      throw CeroError.REFUSED('revoke', 'a device tells itself standing')
-    }
-    // one telling is bounded, an identity's removals are not: a cap on those would let a device
-    // fill it with made-up keys and keep its own in
-    if (added.length > MAX_REMOVED && !ctx.host.genesis) {
-      throw CeroError.REFUSED(
-        'revoke',
-        `at most ${MAX_REMOVED} new device keys removed per telling`
-      )
-    }
+    must(
+      mine.some((d) => b4a.equals(d.key, own)) || has(keysOf(op.standing), own),
+      'revoke',
+      'a device tells itself standing'
+    )
+    must(
+      added.length <= MAX_REMOVED || ctx.host.genesis,
+      'revoke',
+      `at most ${MAX_REMOVED} new device keys removed per telling`
+    )
     let uncovered = false
     for (const key of told?.spent ? added : removed) {
-      if (!(await ctx.view.get(removals, { id: hid.encode(key) }))?.spent) uncovered = true
+      if (!(await rowOf(ctx.view, removals, keyId(key)))?.spent) uncovered = true
     }
-    const spends = uncovered && can(await getSignerRole(ctx.view, ctx.key), REMOVE)
-    const standing = b4a.concat(keysOf(op.standing))
-    const spent = spends || !uncovered
-    const row = { id, index: 0, by: memberId, removed: b4a.concat(removed), standing, spent }
-    await ctx.view.insert(removals, row)
-    // a removed device that never sat here may hold the key through its identity's root, unless
-    // the room was made after the removal
+    const spends = uncovered && can(await roleOf(ctx), REMOVE)
+    await ctx.view.insert(removals, {
+      id,
+      index: 0,
+      by: memberId,
+      removed: b4a.concat(removed),
+      standing: b4a.concat(keysOf(op.standing)),
+      spent: spends || !uncovered
+    })
     if (added.length && !ctx.host.genesis) await owe(ctx.view)
-    for (const seated of await ctx.view.find(`@${ns}/devices`, {}).toArray()) {
-      if (seated.memberId !== memberId || !seated.key) continue
-      if (await stands(ctx.view, seatChain(seated))) continue
-      await ctx.host.removeWriter(hid.decode(seated.id))
-      await drop(ctx, 'devices', seated.id)
-      await ctx.view.delete(asks, { id: seated.id })
-      await owe(ctx.view)
-      await forget(ctx, await ctx.view.get(requests, { id: seated.id }))
+    for (const device of mine) {
+      if (!(await stands(ctx.view, seatChain(device)))) await evictDevice(ctx, device.id)
     }
-    for (const row of await ctx.view.find(requests, {}).toArray()) {
-      // waiting or promised: one admitted at its join has a seat of its own to lose
-      if (row.admitted && !row.promised) continue
-      if (!(await stands(ctx.view, [row.identity, ...chainOf(row)]))) await withdraw(ctx, row)
-    }
+    await withdrawMatching(ctx, async (row) => !(await requestStands(ctx.view, row)))
     if (spends) await shut(ctx)
   })
 
-  // the genesis batch names the creator; everyone after comes in through a signed join
   add('add-member', async (op, ctx) => {
-    if (!isKey(op.key)) return
-    // an existing member keeps its row: its rank changes only through set-member
-    if (await getMember(ctx.view, op.id)) return
-    if (!ctx.host.genesis) throw CeroError.REFUSED('member')
-    // every member id is an identity key: rotation seals to it
-    if (!isIdentity(op.id)) throw CeroError.REFUSED('member')
+    if (!isKey(op.key) || (await getMember(ctx.view, op.id))) return
+    must(ctx.host.genesis && isIdentity(op.id), 'member')
     await save(ctx, 'put', 'members', op)
   })
 
   add('set-member', async (op, ctx) => {
     const existing = await getMember(ctx.view, op.id)
     if (!existing) return
-    // whose row it is decides what may change: your own is writable, another member's only
-    // for an authorised role change. Key and provenance never come off the wire
-    const isSelf = op.id === (await getSignerMember(ctx.view, ctx.key))
+    const { memberId, role } = await author(ctx)
+    const isSelf = op.id === memberId
     const ranks = Boolean(op.role) && op.role !== existing.role
     if (!isSelf && !ranks) return
-    // a release before seatless writes takes every field of a reader's row: below it, none goes in
-    if (
-      isSelf &&
-      !can(existing.role, WRITE) &&
-      (since?.routes[`@${ns}/ask-key`] ?? 0) > ctx.stamp
-    ) {
-      throw CeroError.REFUSED('route', 'a reader writes her row in a room at a newer version')
+    must(
+      !isSelf || can(existing.role, WRITE) || !((since?.routes[`@${ns}/ask-key`] ?? 0) > ctx.stamp),
+      'route',
+      'a reader writes her row in a room at a newer version'
+    )
+    let next
+    if (!isSelf) {
+      next = { ...existing }
+    } else if (can(existing.role, WRITE)) {
+      next = { ...op }
+    } else {
+      next = {
+        ...existing,
+        ...('name' in op && { name: op.name }),
+        ...('avatar' in op && { avatar: op.avatar })
+      }
     }
-    const next = !isSelf
-      ? { ...existing }
-      : can(existing.role, WRITE)
-        ? { ...op }
-        : profile(existing, op)
-    next.key = existing.key
-    next.role = existing.role
-    next.createdAt = existing.createdAt
-    next.updatedAt = op.updatedAt || existing.updatedAt
+    Object.assign(next, {
+      key: existing.key,
+      role: existing.role,
+      createdAt: existing.createdAt,
+      updatedAt: op.updatedAt || existing.updatedAt
+    })
 
-    let row
+    let ranked = false
     if (ranks) {
-      // a rank cero has no name for is no rank, granted or not
       if (!isRank(op.role)) throw CeroError.INVALID(`'${op.role}' is not a role`)
-      // the last owner keeps her rank, whatever a rule grants, as she is never removed
       if (existing.role === OWNER && (await orphans(ctx.view, op.id))) {
         throw CeroError.INVALID(
           'the last owner cannot be demoted: make another member an owner first'
         )
       }
-      const r = await getSignerRole(ctx.view, ctx.key)
       next.role = op.role
-      const ranked = can(r, ASSIGN) && grants(r, op.role) && outranks(r, existing.role)
-      const meta = { op: 'set', name: 'members', id: op.id, row: next, existing, ranked }
-      const write = (member) => insert(ctx.view, 'members', member)
-      row = await hooked(pick('set', ctx), meta, ctx, write, { rule: 'assign' })
+      ranked = can(role, ASSIGN) && grants(role, op.role) && outranks(role, existing.role)
+    }
+    let row
+    if (ranks) {
+      row = await hooked(
+        pick('set', ctx),
+        { op: 'set', name: 'members', id: op.id, row: next, existing, ranked },
+        ctx,
+        (member) => insert(ctx.view, 'members', member),
+        { rule: 'assign' }
+      )
     } else {
       row = await save(ctx, 'set', 'members', next)
     }
-    // WRITE decides the writer seats: a demotion takes them, a promotion gives them back.
-    // Device rows stay: an unresolvable writer would read as not yet enrolled and pass the gate
     const writes = can(row.role, WRITE)
     if (can(existing.role, WRITE) === writes) return
-    const devices = await ctx.view.find(`@${ns}/devices`, {}).toArray()
-    const seats = devices.filter((d) => d.memberId === row.id).map((d) => hid.decode(d.id))
-    // only enrolled devices come back: a revoked writer has no device row
-    if (writes) for (const key of seats) await ctx.host.addWriter(key, { isIndexer: true })
-    else for (const key of row.key ? [row.key, ...seats] : seats) await ctx.host.removeWriter(key)
+    const seats = (await memberDevices(ctx.view, row.id)).map((d) => hid.decode(d.id))
+    if (writes) {
+      for (const key of seats) await seatWriter(ctx, key)
+    } else {
+      const writers = row.key ? [row.key, ...seats] : seats
+      for (const key of writers) await ctx.host.removeWriter(key)
+    }
   })
 
   add('del-member', async (op, ctx) => {
     const existing = await getMember(ctx.view, op.id)
     if (!existing) {
-      // taken out after she left: leaving first dodges nothing
-      const left = await ctx.view.get(removals, { id: leftId(op.id) })
-      if (left && can(await getSignerRole(ctx.view, ctx.key), REMOVE)) await shut(ctx)
+      if ((await rowOf(ctx.view, removals, leftId(op.id))) && can(await roleOf(ctx), REMOVE)) {
+        await shut(ctx)
+      }
       return
     }
-    // leaving is hers: only someone else taking her out turns her older codes away
-    const by = await getSignerMember(ctx.view, ctx.key)
+    const { memberId: by, role } = await author(ctx)
     const leaving = op.id === by
-    // every device of the member goes with them, and any keys they were still owed
-    const vacate = async () => {
-      if (existing.key) await ctx.host.removeWriter(existing.key)
-      for (const device of await ctx.view.find(`@${ns}/devices`, {}).toArray()) {
-        if (device.memberId !== op.id) continue
-        await ctx.host.removeWriter(hid.decode(device.id))
-        await drop(ctx, 'devices', device.id)
-        await ctx.view.delete(asks, { id: device.id })
-        await owe(ctx.view)
-        await drop(ctx, 'requests', device.id)
-      }
-      for (const row of await promised(ctx.view, hid.decode(op.id))) await withdraw(ctx, row)
+    if (existing.role === OWNER && (await orphans(ctx.view, op.id))) {
+      throw CeroError.INVALID(
+        `the last owner cannot ${leaving ? 'leave' : 'be removed'}: make another member an owner first`
+      )
     }
-    if (leaving) {
-      if (existing.role === OWNER && (await orphans(ctx.view, op.id))) {
-        throw CeroError.INVALID('the last owner cannot leave: make another member an owner first')
-      }
-      await vacate()
-      await drop(ctx, 'members', op.id)
-    } else {
-      // the last owner stays, whatever a rule grants: without her nobody outranks the rest
-      if (existing.role === OWNER && (await orphans(ctx.view, op.id))) {
-        throw CeroError.INVALID(
-          'the last owner cannot be removed: make another member an owner first'
-        )
-      }
-      const r = await getSignerRole(ctx.view, ctx.key)
-      const ranked = can(r, REMOVE) && outranks(r, existing.role)
-      const meta = { op: 'del', name: 'members', id: op.id, existing, ranked }
-      const write = async () => {
-        await vacate()
-        await ctx.view.delete(col('members'), { id: op.id })
-      }
-      await hooked(pick('del', ctx), meta, ctx, write, { rule: 'remove' })
-    }
-    // an invite they could hold, or saw, does not bring them back on its own: after a removal it is turned away, after
-    // leaving it waits for a member to accept her again, so leaving first never dodges a removal
-    const minted = (await ctx.view.get(countersCol, { name: 'invites' }))?.value ?? 0
-    await ctx.view.insert(removals, { id: leaving ? leftId(op.id) : op.id, index: minted, by })
+    await hooked(
+      pick('del', ctx),
+      {
+        op: 'del',
+        name: 'members',
+        id: op.id,
+        existing,
+        ...(leaving ? {} : { ranked: can(role, REMOVE) && outranks(role, existing.role) })
+      },
+      ctx,
+      async () => {
+        if (existing.key) await ctx.host.removeWriter(existing.key)
+        for (const device of await memberDevices(ctx.view, op.id)) {
+          await evictDevice(ctx, device.id, false)
+        }
+        for (const row of await promised(ctx.view, hid.decode(op.id))) await withdraw(ctx, row)
+        await deleteRow(ctx.view, membersCol, op.id)
+      },
+      leaving ? undefined : { rule: 'remove' }
+    )
+    await recordRemoval(ctx, leaving ? leftId(op.id) : op.id, by)
     if (!leaving) await shut(ctx)
   })
 
   add('rotate-key', async (op, ctx) => {
-    if (!op.wrapped?.byteLength) return
-    // the commitment lets every member verify the sealed secret, so a rotator cannot split the database
-    if (op.commit?.byteLength !== 32) return
-    // the stamp is picked before any block is written, so epochs reorder freely; uniqueness is enforced here
-    if (!Number.isInteger(op.stamp) || op.stamp <= 0 || op.stamp > 0xffffffff) return
-    // envelopes that do not decode would stop every later audit
-    if (!sealed(op.wrapped)) return
-    const role = await getSignerRole(ctx.view, ctx.key)
-    const aside = !can(role, REMOVE)
-    // a reorder can take her rank after she wrote under her key: kept, what she wrote reads
-    if (aside && !(can(role, WRITE) && (await asides(ctx.view)))) {
-      throw CeroError.REFUSED('rotate', 'rotate requires the remove permission')
+    let decoded = null
+    if (op.wrapped?.byteLength) {
+      try {
+        decoded = c.decode(wraps, op.wrapped)
+      } catch {}
     }
-    const rows = await ctx.view.find(`@${ns}/${EPOCHS}`, {}).toArray()
-    const taken = rows.find((r) => r.stamp === op.stamp)
-    // one key per stamp: a counted rotation always lands, and takes it from one set aside
+    if (
+      !decoded ||
+      op.commit?.byteLength !== 32 ||
+      !Number.isInteger(op.stamp) ||
+      op.stamp <= 0 ||
+      op.stamp > 0xffffffff
+    ) {
+      return
+    }
+    const role = await roleOf(ctx)
+    const aside = !can(role, REMOVE)
+    must(
+      !aside || (can(role, WRITE) && (await hasSince(ctx.view, 'epoch', 'aside'))),
+      'rotate',
+      'rotate requires the remove permission'
+    )
+    const taken = (await allRows(ctx.view, epochsCol)).find((r) => r.stamp === op.stamp)
     if (taken && (aside || !taken.aside)) return
-    if (taken) await ctx.view.delete(`@${ns}/${EPOCHS}`, { epoch: taken.epoch })
-    // sequence numbers order epochs; concurrent rotations get consecutive sequences, both readable
-    const epoch = await bump(ctx.view, EPOCHS)
+    if (taken) await ctx.view.delete(epochsCol, { epoch: taken.epoch })
     const row = {
-      epoch,
+      epoch: await bump(ctx.view, EPOCHS),
       stamp: op.stamp,
       wrapped: op.wrapped,
       createdAt: op.createdAt || 0,
       commit: op.commit,
       aside
     }
-    await ctx.view.insert(`@${ns}/${EPOCHS}`, row)
-    // sealed before a removal it crossed, it names a device taken out since: one more is owed
-    if (!aside) await owe(ctx.view, (await outsider(ctx.view, op.wrapped)) ? 1 : 0)
+    await ctx.view.insert(epochsCol, row)
+    if (!aside) {
+      let seats = null
+      let outsider = false
+      for (const { id } of decoded) {
+        if ((await getDevice(ctx.view, id)) || (await rowOf(ctx.view, requests, id))?.promised) {
+          continue
+        }
+        if (!seats) {
+          seats = new Set()
+          for (const { keys } of await allRows(ctx.view, invites)) {
+            for (const key of keysOf(keys)) seats.add(keyId(key))
+          }
+        }
+        if (!seats.has(id)) {
+          outsider = true
+          break
+        }
+      }
+      await owe(ctx.view, outsider ? 1 : 0)
+    }
     ctx.touched?.push(EPOCHS)
-    // learned once its batch commits: a refused batch teaches no epoch, and a dry run commits nothing
     ctx.epochs?.push(row)
   })
 
-  const asides = async (view) => since?.types[`@${ns}/epoch`]?.aside <= (await versionOf(view))
-
-  // whether a rotation names a device with no seat and no promise where it lands. A promise row
-  // is one that stands: a removal takes those on its key, and past its invite a member withdraws it.
-  // The keys an open seat names are promised too, until their member comes: a key sealed to them
-  // owes no other
-  async function outsider(view, wrapped) {
-    let seats = null
-    for (const { id } of c.decode(wraps, wrapped)) {
-      if (await getDevice(view, id)) continue
-      if ((await view.get(requests, { id }))?.promised) continue
-      seats ??= await seatKeys(view)
-      if (!seats.has(id)) return true
-    }
-    return false
-  }
-
-  // the device keys the invites that stand name: only a seat names any
-  async function seatKeys(view) {
-    const ids = new Set()
-    for (const { keys } of await view.find(invites, {}).toArray()) {
-      for (const key of keysOf(keys)) ids.add(hid.encode(key))
-    }
-    return ids
-  }
-
-  // an owner or an admin moves the version, so a room never waits on one person's device, and only
-  // up: a lower one is no change and no error. The genesis batch raises first, before the member
-  // row it writes, so all of it runs at the version
   add('upgrade', async (op, ctx) => {
-    const runs = ctx.host.genesis || RANK[await getSignerRole(ctx.view, ctx.key)] >= RANK[ADMIN]
-    if (!runs) throw CeroError.REFUSED('upgrade')
-    if (op.version <= (await versionOf(ctx.view))) return
-    await ctx.view.insert(countersCol, { name: VERSION, value: op.version })
+    must(ctx.host.genesis || RANK[await roleOf(ctx)] >= RANK[ADMIN], 'upgrade')
+    if (op.version > (await versionOf(ctx.view))) {
+      await ctx.view.insert(countersCol, { name: VERSION, value: op.version })
+    }
   })
 
   add('del-device', async (op, ctx) => {
@@ -977,51 +1056,42 @@ export function makeDispatcher({
     if (device) await unseat(ctx, op.id, device)
   })
 
-  // a device row is the writer→role mapping, so memberId never comes off the wire; a core no
-  // member owns writes none, or any stranger's optimistic node would plant a device in the database
   const bind = async (ctx) => {
     const { memberId } = await author(ctx)
-    if (!memberId) throw CeroError.REFUSED('member')
+    must(memberId, 'member')
     return memberId
   }
-  // a device describes only itself: another's record, or a made-up id, would break removing it
-  const selfOnly = (op, ctx) => {
-    if (!ctx.key || op.id !== hid.encode(ctx.key)) throw CeroError.REFUSED('device')
-  }
-  // the device key and the chain stay what the admission proved, never what the row says
-  add('add-device', async (op, ctx) => {
+  const selfOnly = (op, ctx) => must(ctx.key && op.id === writerIdOf(ctx), 'device')
+
+  const saveSelfDevice = async (verb, op, ctx, existing, extra) => {
     selfOnly(op, ctx)
-    const existing = await getDevice(ctx.view, op.id)
-    const kept = { key: existing?.key, chain: existing?.chain }
-    await save(ctx, 'put', 'devices', { ...op, memberId: await bind(ctx), ...kept })
-  })
-  // another device of its member renames it while it stands, and changes nothing else of the row
+    await save(ctx, verb, 'devices', {
+      ...op,
+      memberId: await bind(ctx),
+      key: existing?.key,
+      chain: existing?.chain,
+      ...extra
+    })
+  }
+  add('add-device', async (op, ctx) =>
+    saveSelfDevice('put', op, ctx, await getDevice(ctx.view, op.id))
+  )
   add('set-device', async (op, ctx) => {
     const existing = await getDevice(ctx.view, op.id)
     const ts = op.updatedAt || 0
-    if (ctx.key && existing && op.id !== hid.encode(ctx.key)) {
-      const by = await getDevice(ctx.view, hid.encode(ctx.key))
-      if (!by?.memberId || by.memberId !== existing.memberId) throw CeroError.REFUSED('device')
-      if (existing.key && !(await stands(ctx.view, seatChain(existing)))) {
-        throw CeroError.REFUSED('removed')
-      }
-      await save(ctx, 'set', 'devices', { ...existing, name: op.name, updatedAt: ts })
-      return
+    const writerId = writerIdOf(ctx)
+    if (writerId && existing && op.id !== writerId) {
+      const by = await getDevice(ctx.view, writerId)
+      must(by?.memberId && by.memberId === existing.memberId, 'device')
+      must(!existing.key || (await stands(ctx.view, seatChain(existing))), 'removed')
+      return save(ctx, 'set', 'devices', { ...existing, name: op.name, updatedAt: ts })
     }
-    selfOnly(op, ctx)
-    const memberId = await bind(ctx)
-    await save(ctx, 'set', 'devices', {
-      ...op,
-      memberId,
-      key: existing?.key,
-      chain: existing?.chain,
+    await saveSelfDevice('set', op, ctx, existing, {
       createdAt: existing?.createdAt || op.createdAt || ts,
       updatedAt: ts
     })
   })
 
-  // a device of a member who stands asks for the keys it lacks, from its own core whether it
-  // writes or only reads: one row, at the address it asked with last, that only its own op closes
   add('ask-key', async (op, ctx) => {
     selfOnly(op, ctx)
     if (!isKey(op.reply)) return
@@ -1035,267 +1105,159 @@ export function makeDispatcher({
     await ctx.view.delete(asks, op)
   })
 
-  // a pass waits in a room both are in for the member it is sealed to: left by a member who
-  // writes, under her name, never over another, and taken out by either of them or by one who may
-  // remove
   add('add-pass', async (op, ctx) => {
-    const stored = ctx.view.get(passes, { id: op.id })
+    const stored = rowOf(ctx.view, passes, op.id)
     const who = await together(requireWrite(ctx), stored)
-    if (!(op.pass.byteLength <= MAX_PASS)) throw CeroError.REFUSED('pass')
-    if (await stored) throw CeroError.REFUSED('pass')
+    must(op.pass.byteLength <= MAX_PASS && !(await stored), 'pass')
     ctx.touched?.push(PASSES)
     await ctx.view.insert(passes, { ...op, by: who.memberId })
   })
   add('del-pass', async (op, ctx) => {
-    const row = await ctx.view.get(passes, { id: op.id })
+    const row = await rowOf(ctx.view, passes, op.id)
     if (!row) return
     const { memberId, role } = await author(ctx)
-    if (!memberId || (memberId !== row.to && memberId !== row.by && !can(role, REMOVE))) {
-      throw CeroError.REFUSED('pass')
-    }
+    must(memberId && (memberId === row.to || memberId === row.by || can(role, REMOVE)), 'pass')
     ctx.touched?.push(PASSES)
-    await ctx.view.delete(passes, { id: op.id })
+    await deleteRow(ctx.view, passes, op.id)
   })
 
-  // any WRITE member mints an invite, its rank capped at admission; an existing row is never
-  // overwritten, and altering or revoking one needs REMOVE
-  const invites = `@${ns}/invites`
-  const requests = `@${ns}/requests`
-  // an invite grants at most its minter's rank, or the join it admits would grant more
-  const capped = (r, record) => grants(r, record.role)
-  // a rotation is sealed to the keys an invite names: only a seat names any, the kind a removal spends first
   const named = ({ keys, to, secret, confirm, reuse }) =>
     !keys?.byteLength || (to && secret && !confirm && !reuse && keys.byteLength <= MAX_PASS)
+
   add('add-invite', async (op, ctx) => {
-    const stored = ctx.view.get(invites, { id: op.id })
+    const stored = rowOf(ctx.view, invites, op.id)
     const who = await together(requireWrite(ctx), stored)
-    if (await stored) throw CeroError.REFUSED('invite')
-    if (!capped(who.role, op)) throw CeroError.REFUSED('invite')
-    if (!named(op)) throw CeroError.REFUSED('invite')
+    must(!(await stored) && grants(who.role, op.role) && named(op), 'invite')
     await save(ctx, 'put', 'invites', op, { stored, who })
   })
   add('set-invite', async (op, ctx) => {
-    const r = await getSignerRole(ctx.view, ctx.key)
-    const existing = await ctx.view.get(invites, { id: op.id })
+    const role = await roleOf(ctx)
+    const existing = await rowOf(ctx.view, invites, op.id)
     if (!existing) return
     const next = { ...existing, ...op }
-    if (!can(r, REMOVE) || !capped(r, next) || !named(next)) throw CeroError.REFUSED('invite')
+    must(can(role, REMOVE) && grants(role, next.role) && named(next), 'invite')
     await save(ctx, 'set', 'invites', next)
   })
-  // a live invite is revoked; a spent one, deleted again once it ran out, is forgotten. Before, a
-  // second revoke, which two devices write as readily as one, keeps it: whoever holds it hears why
   add('del-invite', async (op, ctx) => {
-    const r = await getSignerRole(ctx.view, ctx.key)
-    const existing = await ctx.view.get(invites, { id: op.id })
+    const role = await roleOf(ctx)
+    const existing = await rowOf(ctx.view, invites, op.id)
     if (existing) {
-      if (!can(r, REMOVE) || !capped(r, existing)) throw CeroError.REFUSED('invite')
+      must(can(role, REMOVE) && grants(role, existing.role), 'invite')
       return spend(ctx, existing, 'revoked')
     }
-    const record = await ctx.view.get(spent, { id: op.id })
+    const record = await rowOf(ctx.view, spent, op.id)
     if (!record) return
-    if (!can(r, REMOVE)) throw CeroError.REFUSED('invite')
-    if (!record.expires || !(record.expires <= (ctx.ts || 0))) return
-    await ctx.view.delete(spent, { id: op.id })
+    must(can(role, REMOVE), 'invite')
+    if (record.expires && record.expires <= (ctx.ts || 0)) await deleteRow(ctx.view, spent, op.id)
   })
-  // its joins still waiting for a member are turned away with it, and the promises made under it
-  // withdrawn, unless it was used up by the join it let in; admitted ones are still owed their
-  // keys. Its id stays, and its secret, so a later join with it is opened and hears why
-  async function spend(ctx, invite, reason) {
-    const expires = invite.expires || 0
-    await drop(ctx, 'invites', invite.id)
-    const { secret, confirm } = invite
-    await ctx.view.insert(spent, { id: invite.id, reason, expires, secret, confirm })
-    // one made to a member went to her with the keys: unused, she holds them and no seat
-    if (invite.to && reason !== 'spent') await owe(ctx.view)
-    const kept = async (request) => {
-      if (!request.admitted) return false
-      if (!request.promised || reason === 'spent') return true
-      // a removal withdraws what no device claimed: a promise kept waits for a member to settle it
-      return reason === 'removed' && (request.accepted || sat(ctx.view, request))
-    }
-    for (const request of await ctx.view.find(requests, {}).toArray()) {
-      if (request.invite !== invite.id || (await kept(request))) continue
-      await forget(ctx, request)
-      await refuse(ctx, request, reason)
-    }
-  }
 
-  // a join turned away is answered at its reply address, under its invite. A writer with a request
-  // hears through that: one of the two per writer, or a denial could race its keys. A spent
-  // invite keeps the answer to its newest join alone, and a live one the newest to each identity
-  // it turns away as removed, so nobody holding one fills the log
-  async function refuse(
+  const requestRow = (invite, identity, deviceKey, writer, reply, ts) => ({
+    id: keyId(writer),
+    identity,
+    key: deviceKey,
+    invite: invite.id,
+    role: invite.role,
+    reply,
+    expires: invite.expires || 0,
+    createdAt: ts
+  })
+
+  async function admit(
     ctx,
-    { id, reply, expires, invite, identity = null },
-    reason,
-    last = false
+    { invite, identity, memberId, key: deviceKey, writer, reply, role, ts, proof, link = false }
   ) {
-    if (await ctx.view.get(requests, { id })) return
-    const rows = last ? await ctx.view.find(refusals, {}).toArray() : []
-    const same = (row) =>
-      identity ? row.identity && b4a.equals(row.identity, identity) : row.spent
-    for (const row of rows) {
-      if (row.invite === invite && same(row)) await ctx.view.delete(refusals, { id: row.id })
-    }
-    const row = { id, reply, reason, expires, invite, spent: last && !identity, identity }
-    await ctx.view.insert(refusals, row)
-  }
-  // from the version that has an invite's secret, whatever stamp a join carries
-  const bounded = async (view) => since?.types[`@${ns}/invite`]?.secret <= (await versionOf(view))
-  // from the version whose requests say a member accepted them
-  const marked = async (view) => since?.types[`@${ns}/request`]?.accepted <= (await versionOf(view))
-  // from the version whose refusals record who joined
-  const recorded = async (view) =>
-    since?.types[`@${ns}/refusal`]?.identity <= (await versionOf(view))
-
-  // the member, when new, and its device, seated when the member writes; its request stays until
-  // a member delivered the keys. The invite is spent unless it is reusable
-  async function admit(ctx, { invite, identity, key, writer, reply, role, ts, proof }) {
-    const memberId = hid.encode(identity)
-    if (await boundElsewhere(ctx.view, writer, memberId)) throw CeroError.REFUSED('member')
-    if (invite.secret) {
-      return promise(ctx, { invite, identity, key, writer, reply, role, ts, proof })
-    }
-    const member =
-      (await getMember(ctx.view, memberId)) ??
-      (await save(ctx, 'put', 'members', {
+    memberId ??= keyId(identity)
+    identity ??= hid.decode(memberId)
+    must(!(await boundElsewhere(ctx.view, writer, memberId)), 'member')
+    let member = (await getMember(ctx.view, memberId)) ?? null
+    if (!member && !link && !invite.secret) {
+      member = await save(ctx, 'put', 'members', {
         id: memberId,
         key: writer,
         role,
         createdAt: ts,
         updatedAt: ts
-      }))
-    if (can(member.role, WRITE)) await ctx.host.addWriter(writer, { isIndexer: true })
-    await seat(ctx, writer, memberId, ts, key, null, proof)
-    await save(ctx, 'put', 'requests', {
-      ...request(invite, identity, key, writer, reply, ts),
-      role,
-      admitted: true
-    })
-    if (!invite.reuse) await spend(ctx, invite, 'spent')
-  }
-
-  // a device of a member, linked by one of its devices: no member row, a seat under theirs with
-  // the chain the linking device wrote
-  async function admitDevice(ctx, { invite, memberId, key, proof, writer, reply, ts }) {
-    if (await boundElsewhere(ctx.view, writer, memberId)) throw CeroError.REFUSED('member')
-    const member = await getMember(ctx.view, memberId)
+      })
+    }
+    let extra = null
     if (invite.secret) {
-      const identity = hid.decode(memberId)
-      const { role } = member
-      return promise(ctx, { invite, identity, key, writer, reply, role, ts, proof })
+      const accepted = !!invite.confirm && (await hasSince(ctx.view, 'request', 'accepted'))
+      extra = { promised: true, proof, ...(accepted && { accepted }) }
+    } else {
+      if (can(member.role, WRITE)) await seatWriter(ctx, writer)
+      await seat(ctx, writer, memberId, ts, deviceKey, link ? proof : null, proof)
     }
-    if (can(member.role, WRITE)) await ctx.host.addWriter(writer, { isIndexer: true })
-    await seat(ctx, writer, memberId, ts, key, proof, proof)
     await save(ctx, 'put', 'requests', {
-      ...request(invite, hid.decode(memberId), key, writer, reply, ts),
-      role: member.role,
-      admitted: true
-    })
-    if (!invite.reuse) await spend(ctx, invite, 'spent')
-  }
-
-  // let in through an invite with an address of its own: admitted, with no member and no seat
-  // until a device of the identity, holding the keys, seats itself. With a link's chain for its
-  // proof, that one device
-  async function promise(ctx, { invite, identity, key, writer, reply, role, ts, proof }) {
-    // only an accept hands a promise an invite that waits
-    const accepted = !!invite.confirm && (await marked(ctx.view))
-    await save(ctx, 'put', 'requests', {
-      ...request(invite, identity, key, writer, reply, ts),
-      role,
+      ...requestRow(invite, identity, deviceKey, writer, reply, ts),
+      role: link ? member.role : role,
       admitted: true,
-      promised: true,
-      proof,
-      ...(accepted && { accepted })
+      ...extra
     })
     if (!invite.reuse) await spend(ctx, invite, 'spent')
   }
 
-  // what an identity was promised, the first made first
-  async function promised(view, identity) {
-    const rows = await view.find(requests, {}).toArray()
-    return rows
-      .filter((row) => row.promised && b4a.equals(row.identity, identity))
-      .sort((a, b) => a.index - b.index)
-  }
+  const turnAway = (ctx, id, join, invite, reason, last, identity = null) =>
+    refuse(
+      ctx,
+      { id, reply: join.reply, expires: invite.expires || 0, invite: invite.id, identity },
+      reason,
+      last
+    )
 
-  function request(invite, identity, key, writer, reply, ts) {
-    const expires = invite.expires || 0
-    const id = hid.encode(writer)
-    const { role } = invite
-    return { id, identity, key, invite: invite.id, role, reply, expires, createdAt: ts }
-  }
-
-  // null when it does not open: anyone may append a join. One that names its invite is sealed to
-  // that invite's own address, and only its row, live or spent, has the secret; the name in the
-  // clear is the one in the box
-  async function open(view, { box, invite }) {
-    const pair = invite ? await pairOf(view, b4a.toHex(invite)) : room()
-    if (!pair || !box?.byteLength) return null
-    try {
-      const plain = crypto.decrypt(box, pair)
-      const join = plain && c.decode(Join, plain)
-      if (join && invite && !b4a.equals(join.invite, invite)) return null
-      return join
-    } catch {
-      return null
-    }
-  }
-  async function pairOf(view, id) {
-    const row = (await view.get(invites, { id })) ?? (await view.get(spent, { id }))
-    return row?.secret ? keyPair(row.secret) : null
-  }
-
-  // the joiner's own core asks in: the invite proves it may, its device signs where the keys go
-  // and the proof's chain says whose device it is
   add('join', async (op, ctx) => {
-    const join = await open(ctx.view, op)
-    if (!join || !ctx.key) return
-    if (!Invite.proven(join.invite, ctx.key, join.signature)) return
+    let pair = room()
+    if (op.invite) {
+      const id = b4a.toHex(op.invite)
+      const row = (await rowOf(ctx.view, invites, id)) ?? (await rowOf(ctx.view, spent, id))
+      pair = row?.secret ? keyPair(row.secret) : null
+    }
+    let join = null
+    if (pair && op.box?.byteLength) {
+      try {
+        const plain = crypto.decrypt(op.box, pair)
+        const decoded = plain && c.decode(Join, plain)
+        if (decoded && (!op.invite || b4a.equals(decoded.invite, op.invite))) join = decoded
+      } catch {}
+    }
+    if (!join || !ctx.key || !Invite.proven(join.invite, ctx.key, join.signature)) return
     const signed = Identity.verify(join.proof, joining(ctx.dbKey, join.invite, ctx.key, join.reply))
     if (!signed) return
-    join.identity = signed.identity
-    const id = hid.encode(ctx.key)
-    const invite = await ctx.view.get(invites, { id: b4a.toHex(join.invite) })
-    const record = invite ?? (await ctx.view.get(spent, { id: b4a.toHex(join.invite) }))
-    // an invite with an address of its own is joined by name only
+    const id = writerIdOf(ctx)
+    const inviteId = b4a.toHex(join.invite)
+    const invite = await rowOf(ctx.view, invites, inviteId)
+    const record = invite ?? (await rowOf(ctx.view, spent, inviteId))
     if (record?.secret && !op.invite) return
     if (!invite) {
-      // an invite the database never held could be anyone's: nobody answers it
       if (!record) return
-      const turned = { id, reply: join.reply, expires: record.expires, invite: record.id }
-      return refuse(ctx, turned, record.reason, await bounded(ctx.view))
+      const last = await hasSince(ctx.view, 'invite', 'secret')
+      return turnAway(ctx, id, join, record, record.reason, last)
     }
     const ts = join.ts || 0
-    const memberId = hid.encode(join.identity)
+    const memberId = keyId(signed.identity)
     const known = await getMember(ctx.view, memberId)
-    const removal = known ? null : await ctx.view.get(removals, { id: memberId })
-    const out =
+    const removal = known ? null : await rowOf(ctx.view, removals, memberId)
+    if (
       (removal && (invite.index ?? 0) <= removal.index) ||
       !(await stands(ctx.view, Identity.chain(join.proof)))
-    if (out) {
-      const turned = { id, reply: join.reply, expires: invite.expires || 0, invite: invite.id }
-      const last = await recorded(ctx.view)
-      return refuse(ctx, { ...turned, identity: last ? join.identity : null }, 'removed', last)
+    ) {
+      const last = await hasSince(ctx.view, 'refusal', 'identity')
+      return turnAway(ctx, id, join, invite, 'removed', last, last ? signed.identity : null)
     }
-    // one made to a member lets in her devices alone
     if (invite.to && invite.to !== memberId) {
-      const turned = { id, reply: join.reply, expires: invite.expires || 0, invite: invite.id }
-      return refuse(ctx, { ...turned, identity: join.identity }, 'denied', true)
+      return turnAway(ctx, id, join, invite, 'denied', true, signed.identity)
     }
-    await ctx.view.delete(refusals, { id })
-    const gone = known ? null : await ctx.view.get(removals, { id: leftId(memberId) })
-    const older = gone && (invite.index ?? 0) <= gone.index
-    if ((invite.confirm || older) && !known) {
-      const waiting = request(invite, join.identity, signed.device, ctx.key, join.reply, ts)
-      // a promise it writes over was handed the keys
-      if ((await ctx.view.get(requests, { id }))?.promised) await owe(ctx.view)
-      return save(ctx, 'put', 'requests', { ...waiting, proof: join.proof })
+    await deleteRow(ctx.view, refusals, id)
+    const gone = known ? null : await rowOf(ctx.view, removals, leftId(memberId))
+    if ((invite.confirm || (gone && (invite.index ?? 0) <= gone.index)) && !known) {
+      if ((await rowOf(ctx.view, requests, id))?.promised) await owe(ctx.view)
+      return save(ctx, 'put', 'requests', {
+        ...requestRow(invite, signed.identity, signed.device, ctx.key, join.reply, ts),
+        proof: join.proof
+      })
     }
     await admit(ctx, {
       invite,
-      identity: join.identity,
+      identity: signed.identity,
       key: signed.device,
       writer: ctx.key,
       reply: join.reply,
@@ -1304,208 +1266,195 @@ export function makeDispatcher({
       proof: join.proof
     })
   })
-  // a waiting join, admitted at a role within the invite's and the accepter's; with a proof, as a
-  // device of the accepter's own identity, which its device attested
+
   add('accept', async (op, ctx) => {
-    const waiting = await ctx.view.get(requests, { id: op.id })
+    const waiting = await rowOf(ctx.view, requests, op.id)
     if (!waiting || waiting.admitted) return
-    const live = await ctx.view.get(invites, { id: waiting.invite })
-    // spent by this, it says a member let the join in, whatever it asked for itself
-    const invite = live && (await marked(ctx.view)) ? { ...live, confirm: true } : live
-    const r = await getSignerRole(ctx.view, ctx.key)
+    const live = await rowOf(ctx.view, invites, waiting.invite)
+    const invite =
+      live && (await hasSince(ctx.view, 'request', 'accepted')) ? { ...live, confirm: true } : live
+    const { memberId, role: authorRole } = await author(ctx)
     const role = op.role || invite?.role
-    if (!invite || !can(r, INVITE) || !grants(r, role) || !grants(invite.role, role)) {
-      throw CeroError.REFUSED('invite')
-    }
-    const { identity, key, reply, proof, createdAt: ts = 0 } = waiting
-    // a key removed since the join was made lets nobody in
-    if (!(await stands(ctx.view, [identity, ...chainOf(waiting)]))) {
-      throw CeroError.REFUSED('removed')
-    }
+    must(
+      invite && can(authorRole, INVITE) && grants(authorRole, role) && grants(invite.role, role),
+      'invite'
+    )
+    const { identity, key: deviceKey, reply, proof, createdAt: ts = 0 } = waiting
+    must(await requestStands(ctx.view, waiting), 'removed')
     const writer = hid.decode(op.id)
     if (op.proof) {
-      const memberId = await getSignerMember(ctx.view, ctx.key)
       const linked = Identity.verify(op.proof, null, hid.decode(memberId))
-      if (!linked || !b4a.equals(linked.device, key)) throw CeroError.REFUSED('device')
-      if (!(await stands(ctx.view, Identity.chain(op.proof)))) throw CeroError.REFUSED('removed')
-      return admitDevice(ctx, { invite, memberId, key, proof: op.proof, writer, reply, ts })
+      must(linked && b4a.equals(linked.device, deviceKey), 'device')
+      must(await stands(ctx.view, Identity.chain(op.proof)), 'removed')
+      return admit(ctx, {
+        invite,
+        memberId,
+        key: deviceKey,
+        proof: op.proof,
+        writer,
+        reply,
+        ts,
+        link: true
+      })
     }
-    await admit(ctx, { invite, identity, key, writer, reply, role, ts, proof })
+    await admit(ctx, { invite, identity, key: deviceKey, writer, reply, role, ts, proof })
   })
-  // a waiting join is turned away by one who may invite; a promise is withdrawn by one who may
-  // remove, since its joiner may hold the keys. Answered through the log like every refusal
+
   add('deny', async (op, ctx) => {
-    const row = await ctx.view.get(requests, { id: op.id })
+    const row = await rowOf(ctx.view, requests, op.id)
     if (!row || (row.admitted && !row.promised)) return
-    const [perm, rule] = row.promised ? [REMOVE, 'remove'] : [INVITE, 'invite']
-    if (!can(await getSignerRole(ctx.view, ctx.key), perm)) throw CeroError.REFUSED(rule)
-    // a promise its device claimed is settled: nobody is turned away and no keys are owed
+    const [permission, rule] = row.promised ? [REMOVE, 'remove'] : [INVITE, 'invite']
+    must(can(await roleOf(ctx), permission), rule)
     if (row.promised && (await sat(ctx.view, row))) return drop(ctx, 'requests', row.id)
     await forget(ctx, row)
     await refuse(ctx, row, op.reason || '')
   })
-  // the joiner's own core takes back its join while it waits: an accept that landed first stands
+
   add('cancel-join', async (op, ctx) => {
     selfOnly(op, ctx)
-    const row = await ctx.view.get(requests, { id: op.id })
+    const row = await rowOf(ctx.view, requests, op.id)
     if (row && !row.admitted) await drop(ctx, 'requests', row.id)
   })
-  // only a join writes a request
-  const joinsOnly = async () => {
-    throw CeroError.REFUSED('request')
-  }
+
+  const joinsOnly = () => must(false, 'request')
   add('add-request', joinsOnly)
   add('set-request', joinsOnly)
-  // a denial, or keys delivered. A promise dropped before the device it was made to sat under its
-  // member is one withdrawn: its joiner may hold the keys, so it takes the right to remove, unless
-  // a key of its chain was removed since
+
   add('del-request', async (op, ctx) => {
-    const r = await getSignerRole(ctx.view, ctx.key)
-    if (!can(r, INVITE)) throw CeroError.REFUSED('invite')
-    const row = await ctx.view.get(requests, { id: op.id })
+    const role = await roleOf(ctx)
+    must(can(role, INVITE), 'invite')
+    const row = await rowOf(ctx.view, requests, op.id)
     if (!row) return
     const open = row.promised && !(await sat(ctx.view, row))
-    const cut = open && !(await stands(ctx.view, [row.identity, ...chainOf(row)]))
-    if (open && !can(r, REMOVE) && !cut) throw CeroError.REFUSED('remove')
+    must(!open || can(role, REMOVE) || !(await requestStands(ctx.view, row)), 'remove')
     await drop(ctx, 'requests', op.id)
     if (open) await owe(ctx.view)
   })
-  async function sat(view, { identity, key }) {
-    const memberId = hid.encode(identity)
-    const devices = await view.find(`@${ns}/devices`, {}).toArray()
-    return devices.some((d) => d.memberId === memberId && d.key && b4a.equals(d.key, key))
-  }
-  // read by the joiner, or past its expiry with nobody waiting
+
   add('del-refusal', async (op, ctx) => {
-    if (!can(await getSignerRole(ctx.view, ctx.key), INVITE)) throw CeroError.REFUSED('invite')
-    await ctx.view.delete(refusals, { id: op.id })
+    must(can(await roleOf(ctx), INVITE), 'invite')
+    await deleteRow(ctx.view, refusals, op.id)
   })
 
-  add('add-file', async (op, ctx) => {
-    const stored = ctx.view.get(col('files'), { id: op.id })
-    const who = await together(requireWrite(ctx), stored)
-    requireOwn(who, await stored)
-    const row = {
-      id: op.id,
-      name: op.name ?? null,
-      memberId: who.memberId,
-      stamp: op.stamp ?? 0,
-      from: op.from ?? null
-    }
-    await save(ctx, 'put', 'files', row, { stored, who })
-  })
+  const putFile = upsert('files', COLLECTION, true)
+  add('add-file', (op, ctx) =>
+    putFile({ id: op.id, name: op.name ?? null, stamp: op.stamp ?? 0, from: op.from ?? null }, ctx)
+  )
   add('set-file', update('files', true))
   add('del-file', remove('files', true))
 
-  // held to its states on every peer, so a device with an older picture writes over no newer one
-  const held = (write) => async (op, ctx) => {
-    const was = await ctx.view.get(col('handles'), { id: op.id })
-    // a write naming no state keeps the row's, `in` on a new row: its device may read an older one
+  const heldHandle = (write) => async (op, ctx) => {
+    const was = await rowOf(ctx.view, col('handles'), op.id)
     if (!op.state) {
       if (was) {
-        const { reason, by, invite, writer } = was
-        Object.assign(op, { reason, by, invite, writer })
+        Object.assign(op, {
+          reason: was.reason,
+          by: was.by,
+          invite: was.invite,
+          writer: was.writer
+        })
       }
       op.state = was?.state || 'in'
     }
-    if (!moves(was, op)) throw CeroError.REFUSED('state')
+    must(moves(was, op), 'state')
     return write(op, ctx)
   }
-  add('add-handle', held(upsert('handles', COLLECTION, false)))
-  add('set-handle', held(update('handles', false)))
+  add('add-handle', heldHandle(upsert('handles', COLLECTION, false)))
+  add('set-handle', heldHandle(update('handles', false)))
   add('del-handle', async (op, ctx) => {
-    const was = await ctx.view.get(col('handles'), { id: op.id })
-    if (UNSETTLED.has(was?.state)) throw CeroError.REFUSED('state')
+    must(!UNSETTLED.has((await rowOf(ctx.view, col('handles'), op.id))?.state), 'state')
     return remove('handles', false)(op, ctx)
   })
 
-  for (const [name, info] of Object.entries(spec.meta?.refs || {})) {
-    if (info.internal) continue
-    if (info.kind === 'handle') continue
+  for (const [name, info] of Object.entries(refs)) {
+    if (info.internal || info.kind === 'handle') continue
     if (info.kind === ACTION) {
-      // an action does what its after hooks do; one with none here diverges this peer from those
-      // that ran them, so it surfaces
       add(name, async (op, ctx) => {
-        const fns = pick(name, ctx)
-        if (!fns?.after.length) return onerror(CeroError.UNKNOWN('action hook', name))
-        // an action is a write: a core no member owns, or a reader's optimistic op, runs none
+        const registered = pick(name, ctx)
+        if (!registered?.after.length) return onerror(CeroError.UNKNOWN('action hook', name))
         const who = await requireWrite(ctx)
-        await hooked(fns, { op: name, name, row: op }, ctx, () => {}, { who })
+        await hooked(registered, { op: name, name, row: op }, ctx, () => {}, { who })
       })
-      continue
-    }
-    if (info.kind === SINGLE) {
+    } else if (info.kind === SINGLE) {
       add(`set-${name}`, upsert(name, SINGLE, false))
-      // wipe the keyless single row (the dummy id in the op is ignored)
-      add(`del-${name}`, async (op, ctx) => {
-        const fns = pick('del', ctx)
-        const stored = fns ? ctx.view.findOne(col(name), {}) : null
-        const who = await together(requireWrite(ctx), stored)
-        const meta = { op: 'del', name, existing: await stored }
-        return hooked(fns, meta, ctx, () => ctx.view.delete(col(name), {}), { who })
-      })
-      continue
+      add(`del-${name}`, remove(name, false, true))
+    } else {
+      add(`set-${name}`, update(name, info.own))
+      add(`add-${name}`, upsert(name, COLLECTION, info.own))
+      add(`del-${name}`, remove(name, info.own))
     }
-    add(`set-${name}`, update(name, info.own))
-    add(`add-${name}`, upsert(name, COLLECTION, info.own))
-    add(`del-${name}`, remove(name, info.own))
   }
 
   return {
     encode,
     cut,
-    dispatch: async (value, ctx) => router.dispatch(await decode(value, ctx.stamp, ctx.view), ctx),
-    role: getSignerRole,
+    dispatch: async (value, ctx) => {
+      const op = await decode(value, ctx.stamp, ctx.view)
+      const base = ctx.baseView
+      if (base && sameHead(base, base.engine?.head?.() ?? null)) ctx.auth = roleCache
+      ctx.raw = value
+      return router.dispatch(op, ctx)
+    },
+    role: (view, writer, writerId) => roleOf({ view, key: writer, writerId }),
     stands,
     version: versionOf,
     built,
     async apply(nodes, view, host) {
       const dbKey = key()
-      const before = await built(view)
-      // a batch is one writer's contiguous run, so a refusal discards only that writer's ops
+      const cached = sameHead(view, view.engine?.head?.() ?? null)
+      if (!cached) roleCache.clear()
+      let authDirty = false
+      const before = cached ? lastBuilt : await built(view)
       const tx = view.transaction()
-      // host calls survive a discarded transaction, so they replay once the batch commits
       const calls = []
       const deferred = Object.create(host)
       deferred.addWriter = (...args) => void calls.push(['addWriter', args])
       deferred.removeWriter = (...args) => void calls.push(['removeWriter', args])
       const epochs = []
-      // refs hooks wrote, marked once their batch commits: a discarded batch, or a dry run, wakes nobody
       const touched = []
-      let refusal = null
-      let changed = false
       const landed = []
-      let version = null
+      const decodedOps = []
+      let refusal = null
+      let version = cached ? lastVersion : null
+      let writerKey = null
+      let writerId = null
+      const onAuthDirty = () => {
+        authDirty = true
+        roleCache.clear()
+      }
+
       for (const node of nodes) {
-        // the version as it stands at this node, an upgrade earlier in the batch included
         version ??= await versionOf(tx)
         const stamp = Math.min(node.version, version)
-        // replayed once this build reaches it
         if (stamp > contract()) {
           onskip(stamp)
           continue
         }
         try {
-          const seed = crypto.hash([node.key, c.encode(c.uint, node.length), node.value])
           const op = await decode(node.value, stamp, tx)
-          // the one op that moves it, landed or not: the next node reads it again
           if (op.name === upgrade) version = null
-          // never a clock: the node's time is the same on every peer
+          if (!writerKey || !b4a.equals(writerKey, node.key)) {
+            writerKey = node.key
+            writerId = node.key ? keyId(node.key) : null
+          }
           await router.dispatch(op, {
             view: tx,
             host: deferred,
             key: node.key,
+            writerId,
             dbKey,
-            seed,
+            auth: authDirty ? null : roleCache,
+            onAuthDirty,
+            node,
             ts: node.timestamp,
             stamp,
             epochs,
             touched
           })
           landed.push(node)
+          decodedOps.push(op)
         } catch (err) {
-          // anything but a refusal skips one node, so an older peer never drops a batch its newer neighbour applies
-          if (!isRefusal(err)) {
+          if (!(err?.isCeroError === true && err.code === 'REFUSED')) {
             onerror(err)
             continue
           }
@@ -1516,30 +1465,44 @@ export function makeDispatcher({
       if (refusal) {
         await tx.close()
         onerror(refusal)
-      } else {
-        changed = tx.updated()
-        // a view another build applied keeps its row until this device applies the log again; what
-        // it skipped follows this device, since a reorder takes it back in the view alone
-        const own = build()
-        const ours = !before || before.slice(0, 3).every((n, i) => n === own[i])
-        for (let i = 0; ours && i < BUILT.length; i++) {
-          if (before?.[i] === own[i]) continue
+        await view.flush()
+        if (authDirty) roleCache.clear()
+        return { landed: [], ops: [], changed: false, vouched: null, version: null }
+      }
+      const changed = tx.updated()
+      const own = build()
+      const ours = !before || (before[0] === own[0] && before[1] === own[1] && before[2] === own[2])
+      for (let i = 0; ours && i < BUILT.length; i++) {
+        if (before?.[i] !== own[i]) {
           await tx.insert(countersCol, { name: BUILT[i], value: own[i] })
         }
-        await tx.flush()
-        if (changed) for (const name of touched) touch(name)
-        // before apply() returns: autobee clears host.applying right after, and addWriter reads it
-        for (const [fn, args] of calls) await host[fn](...args)
-        for (const row of epochs) {
-          try {
-            await onepoch(row)
-          } catch (err) {
-            onerror(err)
-          }
+      }
+      version ??= await versionOf(tx)
+      await tx.flush()
+      if (changed) for (const name of touched) touch(name)
+      for (const [fn, args] of calls) await host[fn](...args)
+      for (const row of epochs) {
+        try {
+          await onepoch(row)
+        } catch (err) {
+          onerror(err)
         }
       }
       await view.flush()
-      return { landed: refusal ? [] : landed, changed }
+      lastView = view
+      lastHead = view.engine?.head?.() ?? null
+      lastBuilt = ours ? own : before
+      lastVersion = version
+      let vouched = null
+      if (!authDirty && nodes.length > 0) {
+        const last = nodes[nodes.length - 1]
+        const lastWriterId = writerKey && b4a.equals(writerKey, last.key) ? writerId : null
+        const info = lastWriterId ? roleCache.get(lastWriterId) : null
+        if (info && RANK[info.role] >= RANK[ADMIN]) {
+          vouched = { key: last.key, length: last.length }
+        }
+      }
+      return { landed, ops: decodedOps, changed, vouched, version }
     }
   }
 }

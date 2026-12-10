@@ -1,6 +1,6 @@
 import ReadyResource from 'ready-resource';
-/** @type {(key: string | Uint8Array) => Uint8Array} */
-export declare function toKey(key: string | Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBufferLike>;
+import { toKey } from '../lib/keys.js';
+export { toKey };
 /** @type {(key: string | Uint8Array) => string} */
 export declare function toId(key: string | Uint8Array<ArrayBufferLike>): string;
 export type Conn = {
@@ -82,6 +82,8 @@ export declare class Peers extends ReadyResource {
         publicKey: Uint8Array;
         secretKey: Uint8Array;
     };
+    /** @private */
+    _selfId;
     /** @type {Uint8Array[] | null} */
     relayThrough: Uint8Array[] | null;
     /** @type {Set<string>} The keys held, in hex. */
@@ -156,29 +158,17 @@ export declare class Peers extends ReadyResource {
      */
     resume(): Promise<void>;
     /** @private */
+    private _clearTimers;
+    /** @private */
     private _wanted;
-    /** @private */
-    private _relay;
-    /** @private */
-    private _now;
     /** @private */
     private _dial;
     /** @private */
-    private _accept;
-    /** @private */
     private _attach;
-    /** @private */
-    private _watch;
-    /** @private */
-    private _established;
     /** @private */
     private _pick;
     /** @private */
     private _closed;
-    /** @private */
-    private _retry;
-    /** @private */
-    private _update;
     /** @private */
     private _drop;
 }

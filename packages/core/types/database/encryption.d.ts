@@ -12,6 +12,21 @@ export declare function blobEpochKey(entropy: Uint8Array): Uint8Array;
  * @returns {string}
  */
 export declare function plainId(key: Uint8Array, index: number): string;
+/** @type {import('compact-encoding').Encoder<Array<{ id: string, box: Uint8Array }>>} */
+export declare const wraps: import('compact-encoding').Encoder<Array<{
+    id: string;
+    box: Uint8Array;
+}>>;
+/**
+ * Wire codec for locally persisted / pairing-delivered epoch secrets.
+ *
+ * @type {import('compact-encoding').Encoder<Array<{ epoch: number, stamp: number, entropy: Uint8Array }>>}
+ */
+export declare const epochEntries: import('compact-encoding').Encoder<Array<{
+    epoch: number;
+    stamp: number;
+    entropy: Uint8Array;
+}>>;
 /**
  * Prime a keyring from a local core's persisted epoch stash.
  *
@@ -42,21 +57,6 @@ export declare function seal(devices: Array<{
  * @returns {Generator<Uint8Array, void, unknown>}
  */
 export declare function opened(identity: import('../identity/index.js').Identity, id: string, wrapped: Uint8Array): Generator<Uint8Array, void, unknown>;
-/** @type {import('compact-encoding').Encoder<Array<{ id: string, box: Uint8Array }>>} */
-export declare const wraps: import('compact-encoding').Encoder<Array<{
-    id: string;
-    box: Uint8Array;
-}>>;
-/**
- * Wire codec for locally persisted / pairing-delivered epoch secrets.
- *
- * @type {import('compact-encoding').Encoder<Array<{ epoch: number, stamp: number, entropy: Uint8Array }>>}
- */
-export declare const epochEntries: import('compact-encoding').Encoder<Array<{
-    epoch: number;
-    stamp: number;
-    entropy: Uint8Array;
-}>>;
 /**
  * Per-database registry of rotation epochs.
  */
@@ -65,6 +65,8 @@ export declare class Keyring {
     entropies: Map<number, Uint8Array>;
     /** @type {Map<number, number>} stamp → apply-order sequence */
     seqs: Map<number, number>;
+    /** @type {Map<number, Uint8Array>} stamp → hash of its entropy, the commitment a row carries */
+    commits: Map<number, Uint8Array>;
     /** stamp used for new blocks, picked from the epoch rows (rotation.js) */
     current: number;
     /** sequence of the current epoch (0 = base era) */
@@ -73,6 +75,8 @@ export declare class Keyring {
     onchange: (() => void) | null;
     /** @type {((stamp: number) => Uint8Array | null) | null} asked for a key a block needs and it lacks */
     onmiss: ((stamp: number) => Uint8Array | null) | null;
+    /** @private */
+    _all;
     constructor();
     /** @returns {Array<{ epoch: number, stamp: number, entropy: Uint8Array }>} ascending by seq */
     all(): Array<{
@@ -128,6 +132,14 @@ export declare class EpochAutobee extends Autobee {
     getEntropy(id: number, ctx?: {
         key?: Uint8Array;
     }): Promise<Uint8Array>;
+    /**
+     * @template T
+     * @param {() => Promise<T>} pass
+     * @param {T} fallback  What a pass parked on an unknown epoch resolves.
+     * @returns {Promise<T>}
+     * @private
+     */
+    private _park;
     /** @private */
     private _bumpPendingWriters;
     /** @private */

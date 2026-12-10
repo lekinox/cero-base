@@ -27,7 +27,6 @@ export class Blobs extends ReadyResource {
     super()
     if (!store) throw CeroError.REQUIRED('store')
     if (!encryptionKey) throw CeroError.REQUIRED('encryptionKey')
-    // a network replicates its own store only: a core in another would never leave the device
     if (network && !network.replicates(store)) {
       throw CeroError.INVALID("store must be the network's store or a session of it")
     }
@@ -90,7 +89,6 @@ export class Blobs extends ReadyResource {
     this.hyperblobs = new Hyperblobs(this.core)
     await this.hyperblobs.ready()
 
-    // files ride the connections the network already has, and mirrors through attach
     if (this.network) this.network.attach(this.core)
   }
 

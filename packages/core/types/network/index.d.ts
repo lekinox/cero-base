@@ -1,7 +1,103 @@
 import ReadyResource from 'ready-resource';
-import { Discovery } from './discovery.js';
 /** @type {(topic: Uint8Array, channel: string | null) => Uint8Array} */
 export declare function channelTopic(topic: Uint8Array<ArrayBufferLike>, channel: string): Uint8Array<ArrayBufferLike>;
+export type Session = {
+    state: 'inactive' | 'pinned' | 'autostarted' | 'discovering' | 'destroyed';
+    active: boolean;
+    priority: number;
+    closing: Promise<void> | null;
+    discovery: {
+        refresh(): void;
+    } | null;
+    pin: () => void;
+    unpin: () => void;
+    discover: () => void;
+    flush: () => Promise<void>;
+    destroy: () => Promise<void>;
+    on: (event: string, listener: (session: Session) => void) => void;
+};
+/**
+ * @typedef {object} Session  The hyperjoin session a topic has, as far as cero uses it.
+ * @property {'inactive' | 'pinned' | 'autostarted' | 'discovering' | 'destroyed'} state
+ * @property {boolean} active
+ * @property {number} priority
+ * @property {Promise<void> | null} closing
+ * @property {{ refresh(): void } | null} discovery
+ * @property {() => void} pin
+ * @property {() => void} unpin
+ * @property {() => void} discover
+ * @property {() => Promise<void>} flush
+ * @property {() => Promise<void>} destroy
+ * @property {(event: string, listener: (session: Session) => void) => void} on
+ */
+/**
+ * Handle for one topic membership on a {@link Network}: a view on the session the topic has,
+ * shared by every join of it. Pinned, it announces and looks up until released; in the
+ * rotation, it announces while it holds a slot, ranked by its last touch.
+ */
+declare class Discovery {
+    network: Network;
+    /** @private */
+    entry;
+    /** @private */
+    _pinned;
+    /** @private */
+    _destroyed;
+    /**
+     * @param {import('./index.js').Network} network  Owning network.
+     * @param {import('./index.js').Entry} entry  The topic's session, shared by every join of it.
+     * @param {boolean} pin
+     */
+    constructor(network: import('./index.js').Network, entry: import('./index.js').Entry, pin: boolean);
+    /** @returns {Session} */
+    get session(): Session;
+    /** @returns {'inactive' | 'pinned' | 'autostarted' | 'discovering' | 'destroyed'} */
+    get state(): 'inactive' | 'pinned' | 'autostarted' | 'discovering' | 'destroyed';
+    /** @returns {boolean} Whether the topic announces or looks up right now. */
+    get active(): boolean;
+    /** @returns {boolean} */
+    get destroyed(): boolean;
+    /**
+     * Pin the topic and look up now: it announces and looks up until `deactivate()`, outside the
+     * rotation's budget.
+     *
+     * @returns {Promise<void>}
+     */
+    activate(): Promise<void>;
+    /**
+     * Unpin the topic: the rotation decides, by its last touch.
+     *
+     * @returns {Promise<void>}
+     */
+    deactivate(): Promise<void>;
+    /** The topic was just used: it ranks first, and announces from now until `idle` ms after its last use, slot or not. */
+    touch(): void;
+    /**
+     * The devices that held the topic before, by their network keys: each is dialed by its key whenever the
+     * topic is on the network, whether it announces the topic or not.
+     *
+     * @param {Uint8Array[]} keys
+     */
+    know(keys: Uint8Array[]): void;
+    /** Rank the topic last: it keeps a slot only while one is spare. */
+    release(): void;
+    /**
+     * Wait for the current announce or lookup to settle.
+     *
+     * @returns {Promise<void>}
+     */
+    flush(): Promise<void>;
+    /**
+     * Leave the topic, once every join of it has. Idempotent.
+     *
+     * @returns {Promise<void>}
+     */
+    destroy(): Promise<void>;
+    /** @private */
+    private _pin;
+    /** @private */
+    private _rank;
+}
 export type NetworkOpts = {
     /**
      * Custom DHT bootstrap nodes.
@@ -46,7 +142,7 @@ export type NetworkOpts = {
 };
 export type Entry = {
     id: string;
-    session: import('./discovery.js').Session;
+    session: Session;
     /**
      * The store session the replicator session lives on.
      */
@@ -89,7 +185,7 @@ export type Entry = {
  *
  * @typedef {object} Entry  One replicator session per topic, shared by every join of it.
  * @property {string} id
- * @property {import('./discovery.js').Session} session
+ * @property {Session} session
  * @property {import('corestore')} store  The store session the replicator session lives on.
  * @property {number} refs  Joins holding the topic.
  * @property {number} pins  Joins pinning it.
@@ -108,8 +204,10 @@ export declare class Network extends ReadyResource {
         port: number;
     }[];
     firewall: (remotePublicKey: Uint8Array, payload: unknown) => boolean;
-    relayThrough: any[];
+    relayThrough: Uint8Array<ArrayBufferLike>[];
     channel: string;
+    /** @private */
+    _channelBuf;
     /** @type {import('corestore')} */
     store: import('corestore');
     /** @type {Uint8Array[]} */
@@ -174,8 +272,6 @@ export declare class Network extends ReadyResource {
     inject(stream: import('streamx').Duplex, { isInitiator }?: {
         isInitiator?: boolean;
     }): import('@hyperswarm/secret-stream');
-    /** @private */
-    private _add;
     /**
      * Stop mirroring, before the databases close: blind peering reads storage for every database it
      * mirrors, so once it is closed none of its work outlives storage. `peering()` throws CLOSED
@@ -200,8 +296,6 @@ export declare class Network extends ReadyResource {
     flush({ timeout }?: {
         timeout?: number;
     }): Promise<void>;
-    /** @private */
-    private _flush;
     /**
      * Pause the network — keeps state, drops sockets. Idempotent.
      *
@@ -214,8 +308,6 @@ export declare class Network extends ReadyResource {
      * @returns {Promise<void>}
      */
     resume(): Promise<void>;
-    /** @private */
-    private _resume;
     /**
      * Join a 32-byte topic and return a Discovery handle. Pinned by default: it announces and
      * looks up now; `pin: false` leaves it to the rotation.
@@ -250,8 +342,6 @@ export declare class Network extends ReadyResource {
      */
     attach(core: import('hypercore') | import('autobee')): void;
     /** @private */
-    private _mirror;
-    /** @private */
     private _leave;
     /** @private */
     private _use;
@@ -262,17 +352,15 @@ export declare class Network extends ReadyResource {
     /** @private */
     private _dial;
     /** @private */
-    private _redial;
-    /** @private */
-    private _settle;
-    /** @private */
     private _refresh;
     /** @private */
     private _rotate;
-    /** @private */
+    /**
+     * @param {boolean} [refresh]  Each active topic queries again.
+     * @returns {Session[]}
+     * @private
+     */
     private _active;
-    /** @private */
-    private _lookup;
     /** @private */
     private _watch;
     /** @private */
@@ -280,3 +368,4 @@ export declare class Network extends ReadyResource {
     /** @private */
     private _errors;
 }
+export {};
