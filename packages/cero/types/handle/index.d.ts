@@ -204,6 +204,8 @@ export declare class Handle extends ReadyResource {
     /** @private */
     _coreKeys;
     /** @private */
+    _pruned;
+    /** @private */
     _offJoins;
     /** @private */
     _departing;
@@ -427,6 +429,7 @@ export declare class Handle extends ReadyResource {
      *
      * @param {string} id
      * @param {number} [stamp]
+     * @returns {boolean}  False while no key serves the file, its row or its epoch not here yet: try again.
      * @private
      */
     private _registerBlobCore;

@@ -5,6 +5,7 @@ import { onAbort, subscribe, isOptions } from '@cero-base/core/utils'
 import { CeroError } from '@cero-base/core/errors'
 
 import { LANES } from './line.js'
+import { resolvedFrom, changedPart } from './resolved.js'
 
 /**
  * @typedef {import('./refs.js').Ref} Ref
@@ -182,34 +183,72 @@ const typed = (row, name) => ({ data: row?.type === name ? row : null })
 // a list of handles is the ones the identity is in, unless it names a state
 const standing = (q) => (typeof q === 'string' || q?.state ? q : { ...q, state: 'in' })
 
+// whether a ref's rows name files to resolve here: across RPC the client has resolved them as it read
+function resolves(ref) {
+  if (ref.handle.rpc) return false
+  return ref.name === 'files' || !!ref.handle.store.refs?.[ref.name]?.files?.length
+}
+
 function resolveResult(ref, res) {
-  if (res == null || res.data == null) return res
+  if (res == null || res.data == null || !resolves(ref)) return res
   const data = Array.isArray(res.data)
-    ? res.data.map((row) => resolveRow(ref, row))
+    ? resolvedFrom(
+        res.data.map((row) => resolveRow(ref, row)),
+        res.data
+      )
     : resolveRow(ref, res.data)
   return { ...res, data }
 }
 
-function resolveRow(ref, row) {
+// `unserved` takes the row when a file it names has no key yet
+function resolveRow(ref, row, unserved) {
   if (!row || typeof row !== 'object') return row
-  if (ref.handle.rpc) return ref.handle._resolveRow(ref.name, ref.handle._refInfo(ref.name), row)
   const handle = ref.handle
   const resolve = (id, name, stamp) => {
-    handle._registerBlobCore(id, stamp)
+    if (!handle._registerBlobCore(id, stamp)) unserved?.add(row)
     return resolveFile(handle, id, name)
   }
   if (ref.name === 'files') {
     return { ...row, ...resolve(row.id, row.name, row.stamp) }
   }
-  const fields = handle.store.refs?.[ref.name]?.files
-  if (!fields || !fields.length) return row
-  const out = { ...row }
-  for (const f of fields) {
-    const v = out[f]
+  // a row that names no file is handed on as it is: only one with a file to resolve is copied
+  let out = null
+  for (const f of handle.store.refs[ref.name].files) {
+    const v = row[f]
     if (v == null) continue
+    out ??= { ...row }
     out[f] = resolve(v)
   }
-  return out
+  return out ?? row
+}
+
+// A watched list resolves the rows that changed since its last snapshot and keeps the others as it resolved
+// them. A file with no key yet is tried again at every snapshot, and every file once a closing handle took keys.
+function resolving(ref) {
+  if (!resolves(ref)) return (res) => res
+  const root = ref.handle.root
+  const unserved = new Set()
+  let held = []
+  let out = []
+  let pruned = root._pruned
+  return (res) => {
+    if (res == null || !Array.isArray(res.data)) return resolveResult(ref, res)
+    if (pruned !== root._pruned) {
+      pruned = root._pruned
+      unserved.clear()
+      held = []
+      out = []
+    }
+    const part = changedPart(held, res.data)
+    for (let i = part.start; i < part.start + part.drop; i++) unserved.delete(held[i])
+    const again = [...unserved]
+    unserved.clear()
+    for (const row of again) resolveRow(ref, row, unserved)
+    const fresh = part.rows.map((row) => resolveRow(ref, row, unserved))
+    out = out.slice(0, part.start).concat(fresh, out.slice(part.start + part.drop))
+    held = res.data
+    return { ...res, data: resolvedFrom(out.slice(), held) }
+  }
 }
 
 /**
@@ -293,7 +332,7 @@ function source(ref, q) {
     return { src: parentStore(ref).watch('handles', ofType(ref, standing(q))), map }
   }
   if (ref.name === 'handles') q = standing(q)
-  return { src: ref.handle.store.watch(ref.name, q), map: (res) => resolveResult(ref, res) }
+  return { src: ref.handle.store.watch(ref.name, q), map: resolving(ref) }
 }
 
 // snapshots are idempotent: a slow reader gets only the newest

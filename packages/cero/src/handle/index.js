@@ -149,6 +149,8 @@ export class Handle extends ReadyResource {
     /** @private */
     this._coreKeys = parent ? null : new Map()
     /** @private */
+    this._pruned = 0 // on the root: how many times a closing handle took keys out of _coreKeys
+    /** @private */
     this._offJoins = null
     /** @private */
     this._departing = parent ? null : new Map()
@@ -399,6 +401,7 @@ export class Handle extends ReadyResource {
       if (b.key) this.root._coreKeys.delete(b4a.toHex(b.key))
     }
     for (const hex of this._blobKeys || []) this.root._coreKeys.delete(hex)
+    this.root._pruned++
     this._disown()
     for (const r of [...this._kept]) r.destroy?.()
     this._kept.clear()
@@ -1058,15 +1061,16 @@ export class Handle extends ReadyResource {
    *
    * @param {string} id
    * @param {number} [stamp]
+   * @returns {boolean}  False while no key serves the file, its row or its epoch not here yet: try again.
    * @private
    */
   _registerBlobCore(id, stamp) {
-    if (!id || !this.root?._coreKeys) return
+    if (!id || !this.root?._coreKeys) return true
     try {
       // a row's stamp keys its own file: a member's row cannot pick the key of another's on the same core
       const { coreKey, blobId, type } = decodeId(id)
       // a core this device keys itself serves every file on it
-      if (this.root._coreKeys.has(b4a.toHex(coreKey))) return
+      if (this.root._coreKeys.has(b4a.toHex(coreKey))) return true
       const entry = fileEntry(coreKey, blobId, servedType(type) === type ? type : UNSERVED)
       if (!this.root._coreKeys.has(entry)) {
         // no stamp on a file-field value, look it up (fire-and-forget, idempotent)
@@ -1077,10 +1081,10 @@ export class Handle extends ReadyResource {
               if (data && !this.closing && !this.closed) this._registerBlobCore(id, data.stamp || 0)
             })
             .catch(safetyCatch)
-          return
+          return false
         }
         const key = this._blobCoreKey(stamp)
-        if (!key) return // unknown epoch — this device is not entitled to the core
+        if (!key) return false // unknown epoch — this device is not entitled to the core
         this.root._coreKeys.set(entry, key)
       }
       // remember which handle read it, so close prunes the entry
@@ -1088,6 +1092,7 @@ export class Handle extends ReadyResource {
     } catch {
       // ignore invalid ids
     }
+    return true
   }
 
   /**
