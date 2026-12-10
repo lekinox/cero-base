@@ -1,5 +1,5 @@
 import ReadyResource from 'ready-resource';
-import { toKey } from '../lib/ids.js';
+import { toKey } from '../lib/keys.js';
 export { toKey };
 /** @type {(key: string | Uint8Array) => string} */
 export declare function toId(key: string | Uint8Array<ArrayBufferLike>): string;

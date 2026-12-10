@@ -4,16 +4,13 @@ import { Readable } from 'streamx'
 import { ROLE_PERMS, RANK, QUERY_RESERVED, WRITE, INVITE, ASSIGN, REMOVE } from './constants.js'
 import { CeroError } from './errors.js'
 
-// can() callers need the capability names, and constants.js is not public
 export { WRITE, INVITE, ASSIGN, REMOVE } from './constants.js'
 
 const PERMS = new Set([WRITE, INVITE, ASSIGN, REMOVE])
 
-// binding the db key makes an admission unreplayable across databases
 const ADD_WRITER_TAG = b4a.from('cero/add-writer')
 const JOIN_TAG = b4a.from('cero/join')
 
-// fields the write path stamps itself, always allowed
 const SYSTEM_FIELDS = new Set(['id', 'memberId', 'index', 'createdAt', 'updatedAt'])
 
 /** @type {(dbKey: Uint8Array, writer: Uint8Array, appender: Uint8Array) => Uint8Array} */
@@ -21,7 +18,6 @@ export function admission(dbKey, writer, appender) {
   return b4a.concat([ADD_WRITER_TAG, dbKey, writer, appender])
 }
 
-// what a joiner's identity signs: this database, this invite, this writer, where the keys go
 /** @type {(dbKey: Uint8Array, invite: Uint8Array, writer: Uint8Array, reply: Uint8Array) => Uint8Array} */
 export function joining(dbKey, invite, writer, reply) {
   return b4a.concat([JOIN_TAG, dbKey, invite, writer, reply])
@@ -38,12 +34,10 @@ export function can(role, perm) {
   if (!PERMS.has(perm)) {
     throw CeroError.INVALID(`'${perm}' is not a permission: write, invite, assign or remove`)
   }
-  // an own key only: a role named after an object's own keys (constructor, __proto__) is none
   const perms = Object.hasOwn(ROLE_PERMS, role) ? ROLE_PERMS[role] : null
   return !!perms && (perms.includes('*') || perms.includes(perm))
 }
 
-// an unknown role grants nothing; callers taking a role from an app must check it
 /** @type {(role: string) => boolean} */
 export function isRank(role) {
   return typeof role === 'string' && Object.hasOwn(RANK, role)
@@ -91,7 +85,6 @@ export function subscribe({ get, watch }) {
     stream.push(data)
   }
 
-  // one get() in flight; ticks mid-read fold into a single trailing re-read
   let running = false
   let dirty = false
   const push = async () => {
@@ -120,7 +113,6 @@ export function subscribe({ get, watch }) {
   return stream
 }
 
-// the only plain characters with an accent to take off are ^ and `
 const ACCENTED = /[^\x20-\x5d\x5f\x61-\x7e]/
 
 function fold(s) {
@@ -145,7 +137,6 @@ export function searchHit(row, term, fields) {
 let folding = ''
 let folded = []
 
-// a search folds one term for every row it reads
 function terms(term) {
   const text = String(term)
   if (text !== folding) {
@@ -157,7 +148,6 @@ function terms(term) {
 
 /** @param {Record<string, unknown>} row @param {string[]} folded @param {string[]} [fields] */
 function hits(row, folded, fields) {
-  // ids are random z32: any term can occur in one
   const keys = fields && fields.length ? fields : Object.keys(row).filter((k) => !IDS.has(k))
   if (folded.length === 1) {
     for (const key of keys) {
@@ -198,7 +188,6 @@ export function filter(rows, query) {
     return !folded || hits(row, folded, fields)
   }
 
-  // one pass that stops at the limit, from the end when reversed
   const max = Number.isInteger(limit) && limit >= 0 ? limit : Infinity
   const out = []
   const step = reverse ? -1 : 1

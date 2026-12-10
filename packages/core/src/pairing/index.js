@@ -25,18 +25,17 @@ import { wrap } from '../database/envelope.js'
 import { chainOf, linkOf } from '../database/dispatch.js'
 import { getEncoding } from '../lib/spec/index.js'
 import { CeroError } from '../lib/errors.js'
-import { keyId, toCurvePk, tryDecode, keyedTurn } from '../lib/ids.js'
+import { keyId } from '../lib/keys.js'
+import { tryDecode } from '../lib/encoding.js'
+import { keyedTurn } from '../lib/wait.js'
 import { can, grants, isRank, isOptions, joining, INVITE, REMOVE } from '../lib/utils.js'
 import { NAMESPACE, MEMBER, REFUSALS, SPENT, ASKS, MAX_PASS } from '../lib/constants.js'
 
 const Join = getEncoding('@cero/join')
 const PassEncoding = getEncoding('@cero/pass')
-// what a sync follows in the log
 const WATCHED = ['*', 'invites', 'requests', 'members', 'devices', ASKS]
 const MAX_DELAY = 2 ** 31 - 1
-// the cancel being appended, by writer: two at once on one writer append it once
 const cancels = new Map()
-// the join being written, by writer: two at once on one writer write it once
 const writing = new Map()
 
 /**
@@ -63,12 +62,12 @@ function checkRole(role) {
  * What does not encode, or decode, is no pass.
  *
  * @template T
- * @param {() => T} fn
+ * @param {() => T} task
  * @returns {T}
  */
-function wirePass(fn) {
+function wirePass(task) {
   try {
-    return fn()
+    return task()
   } catch (err) {
     throw CeroError.INVALID(`not a pass: ${err.message}`)
   }
@@ -125,9 +124,7 @@ function seal(devices, fields) {
   for (const { key } of devices) {
     try {
       boxes.push({ id: keyId(key), box: Identity.seal(key, message) })
-    } catch {
-      // not a point on the curve: no device holds its secret
-    }
+    } catch {}
   }
   return c.encode(wraps, boxes)
 }
@@ -163,12 +160,13 @@ function fits(devices, fields) {
   const widest = Number.MAX_SAFE_INTEGER
   const address = Identity.randomKeyPair().publicKey
   const link = { key, length: widest }
-  const at = { version: STAMPED, expires: widest, stamp: widest, own: true }
-  const invite = new Invite({ ...at, key, address, seed: key, link }).toString()
+  const stamped = { version: STAMPED, expires: widest, stamp: widest, own: true }
+  const invite = new Invite({ ...stamped, key, address, seed: key, link }).toString()
   const message = wirePass(() => c.encode(PassEncoding, checkedPass({ ...fields, invite })))
-  // sized as seal writes it, without sealing: a box is its message and the seal around it
   const box = b4a.alloc(message.byteLength + sodium.crypto_box_SEALBYTES)
-  const boxes = devices.filter((d) => toCurvePk(d.key)).map((d) => ({ id: keyId(d.key), box }))
+  const boxes = devices
+    .filter((device) => Identity.sealable(device.key))
+    .map((device) => ({ id: keyId(device.key), box }))
   const state = c.state()
   wraps.preencode(state, boxes)
   return state.end <= MAX_PASS
@@ -238,11 +236,11 @@ export class Pairing extends ReadyResource {
     /** Whether this device answers the database's joins: it may invite, and invites or joiners owed an answer exist. */
     this.serving = false
     /** @private */
-    this._replies = new Map() // writer id → the Post offering its keys
+    this._replies = new Map()
     /** @private */
-    this._denials = new Map() // writer id → the Post telling why its join was turned away
+    this._denials = new Map()
     /** @private */
-    this._keys = new Map() // writer id → the Post sending a device the keys it asked for
+    this._keys = new Map()
     /** @private */
     this._inbox = null
     /** @private */
@@ -299,7 +297,6 @@ export class Pairing extends ReadyResource {
 
   /** @private */
   _list(name) {
-    // a sync still running once its database closed ends as closed, as its other reads do
     this.db.guard()
     return this.db.view.find(`@${this.db.ns}/${name}`, {}).toArray()
   }
@@ -313,7 +310,6 @@ export class Pairing extends ReadyResource {
   async invite(opts = {}) {
     if (!isOptions(opts)) throw CeroError.INVALID('invite options are an object')
     const { role = MEMBER, ttl = 0, reuse = false, confirm = false, data = null } = opts
-    // a member's id as its row has it, from any form of the identity's key
     let to = null
     if (opts.to != null) {
       try {
@@ -327,26 +323,18 @@ export class Pairing extends ReadyResource {
     }
     await this._ready()
     const inviteSince = this.db.meta.since?.types[`@${this.db.ns}/invite`] ?? {}
-    // the encoder drops a field the built spec lacks: the invite would let anyone in
     if (to && !('to' in inviteSince)) throw CeroError.UNSUPPORTED("'to' in 'invites'")
-    // an invite is a capability: capped at our own rank, or apply would drop the mismatch silently
     checkRole(role)
     const me = (await this.db.get('members', this.db.identity.id)).data
-    // no member row yet = genesis, nothing to cap
     if (me && !grants(me.role, role)) {
       throw CeroError.DENIED(null, `role '${role}' exceeds your own role '${me.role}'`)
     }
-    // a rank above member is handed out once
     if (reuse && !grants(MEMBER, role)) {
       throw CeroError.INVALID(`a reusable invite admits at most member, not '${role}'`)
     }
 
-    // a field of an invite's row the built spec has and the database's version has reached: a write
-    // carrying one it has not is refused
-    const ver = await this.db.dispatcher.version(this.db.view)
-    // an invite's own address needs its secret on its row: none where the built spec has no such
-    // field, or the database's version has not reached it, and the invite carries the room's address
-    const secret = inviteSince.secret <= ver ? crypto.randomBytes(32) : null
+    const version = await this.db.dispatcher.version(this.db.view)
+    const secret = inviteSince.secret <= version ? crypto.randomBytes(32) : null
     const invite = Invite.create({
       ttl,
       data,
@@ -366,8 +354,8 @@ export class Pairing extends ReadyResource {
           createdAt: Date.now(),
           secret,
           to,
-          // only an invite with an address of its own is spent by a removal before its rotation is sealed
-          keys: to && secret && opts.keys && inviteSince.keys <= ver ? b4a.concat(opts.keys) : null
+          keys:
+            to && secret && opts.keys && inviteSince.keys <= version ? b4a.concat(opts.keys) : null
         }
       ]
     ])
@@ -385,7 +373,6 @@ export class Pairing extends ReadyResource {
    */
   async revoke(invite) {
     await this._ready()
-    // apply refuses a revoke below REMOVE
     const me = (await this.db.get('members', this.db.identity.id)).data
     if (me && !can(me.role, REMOVE)) {
       throw CeroError.DENIED(null, 'revoking an invite needs the remove permission')
@@ -394,9 +381,7 @@ export class Pairing extends ReadyResource {
     if (!id) {
       try {
         id = b4a.toHex(Invite.parse(invite).id)
-      } catch {
-        // neither a row nor a code: no invite to name
-      }
+      } catch {}
     }
     if (!id || !(await this.db.get('invites', id)).data) return false
     await this.db.call('del-invite', { id })
@@ -414,7 +399,6 @@ export class Pairing extends ReadyResource {
    */
   async accept(id, { role, proof = null } = {}) {
     const invite = await this._waiting(id)
-    // apply has no clock: it would admit past the expiry
     if (expired(invite)) throw CeroError.EXPIRED()
     role = role || invite.role
     checkRole(role)
@@ -439,7 +423,6 @@ export class Pairing extends ReadyResource {
     await this.db.call('deny', { id, reason })
   }
 
-  // the invite of a join nobody has answered yet
   /** @private */
   async _waiting(id) {
     const { data: row } = await this.db.get('requests', id)
@@ -448,7 +431,6 @@ export class Pairing extends ReadyResource {
     return invite
   }
 
-  // follow the log: the invites that ran out, the answers owed
   /** @private */
   async _sync() {
     const [{ data: me }, { data: invites }, { data: requests }, refusals, spent] =
@@ -461,16 +443,11 @@ export class Pairing extends ReadyResource {
       ])
     if (this.closing || this.closed) return
     const role = me?.role
-    // behind, this device's view of the room is stale: it answers no join until it updates
     const inviter = can(role, INVITE) && this.db.behind === null
-    // a promise is settled here once it is kept or void, never by a read of its keys
     const done = inviter ? await this._done(requests) : []
     for (const { id } of done) await this._call('del-request', id)
-    // one reading of the clock for what is dropped and for the next wake: what runs out between
-    // the two would be neither dropped nor waited for
     const now = Date.now()
     const canRemove = can(role, REMOVE)
-    // apply has no clock: past its invite, a promise nobody kept is withdrawn here
     if (inviter && canRemove) {
       for (const row of requests) {
         if (row.promised && expired(row, now)) {
@@ -478,32 +455,25 @@ export class Pairing extends ReadyResource {
         }
       }
     }
-    const allInvites = [...invites, ...spent]
-    // past its expiry an invite is dropped, so the log stops admitting, and a spent one
-    // forgotten, since no joiner uses it past then
+    const invitesAndSpent = [...invites, ...spent]
     if (canRemove) {
-      for (const row of allInvites) if (expired(row, now)) await this._call('del-invite', row.id)
+      for (const row of invitesAndSpent) {
+        if (expired(row, now)) await this._call('del-invite', row.id)
+      }
     }
-    this._arm([...allInvites, ...requests], now)
-    const doneSet = new Set(done)
-    // an admission is owed its keys until they are read; a promise, until done or past its invite
-    const owed = inviter
-      ? requests.filter(
-          (row) => row.admitted && !(row.promised && (doneSet.has(row) || expired(row)))
-        )
-      : []
+    this._arm([...invitesAndSpent, ...requests], now)
+    const settled = new Set(done)
+    const over = (row) => row.promised && (settled.has(row) || expired(row))
+    const owed = inviter ? requests.filter((row) => row.admitted && !over(row)) : []
     const refused = inviter ? refusals : []
-    await this._answer(owed, refused, role, new Map(allInvites.map((row) => [row.id, row.secret])))
+    const secrets = new Map(invitesAndSpent.map((row) => [row.id, row.secret]))
+    await this._answer(owed, refused, role, secrets)
     await this._deliver(await this._list(ASKS))
-    // one made for a member owes no answer: her device joins with the keys it was handed
-    this.serving =
-      inviter &&
-      (invites.some((row) => !row.to && !expired(row)) || owed.length > 0 || refused.length > 0)
+    const live = invites.some((row) => !row.to && !expired(row))
+    this.serving = inviter && (live || owed.length > 0 || refused.length > 0)
     this.emit('serving', this.serving)
   }
 
-  // the promises kept, the device each was made to sits under the member it was made to, and
-  // those void, their chain standing no more as the log reads it
   /** @private */
   async _done(requests) {
     const promised = requests.filter((row) => row.promised)
@@ -513,8 +483,10 @@ export class Pairing extends ReadyResource {
     const { dispatcher, view } = this.db
     const done = []
     for (const row of promised) {
-      const id = keyId(row.identity)
-      const seated = devices.some((d) => d.memberId === id && d.key && b4a.equals(d.key, row.key))
+      const memberId = keyId(row.identity)
+      const seated = devices.some(
+        (device) => device.memberId === memberId && device.key && b4a.equals(device.key, row.key)
+      )
       if (seated || !(await dispatcher.stands(view, [row.identity, ...chainOf(row)]))) {
         done.push(row)
       }
@@ -522,12 +494,10 @@ export class Pairing extends ReadyResource {
     return done
   }
 
-  // wakes the next _sync just past the nearest expiry: expired() only holds after it
   /** @private */
   _arm(rows, now) {
     clearTimeout(this._expiry)
     this._expiry = null
-    // a sync that awaited past close arms nothing: _close cleared the timer already
     if (this.closing || this.closed) return
     let next = Infinity
     for (const row of rows) {
@@ -540,30 +510,21 @@ export class Pairing extends ReadyResource {
     )
   }
 
-  // an admitted joiner is offered its keys, and a refused one the reason, by every inviter device
-  // online, until one is read. Past the invite's expiry the joiner has given up: the answer owed to
-  // an extra device of a member is dropped, a member who can remove drops a new one, and a refused
-  // one is forgotten. A promised joiner is offered its keys until its device has seated itself: a
-  // read settles nothing. An answer under an invite that has a secret is tagged with it
   /** @private */
   async _answer(owed, refused, role, secrets) {
-    // a device linked under a member reads its chain off its seat, or off the promise of one
     const proofs = new Map()
     for (const { id, promised, proof } of owed) {
-      proofs.set(
-        id,
-        (promised ? linkOf(proof) : (await this.db.get('devices', id)).data?.proof) ?? null
-      )
+      const chain = promised ? linkOf(proof) : (await this.db.get('devices', id)).data?.proof
+      proofs.set(id, chain ?? null)
     }
-    // an answer under an invite with a secret follows the tag it makes with the reply address
-    const sealRow = (row, body) => {
-      const msg = c.encode(Response, body)
+    const encodeAnswer = (row, body) => {
+      const message = c.encode(Response, body)
       const secret = secrets.get(row.invite)
-      const proof = secret ? tag(msg, Mailbox.keyPair(secret).secretKey, row.reply) : null
-      return proof ? b4a.concat([proof, msg]) : msg
+      const answerTag = secret ? tag(message, Mailbox.keyPair(secret).secretKey, row.reply) : null
+      return answerTag ? b4a.concat([answerTag, message]) : message
     }
     const keys = (row) =>
-      sealRow(row, {
+      encodeAnswer(row, {
         status: STATUS_ACCEPTED,
         reason: '',
         key: this.db.key,
@@ -572,7 +533,7 @@ export class Pairing extends ReadyResource {
         proof: proofs.get(row.id)
       })
     const denied = (row) =>
-      sealRow(row, {
+      encodeAnswer(row, {
         status: STATUS_DENIED,
         reason: row.reason,
         key: null,
@@ -580,17 +541,19 @@ export class Pairing extends ReadyResource {
         epochs: null
       })
 
-    // only a device that read its keys covers another: unread ones would keep each other in
     const unread = new Map(owed.map((row) => [row.id, row]))
     const expiredOwed = this._offer(this._replies, owed, keys, 'del-request')
     if (expiredOwed.length) {
       const { data: devices } = await this.db.get('devices')
       for (const row of expiredOwed) {
-        const id = keyId(row.identity)
-        const others = devices.filter((d) => d.memberId === id && d.id !== row.id)
-        if (others.some((d) => !unread.has(d.id))) await this._call('del-request', row.id)
-        else if (others.every((d) => expired(unread.get(d.id))) && can(role, REMOVE)) {
-          await this._call('del-member', id)
+        const memberId = keyId(row.identity)
+        const others = devices.filter(
+          (device) => device.memberId === memberId && device.id !== row.id
+        )
+        if (others.some((device) => !unread.has(device.id))) {
+          await this._call('del-request', row.id)
+        } else if (others.every((device) => expired(unread.get(device.id))) && can(role, REMOVE)) {
+          await this._call('del-member', memberId)
         }
       }
     }
@@ -599,40 +562,27 @@ export class Pairing extends ReadyResource {
     }
   }
 
-  // a device that asked for the keys it lacks is sent them by every seated device that holds any,
-  // inviter or not, and again once that one learns another. Nothing is settled by it: the device
-  // that asked closes its own row, once it opens the newest key
   /** @private */
   async _deliver(asks) {
-    // a sync that awaited past close sends and receives nothing: _close closed them already
     if (this.closing || this.closed) return
     const { db } = this
     const me = db._writerId || keyId(db.writerKey)
     const epochs = db.keyring.all()
-    // the devices of the members who stand, by id
     let seats = new Set()
     if (asks.length > 0 && db.behind === null) {
       const [{ data: members }, { data: devices }] = await Promise.all([
         db.get('members'),
         db.get('devices')
       ])
-      const standing = new Set(members.map((m) => m.id))
-      seats = new Set(devices.filter((d) => standing.has(d.memberId)).map((d) => d.id))
+      const standing = new Set(members.map((member) => member.id))
+      const seated = devices.filter((device) => standing.has(device.memberId))
+      seats = new Set(seated.map((device) => device.id))
     }
-    const stampTag = epochs.map((e) => e.stamp).join()
-    const rows =
-      epochs.length > 0 && seats.has(me)
-        ? asks
-            .filter((row) => row.id !== me && seats.has(row.id))
-            // offered again when what this device holds changed
-            .map(({ id, reply }) => ({
-              id,
-              reply,
-              invite: stampTag,
-              promised: true,
-              expires: 0
-            }))
-        : []
+    const heldStamps = epochs.map((epoch) => epoch.stamp).join()
+    const sends = epochs.length > 0 && seats.has(me)
+    const rows = asks
+      .filter((row) => sends && row.id !== me && seats.has(row.id))
+      .map(({ id, reply }) => ({ id, reply, invite: heldStamps, promised: true, expires: 0 }))
     const answer = c.encode(Response, {
       status: STATUS_ACCEPTED,
       reason: '',
@@ -641,13 +591,9 @@ export class Pairing extends ReadyResource {
       epochs
     })
     const { secretKey } = db.identity.device
-    this._offer(
-      this._keys,
-      rows,
-      (row) =>
-        signed(answer, { room: db.key, to: hid.decode(row.id), writer: db.writerKey, secretKey }),
-      null
-    )
+    const sign = (row) =>
+      signed(answer, { room: db.key, to: hid.decode(row.id), writer: db.writerKey, secretKey })
+    this._offer(this._keys, rows, sign, null)
 
     const mine = asks.some((row) => row.id === me)
     if (mine && !this._inbox) {
@@ -661,29 +607,21 @@ export class Pairing extends ReadyResource {
     if (mine && !(await db.rotation.lacks())) await this._call('del-owed', me)
   }
 
-  // the keys this device asked for, signed by a device seated here: anyone with the address can
-  // send to it. Each secret is held to its commitment in the log and saved, and the row is closed
-  // once the newest opens
   /** @private */
   async _onkeys(message) {
     const { db } = this
-    // one row, the sender's own: a stranger who sends to the address costs no read of every seat
-    // the device key of a writer seated here, of a member who stands, or null
     let seated = null
     if (message.byteLength > 32) {
       const { data: device } = await db.get('devices', keyId(message.subarray(0, 32)))
       if (device?.memberId && (await db.get('members', device.memberId)).data) seated = device.key
     }
     const sent = signer(message, { room: db.key, to: db.writerKey }, () => seated)
-    // anyone can send to an address: what does not decode is dropped, never thrown
     const answer = sent && tryDecode(Response, sent.answer)
     if (!answer?.epochs) return false
     await db.learn(answer.epochs, keyId(sent.writer))
     await this._sync()
   }
 
-  // posts each live row its answer once, closes those settled elsewhere or made for a row since
-  // written again under another invite, returns those past expiry
   /** @private */
   _offer(posts, rows, answer, settled) {
     const live = new Map(rows.map((row) => [row.id, row.invite]))
@@ -696,24 +634,21 @@ export class Pairing extends ReadyResource {
     for (const row of rows) {
       if (!expired(row)) {
         if (!posts.has(row.id)) {
-          // kept in memory, not in the outbox: the row in the log is what outlives a restart
           const { network } = this.mailbox
           const post = new Post(network, row.reply, answer(row), { mirrors: network.mirrors })
-          // the invite its answer is tagged under
           post.invite = row.invite
           posts.set(row.id, post)
-          // a promise is kept by its device's own claim: whoever reads the keys, nothing is settled
           const done = row.promised ? null : settled
-          ;(async () => {
+          const settle = async () => {
             await post.ready()
             if (!done) return
             await post.delivered
             await this.db.call(done, { id: row.id })
-          })().catch(safetyCatch)
+          }
+          settle().catch(safetyCatch)
         }
         continue
       }
-      // a device already offering it stops: nobody waits for it any more
       posts.get(row.id)?.close().catch(safetyCatch)
       posts.delete(row.id)
       gone.push(row)
@@ -745,12 +680,12 @@ export class Pairing extends ReadyResource {
     const { parsed, stamp } = joinable(mailbox, invite, { identity, spec, writer })
     if (mailbox.closing || mailbox.closed) throw CeroError.CLOSED('join')
     if (!mailbox.opened) await mailbox.ready()
-    // an invite with its own address proves its answers: one without a valid tag is nobody's
     const mine = parsed.own ? Mailbox.keyPair(writer.secretKey) : null
-    let resolve, fail
-    const answered = new Promise((res, rej) => {
-      resolve = res
-      fail = rej
+    let resolve
+    let fail
+    const answered = new Promise((resolveAnswer, rejectAnswer) => {
+      resolve = resolveAnswer
+      fail = rejectAnswer
     })
     let settling = false
     let isExpired = false
@@ -765,38 +700,31 @@ export class Pairing extends ReadyResource {
       }
       done(answer)
     }
-    // anything else sealed to the reply address, a second answer too, is turned away: the inbox
-    // keeps no row of it, and its core only when it was read back from a row kept across a restart
     const onreply = async (message) => {
       if (settling) return false
       const answer = mine ? proven(message, mine.secretKey, parsed.address) : message
-      const res = answer && tryDecode(Response, answer)
-      if (res?.status === STATUS_DENIED) {
-        await settle(CeroError.DENIED(res.reason || null), fail)
+      const response = answer && tryDecode(Response, answer)
+      if (response?.status === STATUS_DENIED) {
+        await settle(CeroError.DENIED(response.reason || null), fail)
       } else if (
-        res?.key &&
-        b4a.equals(res.key, parsed.key) &&
-        // the database key is no secret, every mirror holds it: the encryption key must own the invite's address
+        response?.key &&
+        b4a.equals(response.key, parsed.key) &&
         (mine ||
-          (res.encryptionKey && b4a.equals(Mailbox.getAddress(res.encryptionKey), parsed.address)))
+          (response.encryptionKey &&
+            b4a.equals(Mailbox.getAddress(response.encryptionKey), parsed.address)))
       ) {
-        const { key, encryptionKey, epochs, proof = null } = res
+        const { key, encryptionKey, epochs, proof = null } = response
         await settle({ key, encryptionKey, epochs: epochs || [], writer, proof }, resolve)
       } else {
         return false
       }
     }
 
-    // in the network's store, which every connection replicates: open the database from it
     const { network } = mailbox
     const core = coreOf(network.store, writer)
-    // a reply read no longer than the join waits for it
     const reads = timeout > 0 ? { timeout: Math.min(timeout, 30000) } : {}
     const inbox = mailbox.receive(writer.secretKey, onreply, { keep: false, ...reads })
-    // the database pulls the join in like any optimistic append, from us or from a mirror
     const post = new Post(network, parsed.key, null, { core, mirrors: network.mirrors })
-    // its inbox closes the moment it stops, so one that joins again at once with this writer waits for the row
-    // a reply being read may yet leave
     const stop = (err) => {
       inbox.close().catch(safetyCatch)
       fail(err)
@@ -807,11 +735,9 @@ export class Pairing extends ReadyResource {
     mailbox.once('close', onabort)
     const timer = timeout > 0 ? setTimeout(() => stop(CeroError.TIMEOUT('join')), timeout) : null
     const left = parsed.expires - Date.now()
-    // Node's setTimeout overflows past ~24.8 days: a longer ttl expires at the next resume
     const expiry =
       parsed.expires && left < MAX_DELAY
         ? setTimeout(() => {
-            // a reply being kept as the invite runs out settles the join: the device it answers is let in
             isExpired = true
             if (!settling) stop(CeroError.EXPIRED())
           }, left)
@@ -875,10 +801,7 @@ export class Pairing extends ReadyResource {
     let post = null
     try {
       await core.ready()
-      // a writer that wrote no join has nothing to take back
       if (core.length === 0) return
-      // stamped as the join was: a room older than the cancel skips it on every build, and none
-      // of its devices is put behind
       const { ns = NAMESPACE, start = 1, encoding } = spec.meta || {}
       const parsed = Invite.parse(invite)
       const stamp = parsed.stamp || start
@@ -891,12 +814,7 @@ export class Pairing extends ReadyResource {
           { version: encoding?.[stamp] }
         )
         const op = wrap(stamp, body)
-        appending = (async () => {
-          const at = await core.getUserData('cero/cancel')
-          if (at && c.decode(c.uint, at) === core.length) return
-          await core.append(Autobee.encodeValue(op, { optimistic: true, encrypted: true }))
-          await core.setUserData('cero/cancel', c.encode(c.uint, core.length))
-        })().finally(() => cancels.delete(id))
+        appending = appendCancel(core, op).finally(() => cancels.delete(id))
         cancels.set(id, appending)
       }
       await appending
@@ -933,7 +851,6 @@ export function sealJoin(invite, identity, writer, reply) {
   return invite.own ? { box, invite: invite.id } : { box }
 }
 
-// what a join is made with, checked before anything is written: its invite, and the stamp it takes
 function joinable(mailbox, invite, { identity, spec, writer }) {
   if (!mailbox) throw CeroError.REQUIRED('mailbox')
   if (typeof identity?.sign !== 'function') throw CeroError.REQUIRED('identity')
@@ -943,14 +860,19 @@ function joinable(mailbox, invite, { identity, spec, writer }) {
   }
   const parsed = Invite.parse(invite)
   if (parsed.expired) throw CeroError.EXPIRED()
-  // an invite with no stamp was minted before invites carried one: at the start
   const { version = 1, start = 1 } = spec.meta || {}
   const stamp = parsed.stamp || start
   if (stamp > version) throw CeroError.BEHIND(stamp)
   return { parsed, stamp }
 }
 
-// a writer's core in the network's store, which every connection replicates
+async function appendCancel(core, op) {
+  const appendedAt = await core.getUserData('cero/cancel')
+  if (appendedAt && c.decode(c.uint, appendedAt) === core.length) return
+  await core.append(Autobee.encodeValue(op, { optimistic: true, encrypted: true }))
+  await core.setUserData('cero/cancel', c.encode(c.uint, core.length))
+}
+
 function coreOf(store, writer) {
   return store.get({
     keyPair: writer,
@@ -958,14 +880,11 @@ function coreOf(store, writer) {
   })
 }
 
-// one join per invite in the writer's core: a resumed join finds its own, a fresh invite adds
-// another. Plain, since the joiner has no key yet, and linked to the invite's node, so no member
-// applies it before the invite. Written as of its invite's stamp
 function written(core, spec, stamp, invite, identity, writer) {
   return keyedTurn(writing, b4a.toHex(writer.publicKey), async () => {
     await core.ready()
-    const prev = await core.getUserData('cero/join')
-    if (prev && b4a.equals(prev, invite.id)) return
+    const joined = await core.getUserData('cero/join')
+    if (joined && b4a.equals(joined, invite.id)) return
     const { ns = NAMESPACE, encoding } = spec.meta || {}
     const payload = sealJoin(invite, identity, core.key, Mailbox.getAddress(writer.secretKey))
     const body = spec.dispatch.encode(`@${ns}/join`, payload, { version: encoding?.[stamp] })

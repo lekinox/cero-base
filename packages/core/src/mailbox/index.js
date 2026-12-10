@@ -57,7 +57,7 @@ export class Mailbox extends ReadyResource {
     this.outbox = outbox
     this.onerror = onerror
     /** @private */
-    this._resources = new Set() // inboxes, and posts not read yet
+    this._resources = new Set()
     /** @private */
     this._erasing = new Set()
   }
@@ -85,8 +85,6 @@ export class Mailbox extends ReadyResource {
 
   /** @private */
   async _open() {
-    // at any address, one received at again or not: handled rows that aged go, and a core its inbox
-    // had to leave as it closed is erased before the network is up, so no peer reopens it mid-erase
     for (const mail of await this.inbox.list()) {
       if (aged(mail)) await this.inbox.del(mail.id)
       else if (mail.handled && mail.fetched) await this._owed(mail)
@@ -117,17 +115,24 @@ export class Mailbox extends ReadyResource {
    */
   receive(secret, onmessage, { keep = true, timeout } = {}) {
     const address = keyPair(secret).publicKey
-    // an inbox still closing at this address may yet leave a row: this one opens once it has, and finds it
     const after = []
-    for (const r of this._resources) {
-      if (r instanceof Inbox && r.closing && b4a.equals(r.address, address)) after.push(r.closing)
+    for (const resource of this._resources) {
+      if (resource instanceof Inbox && resource.closing && b4a.equals(resource.address, address)) {
+        after.push(resource.closing)
+      }
     }
     const siblings = () => {
-      const out = []
-      for (const r of this._resources) {
-        if (r instanceof Inbox && r !== inbox && b4a.equals(r.address, address)) out.push(r)
+      const found = []
+      for (const resource of this._resources) {
+        if (
+          resource instanceof Inbox &&
+          resource !== inbox &&
+          b4a.equals(resource.address, address)
+        ) {
+          found.push(resource)
+        }
       }
-      return out
+      return found
     }
     const inbox = new Inbox(this.network, secret, {
       box: this.inbox,
@@ -139,9 +144,8 @@ export class Mailbox extends ReadyResource {
       siblings
     })
     this._track(inbox)
-    // a read it leaves unsettled as it closes goes to the inboxes still open at its address
     inbox.once('close', () => {
-      for (const left of siblings()) left.inherit().catch(this.onerror)
+      for (const sibling of siblings()) sibling.inherit().catch(this.onerror)
     })
     inbox.ready().catch(this.onerror)
     return inbox
@@ -157,7 +161,6 @@ export class Mailbox extends ReadyResource {
    * @returns {Promise<void>}
    */
   async send(address, message, { mirrors = this.network.mirrors, keep = true } = {}) {
-    // a send racing the close fails as the mailbox closing, never as the storage under it
     if (this.closing) throw CeroError.CLOSED('Mailbox')
     if (!this.opened) await this.ready()
     const mail = {
@@ -183,27 +186,16 @@ export class Mailbox extends ReadyResource {
   _deliver({ id, name, address, message, mirrors, keep = true, sealed = false }) {
     const post = new Post(this.network, address, message, { mirrors, name, sealed })
     this._track(post)
-    // wait until a post is stored once, then close it
-    ;(async () => {
-      try {
-        await post.ready()
-        await post.delivered
-        await this.outbox.del(id)
-      } finally {
-        await post.close()
-      }
-    })()
+    deliver(post, () => this.outbox.del(id))
       .then(() => keep || this._erase(post.key).catch(this.onerror))
       .catch(safetyCatch)
   }
 
-  // none once closing, and close waits for one under way: its store closes after it
   /** @private */
   _erase(key) {
     return trackErase(this._erasing, this.network.store, key, () => !this.closing)
   }
 
-  // an erase its inbox had to leave, done once and then no longer owed
   /** @private */
   async _owed({ id, address, handled }) {
     try {
@@ -219,6 +211,16 @@ export class Mailbox extends ReadyResource {
   _track(resource) {
     this._resources.add(resource)
     resource.once('close', () => this._resources.delete(resource))
+  }
+}
+
+async function deliver(post, ondelivered) {
+  try {
+    await post.ready()
+    await post.delivered
+    await ondelivered()
+  } finally {
+    await post.close()
   }
 }
 

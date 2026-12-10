@@ -5,14 +5,13 @@ import c from 'compact-encoding'
 import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
-import { struct } from '../lib/ids.js'
+import { struct } from '../lib/encoding.js'
 import { Identity } from '../identity/index.js'
 
 const { AutobeeEncryption } = autobeeEncryption
-// the same derivation constant autobee's encryption uses
 const NS_HASH_KEY = crypto.namespace('autobase', 4)[2]
 const NS_BLOBS = crypto.namespace('cero/blobs', 1)[0]
-const keyCache = new WeakMap()
+const derived = new WeakMap()
 
 /**
  * Encryption key for a rotation epoch's blob cores.
@@ -33,57 +32,72 @@ export function plainId(key, index) {
   return `${b4a.toHex(key)}:${index}`
 }
 
-// autobee reads and writes under key 0 only. Until it takes key ids from its instance (keyId,
-// getEntropy), the same two changes are applied to the base class every provider comes from
 const baseGetKeys = AutobeeEncryption.prototype.getKeys
 const baseEncrypt = AutobeeEncryption.prototype.encrypt
-// a block in plain (padding type 0) was written without the key: apply lets it carry a join only
 const baseDecrypt = AutobeeEncryption.prototype.decrypt
 
 AutobeeEncryption.prototype.getKeys = async function (id, ctx) {
   if (id && !this.auto?.getEntropy) return baseGetKeys.call(this, id, ctx)
   const entropy = id ? await this.auto.getEntropy(id, ctx) : null
-  let byCtx = keyCache.get(this)
-  if (!byCtx) keyCache.set(this, (byCtx = new WeakMap()))
-  let byId = ctx?.key ? byCtx.get(ctx.key) : null
-  const hit = byId?.get(id)
-  if (
-    hit &&
-    hit.entropy === entropy &&
-    hit.autoKey === this.auto.key &&
-    hit.encKey === this.auto.encryptionKey &&
-    hit.manifest === ctx.manifest
-  ) {
-    return hit.keys
+  const made = { entropy, key: this.auto?.key, encryptionKey: this.auto?.encryptionKey }
+  const kept = keptKeys(this, id, ctx)
+  if (kept && sameSource(kept, made, ctx)) return kept.keys
+
+  let keys = null
+  if (id) {
+    const block = this.blockKey(entropy, ctx)
+    keys = { id, block, hash: crypto.hash([NS_HASH_KEY, block]) }
+  } else {
+    keys = await baseGetKeys.call(this, id, ctx)
   }
-  const keys = id
-    ? (() => {
-        const block = this.blockKey(entropy, ctx)
-        return { id, block, hash: crypto.hash([NS_HASH_KEY, block]) }
-      })()
-    : await baseGetKeys.call(this, id, ctx)
-  if (keys && ctx?.key) {
-    if (!byId) byCtx.set(ctx.key, (byId = new Map()))
-    byId.set(id, {
-      entropy,
-      autoKey: this.auto.key,
-      encKey: this.auto.encryptionKey,
-      manifest: ctx.manifest,
-      keys
-    })
-  }
+  if (keys && ctx?.key) keepKeys(this, id, ctx, { ...made, manifest: ctx.manifest, keys })
   return keys
+}
+
+/**
+ * @param {object} encryption
+ * @param {number} id  The epoch's key id, 0 for the first key.
+ * @param {{ key?: Uint8Array } | undefined} ctx
+ * @returns {{ entropy: Uint8Array | null, key: Uint8Array, encryptionKey: Uint8Array, manifest: unknown, keys: object } | null}
+ */
+function keptKeys(encryption, id, ctx) {
+  if (!ctx?.key) return null
+  return derived.get(encryption)?.get(ctx.key)?.get(id) ?? null
+}
+
+function sameSource(kept, made, ctx) {
+  return (
+    kept.entropy === made.entropy &&
+    kept.key === made.key &&
+    kept.encryptionKey === made.encryptionKey &&
+    kept.manifest === ctx.manifest
+  )
+}
+
+function keepKeys(encryption, id, ctx, entry) {
+  let byCore = derived.get(encryption)
+  if (!byCore) {
+    byCore = new WeakMap()
+    derived.set(encryption, byCore)
+  }
+  let byEpoch = byCore.get(ctx.key)
+  if (!byEpoch) {
+    byEpoch = new Map()
+    byCore.set(ctx.key, byEpoch)
+  }
+  byEpoch.set(id, entry)
 }
 
 AutobeeEncryption.prototype.encrypt = function (index, block, fork, ctx) {
   const keyId = this.auto?.keyId || 0
   if (!keyId) return baseEncrypt.call(this, index, block, fork, ctx)
-  if (this._encId !== keyId) {
-    this._encId = keyId
-    this._enc = Object.create(this)
-    this._enc.getKeys = (id, c) => this.getKeys(keyId, c)
+  if (this._currentId !== keyId) {
+    const current = Object.create(this)
+    current.getKeys = (id, keysCtx) => this.getKeys(keyId, keysCtx)
+    this._currentId = keyId
+    this._current = current
   }
-  return baseEncrypt.call(this._enc, index, block, fork, ctx)
+  return baseEncrypt.call(this._current, index, block, fork, ctx)
 }
 
 AutobeeEncryption.prototype.decrypt = function (index, block, ctx) {
@@ -122,10 +136,10 @@ export async function loadEpochs(keyring, local) {
   const saved = await local.getUserData('cero/epochs').catch(() => null)
   if (!saved) return
   try {
-    for (const e of c.decode(epochEntries, saved)) keyring.add(e.stamp, e.entropy, e.epoch)
-  } catch {
-    // corrupt userData — epochs re-hydrate from announcements
-  }
+    for (const entry of c.decode(epochEntries, saved)) {
+      keyring.add(entry.stamp, entry.entropy, entry.epoch)
+    }
+  } catch {}
 }
 
 /**
@@ -147,11 +161,10 @@ export function seal(devices, secret) {
  * @returns {Generator<Uint8Array, void, unknown>}
  */
 export function* opened(identity, id, wrapped) {
-  // one sealed before this device had a writer is addressed by its device key
   const device = identity.device.id
-  for (const w of c.decode(wraps, wrapped)) {
-    if (w.id !== id && w.id !== device) continue
-    const secret = identity.unseal(w.box)
+  for (const wrap of c.decode(wraps, wrapped)) {
+    if (wrap.id !== id && wrap.id !== device) continue
+    const secret = identity.unseal(wrap.box)
     if (secret) yield secret
   }
 }
@@ -181,9 +194,10 @@ export class Keyring {
 
   /** @returns {Array<{ epoch: number, stamp: number, entropy: Uint8Array }>} ascending by seq */
   all() {
-    return (this._all ??= [...this.entropies]
+    this._all ??= [...this.entropies]
       .map(([stamp, entropy]) => ({ epoch: this.seqs.get(stamp) || 0, stamp, entropy }))
-      .sort((a, b) => a.epoch - b.epoch))
+      .sort((a, b) => a.epoch - b.epoch)
+    return this._all
   }
 
   /**
@@ -244,7 +258,6 @@ export class EpochAutobee extends Autobee {
     this.keyring = handlers.keyring || null
     /** @type {Set<string>} the writer blocks read in plain, by `plainId` */
     this.plain = new Set()
-    // a block from an unknown epoch parks what read it until the keyring learns something
     if (this.keyring) this.keyring.onchange = () => this._scheduleEpochWake()
     /** @private */
     this._epochStalled = new Set()
@@ -259,8 +272,6 @@ export class EpochAutobee extends Autobee {
     return this.keyring ? this.keyring.current : 0
   }
 
-  // a block from an epoch not learned yet: the writer freezes over the throw, and the keyring
-  // learning an epoch wakes it
   /** @param {number} id @param {{ key?: Uint8Array }} [ctx] @returns {Promise<Uint8Array>} */
   async getEntropy(id, ctx) {
     const entropy = this.keyring && (this.keyring.entropy(id) || this.keyring.onmiss?.(id))
@@ -271,14 +282,14 @@ export class EpochAutobee extends Autobee {
 
   /**
    * @template T
-   * @param {() => Promise<T>} fn
+   * @param {() => Promise<T>} pass
    * @param {T} fallback  What a pass parked on an unknown epoch resolves.
    * @returns {Promise<T>}
    * @private
    */
-  async _park(fn, fallback) {
+  async _park(pass, fallback) {
     try {
-      return await fn()
+      return await pass()
     } catch (err) {
       if (err?.code !== 'UNKNOWN_EPOCH') throw err
       this._epochParked = true
@@ -286,27 +297,19 @@ export class EpochAutobee extends Autobee {
     }
   }
 
-  // an UNKNOWN_EPOCH from the drain parks the pass until the keyring learns an epoch. Forward
-  // the arguments: the local drain passes { local: true }
   /** @private */
   _bumpPendingWriters(...args) {
     return this._park(() => {
-      // a writer the view has not added is read past its first block only where it is hinted, and no
-      // peer hints a device's own: a join written straight to its core would never apply here
       if (this.local.length > 0) this.writers.localWriter.announce(this.local.length)
       return super._bumpPendingWriters(...args)
     }, false)
   }
 
-  // hints read the system bee outside the guarded drain; park and retry like everything else
   /** @private */
   _applyWakeupHints() {
     return this._park(() => super._applyWakeupHints(), [])
   }
 
-  // a stalled core produces no wake-up of its own, only wakeup() re-adds it. The keyring learns
-  // inside a drain pass, which may itself have frozen a writer: let that pass finish and detach it,
-  // then wake what stalled
   /** @private */
   _scheduleEpochWake() {
     if (this._epochWake || this.closing || (!this._epochParked && !this._epochStalled.size)) return

@@ -12,7 +12,6 @@ const [NS_KEYS] = crypto.namespace('cero/keys', 1)
 const TAG = 32
 const SIGNED = 96
 
-// an accept and a deny both ride this response
 /** @type {import('compact-encoding').Encoder<{ status: number, reason?: string, key?: Uint8Array | null, encryptionKey?: Uint8Array | null, epochs?: Array<{ epoch: number, stamp: number, entropy: Uint8Array }> | null }>} */
 export const Response = getEncoding('@cero/confirm')
 
@@ -32,9 +31,9 @@ export function tag(answer, secretKey, publicKey) {
   } catch {
     return null
   }
-  const out = b4a.allocUnsafe(TAG)
-  sodium.crypto_generichash(out, answer, crypto.hash([NS_ANSWER, shared]))
-  return out
+  const answerTag = b4a.allocUnsafe(TAG)
+  sodium.crypto_generichash(answerTag, answer, crypto.hash([NS_ANSWER, shared]))
+  return answerTag
 }
 
 /**
@@ -63,11 +62,11 @@ export function proven(message, secretKey, publicKey) {
  */
 export function signed(answer, { room, to, writer, secretKey }) {
   const signature = crypto.sign(crypto.hash([NS_KEYS, room, to, answer]), secretKey)
-  const out = b4a.allocUnsafe(SIGNED + answer.byteLength)
-  out.set(writer, 0)
-  out.set(signature, 32)
-  out.set(answer, SIGNED)
-  return out
+  const message = b4a.allocUnsafe(SIGNED + answer.byteLength)
+  message.set(writer, 0)
+  message.set(signature, 32)
+  message.set(answer, SIGNED)
+  return message
 }
 
 /**

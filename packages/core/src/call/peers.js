@@ -4,7 +4,7 @@ import b4a from 'b4a'
 import safetyCatch from 'safety-catch'
 
 import { CeroError } from '../lib/errors.js'
-import { toKey } from '../lib/ids.js'
+import { toKey } from '../lib/keys.js'
 import { getEncoding } from '../lib/spec/index.js'
 
 const KEEP_ALIVE = 1000
@@ -17,7 +17,6 @@ const RELAY_ATTEMPTS = 3
 const BACKOFFS = [500, 1000, 2000]
 const JITTER = 250
 const VERSION = 1
-// no direct path will come, so the next dial goes through a relay
 const UNPUNCHABLE = new Set([
   'HOLEPUNCH_ABORTED',
   'HOLEPUNCH_DOUBLE_RANDOMIZED_NATS',
@@ -90,7 +89,6 @@ export class Peers extends ReadyResource {
     this._peers = new Map()
     /** @private */
     this._clock = 0
-    // a new address: tell the DHT, probe the open connections, dial the waiting ones now
     /** @private */
     this._onupdate = () => {
       this._server.refresh()
@@ -111,11 +109,10 @@ export class Peers extends ReadyResource {
       (stream) => {
         const id = b4a.toString(stream.remotePublicKey, 'hex')
         const peer = this._peers.get(id)
-        // a remove or a suspend can land between the firewall and the connection; and a connection that
-        // still carries packets stays, or two live instances of one key pair would take turns for good
         if (!this._wanted(id) || (peer.current && alive(peer.current))) {
           stream.on('error', safetyCatch)
-          return stream.destroy()
+          stream.destroy()
+          return
         }
         this._attach(peer, stream)
       }
@@ -124,9 +121,11 @@ export class Peers extends ReadyResource {
 
   /** @returns {Map<string, import('@hyperswarm/secret-stream')>} The open connection to each key, by key in hex. */
   get connections() {
-    const map = new Map()
-    for (const peer of this._peers.values()) if (peer.current) map.set(peer.id, peer.current.stream)
-    return map
+    const connections = new Map()
+    for (const peer of this._peers.values()) {
+      if (peer.current) connections.set(peer.id, peer.current.stream)
+    }
+    return connections
   }
 
   /**
@@ -139,9 +138,6 @@ export class Peers extends ReadyResource {
     return this._peers.get(toId(key))?.conns.size > 0
   }
 
-  // dialed at once, beside its own announce: a device that listens already is one dial away, and an
-  // announce takes seconds no dial should wait for. One that cannot listen fails as it did, and what
-  // it dialed meanwhile goes with it: nothing closes an instance that never opened
   /** @private */
   async _open() {
     this._started = true
@@ -224,7 +220,9 @@ export class Peers extends ReadyResource {
    */
   set(keys) {
     const ids = new Set(keys.map(toId))
-    for (const id of this.keys) if (!ids.has(id)) this.remove(id)
+    for (const id of this.keys) {
+      if (!ids.has(id)) this.remove(id)
+    }
     for (const key of keys) this.add(key)
   }
 
@@ -271,14 +269,14 @@ export class Peers extends ReadyResource {
   /** @private */
   _dial(peer) {
     if (!this._wanted(peer.id) || peer.current || peer.dialing) return
-    const relay =
+    const viaRelay =
       peer.forced ||
       peer.attempts >= RELAY_ATTEMPTS ||
       Date.now() - peer.down >= RELAY_AFTER ||
       this.dht.randomized
     const stream = this.dht.connect(peer.key, {
       keyPair: this.keyPair,
-      relayThrough: relay ? this.relayThrough : null
+      relayThrough: viaRelay ? this.relayThrough : null
     })
     peer.dialing = this._attach(peer, stream)
   }
@@ -286,10 +284,11 @@ export class Peers extends ReadyResource {
   /** @private */
   _attach(peer, stream) {
     const now = Date.now()
+    this._clock = now > this._clock ? now : this._clock + 1
     /** @type {Conn} */
     const conn = {
       stream,
-      local: (this._clock = now > this._clock ? now : this._clock + 1),
+      local: this._clock,
       remote: 0,
       established: false,
       heard: 0,
@@ -308,7 +307,10 @@ export class Peers extends ReadyResource {
         protocol: 'cero/peers',
         handshake: hello,
         onopen: ({ timestamp }) => {
-          if (timestamp === 0) return conn.stream.destroy()
+          if (timestamp === 0) {
+            conn.stream.destroy()
+            return
+          }
           clearTimeout(conn.timer)
           conn.remote = timestamp
           conn.established = true
@@ -317,7 +319,6 @@ export class Peers extends ReadyResource {
         }
       })
       .open({ version: VERSION, timestamp: conn.local })
-    // both sides send a keepalive every second: no packet for IDLE ms is a dead path
     ;(async () => {
       if (!(await stream.opened) || stream.destroying) return
       stream.setKeepAlive(KEEP_ALIVE)
@@ -337,27 +338,28 @@ export class Peers extends ReadyResource {
     return conn
   }
 
-  // both sides read the lower key's timestamps, so both keep the same connection
   /** @private */
   _pick(peer) {
     let best = null
-    let bestOrder = -1
+    let bestTimestamp = -1
     for (const conn of peer.conns) {
       if (!conn.established || conn.stream.destroying) continue
-      const order = peer.lower ? conn.local : conn.remote
-      if (best === null || order > bestOrder) {
+      const timestamp = peer.lower ? conn.local : conn.remote
+      if (best === null || timestamp > bestTimestamp) {
         best = conn
-        bestOrder = order
+        bestTimestamp = timestamp
       }
     }
     if (best === null) return
-    for (const conn of peer.conns) if (conn !== best && conn.established) conn.stream.destroy()
-    const prev = peer.current
-    if (prev === best) return
+    for (const conn of peer.conns) {
+      if (conn !== best && conn.established) conn.stream.destroy()
+    }
+    const previous = peer.current
+    if (previous === best) return
     peer.current = best
     peer.up = Date.now()
     this.emit('connection', best.stream)
-    if (prev) this.emit('disconnection', prev.stream)
+    if (previous) this.emit('disconnection', previous.stream)
   }
 
   /** @private */
@@ -369,7 +371,6 @@ export class Peers extends ReadyResource {
     if (peer.current === conn) {
       peer.current = null
       peer.down = Date.now()
-      // the time it carried packets: a silence counts only once it is cut
       if (conn.heard - peer.up >= STABLE) {
         peer.attempts = 0
         peer.forced = false

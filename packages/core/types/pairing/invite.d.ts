@@ -127,8 +127,8 @@ export declare class Invite {
     /**
      * Parse an invite string.
      *
-     * @param {string} str
+     * @param {string} invite
      * @returns {Invite}
      */
-    static parse(str: string): Invite;
+    static parse(invite: string): Invite;
 }

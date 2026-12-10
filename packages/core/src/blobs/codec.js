@@ -14,7 +14,6 @@ import { CeroError } from '../lib/errors.js'
 
 const BlobId = getEncoding('@cero/blob-id')
 
-// a type is served as a header, where anything but printable ASCII breaks it
 const PRINTABLE = /^[ -~]*$/
 
 /**

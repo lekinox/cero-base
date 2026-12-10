@@ -15,19 +15,15 @@ const HOST = '127.0.0.1'
 const PROTOCOL = 'cero/call'
 const MARKER = 0xca
 const ALIASES = 256
-// an offer or an answer for three lanes is a few KB
 const SIGNAL = 65536
 const TYPES = ['offer', 'answer']
-// a negotiation is a handful of signals: more waiting than this, the channel is not coming
 const SIGNALS = 32
-// the first handshake packets and a few hundred ms of audio: older media is too late to play
 const DATAGRAMS = 64
 const Open = getEncoding('@cero/call-open')
 const Signal = getEncoding('@cero/call-signal')
 /** @type {WeakMap<object, Link>} */
 const links = new WeakMap()
 
-// the datagrams of one connection, routed to its bridges by the alias they carry
 class Link {
   constructor(stream) {
     this.stream = stream
@@ -38,24 +34,28 @@ class Link {
     /** @type {Set<string>} The ids of the bridges, in hex. */
     this.ids = new Set()
     this.last = ALIASES - 1
-    this._onmessage = (msg) => {
-      if (msg[1] === MARKER) this.bridges.get(msg[0])?._inbound(msg.subarray(2))
+    this._onmessage = (datagram) => {
+      if (datagram[1] === MARKER) this.bridges.get(datagram[0])?._inbound(datagram.subarray(2))
     }
-    // as they are: what an app's WebRTC sends is encrypted end to end already
     stream.rawStream.on('message', this._onmessage)
   }
 
   static from(stream) {
-    return links.get(stream) ?? links.set(stream, new Link(stream)).get(stream)
+    let link = links.get(stream)
+    if (!link) {
+      link = new Link(stream)
+      links.set(stream, link)
+    }
+    return link
   }
 
-  // the one least recently handed out, so a late datagram for a closed bridge misses the next one
   alias() {
     for (let i = 1; i <= ALIASES; i++) {
       const alias = (this.last + i) % ALIASES
       if (this.aliases.has(alias)) continue
       this.aliases.add(alias)
-      return (this.last = alias)
+      this.last = alias
+      return alias
     }
     throw CeroError.CONFLICT(`a connection carries at most ${ALIASES} bridges`)
   }
@@ -148,19 +148,17 @@ export class Bridge extends EventEmitter {
     /** @private */
     this._onclose = () => this.close()
     link.ids.add(key)
-    this.socket.on('message', (buf, { host, port }) => {
+    this.socket.on('message', (datagram, { host, port }) => {
       if (host !== HOST) return
-      // an app's connection made over sends from a new port: media goes back to the live one
       if (port !== this.sender) {
         this.sender = port
         for (const queued of this._in) this.socket.trySend(queued, port, HOST)
         this._in = []
       }
-      if (this.routed) this._forward(buf)
-      else keep(this._out, buf, DATAGRAMS)
+      if (this.routed) this._forward(datagram)
+      else keep(this._out, datagram, DATAGRAMS)
     })
     stream.once('close', this._onclose)
-    // the other end turns this open down while it has no bridge for the id, and opens itself once it has
     this._mux.pair({ protocol: PROTOCOL, id }, () => this._connect())
     this._connect()
   }
@@ -213,9 +211,8 @@ export class Bridge extends EventEmitter {
         this.remote = alias
         this._link.bridges.set(alias, this)
         this.opened = true
-        for (const data of this._signals) this._channel.messages[0].send(data)
+        for (const signal of this._signals) this._channel.messages[0].send(signal)
         this._signals = []
-        // a datagram is not ordered with the stream, so one sent at the open could beat it there
         this._channel.messages[1].send(null)
         this.emit('open')
       },
@@ -223,7 +220,6 @@ export class Bridge extends EventEmitter {
       messages: [
         {
           encoding: Signal,
-          // a type this side does not know, or a description past the cap, closes the bridge
           onmessage: ({ type, sdp }) =>
             !TYPES[type] || b4a.byteLength(sdp) > SIGNAL
               ? this.close()
@@ -233,33 +229,31 @@ export class Bridge extends EventEmitter {
           encoding: c.none,
           onmessage: () => {
             this.routed = true
-            for (const buf of this._out) this._forward(buf)
+            for (const datagram of this._out) this._forward(datagram)
             this._out = []
           }
         },
-        // a release before it ignores it, as a channel ignores a message it does not declare
         { encoding: c.uint, onmessage: (level) => this.emit('level', level) }
       ]
     })
-    // the other end opened a second channel for the id while this one is open
     if (!channel) return
     this._channel = channel
     channel.open({ alias: this.alias })
   }
 
   /** @private */
-  _inbound(buf) {
-    if (this.sender) this.socket.trySend(buf, this.sender, HOST)
-    else keep(this._in, buf, DATAGRAMS)
+  _inbound(datagram) {
+    if (this.sender) this.socket.trySend(datagram, this.sender, HOST)
+    else keep(this._in, datagram, DATAGRAMS)
   }
 
   /** @private */
-  _forward(buf) {
-    const out = b4a.allocUnsafe(buf.byteLength + 2)
-    out[0] = this.alias
-    out[1] = MARKER
-    out.set(buf, 2)
-    this.stream.rawStream.trySend(out)
+  _forward(datagram) {
+    const packet = b4a.allocUnsafe(datagram.byteLength + 2)
+    packet[0] = this.alias
+    packet[1] = MARKER
+    packet.set(datagram, 2)
+    this.stream.rawStream.trySend(packet)
   }
 }
 
@@ -295,8 +289,9 @@ export class Call extends ReadyResource {
     this._level = 0
     this._peers.on('connection', (stream) => this._bridge(stream))
     this._peers.on('gone', (peerId) => this._announce(peerId))
-    this.on('newListener', (event, fn) => {
-      if (event === 'peer') for (const [id, port] of this.peers) queueMicrotask(() => fn(id, port))
+    this.on('newListener', (event, listener) => {
+      if (event !== 'peer') return
+      for (const [id, port] of this.peers) queueMicrotask(() => listener(id, port))
     })
   }
 
@@ -335,10 +330,10 @@ export class Call extends ReadyResource {
    * @returns {void}
    */
   signal(key, signal) {
-    const { open, any } = this._scan(toId(key))
-    const bridge = open || any
+    const { open, newest } = this._scan(toId(key))
+    const bridge = open || newest
     if (bridge) bridge.signal(signal)
-    else encode(signal) // one that is no description throws, whether or not it would be sent
+    else encode(signal)
   }
 
   /**
@@ -371,7 +366,7 @@ export class Call extends ReadyResource {
       this._announce(id)
       if (this._level) bridge.level(this._level)
     })
-    bridge.on('signal', (data) => this._heard(bridge, id, data))
+    bridge.on('signal', (signal) => this._heard(bridge, id, signal))
     bridge.on('level', (level) => this.emit('level', id, level))
     bridge.on('close', () => {
       this._bridges.delete(bridge)
@@ -379,39 +374,37 @@ export class Call extends ReadyResource {
     })
   }
 
-  // a connection another took over from carries nothing more: what comes on it late is for the
-  // WebRTC made over it, which both sides let go
   /** @private */
-  _heard(bridge, id, data) {
-    if (this.peers.get(id) === bridge.port) this.emit('signal', id, data)
+  _heard(bridge, id, signal) {
+    if (this.peers.get(id) === bridge.port) this.emit('signal', id, signal)
   }
 
   /**
    * The newest open bridge to a device, and the newest of any state.
    *
    * @param {string} id  The device's key in hex.
-   * @returns {{ open: Bridge | null, any: Bridge | null }}
+   * @returns {{ open: Bridge | null, newest: Bridge | null }}
    * @private
    */
   _scan(id) {
     let open = null
-    let any = null
+    let newest = null
     for (const [bridge, key] of this._bridges) {
       if (key !== id) continue
-      any = bridge
+      newest = bridge
       if (bridge.opened) open = bridge
     }
-    return { open, any }
+    return { open, newest }
   }
 
-  // a connection still opening keeps the device on its last port: it opens, or closes within its own
-  // timeouts and the 3 s the hello has
   /** @private */
   _announce(id) {
-    const { open, any } = this._scan(id)
-    const prev = this.peers.get(id)
-    const port = open ? open.port : any || this._peers.connecting(id) ? prev : undefined
-    if (port === prev) return
+    const { open, newest } = this._scan(id)
+    const previous = this.peers.get(id)
+    let port
+    if (open) port = open.port
+    else if (newest || this._peers.connecting(id)) port = previous
+    if (port === previous) return
     if (port === undefined) {
       this.peers.delete(id)
       this.emit('peer-close', id)

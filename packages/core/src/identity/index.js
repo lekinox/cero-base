@@ -7,24 +7,43 @@ import c from 'compact-encoding'
 import hid from 'hypercore-id-encoding'
 
 import { CeroError } from '../lib/errors.js'
-import { toCurvePk } from '../lib/ids.js'
 
 const { ProofEncoding } = encoding
 const DERIVE_PATH = ['SLIP-0021', 'cero', 'v1', 'identity', 'encryption']
-const curveCache = new WeakMap()
+const boxPairs = new WeakMap()
+const curveKeys = new WeakMap()
 
 /**
- * Run `fn` with the identity key a seed's phrase derives, cleared once `fn` settles.
+ * An ed25519 public key as the curve25519 key a box is sealed to, once per buffer.
+ *
+ * @param {Uint8Array} publicKey
+ * @returns {Uint8Array | null}  Null for a key nothing can be sealed to.
+ */
+function curveKey(publicKey) {
+  const known = curveKeys.get(publicKey)
+  if (known !== undefined) return known
+  let curve = null
+  try {
+    const converted = b4a.allocUnsafe(sodium.crypto_box_PUBLICKEYBYTES)
+    sodium.crypto_sign_ed25519_pk_to_curve25519(converted, publicKey)
+    if (converted.some((byte) => byte !== 0)) curve = converted
+  } catch {}
+  curveKeys.set(publicKey, curve)
+  return curve
+}
+
+/**
+ * Run `task` with the identity key a seed's phrase derives, cleared once `task` settles.
  *
  * @template T
  * @param {Uint8Array} seed
- * @param {(key: IdentityKey) => T | Promise<T>} fn
+ * @param {(key: IdentityKey) => T | Promise<T>} task
  * @returns {Promise<T>}
  */
-async function withMnemonic(seed, fn) {
+async function withMnemonic(seed, task) {
   const key = await IdentityKey.from({ mnemonic: bip39.entropyToMnemonic(seed) })
   try {
-    return await fn(key)
+    return await task(key)
   } finally {
     key.clear()
   }
@@ -123,18 +142,19 @@ export class Identity {
    */
   unseal(sealed) {
     if (!b4a.isBuffer(sealed) || sealed.byteLength <= sodium.crypto_box_SEALBYTES) return null
-    let pair = curveCache.get(this)
+    let pair = boxPairs.get(this)
     if (!pair) {
       pair = {
-        pk: b4a.allocUnsafe(sodium.crypto_box_PUBLICKEYBYTES),
-        sk: b4a.allocUnsafe(sodium.crypto_box_SECRETKEYBYTES)
+        publicKey: b4a.allocUnsafe(sodium.crypto_box_PUBLICKEYBYTES),
+        secretKey: b4a.allocUnsafe(sodium.crypto_box_SECRETKEYBYTES)
       }
-      sodium.crypto_sign_ed25519_pk_to_curve25519(pair.pk, this.device.publicKey)
-      sodium.crypto_sign_ed25519_sk_to_curve25519(pair.sk, this.device.secretKey)
-      curveCache.set(this, pair)
+      sodium.crypto_sign_ed25519_pk_to_curve25519(pair.publicKey, this.device.publicKey)
+      sodium.crypto_sign_ed25519_sk_to_curve25519(pair.secretKey, this.device.secretKey)
+      boxPairs.set(this, pair)
     }
     const message = b4a.allocUnsafe(sealed.byteLength - sodium.crypto_box_SEALBYTES)
-    return sodium.crypto_box_seal_open(message, sealed, pair.pk, pair.sk) ? message : null
+    const opened = sodium.crypto_box_seal_open(message, sealed, pair.publicKey, pair.secretKey)
+    return opened ? message : null
   }
 
   /**
@@ -240,8 +260,9 @@ export class Identity {
    */
   static verify(proof, data = null, publicKey = null) {
     try {
-      const res = IdentityKey.verify(proof, data, publicKey ? { expectedIdentity: publicKey } : {})
-      return res && { identity: res.identityPublicKey, device: res.devicePublicKey }
+      const expected = publicKey ? { expectedIdentity: publicKey } : {}
+      const verified = IdentityKey.verify(proof, data, expected)
+      return verified && { identity: verified.identityPublicKey, device: verified.devicePublicKey }
     } catch {
       return null
     }
@@ -279,11 +300,21 @@ export class Identity {
    * @returns {Uint8Array}
    */
   static seal(publicKey, message) {
-    const curve = toCurvePk(publicKey)
+    const curve = curveKey(publicKey)
     if (!curve) throw new Error('invalid public key')
     const sealed = b4a.allocUnsafe(message.byteLength + sodium.crypto_box_SEALBYTES)
     sodium.crypto_box_seal(sealed, message, curve)
     return sealed
+  }
+
+  /**
+   * Whether a box can be sealed to this key: one that is no point on the curve holds no secret.
+   *
+   * @param {Uint8Array} publicKey
+   * @returns {boolean}
+   */
+  static sealable(publicKey) {
+    return curveKey(publicKey) !== null
   }
 
   /**
@@ -301,12 +332,12 @@ export class Identity {
   /**
    * N bytes from a CSPRNG.
    *
-   * @param {number} [n]
+   * @param {number} [length]
    * @returns {Uint8Array}
    */
-  static randomBytes(n = 32) {
-    const buf = b4a.allocUnsafe(n)
-    sodium.randombytes_buf(buf)
-    return buf
+  static randomBytes(length = 32) {
+    const bytes = b4a.allocUnsafe(length)
+    sodium.randombytes_buf(bytes)
+    return bytes
   }
 }

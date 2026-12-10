@@ -188,6 +188,13 @@ export declare class Identity {
      */
     static seal(publicKey: Uint8Array, message: Uint8Array): Uint8Array;
     /**
+     * Whether a box can be sealed to this key: one that is no point on the curve holds no secret.
+     *
+     * @param {Uint8Array} publicKey
+     * @returns {boolean}
+     */
+    static sealable(publicKey: Uint8Array): boolean;
+    /**
      * Generate a fresh Ed25519 keypair (for devices, writers, blind invites).
      *
      * @returns {KeyPair}
@@ -196,8 +203,8 @@ export declare class Identity {
     /**
      * N bytes from a CSPRNG.
      *
-     * @param {number} [n]
+     * @param {number} [length]
      * @returns {Uint8Array}
      */
-    static randomBytes(n?: number): Uint8Array;
+    static randomBytes(length?: number): Uint8Array;
 }

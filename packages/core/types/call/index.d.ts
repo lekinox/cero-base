@@ -169,7 +169,7 @@ export declare class Call extends ReadyResource {
      * The newest open bridge to a device, and the newest of any state.
      *
      * @param {string} id  The device's key in hex.
-     * @returns {{ open: Bridge | null, any: Bridge | null }}
+     * @returns {{ open: Bridge | null, newest: Bridge | null }}
      * @private
      */
     private _scan;

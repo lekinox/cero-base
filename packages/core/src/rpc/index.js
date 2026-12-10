@@ -31,7 +31,6 @@ class RPCPeer extends ReadyResource {
     /** @type {import('framed-stream')} */
     this.framed = new FramedStream(ipc)
     this.rpc = new spec.rpc(this.framed)
-    // pause after hrpc attaches its listener, streamx resumes on attach
     this.framed.pause()
   }
 
@@ -100,23 +99,23 @@ export function bindCodec(spec) {
 
   spec.codec = {
     encodeRow: (type, row) => (row == null ? EMPTY : schema.encode(type, row)),
-    decodeRow: (type, buf) => (buf?.length ? schema.decode(type, buf) : undefined),
+    decodeRow: (type, encoded) => (encoded?.length ? schema.decode(type, encoded) : undefined),
     encodeRows: (type, rows) =>
-      c.encode(ROWS, { data: (rows ?? []).map((r) => schema.encode(type, r)) }),
-    decodeRows(type, buf) {
-      if (!buf?.length) return []
-      const { data } = c.decode(ROWS, buf)
-      return (data || []).map((b) => schema.decode(type, b))
+      c.encode(ROWS, { data: (rows ?? []).map((row) => schema.encode(type, row)) }),
+    decodeRows(type, encoded) {
+      if (!encoded?.length) return []
+      const { data } = c.decode(ROWS, encoded)
+      return (data || []).map((encodedRow) => schema.decode(type, encodedRow))
     },
     encodeCreate: (row) => (row == null ? EMPTY : c.encode(CREATE, row)),
-    decodeCreate: (buf) => (buf?.length ? c.decode(CREATE, buf) : {}),
+    decodeCreate: (encoded) => (encoded?.length ? c.decode(CREATE, encoded) : {}),
     encodeAction: (handle, op, data) => {
       const type = actionSchema(handle, op)
       return data == null ? EMPTY : schema.encode(type, data)
     },
-    decodeAction: (handle, op, buf) => {
+    decodeAction: (handle, op, encoded) => {
       const type = actionSchema(handle, op)
-      return buf?.length ? schema.decode(type, buf) : undefined
+      return encoded?.length ? schema.decode(type, encoded) : undefined
     }
   }
   return spec

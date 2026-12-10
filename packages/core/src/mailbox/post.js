@@ -45,22 +45,20 @@ export class Post extends ReadyResource {
     this._core = core
     await core.ready()
     if (this.message && core.length === 0) await core.append(this.message)
-    // a peer, the owner or a mirror, says it holds every block only once they are on its disk
     const held = () => core.remoteContiguousLength >= core.length && this._ondelivered()
     core.on('remote-contiguous-length', held)
     held()
 
-    const dk = crypto.discoveryKey(address)
-    const wakeup = [{ key: core.key, length: core.length }]
+    const discoveryKey = crypto.discoveryKey(address)
+    const entries = [{ key: core.key, length: core.length }]
     const session = network.wakeup.session(address, {
-      discoveryKey: dk,
-      onpeeractive: (peer) => session.announce(peer, wakeup),
-      onlookup: (req, peer) => session.announce(peer, wakeup)
+      discoveryKey,
+      onpeeractive: (peer) => session.announce(peer, entries),
+      onlookup: (request, peer) => session.announce(peer, entries)
     })
     this._session = session
-    // a topic this network already joined has active peers that will not fire onpeeractive again
-    for (const peer of session.peers) if (peer.active) session.announce(peer, wakeup)
-    this._discovery = network.join(dk)
+    for (const peer of session.peers) if (peer.active) session.announce(peer, entries)
+    this._discovery = network.join(discoveryKey)
     if (this.mirrors.length) {
       network.peering().addCoreBackground(core, {
         keys: this.mirrors,
@@ -78,7 +76,6 @@ export class Post extends ReadyResource {
   /** @private */
   async _close() {
     this._session?.destroy()
-    // the unannounce is a DHT round trip, never waited on
     this._discovery?.destroy().catch(safetyCatch)
     await this._core?.close()
   }

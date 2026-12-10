@@ -71,14 +71,16 @@ export declare class Rotation {
      * A secret handed over before its announcement landed here: kept, and checked against the
      * commitment when it does.
      *
-     * @param {{ epoch: number, stamp: number, entropy: Uint8Array }} e
+     * @param {{ epoch: number, stamp: number, entropy: Uint8Array }} epoch
      * @param {string} [from]  The device that sent it: each sender has slots of its own.
      */
-    keep(e: {
+    keep(epoch: {
         epoch: number;
         stamp: number;
         entropy: Uint8Array;
     }, from?: string): void;
+    /** @private */
+    private _handed;
     /**
      * @param {Array<{ epoch: number, stamp: number, aside?: boolean, commit: Uint8Array }>} [rows]  The epoch rows, read from the view when omitted.
      * @returns {Promise<boolean>} Whether this device cannot open the log's newest key, or one set

@@ -134,7 +134,7 @@ export declare class EpochAutobee extends Autobee {
     }): Promise<Uint8Array>;
     /**
      * @template T
-     * @param {() => Promise<T>} fn
+     * @param {() => Promise<T>} pass
      * @param {T} fallback  What a pass parked on an unknown epoch resolves.
      * @returns {Promise<T>}
      * @private

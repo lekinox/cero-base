@@ -10,10 +10,10 @@ export declare const seatChain: (device: any) => any[];
 /**
  * 32-byte keys back to back, or none when they are not that.
  *
- * @param {Uint8Array | null} [buf]
+ * @param {Uint8Array | null} [bytes]
  * @returns {Uint8Array[]}
  */
-export declare function keysOf(buf?: Uint8Array | null): Uint8Array[];
+export declare function keysOf(bytes?: Uint8Array | null): Uint8Array[];
 /**
  * Build the hyperdispatch router for a spec: wires membership, builtin, and
  * spec-defined collection/action ops, returning the router plus an apply loop.

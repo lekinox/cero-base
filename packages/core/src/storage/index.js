@@ -7,11 +7,11 @@ import HyperDB from 'hyperdb'
 import ReadyResource from 'ready-resource'
 
 import { ROCKS, BEE, SINGLE, COLLECTION, QUERY_RESERVED, WRITE_BUFFER } from '../lib/constants.js'
-import { genId, buildRefs, resolveRef } from '../lib/ids.js'
+import { genId } from '../lib/ids.js'
+import { buildRefs, resolveRef } from '../lib/refs.js'
 import { subscribe, filter, checkFields, checkRequired, stamp, inTurn } from '../lib/utils.js'
 import { CeroError } from '../lib/errors.js'
 
-// a device asks a peer which blocks it holds 4,096 at a time, as mirrors do, not 2,097,152
 Hypercore.enable(Hypercore.SMALL_WANTS)
 
 /**
@@ -97,7 +97,6 @@ export class Storage extends ReadyResource {
       }
       this.db = HyperDB.rocks(this.root.rocks.columnFamily(this._cf), this.spec.database)
     } else {
-      // on the core a release before Hyperbee2 wrote, which it reads; its own session, as its close closes it
       const session = this.store.session()
       const core = session.get({ name: 'local', encryption: this.storageKey })
       const bee = new Hyperbee2(session, { core, encryption: this.storageKey, autoUpdate: true })
@@ -109,7 +108,6 @@ export class Storage extends ReadyResource {
   /** @private */
   async _close() {
     if (this.db) {
-      // after the writes already queued
       if (this.db.flush) await this._serial(() => this.db.flush())
       await this.db.close()
       this.db = null
@@ -164,7 +162,6 @@ export class Storage extends ReadyResource {
     const existing = await this._read(ref, row?.id)
     if (!upsert && !existing) return null
     const base = merge ? { ...existing, ...row } : { ...row, id: row.id ?? genId() }
-    // a single is one record with no fields of Cero's
     /** @type {Row} */
     const stored = ref.kind === SINGLE ? base : stamp(base, existing?.createdAt)
     checkRequired(ref.name, ref.meta, stored)
@@ -203,8 +200,7 @@ export class Storage extends ReadyResource {
     if (kind === SINGLE) return { data: await this.db.findOne(col, {}) }
     if (typeof query === 'string') return { data: (await this.db.get(col, { id: query })) ?? null }
 
-    // hyperdb ignores equality fields and search, apply them here
-    if (query && (query.search || hasEq(query))) {
+    if (query && (query.search || hasEquality(query))) {
       const rows = await this.db.find(col, {}).toArray()
       const matched = filter(rows, { ...query, limit: undefined })
       const data = query.limit != null ? matched.slice(0, query.limit) : matched
@@ -212,14 +208,13 @@ export class Storage extends ReadyResource {
     }
 
     const data = await this.db.find(col, query ? range(query) : {}).toArray()
-    // a full page leaves the count unknown unless asked, so a limited read stops at the page
     if (query?.limit == null || data.length < query.limit) {
       return { data, total: data.length, size: data.length }
     }
-    const all = query.total
+    const unlimited = query.total
       ? await this.db.find(col, range({ ...query, limit: undefined })).toArray()
       : null
-    return { data, total: all?.length ?? null, size: data.length }
+    return { data, total: unlimited?.length ?? null, size: data.length }
   }
 
   /**
@@ -233,13 +228,12 @@ export class Storage extends ReadyResource {
   watch(name, query) {
     this._guard()
     resolveRef(this._refMap, name)
-    // close nulls this.db, a teardown after it unwatches the db it watched
     const { db } = this
     return subscribe({
       get: () => this.get(name, query),
-      watch: (fn) => {
-        db.watch(fn)
-        return () => db.unwatch(fn)
+      watch: (onchange) => {
+        db.watch(onchange)
+        return () => db.unwatch(onchange)
       }
     })
   }
@@ -259,7 +253,6 @@ export class Storage extends ReadyResource {
       if (ref.kind === SINGLE) return await this.db.findOne(ref.col, {})
       return id == null ? null : ((await this.db.get(ref.col, { id })) ?? null)
     } catch (err) {
-      // a close that began under the read answers for it
       this._guard()
       throw err
     }
@@ -275,17 +268,16 @@ export class Storage extends ReadyResource {
         await this.db.insert(ref.col, row)
         await this.db.flush()
       } catch (err) {
-        // queued behind a close, the write finds the db closing or gone: the close answers
         this._guard()
         throw err
       }
     })
   }
 
-  // one write at a time: hyperdb refuses a flush while another write is in progress
   /** @private */
   _serial(write) {
-    return (this._writing = inTurn(this._writing, write))
+    this._writing = inTurn(this._writing, write)
+    return this._writing
   }
 
   /**
@@ -313,13 +305,14 @@ export class Storage extends ReadyResource {
  * @param {Record<string, unknown>} query
  * @returns {boolean}
  */
-function hasEq(query) {
-  for (const k in query) if (Object.hasOwn(query, k) && !QUERY_RESERVED.has(k)) return true
+function hasEquality(query) {
+  for (const field in query) {
+    if (Object.hasOwn(query, field) && !QUERY_RESERVED.has(field)) return true
+  }
   return false
 }
 
-// hyperdb bounds are records, a bare id must be wrapped
 function range({ gt, gte, lt, lte, reverse, limit }) {
-  const id = (v) => (v === undefined ? undefined : { id: v })
-  return { gt: id(gt), gte: id(gte), lt: id(lt), lte: id(lte), reverse, limit }
+  const bound = (id) => (id === undefined ? undefined : { id })
+  return { gt: bound(gt), gte: bound(gte), lt: bound(lt), lte: bound(lte), reverse, limit }
 }

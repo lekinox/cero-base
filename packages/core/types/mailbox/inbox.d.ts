@@ -28,15 +28,15 @@ export declare function aged({ handled }: import('./index.js').Mail): boolean;
  */
 export declare function erase(store: import('corestore'), key: Uint8Array, live?: () => boolean): Promise<boolean>;
 /**
- * Erase as `erase` does, holding the erase in `set` until it settles, so a close can wait for it.
+ * Erase as `erase` does, holding the erase in `pending` until it settles, so a close can wait for it.
  *
- * @param {Set<Promise<boolean>>} set
+ * @param {Set<Promise<boolean>>} pending
  * @param {import('corestore')} store
  * @param {Uint8Array} key
  * @param {() => boolean} [live]
  * @returns {Promise<boolean>}
  */
-export declare function trackErase(set: Set<Promise<boolean>>, store: import('corestore'), key: Uint8Array, live?: () => boolean): Promise<boolean>;
+export declare function trackErase(pending: Set<Promise<boolean>>, store: import('corestore'), key: Uint8Array, live?: () => boolean): Promise<boolean>;
 /**
  * Receives at the address a secret owns, direct from the sender or from a mirror. A message is
  * kept in `box` from before its block is read until `onmessage` resolves, as a row naming its

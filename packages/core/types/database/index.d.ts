@@ -408,20 +408,20 @@ export declare class Database extends ReadyResource {
      * returning `false` (or throwing) refuses the op everywhere.
      *
      * @param {string} op  A write (`put`, `set`, `del`), or an action's name.
-     * @param {HookFn} fn
+     * @param {HookFn} hook
      * @returns {() => void} disposer
      */
-    before(op: string, fn: HookFn): () => void;
+    before(op: string, hook: HookFn): () => void;
     /**
      * Register a post-op hook. It runs at apply on every peer, in the op's transaction, so it
      * may write derived rows through `ctx.put` / `ctx.set` / `ctx.del`. On an action it is what
      * the action does.
      *
      * @param {string} op  A write (`put`, `set`, `del`), or an action's name.
-     * @param {HookFn} fn
+     * @param {HookFn} hook
      * @returns {() => void} disposer
      */
-    after(op: string, fn: HookFn): () => void;
+    after(op: string, hook: HookFn): () => void;
     /**
      * Insert (or overwrite by id) a row, stamping `id`/`createdAt`/`updatedAt`: an overwrite keeps
      * the row's `createdAt`, and timestamps the caller passes are ignored.
@@ -472,10 +472,10 @@ export declare class Database extends ReadyResource {
      * autobee append.
      *
      * @template T
-     * @param {(tx: Database) => Promise<T> | T} fn
+     * @param {(tx: Database) => Promise<T> | T} callback
      * @returns {Promise<T>}
      */
-    tx<T>(fn: (tx: Database) => Promise<T> | T): Promise<T>;
+    tx<T>(callback: (tx: Database) => Promise<T> | T): Promise<T>;
     /**
      * Encode and append dispatch ops. Buffers into the active `tx` queue if one
      * is open.
@@ -720,8 +720,8 @@ export declare class Database extends ReadyResource {
     private _hold;
     /** @private */
     private _hooks;
-    /** @param {string} name @param {() => void} fn @returns {() => void} */
-    onUpdate(name: string, fn: () => void): () => void;
+    /** @param {string} name @param {() => void} listener @returns {() => void} */
+    onUpdate(name: string, listener: () => void): () => void;
     /** @private */
     private _notify;
     /** @private */
