@@ -74,6 +74,8 @@ export declare class Invite {
     _str;
     /** @private */
     _keyPair;
+    /** @private */
+    _dk;
     /** @param {InviteFields & { _str?: string }} fields */
     constructor({ version, expires, key, address, seed, link, data, stamp, own, _str }: InviteFields & {
         _str?: string;
@@ -125,8 +127,8 @@ export declare class Invite {
     /**
      * Parse an invite string.
      *
-     * @param {string} str
+     * @param {string} invite
      * @returns {Invite}
      */
-    static parse(str: string): Invite;
+    static parse(invite: string): Invite;
 }

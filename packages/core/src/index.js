@@ -8,7 +8,6 @@
  */
 
 export * from './identity/index.js'
-// colliding typedef names from storage and pairing are re-exported under aliases
 export { Storage } from './storage/index.js'
 /**
  * The database exports its `Ref` already, so storage's typedefs come under storage names; rows

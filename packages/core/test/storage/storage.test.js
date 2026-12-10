@@ -62,6 +62,26 @@ for (const backend of backends) {
     t.is(typeof storage.store.get, 'function')
   })
 
+  test(`[${backend}] suspend/resume: the store under it sleeps and wakes, with its rows kept`, async (t) => {
+    const { storage } = await make(t, backend)
+    await storage.put('drafts', { text: 'before' })
+    const said = []
+    for (const moment of ['suspend', 'resume']) {
+      const real = storage.store[moment].bind(storage.store)
+      storage.store[moment] = (...args) => {
+        said.push(moment)
+        return real(...args)
+      }
+    }
+
+    await storage.suspend()
+    await storage.resume()
+    t.alike(said, ['suspend', 'resume'])
+    await storage.put('drafts', { text: 'after' })
+    const { data } = await storage.get('drafts')
+    t.alike(data.map((row) => row.text).sort(), ['after', 'before'])
+  })
+
   test(`[${backend}] close is idempotent`, async (t) => {
     const dir = await t.tmp()
     const storage = Storage[backend](dir, { spec })

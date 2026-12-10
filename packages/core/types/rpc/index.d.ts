@@ -1,5 +1,36 @@
-export { RPCServer } from './server.js';
-export { RPCClient } from './client.js';
+import ReadyResource from 'ready-resource';
+/**
+ * Shared RPC peer: wraps an IPC duplex in a length-framed stream and constructs the spec's
+ * hrpc binding.
+ */
+declare class RPCPeer extends ReadyResource {
+    ipc: import("streamx").Duplex<import("streamx").DuplexEvents>;
+    spec: Spec;
+    /** @type {import('framed-stream')} */
+    framed: import('framed-stream');
+    rpc: object;
+    /**
+     * @param {import('streamx').Duplex} ipc           Duplex IPC stream (e.g. a socket or pipe).
+     * @param {import('./index.js').Spec} spec         Spec object exposing `rpc` and `schema`.
+     */
+    constructor(ipc: import('streamx').Duplex, spec: import('./index.js').Spec);
+    /** @private */
+    private _open;
+    /** @private */
+    private _close;
+}
+/**
+ * Server-side RPC adapter — serves the spec's handlers over the framed IPC
+ * stream. All wiring lives in {@link RPCPeer}; this is the server-named role.
+ */
+export declare class RPCServer extends RPCPeer {
+}
+/**
+ * Client-side RPC adapter — issues requests over the framed IPC stream.
+ * All wiring lives in {@link RPCPeer}; this is the client-named role.
+ */
+export declare class RPCClient extends RPCPeer {
+}
 export type Spec = {
     /**
      * hyperschema-shaped module.
@@ -54,3 +85,4 @@ export type Codec = {
  * @returns {Spec}
  */
 export declare function bindCodec(spec: Spec): Spec;
+export {};

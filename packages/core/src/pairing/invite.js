@@ -8,11 +8,10 @@ import { getEncoding } from '../lib/spec/index.js'
 import { CeroError } from '../lib/errors.js'
 
 const VERSION = 1
-// an invite past its database's start, or with an address of its own: a release from before the
-// stamp refuses it instead of joining
 export const STAMPED = 2
 const Encoding = getEncoding('@cero/invite')
 const [NS_KEY, NS_PROOF] = crypto.namespace('cero/invite', 2)
+const EMPTY = b4a.alloc(0)
 
 /**
  * @typedef {object} InviteFields
@@ -59,6 +58,8 @@ export class Invite {
     this._str = _str
     /** @private */
     this._keyPair = null
+    /** @private */
+    this._dk = null
   }
 
   /** @returns {boolean} Whether the invite is past its expiry (never when `expires === 0`). */
@@ -68,7 +69,8 @@ export class Invite {
 
   /** @returns {Uint8Array} Discovery key of the database the invite opens. */
   get discoveryKey() {
-    return crypto.discoveryKey(this.key)
+    this._dk ??= crypto.discoveryKey(this.key)
+    return this._dk
   }
 
   /** @returns {Uint8Array} The invite's id: the public key of its seed's keypair. */
@@ -137,14 +139,14 @@ export class Invite {
   /**
    * Parse an invite string.
    *
-   * @param {string} str
+   * @param {string} invite
    * @returns {Invite}
    */
-  static parse(str) {
-    if (typeof str !== 'string') throw CeroError.INVALID_INVITE('invite must be a string')
+  static parse(invite) {
+    if (typeof invite !== 'string') throw CeroError.INVALID_INVITE('invite must be a string')
     let fields
     try {
-      fields = c.decode(Encoding, z32.decode(str))
+      fields = c.decode(Encoding, z32.decode(invite))
     } catch {
       throw CeroError.INVALID_INVITE('not an invite')
     }
@@ -152,12 +154,10 @@ export class Invite {
       throw CeroError.INVALID_INVITE('unknown invite version')
     }
     if (!sealable(fields.address)) throw CeroError.INVALID_INVITE('address cannot be sealed to')
-    return new Invite({ ...fields, _str: str })
+    return new Invite({ ...fields, _str: invite })
   }
 }
 
-// a join is sealed to the address: a point nothing seals to (all zeros, a low-order one) would
-// fail every join as a network error
 function sealable(address) {
   try {
     crypto.encrypt(EMPTY, address)
@@ -167,9 +167,6 @@ function sealable(address) {
   }
 }
 
-const EMPTY = b4a.alloc(0)
-
-// ms, or a duration like '12h' or '2d'; the expiry is a uint on the wire
 function toMs(ttl) {
   const value = typeof ttl === 'string' ? ms(ttl) : ttl
   if (!Number.isSafeInteger(value) || value <= 0 || !Number.isSafeInteger(Date.now() + value)) {

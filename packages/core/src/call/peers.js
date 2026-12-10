@@ -2,9 +2,9 @@ import ReadyResource from 'ready-resource'
 import Protomux from 'protomux'
 import b4a from 'b4a'
 import safetyCatch from 'safety-catch'
-import { decode as decodeKey } from 'hypercore-id-encoding'
 
 import { CeroError } from '../lib/errors.js'
+import { toKey } from '../lib/keys.js'
 import { getEncoding } from '../lib/spec/index.js'
 
 const KEEP_ALIVE = 1000
@@ -17,7 +17,6 @@ const RELAY_ATTEMPTS = 3
 const BACKOFFS = [500, 1000, 2000]
 const JITTER = 250
 const VERSION = 1
-// no direct path will come, so the next dial goes through a relay
 const UNPUNCHABLE = new Set([
   'HOLEPUNCH_ABORTED',
   'HOLEPUNCH_DOUBLE_RANDOMIZED_NATS',
@@ -27,10 +26,7 @@ const UNPUNCHABLE = new Set([
 
 const hello = getEncoding('@cero/call-hello')
 
-/** @type {(key: string | Uint8Array) => Uint8Array} */
-export function toKey(key) {
-  return typeof key === 'string' ? decodeKey(key) : key
-}
+export { toKey }
 
 /** @type {(key: string | Uint8Array) => string} */
 export function toId(key) {
@@ -80,6 +76,8 @@ export class Peers extends ReadyResource {
     /** @type {import('hyperdht')} */
     this.dht = dht
     this.keyPair = keyPair
+    /** @private */
+    this._selfId = b4a.toString(keyPair.publicKey, 'hex')
     /** @type {Uint8Array[] | null} */
     this.relayThrough = relayThrough?.length ? relayThrough.map(toKey) : null
     /** @type {Set<string>} The keys held, in hex. */
@@ -92,24 +90,42 @@ export class Peers extends ReadyResource {
     /** @private */
     this._clock = 0
     /** @private */
-    this._onupdate = () => this._update()
+    this._onupdate = () => {
+      this._server.refresh()
+      for (const peer of this._peers.values()) {
+        peer.current?.stream.sendKeepAlive()
+        if (peer.timer === null) continue
+        clearTimeout(peer.timer)
+        peer.timer = null
+        this._dial(peer)
+      }
+    }
     /** @private */
     this._server = dht.createServer(
       {
         firewall: (key) => !this._wanted(b4a.toString(key, 'hex')),
-        relayThrough: () => this._relay(false)
+        relayThrough: () => (this.dht.randomized ? this.relayThrough : null)
       },
-      (stream) => this._accept(stream)
+      (stream) => {
+        const id = b4a.toString(stream.remotePublicKey, 'hex')
+        const peer = this._peers.get(id)
+        if (!this._wanted(id) || (peer.current && alive(peer.current))) {
+          stream.on('error', safetyCatch)
+          stream.destroy()
+          return
+        }
+        this._attach(peer, stream)
+      }
     )
   }
 
   /** @returns {Map<string, import('@hyperswarm/secret-stream')>} The open connection to each key, by key in hex. */
   get connections() {
-    const map = new Map()
+    const connections = new Map()
     for (const peer of this._peers.values()) {
-      if (peer.current) map.set(peer.id, peer.current.stream)
+      if (peer.current) connections.set(peer.id, peer.current.stream)
     }
-    return map
+    return connections
   }
 
   /**
@@ -122,9 +138,6 @@ export class Peers extends ReadyResource {
     return this._peers.get(toId(key))?.conns.size > 0
   }
 
-  // dialed at once, beside its own announce: a device that listens already is one dial away, and an
-  // announce takes seconds no dial should wait for. One that cannot listen fails as it did, and what
-  // it dialed meanwhile goes with it: nothing closes an instance that never opened
   /** @private */
   async _open() {
     this._started = true
@@ -135,10 +148,7 @@ export class Peers extends ReadyResource {
     } catch (err) {
       this._started = false
       this.dht.off('network-update', this._onupdate)
-      for (const peer of this._peers.values()) {
-        clearTimeout(peer.timer)
-        peer.timer = null
-      }
+      this._clearTimers()
       await this._drop()
       throw err
     }
@@ -148,7 +158,7 @@ export class Peers extends ReadyResource {
   async _close() {
     this.dht.off('network-update', this._onupdate)
     this.keys.clear()
-    for (const peer of this._peers.values()) clearTimeout(peer.timer)
+    this._clearTimers()
     await this._drop()
     await this._server.close()
   }
@@ -162,12 +172,12 @@ export class Peers extends ReadyResource {
    */
   add(key) {
     if (this.closing) throw CeroError.CLOSED('Peers')
-    const id = toId(key)
-    if (this.keys.has(id) || id === b4a.toString(this.keyPair.publicKey, 'hex')) return
+    const remote = toKey(key)
+    const id = b4a.toString(remote, 'hex')
+    if (this.keys.has(id) || id === this._selfId) return
     this.keys.add(id)
     let peer = this._peers.get(id)
     if (!peer) {
-      const remote = toKey(key)
       peer = {
         id,
         key: remote,
@@ -223,10 +233,7 @@ export class Peers extends ReadyResource {
    */
   async suspend() {
     this.suspended = true
-    for (const peer of this._peers.values()) {
-      clearTimeout(peer.timer)
-      peer.timer = null
-    }
+    this._clearTimers()
     await Promise.all([this._drop(), this._server.suspend()])
   }
 
@@ -238,10 +245,19 @@ export class Peers extends ReadyResource {
   async resume() {
     this.suspended = false
     await this._server.resume()
+    const now = Date.now()
     for (const peer of this._peers.values()) {
       peer.attempts = 0
-      peer.down = Date.now()
+      peer.down = now
       this._dial(peer)
+    }
+  }
+
+  /** @private */
+  _clearTimers() {
+    for (const peer of this._peers.values()) {
+      clearTimeout(peer.timer)
+      peer.timer = null
     }
   }
 
@@ -251,46 +267,28 @@ export class Peers extends ReadyResource {
   }
 
   /** @private */
-  _relay(force) {
-    return force || this.dht.randomized ? this.relayThrough : null
-  }
-
-  /** @private */
-  _now() {
-    const now = Date.now()
-    this._clock = now > this._clock ? now : this._clock + 1
-    return this._clock
-  }
-
-  /** @private */
   _dial(peer) {
     if (!this._wanted(peer.id) || peer.current || peer.dialing) return
-    const late = Date.now() - peer.down >= RELAY_AFTER
-    const relayThrough = this._relay(peer.forced || peer.attempts >= RELAY_ATTEMPTS || late)
-    const stream = this.dht.connect(peer.key, { keyPair: this.keyPair, relayThrough })
+    const viaRelay =
+      peer.forced ||
+      peer.attempts >= RELAY_ATTEMPTS ||
+      Date.now() - peer.down >= RELAY_AFTER ||
+      this.dht.randomized
+    const stream = this.dht.connect(peer.key, {
+      keyPair: this.keyPair,
+      relayThrough: viaRelay ? this.relayThrough : null
+    })
     peer.dialing = this._attach(peer, stream)
   }
 
   /** @private */
-  _accept(stream) {
-    const id = b4a.toString(stream.remotePublicKey, 'hex')
-    const peer = this._peers.get(id)
-    // a remove or a suspend can land between the firewall and the connection; and a connection that
-    // still carries packets stays, or two live instances of one key pair would take turns for good
-    if (!this._wanted(id) || (peer.current && alive(peer.current))) {
-      stream.on('error', safetyCatch)
-      stream.destroy()
-      return
-    }
-    this._attach(peer, stream)
-  }
-
-  /** @private */
   _attach(peer, stream) {
+    const now = Date.now()
+    this._clock = now > this._clock ? now : this._clock + 1
     /** @type {Conn} */
     const conn = {
       stream,
-      local: this._now(),
+      local: this._clock,
       remote: 0,
       established: false,
       heard: 0,
@@ -304,67 +302,64 @@ export class Peers extends ReadyResource {
       peer.attempts = 0
     })
     stream.on('close', () => this._closed(peer, conn))
-    const channel = Protomux.from(stream).createChannel({
-      protocol: 'cero/peers',
-      handshake: hello,
-      onopen: (m) => this._established(peer, conn, m)
-    })
-    channel.open({ version: VERSION, timestamp: conn.local })
-    this._watch(conn).catch(safetyCatch)
+    Protomux.from(stream)
+      .createChannel({
+        protocol: 'cero/peers',
+        handshake: hello,
+        onopen: ({ timestamp }) => {
+          if (timestamp === 0) {
+            conn.stream.destroy()
+            return
+          }
+          clearTimeout(conn.timer)
+          conn.remote = timestamp
+          conn.established = true
+          if (peer.dialing === conn) peer.dialing = null
+          this._pick(peer)
+        }
+      })
+      .open({ version: VERSION, timestamp: conn.local })
+    ;(async () => {
+      if (!(await stream.opened) || stream.destroying) return
+      stream.setKeepAlive(KEEP_ALIVE)
+      if (!conn.established) conn.timer = setTimeout(() => stream.destroy(), ESTABLISH)
+      let seen = stream.rawStream.packetsReceived
+      conn.heard = Date.now()
+      conn.tick = setInterval(() => {
+        const packets = stream.rawStream.packetsReceived
+        if (packets !== seen) {
+          seen = packets
+          conn.heard = Date.now()
+        } else if (!alive(conn)) {
+          stream.destroy()
+        }
+      }, TICK)
+    })().catch(safetyCatch)
     return conn
   }
 
-  // both sides send a keepalive every second: no packet for IDLE ms is a dead path
-  /** @private */
-  async _watch(conn) {
-    const { stream } = conn
-    if (!(await stream.opened) || stream.destroying) return
-    stream.setKeepAlive(KEEP_ALIVE)
-    if (!conn.established) conn.timer = setTimeout(() => stream.destroy(), ESTABLISH)
-    let seen = stream.rawStream.packetsReceived
-    conn.heard = Date.now()
-    conn.tick = setInterval(() => {
-      const packets = stream.rawStream.packetsReceived
-      if (packets !== seen) {
-        seen = packets
-        conn.heard = Date.now()
-      } else if (!alive(conn)) {
-        stream.destroy()
-      }
-    }, TICK)
-  }
-
-  /** @private */
-  _established(peer, conn, { timestamp }) {
-    if (timestamp === 0) {
-      conn.stream.destroy()
-      return
-    }
-    clearTimeout(conn.timer)
-    conn.remote = timestamp
-    conn.established = true
-    if (peer.dialing === conn) peer.dialing = null
-    this._pick(peer)
-  }
-
-  // both sides read the lower key's timestamps, so both keep the same connection
   /** @private */
   _pick(peer) {
     let best = null
+    let bestTimestamp = -1
     for (const conn of peer.conns) {
       if (!conn.established || conn.stream.destroying) continue
-      if (best === null || order(peer, conn) > order(peer, best)) best = conn
+      const timestamp = peer.lower ? conn.local : conn.remote
+      if (best === null || timestamp > bestTimestamp) {
+        best = conn
+        bestTimestamp = timestamp
+      }
     }
     if (best === null) return
     for (const conn of peer.conns) {
       if (conn !== best && conn.established) conn.stream.destroy()
     }
-    const prev = peer.current
-    if (prev === best) return
+    const previous = peer.current
+    if (previous === best) return
     peer.current = best
     peer.up = Date.now()
     this.emit('connection', best.stream)
-    if (prev) this.emit('disconnection', prev.stream)
+    if (previous) this.emit('disconnection', previous.stream)
   }
 
   /** @private */
@@ -376,7 +371,6 @@ export class Peers extends ReadyResource {
     if (peer.current === conn) {
       peer.current = null
       peer.down = Date.now()
-      // the time it carried packets: a silence counts only once it is cut
       if (conn.heard - peer.up >= STABLE) {
         peer.attempts = 0
         peer.forced = false
@@ -389,32 +383,15 @@ export class Peers extends ReadyResource {
     }
     if (peer.current) return
     this._pick(peer)
-    if (!peer.current) this._retry(peer)
-  }
-
-  /** @private */
-  _retry(peer) {
-    if (!this._wanted(peer.id) || peer.dialing || peer.timer) return
-    const backoff = BACKOFFS[Math.min(peer.attempts++, BACKOFFS.length - 1)]
-    peer.timer = setTimeout(
-      () => {
-        peer.timer = null
-        this._dial(peer)
-      },
-      backoff + Math.round(Math.random() * JITTER)
-    )
-  }
-
-  // a new address: tell the DHT, probe the open connections, dial the waiting ones now
-  /** @private */
-  _update() {
-    this._server.refresh()
-    for (const peer of this._peers.values()) {
-      peer.current?.stream.sendKeepAlive()
-      if (peer.timer === null) continue
-      clearTimeout(peer.timer)
-      peer.timer = null
-      this._dial(peer)
+    if (!peer.current && this._wanted(peer.id) && !peer.dialing && !peer.timer) {
+      const backoff = BACKOFFS[Math.min(peer.attempts++, BACKOFFS.length - 1)]
+      peer.timer = setTimeout(
+        () => {
+          peer.timer = null
+          this._dial(peer)
+        },
+        backoff + Math.round(Math.random() * JITTER)
+      )
     }
   }
 
@@ -429,10 +406,6 @@ export class Peers extends ReadyResource {
     }
     return Promise.all(closing)
   }
-}
-
-function order(peer, conn) {
-  return peer.lower ? conn.local : conn.remote
 }
 
 function alive(conn) {

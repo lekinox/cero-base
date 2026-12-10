@@ -4,16 +4,13 @@ import { Readable } from 'streamx'
 import { ROLE_PERMS, RANK, QUERY_RESERVED, WRITE, INVITE, ASSIGN, REMOVE } from './constants.js'
 import { CeroError } from './errors.js'
 
-// can() callers need the capability names, and constants.js is not public
 export { WRITE, INVITE, ASSIGN, REMOVE } from './constants.js'
 
 const PERMS = new Set([WRITE, INVITE, ASSIGN, REMOVE])
 
-// binding the db key makes an admission unreplayable across databases
 const ADD_WRITER_TAG = b4a.from('cero/add-writer')
 const JOIN_TAG = b4a.from('cero/join')
 
-// fields the write path stamps itself, always allowed
 const SYSTEM_FIELDS = new Set(['id', 'memberId', 'index', 'createdAt', 'updatedAt'])
 
 /** @type {(dbKey: Uint8Array, writer: Uint8Array, appender: Uint8Array) => Uint8Array} */
@@ -21,7 +18,6 @@ export function admission(dbKey, writer, appender) {
   return b4a.concat([ADD_WRITER_TAG, dbKey, writer, appender])
 }
 
-// what a joiner's identity signs: this database, this invite, this writer, where the keys go
 /** @type {(dbKey: Uint8Array, invite: Uint8Array, writer: Uint8Array, reply: Uint8Array) => Uint8Array} */
 export function joining(dbKey, invite, writer, reply) {
   return b4a.concat([JOIN_TAG, dbKey, invite, writer, reply])
@@ -38,12 +34,10 @@ export function can(role, perm) {
   if (!PERMS.has(perm)) {
     throw CeroError.INVALID(`'${perm}' is not a permission: write, invite, assign or remove`)
   }
-  // an own key only: a role named after an object's own keys (constructor, __proto__) is none
   const perms = Object.hasOwn(ROLE_PERMS, role) ? ROLE_PERMS[role] : null
   return !!perms && (perms.includes('*') || perms.includes(perm))
 }
 
-// an unknown role grants nothing; callers taking a role from an app must check it
 /** @type {(role: string) => boolean} */
 export function isRank(role) {
   return typeof role === 'string' && Object.hasOwn(RANK, role)
@@ -91,7 +85,6 @@ export function subscribe({ get, watch }) {
     stream.push(data)
   }
 
-  // one get() in flight; ticks mid-read fold into a single trailing re-read
   let running = false
   let dirty = false
   const push = async () => {
@@ -120,29 +113,48 @@ export function subscribe({ get, watch }) {
   return stream
 }
 
-const fold = (s) =>
-  s
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase()
-    .replace(/\s/g, '')
+const ACCENTED = /[^\x20-\x5d\x5f\x61-\x7e]/
 
-// every term must be a substring of a searched field
-/** @param {Record<string, unknown>} row @param {string} term @param {string[]} [fields] @returns {boolean} */
+function fold(s) {
+  const bare = ACCENTED.test(s) ? s.normalize('NFD').replace(/\p{Diacritic}/gu, '') : s
+  return bare.toLowerCase().replace(/\s/g, '')
+}
+
 const IDS = new Set(['id', 'memberId'])
 
+/**
+ * Whether every term is a substring of a searched field.
+ *
+ * @param {Record<string, unknown>} row
+ * @param {string} term
+ * @param {string[]} [fields]
+ * @returns {boolean}
+ */
 export function searchHit(row, term, fields) {
   return hits(row, terms(term), fields)
 }
 
+let folding = ''
+let folded = []
+
 function terms(term) {
-  return String(term).split(/\s+/).map(fold).filter(Boolean)
+  const text = String(term)
+  if (text !== folding) {
+    folded = text.split(/\s+/).map(fold).filter(Boolean)
+    folding = text
+  }
+  return folded
 }
 
 /** @param {Record<string, unknown>} row @param {string[]} folded @param {string[]} [fields] */
 function hits(row, folded, fields) {
-  // ids are random z32: any term can occur in one
   const keys = fields && fields.length ? fields : Object.keys(row).filter((k) => !IDS.has(k))
+  if (folded.length === 1) {
+    for (const key of keys) {
+      if (typeof row[key] === 'string' && fold(row[key]).includes(folded[0])) return true
+    }
+    return false
+  }
   const hay = keys.map((k) => (typeof row[k] === 'string' ? fold(row[k]) : '')).join(' ')
   return folded.every((t) => hay.includes(t))
 }
@@ -161,22 +173,32 @@ export function filter(rows, query) {
   if (query.fields !== undefined && !Array.isArray(query.fields)) {
     throw CeroError.INVALID('fields is a list of field names')
   }
-  let out = rows
-  for (const key of Object.keys(query)) {
-    if (QUERY_RESERVED.has(key)) continue
-    out = out.filter((r) => valueEq(r[key], query[key]))
+  const { gt, gte, lt, lte, reverse, limit, fields } = query
+  const eq = Object.keys(query).filter((key) => !QUERY_RESERVED.has(key))
+  const folded = query.search ? terms(query.search) : null
+  const ranged = gt !== undefined || gte !== undefined || lt !== undefined || lte !== undefined
+  if (!eq.length && !ranged && !folded && !reverse && limit === undefined) return rows
+
+  const keeps = (row) => {
+    for (const key of eq) if (!valueEq(row[key], query[key])) return false
+    if (gt !== undefined && !(row.id > gt)) return false
+    if (gte !== undefined && !(row.id >= gte)) return false
+    if (lt !== undefined && !(row.id < lt)) return false
+    if (lte !== undefined && !(row.id <= lte)) return false
+    return !folded || hits(row, folded, fields)
   }
-  if (query.gt !== undefined) out = out.filter((r) => r.id > query.gt)
-  if (query.gte !== undefined) out = out.filter((r) => r.id >= query.gte)
-  if (query.lt !== undefined) out = out.filter((r) => r.id < query.lt)
-  if (query.lte !== undefined) out = out.filter((r) => r.id <= query.lte)
-  if (query.search) {
-    const folded = terms(query.search)
-    out = out.filter((r) => hits(r, folded, query.fields))
+
+  const max = Number.isInteger(limit) && limit >= 0 ? limit : Infinity
+  const out = []
+  const step = reverse ? -1 : 1
+  for (
+    let i = reverse ? rows.length - 1 : 0;
+    i >= 0 && i < rows.length && out.length < max;
+    i += step
+  ) {
+    if (keeps(rows[i])) out.push(rows[i])
   }
-  if (query.reverse) out = [...out].reverse()
-  if (query.limit !== undefined) out = out.slice(0, query.limit)
-  return out
+  return max === Infinity && limit !== undefined ? out.slice(0, limit) : out
 }
 
 function valueEq(a, b) {
@@ -184,13 +206,6 @@ function valueEq(a, b) {
   return a === b
 }
 
-/**
- * Run `cb` when `signal` aborts — or immediately if it already has.
- *
- * @param {AbortSignal | undefined} signal
- * @param {() => void} cb
- * @returns {(() => void) | undefined}
- */
 /**
  * Run `fn` once `prev` has ended, however it ended: one after the other. `fn` is awaited as it starts, so when
  * it fails at once, as a write on a database that closed while it waited, the promise that rejects is the one the
@@ -207,6 +222,13 @@ export async function inTurn(prev, fn) {
   return await fn()
 }
 
+/**
+ * Run `cb` when `signal` aborts — or immediately if it already has.
+ *
+ * @param {AbortSignal | undefined} signal
+ * @param {() => void} cb
+ * @returns {(() => void) | undefined}
+ */
 export function onAbort(signal, cb) {
   if (!signal) return
   if (signal.aborted) return void cb()

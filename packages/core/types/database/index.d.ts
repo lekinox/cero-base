@@ -269,6 +269,10 @@ export declare class Database extends ReadyResource {
     parent: Database | null;
     /** @private */
     _behind;
+    /** @private @type {number | null} */
+    _dbVersion;
+    /** @private @type {number | null} */
+    _appliedVer;
     /** @private */
     _skipped;
     /** @private */
@@ -294,7 +298,11 @@ export declare class Database extends ReadyResource {
     pinned: boolean;
     root: boolean;
     push: boolean;
-    /** @private */
+    /** @private @type {Map<string, { name: string, kind: string, verb: string, col: string, meta: Record<string, unknown> }>} */
+    _refMap;
+    /** @private @type {Map<string, { op: string, name: string, touch: string }>} */
+    _opInfo;
+    /** @private @type {Map<string, string>} */
     _pushes;
     keyPair: import("../index.js").KeyPair;
     /** @private */
@@ -326,6 +334,8 @@ export declare class Database extends ReadyResource {
             changed: boolean;
         }>;
     };
+    /** @private @type {string | null} */
+    _writerId;
     /** @private */
     _discovery;
     /** @private @type {Uint8Array[]} */
@@ -355,8 +365,6 @@ export declare class Database extends ReadyResource {
     /** @private */
     _hooking;
     /** @private */
-    _verbs;
-    /** @private */
     _touched;
     /** @private */
     _seq;
@@ -380,6 +388,8 @@ export declare class Database extends ReadyResource {
     get length(): number;
     /** @returns {object | null} the materialized HyperDB view */
     get view(): object | null;
+    /** @returns {boolean} Whether a push notification is on its way to the mirrors. */
+    get pushing(): boolean;
     /** @private */
     private _open;
     /** @private */
@@ -398,20 +408,20 @@ export declare class Database extends ReadyResource {
      * returning `false` (or throwing) refuses the op everywhere.
      *
      * @param {string} op  A write (`put`, `set`, `del`), or an action's name.
-     * @param {HookFn} fn
+     * @param {HookFn} hook
      * @returns {() => void} disposer
      */
-    before(op: string, fn: HookFn): () => void;
+    before(op: string, hook: HookFn): () => void;
     /**
      * Register a post-op hook. It runs at apply on every peer, in the op's transaction, so it
      * may write derived rows through `ctx.put` / `ctx.set` / `ctx.del`. On an action it is what
      * the action does.
      *
      * @param {string} op  A write (`put`, `set`, `del`), or an action's name.
-     * @param {HookFn} fn
+     * @param {HookFn} hook
      * @returns {() => void} disposer
      */
-    after(op: string, fn: HookFn): () => void;
+    after(op: string, hook: HookFn): () => void;
     /**
      * Insert (or overwrite by id) a row, stamping `id`/`createdAt`/`updatedAt`: an overwrite keeps
      * the row's `createdAt`, and timestamps the caller passes are ignored.
@@ -462,12 +472,10 @@ export declare class Database extends ReadyResource {
      * autobee append.
      *
      * @template T
-     * @param {(tx: Database) => Promise<T> | T} fn
+     * @param {(tx: Database) => Promise<T> | T} callback
      * @returns {Promise<T>}
      */
-    tx<T>(fn: (tx: Database) => Promise<T> | T): Promise<T>;
-    /** @private */
-    private _chain;
+    tx<T>(callback: (tx: Database) => Promise<T> | T): Promise<T>;
     /**
      * Encode and append dispatch ops. Buffers into the active `tx` queue if one
      * is open.
@@ -477,17 +485,11 @@ export declare class Database extends ReadyResource {
      */
     write(ops: Array<[string, unknown]>): Promise<number | undefined>;
     /** @private */
-    private _frozen;
-    /** @private */
     private _write;
     /** @private */
     private _commit;
-    /** @returns {boolean} Whether a push notification is on its way to the mirrors. */
-    get pushing(): boolean;
     /** @private */
     private _push;
-    /** @private */
-    private _ref;
     /** @private */
     private _send;
     /**
@@ -499,6 +501,13 @@ export declare class Database extends ReadyResource {
      * @returns {Promise<SingleResult | ListResult>}
      */
     get(name: string, query?: string | Query): Promise<SingleResult | ListResult>;
+    /**
+     * @private
+     * @param {string} name
+     * @param {string} id
+     * @returns {Promise<Row | null>}
+     */
+    private _vget;
     /**
      * Whether a member is out for good, as this device has seen it: `'removed'` by another member, `'left'` on her
      * own, or null while she is a member, never was one, or her going has not reached this device. A member let in
@@ -686,13 +695,9 @@ export declare class Database extends ReadyResource {
      */
     col(ref: Ref): string;
     /** @private */
-    private _preload;
-    /** @private */
     private _onWriter;
     /** @private */
     private _boot;
-    /** @private */
-    private _replay;
     /** @private */
     private _isTrusted;
     /** @private */
@@ -706,43 +711,21 @@ export declare class Database extends ReadyResource {
     /** @private */
     private _joinSwarm;
     /** @private */
-    private _recall;
-    /** @private */
     private _meet;
     /** @private */
-    private _met;
-    /** @private */
     private _keep;
-    /** @private */
-    private _store;
-    /** @private */
-    private _forget;
     /** @private */
     private _holdRoom;
     /** @private */
     private _hold;
     /** @private */
     private _hooks;
-    /** @private */
-    private _inHook;
-    /** @param {string} name @param {() => void} fn @returns {() => void} */
-    onUpdate(name: string, fn: () => void): () => void;
-    /** @private */
-    private _joins;
-    /** @private */
-    private _opOf;
+    /** @param {string} name @param {() => void} listener @returns {() => void} */
+    onUpdate(name: string, listener: () => void): () => void;
     /** @private */
     private _notify;
     /** @private */
     private _merge;
-    /** @private */
-    private _prepare;
-    /** @private */
-    private _append;
-    /** @private */
-    private _done;
-    /** @private */
-    private _build;
     /** @private */
     private _foreign;
     /** @private */
@@ -783,6 +766,4 @@ export declare class Database extends ReadyResource {
     private _refused;
     /** @private */
     private _admission;
-    /** @private */
-    private _admit;
 }

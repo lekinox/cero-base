@@ -99,6 +99,19 @@ export declare class Identity {
      */
     link(publicKey: Uint8Array): Uint8Array;
     /**
+     * Open a sealed box addressed to this device.
+     *
+     * @param {Uint8Array} sealed
+     * @returns {Uint8Array | null}
+     */
+    unseal(sealed: Uint8Array): Uint8Array | null;
+    /**
+     * Render the underlying seed as a BIP-39 mnemonic phrase.
+     *
+     * @returns {string}
+     */
+    toPhrase(): string;
+    /**
      * A device with no identity yet: it signs as itself, its own key standing for the identity,
      * until one attests it.
      *
@@ -113,19 +126,6 @@ export declare class Identity {
      * @returns {Uint8Array[]}  Empty when it is not a proof.
      */
     static chain(proof: Uint8Array): Uint8Array[];
-    /**
-     * Open a sealed box addressed to this device.
-     *
-     * @param {Uint8Array} sealed
-     * @returns {Uint8Array | null}
-     */
-    unseal(sealed: Uint8Array): Uint8Array | null;
-    /**
-     * Render the underlying seed as a BIP-39 mnemonic phrase.
-     *
-     * @returns {string}
-     */
-    toPhrase(): string;
     /**
      * An identity from its seed, 16 or 32 bytes; a fresh one without. The identity key attests
      * `device` and is dropped.
@@ -188,6 +188,13 @@ export declare class Identity {
      */
     static seal(publicKey: Uint8Array, message: Uint8Array): Uint8Array;
     /**
+     * Whether a box can be sealed to this key: one that is no point on the curve holds no secret.
+     *
+     * @param {Uint8Array} publicKey
+     * @returns {boolean}
+     */
+    static sealable(publicKey: Uint8Array): boolean;
+    /**
      * Generate a fresh Ed25519 keypair (for devices, writers, blind invites).
      *
      * @returns {KeyPair}
@@ -196,8 +203,8 @@ export declare class Identity {
     /**
      * N bytes from a CSPRNG.
      *
-     * @param {number} [n]
+     * @param {number} [length]
      * @returns {Uint8Array}
      */
-    static randomBytes(n?: number): Uint8Array;
+    static randomBytes(length?: number): Uint8Array;
 }

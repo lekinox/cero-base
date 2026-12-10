@@ -49,8 +49,6 @@ export declare class Rotation {
      * after is sealed to the devices as they stand by then.
      */
     settled(): Promise<void>;
-    /** @private */
-    private _queued;
     /**
      * An applied rotation announcement: open our envelope, learn the secret, persist it.
      *
@@ -73,10 +71,10 @@ export declare class Rotation {
      * A secret handed over before its announcement landed here: kept, and checked against the
      * commitment when it does.
      *
-     * @param {{ epoch: number, stamp: number, entropy: Uint8Array }} e
+     * @param {{ epoch: number, stamp: number, entropy: Uint8Array }} epoch
      * @param {string} [from]  The device that sent it: each sender has slots of its own.
      */
-    keep(e: {
+    keep(epoch: {
         epoch: number;
         stamp: number;
         entropy: Uint8Array;
@@ -84,12 +82,16 @@ export declare class Rotation {
     /** @private */
     private _handed;
     /**
+     * @param {Array<{ epoch: number, stamp: number, aside?: boolean, commit: Uint8Array }>} [rows]  The epoch rows, read from the view when omitted.
      * @returns {Promise<boolean>} Whether this device cannot open the log's newest key, or one set
      * aside that a block it met was written under.
      */
-    lacks(): Promise<boolean>;
-    /** @private */
-    private _lacking;
+    lacks(rows?: Array<{
+        epoch: number;
+        stamp: number;
+        aside?: boolean;
+        commit: Uint8Array;
+    }>): Promise<boolean>;
     /**
      * Safety net after boot: an epoch applied but never saved, e.g. a crash between a
      * rotation's append and its save, is learned from the epochs collection.
@@ -114,6 +116,12 @@ export declare class Rotation {
     pick(view?: object): Promise<void>;
     /** Debounced key check, with the owner's raise beside it, run at open and after every update. */
     heal(): void;
+    /**
+     * @param {{ memberId?: string } | null} device
+     * @returns {Promise<{ role?: string } | null>} The member row of a device, null for none.
+     * @private
+     */
+    private _memberRole;
     /** @private */
     private _carry;
     /** @private */
@@ -131,8 +139,6 @@ export declare class Rotation {
     /** @private */
     private _mint;
     /** @private */
-    private _taken;
-    /** @private */
     private _epochs;
     /** @private */
     private _unseal;
@@ -144,10 +150,6 @@ export declare class Rotation {
     private _due;
     /** @private */
     private _drift;
-    /** @private */
-    private _ask;
-    /** @private */
-    private _unnamed;
 }
 /**
  * @param {Array<[string, unknown]>} ops

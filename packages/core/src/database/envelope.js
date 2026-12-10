@@ -1,7 +1,6 @@
 import b4a from 'b4a'
 import c from 'compact-encoding'
 
-// 0xff is unreachable as a hyperdispatch route prefix, so it marks a version-enveloped op
 const SENTINEL = 0xff
 
 /**
@@ -28,7 +27,6 @@ export function unwrap(buf) {
     const version = c.uint.decode(state)
     return { version, body: buf.subarray(state.start) }
   } catch {
-    // any writer can append bytes: a version cut short must not throw inside apply
     return null
   }
 }

@@ -1988,13 +1988,13 @@ export class Handle extends ReadyResource {
     if (this.closing || this.closed) return
     await this._bluetooth?.suspend().catch(this._onerror)
     await this.network.suspend().catch(this._onerror)
-    await this.store.store.suspend().catch(this._onerror)
+    await this.local.store.suspend().catch(this._onerror)
   }
 
   /** @private */
   async _wake() {
     if (this.closed) return
-    await this.store.store.resume().catch(this._onerror)
+    await this.local.store.resume().catch(this._onerror)
     // a close takes its storage back and nothing else: the network stays down
     if (this.closing) return
     await this.network.resume().catch(this._onerror)

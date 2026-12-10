@@ -10,9 +10,8 @@ export const STATUS_DENIED = 1
 const [NS_ANSWER] = crypto.namespace('cero/answer', 1)
 const [NS_KEYS] = crypto.namespace('cero/keys', 1)
 const TAG = 32
-const SIGNED = 32 + 64
+const SIGNED = 96
 
-// an accept and a deny both ride this response
 /** @type {import('compact-encoding').Encoder<{ status: number, reason?: string, key?: Uint8Array | null, encryptionKey?: Uint8Array | null, epochs?: Array<{ epoch: number, stamp: number, entropy: Uint8Array }> | null }>} */
 export const Response = getEncoding('@cero/confirm')
 
@@ -26,15 +25,15 @@ export const Response = getEncoding('@cero/confirm')
  * @returns {Uint8Array | null}   Null for an address that shares nothing.
  */
 export function tag(answer, secretKey, publicKey) {
-  const shared = b4a.alloc(sodium.crypto_scalarmult_BYTES)
+  const shared = b4a.allocUnsafe(sodium.crypto_scalarmult_BYTES)
   try {
     sodium.crypto_scalarmult(shared, secretKey, publicKey)
   } catch {
     return null
   }
-  const out = b4a.alloc(TAG)
-  sodium.crypto_generichash(out, answer, crypto.hash([NS_ANSWER, shared]))
-  return out
+  const answerTag = b4a.allocUnsafe(TAG)
+  sodium.crypto_generichash(answerTag, answer, crypto.hash([NS_ANSWER, shared]))
+  return answerTag
 }
 
 /**
@@ -63,7 +62,11 @@ export function proven(message, secretKey, publicKey) {
  */
 export function signed(answer, { room, to, writer, secretKey }) {
   const signature = crypto.sign(crypto.hash([NS_KEYS, room, to, answer]), secretKey)
-  return b4a.concat([writer, signature, answer])
+  const message = b4a.allocUnsafe(SIGNED + answer.byteLength)
+  message.set(writer, 0)
+  message.set(signature, 32)
+  message.set(answer, SIGNED)
+  return message
 }
 
 /**
@@ -78,9 +81,9 @@ export function signed(answer, { room, to, writer, secretKey }) {
 export function signer(message, { room, to }, keyOf) {
   if (message.byteLength <= SIGNED) return null
   const writer = message.subarray(0, 32)
-  const answer = message.subarray(SIGNED)
   const key = keyOf(writer)
+  if (!key) return null
+  const answer = message.subarray(SIGNED)
   const digest = crypto.hash([NS_KEYS, room, to, answer])
-  if (!key || !crypto.verify(digest, message.subarray(32, SIGNED), key)) return null
-  return { writer, answer }
+  return crypto.verify(digest, message.subarray(32, SIGNED), key) ? { writer, answer } : null
 }

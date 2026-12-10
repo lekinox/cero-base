@@ -59,7 +59,6 @@ export async function verify(storage, payload, handles) {
   if (!read) return null
   const ref = read.extra?.length ? b4a.toString(read.extra) : null
   const { block, key: writer } = read.result
-  // any core the device stores proves its blocks: a removed member's, or a stranger's join
   if (!handle.writers?.some((w) => b4a.equals(w, writer))) return null
   return {
     ...handle,
