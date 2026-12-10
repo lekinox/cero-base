@@ -1,5 +1,4 @@
 import fs from 'fs'
-
 import Hypercore from 'hypercore'
 import HypercoreStorage from 'hypercore-storage'
 import Corestore from 'corestore'
@@ -8,8 +7,8 @@ import HyperDB from 'hyperdb'
 import ReadyResource from 'ready-resource'
 
 import { ROCKS, BEE, SINGLE, COLLECTION, QUERY_RESERVED, WRITE_BUFFER } from '../lib/constants.js'
-import { genId } from '../lib/ids.js'
-import { subscribe, filter, checkFields, checkRequired, stamp } from '../lib/utils.js'
+import { genId, buildRefs, resolveRef } from '../lib/ids.js'
+import { subscribe, filter, checkFields, checkRequired, stamp, inTurn } from '../lib/utils.js'
 import { CeroError } from '../lib/errors.js'
 
 // a device asks a peer which blocks it holds 4,096 at a time, as mirrors do, not 2,097,152
@@ -23,7 +22,7 @@ Hypercore.enable(Hypercore.SMALL_WANTS)
  * @property {import('corestore')} [store]         Pre-existing Corestore to reuse.
  * @property {Uint8Array} [storageKey]  32-byte key encrypting the backing core at rest (bee backend only).
  *
- * @typedef {{ name: string, kind: string }} Ref
+ * @typedef {{ name: string, kind: string, verb: string, col: string, meta: { kind?: string } }} Ref
  * @typedef {import('../database/index.js').Row} Row
  * @typedef {import('../database/index.js').SingleResult} SingleResult
  * @typedef {import('../database/index.js').ListResult} ListResult
@@ -43,7 +42,7 @@ export class Storage extends ReadyResource {
     if (!root && !store && (typeof dir !== 'string' || !dir)) {
       throw CeroError.REQUIRED('dir, root, or store')
     }
-    if (!spec || !spec.database) throw CeroError.REQUIRED('spec.database')
+    if (!spec?.database) throw CeroError.REQUIRED('spec.database')
     if (backend !== ROCKS && backend !== BEE) {
       throw CeroError.INVALID('backend must be "rocks" or "bee"')
     }
@@ -60,7 +59,8 @@ export class Storage extends ReadyResource {
     this.storageKey = storageKey || null
     this.ns = spec.meta?.ns || 'cero'
     this.refs = spec.meta?.refs || {}
-
+    /** @private @type {Map<string, Ref>} */
+    this._refMap = buildRefs(this.ns, this.refs)
     /** @private */
     this._cf = `${this.ns}/local`
     /** @private */
@@ -87,18 +87,15 @@ export class Storage extends ReadyResource {
       await this.root.ready()
       await fs.promises.chmod(this.dir, 0o700)
     }
-
     if (this._ownsStore) {
       this.store = new Corestore(this.root, { manifestVersion: 2 })
       await this.store.ready()
     }
-
     if (this.backend === ROCKS) {
       if (!this.root) {
         throw CeroError.INVALID('rocks backend requires a root storage, not store-only')
       }
-      const cf = this.root.rocks.columnFamily(this._cf)
-      this.db = HyperDB.rocks(cf, this.spec.database)
+      this.db = HyperDB.rocks(this.root.rocks.columnFamily(this._cf), this.spec.database)
     } else {
       // on the core a release before Hyperbee2 wrote, which it reads; its own session, as its close closes it
       const session = this.store.session()
@@ -136,14 +133,9 @@ export class Storage extends ReadyResource {
    */
   async put(name, row) {
     this._guard()
-    const ref = this._ref(name)
+    const ref = resolveRef(this._refMap, name)
     if (ref.kind === SINGLE) throw CeroError.INVALID(`${name} is a single: write it with set`)
-    checkFields(name, this.refs[name], row)
-    const was = row.id == null ? null : await this._read(ref, row.id)
-    const stored = stamp({ ...row, id: row.id ?? genId() }, was?.createdAt)
-    checkRequired(name, this.refs[name], stored)
-    await this._write(ref, stored)
-    return { data: stored }
+    return this._save(ref, row, true, false)
   }
 
   /**
@@ -156,15 +148,26 @@ export class Storage extends ReadyResource {
    */
   async set(name, row, { upsert = true } = {}) {
     this._guard()
-    const ref = this._ref(name)
-    checkFields(name, this.refs[name], row)
+    return this._save(resolveRef(this._refMap, name), row, upsert, true)
+  }
+
+  /**
+   * @param {Ref} ref
+   * @param {Record<string, unknown>} row
+   * @param {boolean} upsert  False writes nothing where no row stands.
+   * @param {boolean} merge   Merge over the row that stands, or replace it.
+   * @returns {Promise<SingleResult | null>}
+   * @private
+   */
+  async _save(ref, row, upsert, merge) {
+    checkFields(ref.name, ref.meta, row)
     const existing = await this._read(ref, row?.id)
     if (!upsert && !existing) return null
+    const base = merge ? { ...existing, ...row } : { ...row, id: row.id ?? genId() }
     // a single is one record with no fields of Cero's
-    const merged = { ...existing, ...row }
     /** @type {Row} */
-    const stored = ref.kind === SINGLE ? merged : stamp(merged, existing?.createdAt)
-    checkRequired(name, this.refs[name], stored)
+    const stored = ref.kind === SINGLE ? base : stamp(base, existing?.createdAt)
+    checkRequired(ref.name, ref.meta, stored)
     if (ref.kind === COLLECTION && !stored.id) stored.id = genId()
     await this._write(ref, stored)
     return { data: stored }
@@ -179,8 +182,7 @@ export class Storage extends ReadyResource {
    */
   async del(name, id) {
     this._guard()
-    const ref = this._ref(name)
-    const col = this._col(ref)
+    const { col } = resolveRef(this._refMap, name)
     await this._serial(async () => {
       await this.db.delete(col, id != null ? { id } : {})
       await this.db.flush()
@@ -197,28 +199,23 @@ export class Storage extends ReadyResource {
    */
   async get(name, query) {
     this._guard()
-    const ref = this._ref(name)
-    const col = this._col(ref)
-
-    if (ref.kind === SINGLE) return { data: await this.db.findOne(col, {}) }
-
-    if (typeof query === 'string') {
-      return { data: (await this.db.get(col, { id: query })) ?? null }
-    }
+    const { kind, col } = resolveRef(this._refMap, name)
+    if (kind === SINGLE) return { data: await this.db.findOne(col, {}) }
+    if (typeof query === 'string') return { data: (await this.db.get(col, { id: query })) ?? null }
 
     // hyperdb ignores equality fields and search, apply them here
-    const eq = Object.keys(query || {}).filter((k) => !QUERY_RESERVED.has(k))
-    if (eq.length || query?.search) {
+    if (query && (query.search || hasEq(query))) {
       const rows = await this.db.find(col, {}).toArray()
       const matched = filter(rows, { ...query, limit: undefined })
       const data = query.limit != null ? matched.slice(0, query.limit) : matched
       return { data, total: matched.length, size: data.length }
     }
 
-    const data = await this.db.find(col, range(query)).toArray()
+    const data = await this.db.find(col, query ? range(query) : {}).toArray()
     // a full page leaves the count unknown unless asked, so a limited read stops at the page
-    const full = query?.limit != null && data.length >= query.limit
-    if (!full) return { data, total: data.length, size: data.length }
+    if (query?.limit == null || data.length < query.limit) {
+      return { data, total: data.length, size: data.length }
+    }
     const all = query.total
       ? await this.db.find(col, range({ ...query, limit: undefined })).toArray()
       : null
@@ -235,9 +232,9 @@ export class Storage extends ReadyResource {
    */
   watch(name, query) {
     this._guard()
-    this._ref(name)
+    resolveRef(this._refMap, name)
     // close nulls this.db, a teardown after it unwatches the db it watched
-    const db = this.db
+    const { db } = this
     return subscribe({
       get: () => this.get(name, query),
       watch: (fn) => {
@@ -254,35 +251,13 @@ export class Storage extends ReadyResource {
   }
 
   /**
-   * @param {string} name @returns {Ref}
-   * @private
-   */
-  _ref(name) {
-    if (typeof name !== 'string' || !name) {
-      throw CeroError.INVALID('name must be a non-empty string')
-    }
-    const ref = this.refs[name]
-    if (!ref) throw CeroError.UNKNOWN('ref', name)
-    return { name, kind: ref.kind || COLLECTION }
-  }
-
-  /**
-   * @param {Ref} ref @returns {string}
-   * @private
-   */
-  _col(ref) {
-    return `@${this.ns}/${ref.name}`
-  }
-
-  /**
    * @param {Ref} ref @param {string} [id] @returns {Promise<Row | null>}
    * @private
    */
   async _read(ref, id) {
     try {
-      if (ref.kind === SINGLE) return await this.db.findOne(this._col(ref), {})
-      if (id == null) return null
-      return (await this.db.get(this._col(ref), { id })) ?? null
+      if (ref.kind === SINGLE) return await this.db.findOne(ref.col, {})
+      return id == null ? null : ((await this.db.get(ref.col, { id })) ?? null)
     } catch (err) {
       // a close that began under the read answers for it
       this._guard()
@@ -297,7 +272,7 @@ export class Storage extends ReadyResource {
   async _write(ref, row) {
     await this._serial(async () => {
       try {
-        await this.db.insert(this._col(ref), row)
+        await this.db.insert(ref.col, row)
         await this.db.flush()
       } catch (err) {
         // queued behind a close, the write finds the db closing or gone: the close answers
@@ -309,16 +284,8 @@ export class Storage extends ReadyResource {
 
   // one write at a time: hyperdb refuses a flush while another write is in progress
   /** @private */
-  async _serial(write) {
-    const previous = this._writing
-    const current = (async () => {
-      try {
-        await previous
-      } catch {}
-      await write()
-    })()
-    this._writing = current
-    await current
+  _serial(write) {
+    return (this._writing = inTurn(this._writing, write))
   }
 
   /**
@@ -342,8 +309,17 @@ export class Storage extends ReadyResource {
   }
 }
 
+/**
+ * @param {Record<string, unknown>} query
+ * @returns {boolean}
+ */
+function hasEq(query) {
+  for (const k in query) if (Object.hasOwn(query, k) && !QUERY_RESERVED.has(k)) return true
+  return false
+}
+
 // hyperdb bounds are records, a bare id must be wrapped
-function range({ gt, gte, lt, lte, reverse, limit } = {}) {
+function range({ gt, gte, lt, lte, reverse, limit }) {
   const id = (v) => (v === undefined ? undefined : { id: v })
   return { gt: id(gt), gte: id(gte), lt: id(lt), lte: id(lte), reverse, limit }
 }

@@ -3,9 +3,11 @@ import safetyCatch from 'safety-catch'
 import crypto from 'hypercore-crypto'
 import b4a from 'b4a'
 
-import { Inbox, keyPair, erase, aged } from './inbox.js'
+import { Inbox, keyPair, aged, trackErase } from './inbox.js'
 import { Post } from './post.js'
 import { CeroError } from '../lib/errors.js'
+
+const EMPTY = b4a.alloc(0)
 
 /**
  * @typedef {object} Mail
@@ -116,13 +118,17 @@ export class Mailbox extends ReadyResource {
   receive(secret, onmessage, { keep = true, timeout } = {}) {
     const address = keyPair(secret).publicKey
     // an inbox still closing at this address may yet leave a row: this one opens once it has, and finds it
-    const after = [...this._resources]
-      .filter((r) => r instanceof Inbox && r.closing && b4a.equals(r.address, address))
-      .map((r) => r.closing)
-    const siblings = () =>
-      [...this._resources].filter(
-        (r) => r instanceof Inbox && r !== inbox && b4a.equals(r.address, address)
-      )
+    const after = []
+    for (const r of this._resources) {
+      if (r instanceof Inbox && r.closing && b4a.equals(r.address, address)) after.push(r.closing)
+    }
+    const siblings = () => {
+      const out = []
+      for (const r of this._resources) {
+        if (r instanceof Inbox && r !== inbox && b4a.equals(r.address, address)) out.push(r)
+      }
+      return out
+    }
     const inbox = new Inbox(this.network, secret, {
       box: this.inbox,
       onmessage,
@@ -154,10 +160,9 @@ export class Mailbox extends ReadyResource {
     // a send racing the close fails as the mailbox closing, never as the storage under it
     if (this.closing) throw CeroError.CLOSED('Mailbox')
     if (!this.opened) await this.ready()
-    const name = b4a.toHex(crypto.randomBytes(32))
     const mail = {
       id: b4a.toHex(crypto.randomBytes(16)),
-      name,
+      name: b4a.toHex(crypto.randomBytes(32)),
       address,
       message: crypto.encrypt(message, address),
       mirrors,
@@ -178,21 +183,24 @@ export class Mailbox extends ReadyResource {
   _deliver({ id, name, address, message, mirrors, keep = true, sealed = false }) {
     const post = new Post(this.network, address, message, { mirrors, name, sealed })
     this._track(post)
-    deliver(post, () => this.outbox.del(id))
+    // wait until a post is stored once, then close it
+    ;(async () => {
+      try {
+        await post.ready()
+        await post.delivered
+        await this.outbox.del(id)
+      } finally {
+        await post.close()
+      }
+    })()
       .then(() => keep || this._erase(post.key).catch(this.onerror))
       .catch(safetyCatch)
   }
 
   // none once closing, and close waits for one under way: its store closes after it
   /** @private */
-  async _erase(key) {
-    const erasing = erase(this.network.store, key, () => !this.closing)
-    this._erasing.add(erasing)
-    try {
-      return await erasing
-    } finally {
-      this._erasing.delete(erasing)
-    }
+  _erase(key) {
+    return trackErase(this._erasing, this.network.store, key, () => !this.closing)
   }
 
   // an erase its inbox had to leave, done once and then no longer owed
@@ -200,7 +208,7 @@ export class Mailbox extends ReadyResource {
   async _owed({ id, address, handled }) {
     try {
       if (await this._erase(b4a.from(id, 'hex'))) {
-        await this.inbox.put({ id, address, message: b4a.alloc(0), handled })
+        await this.inbox.put({ id, address, message: EMPTY, handled })
       }
     } catch (err) {
       this.onerror(err)
@@ -211,17 +219,6 @@ export class Mailbox extends ReadyResource {
   _track(resource) {
     this._resources.add(resource)
     resource.once('close', () => this._resources.delete(resource))
-  }
-}
-
-// wait until a post is stored once, then close it
-async function deliver(post, ondelivered) {
-  try {
-    await post.ready()
-    await post.delivered
-    await ondelivered()
-  } finally {
-    await post.close()
   }
 }
 

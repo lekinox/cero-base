@@ -13,6 +13,7 @@ const VERSION = 1
 export const STAMPED = 2
 const Encoding = getEncoding('@cero/invite')
 const [NS_KEY, NS_PROOF] = crypto.namespace('cero/invite', 2)
+const EMPTY = b4a.alloc(0)
 
 /**
  * @typedef {object} InviteFields
@@ -59,6 +60,8 @@ export class Invite {
     this._str = _str
     /** @private */
     this._keyPair = null
+    /** @private */
+    this._dk = null
   }
 
   /** @returns {boolean} Whether the invite is past its expiry (never when `expires === 0`). */
@@ -68,7 +71,7 @@ export class Invite {
 
   /** @returns {Uint8Array} Discovery key of the database the invite opens. */
   get discoveryKey() {
-    return crypto.discoveryKey(this.key)
+    return (this._dk ??= crypto.discoveryKey(this.key))
   }
 
   /** @returns {Uint8Array} The invite's id: the public key of its seed's keypair. */
@@ -89,14 +92,12 @@ export class Invite {
 
   /** @returns {string} The z32 wire form. */
   toString() {
-    this._str ??= z32.encode(c.encode(Encoding, this))
-    return this._str
+    return (this._str ??= z32.encode(c.encode(Encoding, this)))
   }
 
   /** @private */
   _pair() {
-    this._keyPair ??= crypto.keyPair(crypto.hash([NS_KEY, this.seed]))
-    return this._keyPair
+    return (this._keyPair ??= crypto.keyPair(crypto.hash([NS_KEY, this.seed])))
   }
 
   /**
@@ -166,8 +167,6 @@ function sealable(address) {
     return false
   }
 }
-
-const EMPTY = b4a.alloc(0)
 
 // ms, or a duration like '12h' or '2d'; the expiry is a uint on the wire
 function toMs(ttl) {

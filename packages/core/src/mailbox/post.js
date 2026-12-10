@@ -50,19 +50,23 @@ export class Post extends ReadyResource {
     core.on('remote-contiguous-length', held)
     held()
 
+    const dk = crypto.discoveryKey(address)
     const wakeup = [{ key: core.key, length: core.length }]
     const session = network.wakeup.session(address, {
-      discoveryKey: crypto.discoveryKey(address),
+      discoveryKey: dk,
       onpeeractive: (peer) => session.announce(peer, wakeup),
       onlookup: (req, peer) => session.announce(peer, wakeup)
     })
     this._session = session
     // a topic this network already joined has active peers that will not fire onpeeractive again
     for (const peer of session.peers) if (peer.active) session.announce(peer, wakeup)
-    this._discovery = network.join(crypto.discoveryKey(address))
+    this._discovery = network.join(dk)
     if (this.mirrors.length) {
-      const opts = { keys: this.mirrors, pick: this.mirrors.length, referrer: address }
-      network.peering().addCoreBackground(core, opts)
+      network.peering().addCoreBackground(core, {
+        keys: this.mirrors,
+        pick: this.mirrors.length,
+        referrer: address
+      })
     }
   }
 

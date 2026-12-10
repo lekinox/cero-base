@@ -1,10 +1,12 @@
 import c from 'compact-encoding'
 import crypto from 'hypercore-crypto'
+import sodium from 'sodium-universal'
 import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
 
-import { REMOVE, COUNTERS, OWED } from '../lib/constants.js'
-import { can } from '../lib/utils.js'
+import { REMOVE, COUNTERS, OWED, ASKS } from '../lib/constants.js'
+import { keyId } from '../lib/ids.js'
+import { can, inTurn } from '../lib/utils.js'
 import { wraps, epochEntries, seal, opened } from './encryption.js'
 import { chainOf, seatChain, keysOf } from './dispatch.js'
 import { Identity } from '../identity/index.js'
@@ -14,10 +16,39 @@ import { CeroError } from '../lib/errors.js'
 // the secrets one sender handed over for a stamp before its row landed, and its stamps waiting
 const CANDIDATES = 4
 const STAMPS = 16
+const SENDERS = 64
 // the blocks met under a key no row holds yet: any writer can append under any stamp
 const MET = 64
 // the rotations set aside that no block under them has needed yet
 const ASIDE = 64
+const stampBuf = b4a.allocUnsafe(4)
+
+/**
+ * Move `key` to the newest end of a bounded set or map, dropping the oldest past `max`.
+ *
+ * @param {Set<unknown> | Map<unknown, unknown>} col
+ * @param {unknown} key
+ * @param {number} max
+ * @param {unknown} [val]  The value a map keeps under `key`; none for a set.
+ */
+function lru(col, key, max, val) {
+  col.delete(key)
+  if (val === undefined) col.add(key)
+  else col.set(key, val)
+  if (col.size > max) col.delete(col.keys().next().value)
+}
+
+function newest(rows) {
+  let top = null
+  for (const r of rows) if (!r.aside && (!top || r.epoch > top.epoch)) top = r
+  return top
+}
+
+/**
+ * @param {unknown} s
+ * @returns {boolean} Whether `s` is a nonzero 32-bit epoch stamp.
+ */
+const isStamp = (s) => Number.isInteger(s) && s > 0 && s <= 0xffffffff
 
 /**
  * Epoch key rotation for a database: mint a secret, seal it to every device, announce it
@@ -31,7 +62,7 @@ export class Rotation {
     /** @type {Promise<void> | null} Pending while a removal and its rotation go in. */
     this.carrying = null
     /** @private */
-    this._queue = Promise.resolve()
+    this._queue = null
     /** @private */
     this._timer = null
     /** @private */
@@ -56,7 +87,7 @@ export class Rotation {
    * @returns {Promise<{ epoch: number }>}
    */
   rotate() {
-    return this._queued(() => this._rotate(false))
+    return (this._queue = inTurn(this._queue, () => this._rotate(false)))
   }
 
   /**
@@ -68,7 +99,7 @@ export class Rotation {
    * @returns {Promise<number | undefined>}  What the removal's write resolves.
    */
   carry(ops) {
-    return this._queued(() => this._carry(ops))
+    return (this._queue = inTurn(this._queue, () => this._carry(ops)))
   }
 
   /**
@@ -76,14 +107,7 @@ export class Rotation {
    * after is sealed to the devices as they stand by then.
    */
   async settled() {
-    await this._queue.catch(() => {})
-  }
-
-  /** @private */
-  _queued(fn) {
-    const run = this._queue.catch(() => {}).then(fn)
-    this._queue = run
-    return run
+    await this._queue?.catch(() => {})
   }
 
   /**
@@ -95,20 +119,40 @@ export class Rotation {
     const { keyring } = this.db
     const known = this.held(row)
     if (row.aside && !known && !this._met.has(row.stamp)) {
-      this._aside.delete(row.stamp)
-      this._aside.set(row.stamp, row)
-      if (this._aside.size > ASIDE) this._aside.delete(this._aside.keys().next().value)
+      lru(this._aside, row.stamp, ASIDE, row)
       return
     }
     this._aside.delete(row.stamp)
     // a counted rotation took its stamp from one set aside: that key reads nothing any more
     const stale = !row.aside && !known && keyring.entropy(row.stamp)
     if (stale) keyring.remove(row.stamp)
-    const entropy = known || this._unseal(row) || this._handed(row)
+    let handed = null
+    if (!known) {
+      const candidates = []
+      for (const [sender, kept] of this._kept) {
+        const list = kept.get(row.stamp)
+        if (list) candidates.push(...list)
+        kept.delete(row.stamp)
+        if (kept.size === 0) this._kept.delete(sender)
+      }
+      if (row.commit) {
+        handed = candidates.find((entropy) => b4a.equals(crypto.hash(entropy), row.commit)) ?? null
+      }
+    }
+    const entropy = known || this._unseal(row) || handed
     if (entropy) this._met.delete(row.stamp)
     if (known) {
+      const prevSeq = keyring.seqs.get(row.stamp) || 0
       keyring.add(row.stamp, known, row.epoch) // re-applied, the sequence may be news
-    } else if (this.current && entropy && b4a.equals(entropy, this.current.entropy)) {
+      if (row.epoch && prevSeq !== row.epoch) {
+        await this._save().catch((err) => this.db._onerror(err))
+      }
+    } else if (
+      this.current &&
+      entropy &&
+      this.current.stamp === row.stamp &&
+      b4a.equals(entropy, this.current.entropy)
+    ) {
       this.current.epoch = row.epoch
     } else if (entropy) {
       keyring.add(row.stamp, entropy, row.epoch)
@@ -145,9 +189,7 @@ export class Rotation {
       )
       return entropy
     }
-    this._met.delete(stamp)
-    this._met.add(stamp)
-    if (this._met.size > MET) this._met.delete(this._met.values().next().value)
+    lru(this._met, stamp, MET)
     // one set aside it was not sealed to: a device that holds it is asked
     if (row) this.heal()
     return null
@@ -161,6 +203,7 @@ export class Rotation {
    * @param {string} [from]  The device that sent it: each sender has slots of its own.
    */
   keep(e, from = '') {
+    if (!isStamp(e?.stamp) || e.entropy?.byteLength !== 32) return
     // a seated device can hand this one anything: bounded per sender, and a forged one never
     // pushes out the real one
     for (const [sender, kept] of this._kept) {
@@ -168,39 +211,26 @@ export class Rotation {
       if (kept.size === 0) this._kept.delete(sender)
     }
     if (this.db.keyring.entropy(e.stamp)) return
-    const kept = this._kept.get(from) ?? new Map()
-    const list = kept.get(e.stamp) ?? []
-    if (list.length >= CANDIDATES) return
-    kept.set(e.stamp, [...list, e.entropy])
-    if (kept.size > STAMPS) kept.delete(kept.keys().next().value)
-    this._kept.set(from, kept)
-  }
-
-  /** @private */
-  _handed(row) {
-    const candidates = []
-    for (const [sender, kept] of this._kept) {
-      candidates.push(...(kept.get(row.stamp) ?? []))
-      kept.delete(row.stamp)
-      if (kept.size === 0) this._kept.delete(sender)
-    }
-    if (!row.commit) return null
-    return candidates.find((entropy) => b4a.equals(crypto.hash(entropy), row.commit)) ?? null
+    const kept = this._kept.get(from) || new Map()
+    lru(this._kept, from, SENDERS, kept)
+    const list = kept.get(e.stamp) || []
+    if (list.length >= CANDIDATES || list.some((x) => b4a.equals(x, e.entropy))) return
+    list.push(e.entropy)
+    lru(kept, e.stamp, STAMPS, list)
   }
 
   /**
+   * @param {Array<{ epoch: number, stamp: number, aside?: boolean, commit: Uint8Array }>} [rows]  The epoch rows, read from the view when omitted.
    * @returns {Promise<boolean>} Whether this device cannot open the log's newest key, or one set
    * aside that a block it met was written under.
    */
-  async lacks() {
-    return this._lacking(await this._epochs())
-  }
-
-  /** @private */
-  _lacking(rows) {
+  async lacks(rows) {
+    rows ??= await this._epochs()
     const top = newest(rows)
-    if (top !== null && !this.held(top)) return true
-    return rows.some((r) => r.aside && this._met.has(r.stamp) && !this.held(r))
+    return (
+      (top !== null && !this.held(top)) ||
+      rows.some((r) => r.aside && this._met.has(r.stamp) && !this.held(r))
+    )
   }
 
   /**
@@ -209,9 +239,7 @@ export class Rotation {
    */
   async hydrate() {
     try {
-      for (const row of await this._epochs()) {
-        if (!this.held(row)) await this.learn(row)
-      }
+      for (const row of await this._epochs()) if (!this.held(row)) await this.learn(row)
     } catch {
       // rows past our newest epoch hydrate via apply
     }
@@ -224,8 +252,10 @@ export class Rotation {
    * @returns {Uint8Array | null}
    */
   held(row) {
-    const entropy = this.db.keyring.entropy(row.stamp)
-    return entropy && row.commit && b4a.equals(crypto.hash(entropy), row.commit) ? entropy : null
+    const { keyring } = this.db
+    const entropy = keyring.entropy(row.stamp)
+    const commit = entropy && row.commit ? keyring.commits.get(row.stamp) : null
+    return commit && b4a.equals(commit, row.commit) ? entropy : null
   }
 
   /**
@@ -235,19 +265,23 @@ export class Rotation {
    * @param {object} [view]
    */
   async pick(view = this.db.view) {
+    const { keyring } = this.db
     let top = null
-    for await (const row of view.find(`@${this.db.ns}/epochs`, {}, { reverse: true })) {
-      if (row.aside || !this.held(row)) continue
-      top = row
-      break
+    if (keyring.entropies.size > 0) {
+      for await (const row of view.find(`@${this.db.ns}/epochs`, {}, { reverse: true })) {
+        if (!row.aside && this.held(row)) {
+          top = row
+          break
+        }
+      }
     }
-    this.db.keyring.current = top ? top.stamp : 0
-    this.db.keyring.seq = top ? top.epoch : 0
+    keyring.current = top ? top.stamp : 0
+    keyring.seq = top ? top.epoch : 0
   }
 
   /** Debounced key check, with the owner's raise beside it, run at open and after every update. */
   heal() {
-    const db = this.db
+    const { db } = this
     if (this._timer || db.closing || db.closed) return
     this._timer = setTimeout(() => {
       this._timer = null
@@ -258,9 +292,18 @@ export class Rotation {
     }, 500)
   }
 
+  /**
+   * @param {{ memberId?: string } | null} device
+   * @returns {Promise<{ role?: string } | null>} The member row of a device, null for none.
+   * @private
+   */
+  async _memberRole(device) {
+    return device?.memberId ? (await this.db.get('members', device.memberId)).data : null
+  }
+
   /** @private */
   async _carry(ops) {
-    const db = this.db
+    const { db } = this
     let done = null
     this.carrying = new Promise((resolve) => (done = resolve))
     try {
@@ -291,23 +334,30 @@ export class Rotation {
   // rotation: its own seat goes, or its member may not remove
   /** @private */
   async _staying(ops) {
-    const db = this.db
+    const { db } = this
     const { data: devices } = await db.get('devices')
-    const me = devices.find((d) => d.id === hid.encode(db.writerKey))
-    const seats = ops.map(([op, data]) => SEATS.get(op)?.(data, devices, db, me) ?? [])
-    const gone = new Set((await Promise.all(seats)).flat())
+    const me = devices.find((d) => d.id === db._writerId)
+    const gone = new Set(
+      (
+        await Promise.all(ops.map(([op, data]) => SEATS.get(op)?.(data, devices, db, me) ?? []))
+      ).flat()
+    )
     if (!me || gone.has(me.id)) return null
     // a removed key told for the first time rotates, seat or none: the root hands every device the key
-    const revokes = ops.every(([op]) => op === 'revoke')
-    if (gone.size === 0 && revokes && !(await untold(ops, db, me))) return null
-    const { data: member } = await db.get('members', me.memberId)
-    if (!can(member?.role, REMOVE)) return null
-    return devices.filter((d) => d.key && !gone.has(d.id))
+    if (gone.size === 0 && ops.every(([op]) => op === 'revoke')) {
+      const { removed } = await db.told(me.memberId)
+      const hasNew = ops
+        .flatMap(([, op]) => keysOf(op.removed))
+        .some((key) => !removed.some((k) => b4a.equals(k, key)))
+      if (!hasNew) return null
+    }
+    const member = await this._memberRole(me)
+    return can(member?.role, REMOVE) ? devices.filter((d) => d.key && !gone.has(d.id)) : null
   }
 
   /** @private */
   async _rotate(retried, devices) {
-    const db = this.db
+    const { db } = this
     db.guard()
     if (!db.writable) throw CeroError.NOT_WRITABLE('Database')
     // manifest v1 blocks carry no key id, rotating there is a silent downgrade
@@ -315,8 +365,7 @@ export class Rotation {
       throw CeroError.INVALID('rotation requires manifest v2 cores')
     }
     // apply sets one aside, never the key: only a reorder may make one
-    const { data: me } = await db.get('devices', hid.encode(db.writerKey))
-    const member = me?.memberId ? (await db.get('members', me.memberId)).data : null
+    const member = await this._memberRole((await db.get('devices', db._writerId)).data)
     if (!can(member?.role, REMOVE)) {
       throw CeroError.REFUSED('rotate', 'rotate requires the remove permission')
     }
@@ -325,11 +374,11 @@ export class Rotation {
     const stamp = this._mint()
     this.current = { entropy, stamp, epoch: 0 }
     try {
-      const wrapped = seal(devices || (await this._devices()), entropy)
-      const epoch = await this._announce(stamp, entropy, wrapped)
+      const target = devices || (await this._devices())
+      const epoch = await this._announce(stamp, entropy, seal(target, entropy))
       if (!epoch) {
         // a stamp collision (~2^-32, or an adversarial pre-claim) is not a refusal
-        if (!retried && (await this._taken(stamp))) {
+        if (!retried && (await this._epochs()).some((r) => r.stamp === stamp)) {
           this.current = null
           return this._rotate(true, devices)
         }
@@ -350,22 +399,24 @@ export class Rotation {
   // device promised a seat: let in before a rotation, it reads on once it has taken it
   /** @private */
   async _devices() {
-    const { data: devices } = await this.db.get('devices')
-    const keyed = devices.filter((d) => d.key)
+    const keyed = (await this.db.get('devices')).data.filter((d) => d.key)
     if (keyed.length === 0) throw CeroError.INVALID('cannot rotate a database with no devices')
     return [...keyed, ...(await this._promised())]
   }
 
   /** @private */
   async _promised() {
-    const { data: requests } = await this.db.get('requests')
+    const [{ data: requests }, { data: invites }] = await Promise.all([
+      this.db.get('requests'),
+      this.db.get('invites')
+    ])
     const promised = []
     for (const row of requests) if (await this._stands(row)) promised.push(row)
+    const now = Date.now()
     // a seat handed its member the keys before any device of hers asked: sealed to them until she comes
-    const { data: invites } = await this.db.get('invites')
     for (const { keys, expires } of invites) {
-      if (expires > 0 && Date.now() > expires) continue
-      for (const key of keysOf(keys)) promised.push({ id: hid.encode(key), key })
+      if (expires > 0 && now > expires) continue
+      for (const key of keysOf(keys)) promised.push({ id: keyId(key), key })
     }
     return promised
   }
@@ -393,7 +444,9 @@ export class Rotation {
     await bee.update()
     // a block appended during a rotation must not carry the stamp it announces
     for (let i = from; i < bee.local.length; i++) {
-      if (stampOf(await bee.local.get(i, { raw: true })) === stamp) {
+      const raw = await bee.local.get(i, { raw: true })
+      // the epoch stamp autobee's encryption writes into every block header
+      if (raw.byteLength >= 8 && raw[0] === 1 && b4a.readUInt32LE(raw, 4) === stamp) {
         throw CeroError.INVALID('announcement encrypted under its own epoch — aborting rotation')
       }
     }
@@ -404,14 +457,10 @@ export class Rotation {
   /** @private */
   _mint() {
     for (;;) {
-      const stamp = b4a.readUInt32LE(Identity.randomBytes(4), 0)
+      sodium.randombytes_buf(stampBuf)
+      const stamp = b4a.readUInt32LE(stampBuf, 0)
       if (stamp !== 0 && !this.db.keyring.entropy(stamp)) return stamp
     }
-  }
-
-  /** @private */
-  async _taken(stamp) {
-    return (await this._epochs()).some((r) => r.stamp === stamp)
   }
 
   /** @private */
@@ -422,8 +471,7 @@ export class Rotation {
   // every envelope addressed to us is tried, a bad one must not lock us out
   /** @private */
   _unseal(row) {
-    const { identity, writerKey } = this.db
-    for (const entropy of opened(identity, hid.encode(writerKey), row.wrapped)) {
+    for (const entropy of opened(this.db.identity, this.db._writerId, row.wrapped)) {
       if (entropy.byteLength !== 32) continue
       // a secret failing the row's commitment means the rotator sealed different ones
       if (row.commit && b4a.equals(crypto.hash(entropy), row.commit)) return entropy
@@ -435,8 +483,10 @@ export class Rotation {
   // known epoch secrets to local userData (device-only, never replicates)
   /** @private */
   _save() {
-    const entries = c.encode(epochEntries, this.db.keyring.all())
-    return this.db.bee.local.setUserData('cero/epochs', entries)
+    return this.db.bee.local.setUserData(
+      'cero/epochs',
+      c.encode(epochEntries, this.db.keyring.all())
+    )
   }
 
   // a rotation seals for the rotator's view of the members; REMOVE-capable devices rotate
@@ -447,12 +497,13 @@ export class Rotation {
   async _audit() {
     if (!(await this._due())) return
     // decided again once it holds the queue: a removal carried meanwhile brought its key
-    await this._queued(async () => {
+    this._queue = inTurn(this._queue, async () => {
       const state = await this._due()
       if (!state) return
       this._healedFor = state
       await this._rotate(false)
     })
+    await this._queue
   }
 
   // the (epoch, devices) state a rotation is due for, one attempt each: a failing rotate must
@@ -465,47 +516,53 @@ export class Rotation {
 
   /** @private */
   async _drift() {
-    const db = this.db
+    const { db } = this
     // behind, the membership this device sees is stale: the devices that read everything rotate
     if (db.closing || db.closed || this.current || db.behind !== null) return null
-    const { data: device } = await db.get('devices', hid.encode(db.writerKey))
-    const me = device?.memberId ? (await db.get('members', device.memberId)).data : null
-    const rows = await this._epochs()
+    const [{ data: device }, rows] = await Promise.all([
+      db.get('devices', db._writerId),
+      this._epochs()
+    ])
+    const me = await this._memberRole(device)
     const top = newest(rows)
-    if (me && this._lacking(rows)) await this._ask()
-    if (!db.writable || !can(me?.role, REMOVE)) return null
+    // a device that lacks a key asks for them from its own core. Its row stands until it closes it:
+    // asking again changes nothing, and appends nothing
+    if (me && (await this.lacks(rows))) {
+      const since = db.meta.since?.routes?.[`@${db.ns}/ask-key`]
+      if (since <= (await db.dispatcher.version(db.view))) {
+        const reply = keyPair(db.keyPair.secretKey).publicKey
+        const asked = await db._vget(ASKS, db._writerId)
+        if (!asked || !b4a.equals(asked.reply, reply)) {
+          await db._write([['ask-key', { id: db._writerId, reply }]])
+        }
+      }
+    }
+    if (!db.writable || !can(me?.role, REMOVE) || db.bee.local.manifest?.version < 2) return null
 
-    const sealedOut = top !== null && !db.keyring.entropy(top.stamp)
+    const sealedOut = top !== null && !this.held(top)
     const owed = await db.view.get(`@${db.ns}/${COUNTERS}`, { name: OWED })
-    if (!sealedOut && !owed?.value && !(top && (await this._unnamed(top)))) {
+    // a seated device of a member who stands that the newest key does not name: its join crossed
+    // a rotation, or a removal that sealed it out was refused
+    let unnamed = false
+    if (!sealedOut && !owed?.value && top) {
+      const named = new Set(c.decode(wraps, top.wrapped).map((w) => w.id))
+      const [{ data: members }, { data: devices }] = await Promise.all([
+        db.get('members'),
+        db.get('devices')
+      ])
+      const standing = new Set(members.map((m) => m.id))
+      unnamed = devices.some(
+        (d) => d.key && standing.has(d.memberId) && !named.has(d.id) && !named.has(keyId(d.key))
+      )
+    }
+    if (!sealedOut && !owed?.value && !unnamed) {
       this._healedFor = null
       return null
     }
-    const ids = (await this._devices()).map((d) => d.id)
-    return `${top?.stamp ?? 0}:${ids.sort().join(',')}`
-  }
-
-  // a device that lacks a key asks for them from its own core. Its row stands until it closes it:
-  // asking again changes nothing, and appends nothing
-  /** @private */
-  async _ask() {
-    const db = this.db
-    const since = db.meta.since?.routes?.[`@${db.ns}/ask-key`]
-    if (!(since <= (await db.dispatcher.version(db.view)))) return
-    const reply = keyPair(db.keyPair.secretKey).publicKey
-    await db._write([['ask-key', { id: hid.encode(db.writerKey), reply }]])
-  }
-
-  // a seated device of a member who stands that the newest key does not name: its join crossed
-  // a rotation, or a removal that sealed it out was refused
-  /** @private */
-  async _unnamed(top) {
-    const named = new Set(c.decode(wraps, top.wrapped).map((w) => w.id))
-    const { data: members } = await this.db.get('members')
-    const standing = new Set(members.map((m) => m.id))
-    const { data: devices } = await this.db.get('devices')
-    const unnamed = (d) => !named.has(d.id) && !named.has(hid.encode(d.key))
-    return devices.some((d) => d.key && standing.has(d.memberId) && unnamed(d))
+    return `${top?.stamp ?? 0}:${(await this._devices())
+      .map((d) => d.id)
+      .sort()
+      .join(',')}`
   }
 }
 
@@ -513,7 +570,7 @@ export class Rotation {
 // those of the teller's member a revoke leaves standing on no chain
 const SEATS = new Map([
   ['del-device', (op) => [op.id]],
-  ['del-writer', (op) => [hid.encode(op.writer)]],
+  ['del-writer', (op) => [keyId(op.writer)]],
   ['del-member', (op, devices) => devices.filter((d) => d.memberId === op.id).map((d) => d.id)],
   ['revoke', cuts]
 ])
@@ -527,26 +584,10 @@ async function cuts(op, devices, db, me) {
   return gone
 }
 
-async function untold(ops, db, me) {
-  const { removed } = await db.told(me.memberId)
-  const keys = ops.flatMap(([, op]) => keysOf(op.removed))
-  return keys.some((key) => !removed.some((k) => b4a.equals(k, key)))
-}
-
 /**
  * @param {Array<[string, unknown]>} ops
  * @returns {boolean} Whether a batch takes a member or a device out.
  */
 export function removes(ops) {
   return ops.some(([op]) => SEATS.has(op))
-}
-
-function newest(rows) {
-  const counted = rows.filter((r) => !r.aside)
-  return counted.length ? counted.reduce((a, b) => (b.epoch > a.epoch ? b : a)) : null
-}
-
-// the epoch stamp autobee's encryption writes into every block header
-function stampOf(raw) {
-  return b4a.readUInt32LE(raw, 4)
 }

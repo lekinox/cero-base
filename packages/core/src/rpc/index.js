@@ -1,16 +1,68 @@
+import ReadyResource from 'ready-resource'
+import safetyCatch from 'safety-catch'
+import FramedStream from 'framed-stream'
 import b4a from 'b4a'
 import c from 'compact-encoding'
 
 import { getEncoding } from '../lib/spec/index.js'
 import { CeroError } from '../lib/errors.js'
 
-export { RPCServer } from './server.js'
-export { RPCClient } from './client.js'
-
 const EMPTY = b4a.alloc(0)
-
 const ROWS = getEncoding('@cero/rows')
 const CREATE = getEncoding('@cero/create')
+
+/**
+ * Shared RPC peer: wraps an IPC duplex in a length-framed stream and constructs the spec's
+ * hrpc binding.
+ */
+class RPCPeer extends ReadyResource {
+  /**
+   * @param {import('streamx').Duplex} ipc           Duplex IPC stream (e.g. a socket or pipe).
+   * @param {import('./index.js').Spec} spec         Spec object exposing `rpc` and `schema`.
+   */
+  constructor(ipc, spec) {
+    super()
+    if (!ipc) throw CeroError.REQUIRED('ipc')
+    if (!spec) throw CeroError.REQUIRED('spec')
+    if (!spec.rpc) throw CeroError.REQUIRED('spec.rpc')
+
+    this.ipc = ipc
+    this.spec = spec
+    /** @type {import('framed-stream')} */
+    this.framed = new FramedStream(ipc)
+    this.rpc = new spec.rpc(this.framed)
+    // pause after hrpc attaches its listener, streamx resumes on attach
+    this.framed.pause()
+  }
+
+  /** @private */
+  async _open() {
+    if (!this.spec.codec) bindCodec(this.spec)
+    this.framed.resume()
+  }
+
+  /** @private */
+  async _close() {
+    if (this.framed && !this.framed.destroyed) {
+      try {
+        this.framed.destroy()
+      } catch (err) {
+        safetyCatch(err)
+      }
+    }
+  }
+}
+
+/**
+ * Server-side RPC adapter — serves the spec's handlers over the framed IPC
+ * stream. All wiring lives in {@link RPCPeer}; this is the server-named role.
+ */
+export class RPCServer extends RPCPeer {}
+/**
+ * Client-side RPC adapter — issues requests over the framed IPC stream.
+ * All wiring lives in {@link RPCPeer}; this is the client-named role.
+ */
+export class RPCClient extends RPCPeer {}
 
 /**
  * @typedef {object} Spec
@@ -37,46 +89,34 @@ const CREATE = getEncoding('@cero/create')
  */
 export function bindCodec(spec) {
   if (!spec) throw CeroError.REQUIRED('spec')
-  const schema = spec.schema
+  const { schema } = spec
   if (!schema) throw CeroError.REQUIRED('spec.schema')
 
+  const actionSchema = (handle, op) => {
+    const ref = handle?.[op]
+    if (!ref?.schema) throw CeroError.UNKNOWN('action', op)
+    return ref.schema
+  }
+
   spec.codec = {
-    encodeRow(type, row) {
-      if (row == null) return EMPTY
-      return schema.encode(type, row)
-    },
-    decodeRow(type, buf) {
-      if (!buf || buf.length === 0) return undefined
-      return schema.decode(type, buf)
-    },
-    encodeRows(type, rows) {
-      const data = (rows ?? []).map((r) => schema.encode(type, r))
-      return c.encode(ROWS, { data })
-    },
+    encodeRow: (type, row) => (row == null ? EMPTY : schema.encode(type, row)),
+    decodeRow: (type, buf) => (buf?.length ? schema.decode(type, buf) : undefined),
+    encodeRows: (type, rows) =>
+      c.encode(ROWS, { data: (rows ?? []).map((r) => schema.encode(type, r)) }),
     decodeRows(type, buf) {
-      if (!buf || buf.length === 0) return []
+      if (!buf?.length) return []
       const { data } = c.decode(ROWS, buf)
       return (data || []).map((b) => schema.decode(type, b))
     },
-    encodeCreate(row) {
-      if (row == null) return EMPTY
-      return c.encode(CREATE, row)
+    encodeCreate: (row) => (row == null ? EMPTY : c.encode(CREATE, row)),
+    decodeCreate: (buf) => (buf?.length ? c.decode(CREATE, buf) : {}),
+    encodeAction: (handle, op, data) => {
+      const type = actionSchema(handle, op)
+      return data == null ? EMPTY : schema.encode(type, data)
     },
-    decodeCreate(buf) {
-      if (!buf || buf.length === 0) return {}
-      return c.decode(CREATE, buf)
-    },
-    encodeAction(handle, op, data) {
-      const ref = handle?.[op]
-      if (!ref || !ref.schema) throw CeroError.UNKNOWN('action', op)
-      if (data == null) return EMPTY
-      return schema.encode(ref.schema, data)
-    },
-    decodeAction(handle, op, buf) {
-      const ref = handle?.[op]
-      if (!ref || !ref.schema) throw CeroError.UNKNOWN('action', op)
-      if (!buf || buf.length === 0) return undefined
-      return schema.decode(ref.schema, buf)
+    decodeAction: (handle, op, buf) => {
+      const type = actionSchema(handle, op)
+      return buf?.length ? schema.decode(type, buf) : undefined
     }
   }
   return spec

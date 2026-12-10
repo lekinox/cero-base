@@ -12,7 +12,23 @@ const SENTINEL = 0xff
  * @returns {Uint8Array}
  */
 export function wrap(version, body) {
-  return b4a.concat([b4a.from([SENTINEL]), c.encode(c.uint, version), body])
+  if (version < 0xfd) {
+    const out = b4a.allocUnsafe(2 + body.byteLength)
+    out[0] = SENTINEL
+    out[1] = version
+    out.set(body, 2)
+    return out
+  }
+  const st = c.state()
+  c.uint.preencode(st, version)
+  const out = b4a.allocUnsafe(1 + st.end + body.byteLength)
+  out[0] = SENTINEL
+  st.buffer = out
+  st.start = 1
+  st.end = 1 + st.end
+  c.uint.encode(st, version)
+  out.set(body, st.start)
+  return out
 }
 
 /**
@@ -22,8 +38,11 @@ export function wrap(version, body) {
  * @returns {{ version: number, body: Uint8Array } | null}
  */
 export function unwrap(buf) {
-  if (buf.byteLength === 0 || buf[0] !== SENTINEL) return null
-  const state = { buffer: buf, start: 1, end: buf.byteLength }
+  const len = buf.byteLength
+  if (len < 2 || buf[0] !== SENTINEL) return null
+  const b1 = buf[1]
+  if (b1 < 0xfd) return { version: b1, body: buf.subarray(2) }
+  const state = { buffer: buf, start: 1, end: len }
   try {
     const version = c.uint.decode(state)
     return { version, body: buf.subarray(state.start) }

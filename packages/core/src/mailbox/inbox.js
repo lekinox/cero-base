@@ -4,6 +4,7 @@ import crypto from 'hypercore-crypto'
 import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
+import { keyedTurn } from '../lib/ids.js'
 import { purge } from '../network/purge.js'
 
 const NS = b4a.from('cero/mailbox')
@@ -25,6 +26,12 @@ const HANDLED = 65536
 const EPOCH = Date.UTC(2026, 0)
 const EMPTY = b4a.alloc(0)
 
+// per store, the cores being read or erased: a core opened while its purge runs reads a header
+// half deleted and throws where no caller can catch it, so the two never overlap
+const using = new WeakMap()
+const peerHex = new WeakMap()
+const kpCache = new WeakMap()
+
 /**
  * The keypair behind the address a secret owns.
  *
@@ -34,7 +41,9 @@ const EMPTY = b4a.alloc(0)
 export function keyPair(secret) {
   // Bare ends the process on a hash of what is no buffer, where Node throws
   if (!b4a.isBuffer(secret)) throw CeroError.INVALID('secret must be a buffer')
-  return crypto.encryptionKeyPair(crypto.hash([NS, secret]))
+  let pair = kpCache.get(secret)
+  if (!pair) kpCache.set(secret, (pair = crypto.encryptionKeyPair(crypto.hash([NS, secret]))))
+  return pair
 }
 
 /**
@@ -47,19 +56,10 @@ export function aged({ handled }) {
   return isTime(handled) && Date.now() - handled >= HANDLED_FOR
 }
 
-// per store, the cores being read or erased: a core opened while its purge runs reads a header
-// half deleted and throws where no caller can catch it, so the two never overlap
-const using = new WeakMap()
-
 function exclusive(store, key, fn) {
-  const id = b4a.toHex(key)
   let held = using.get(store)
   if (!held) using.set(store, (held = new Map()))
-  const run = (held.get(id) || Promise.resolve()).then(fn)
-  const done = run.then(noop, noop)
-  held.set(id, done)
-  done.then(() => held.get(id) === done && held.delete(id))
-  return run
+  return keyedTurn(held, b4a.toHex(key), fn)
 }
 
 /**
@@ -80,6 +80,25 @@ export function erase(store, key, live = () => true) {
     if (!gone) throw CeroError.CONFLICT(`mailbox: ${b4a.toHex(key)} is still open, not erased`)
     return true
   })
+}
+
+/**
+ * Erase as `erase` does, holding the erase in `set` until it settles, so a close can wait for it.
+ *
+ * @param {Set<Promise<boolean>>} set
+ * @param {import('corestore')} store
+ * @param {Uint8Array} key
+ * @param {() => boolean} [live]
+ * @returns {Promise<boolean>}
+ */
+export async function trackErase(set, store, key, live) {
+  const erasing = erase(store, key, live)
+  set.add(erasing)
+  try {
+    return await erasing
+  } finally {
+    set.delete(erasing)
+  }
 }
 
 /**
@@ -107,6 +126,8 @@ export class Inbox extends ReadyResource {
     this.network = network
     this.keyPair = keyPair(secret)
     this.address = this.keyPair.publicKey
+    /** @private */
+    this._dk = crypto.discoveryKey(this.address)
     this.box = box
     this.onmessage = onmessage
     this.onerror = onerror
@@ -144,6 +165,16 @@ export class Inbox extends ReadyResource {
     this._core = null
   }
 
+  /**
+   * @param {string} id
+   * @param {Partial<import('./index.js').Mail>} [extra]
+   * @returns {Promise<unknown>}
+   * @private
+   */
+  _putRow(id, extra) {
+    return this.box.put({ id, address: this.address, message: EMPTY, ...extra })
+  }
+
   /** @private */
   async _open() {
     // one still closing at this address may yet leave a row: the box is read once it has
@@ -154,38 +185,43 @@ export class Inbox extends ReadyResource {
       if (mail.handled) {
         if (!isTime(mail.handled)) {
           mail.handled = Date.now()
-          await this.box.put({
-            id: mail.id,
-            address: this.address,
-            message: EMPTY,
-            handled: mail.handled,
-            fetched: mail.fetched
-          })
+          await this._putRow(mail.id, { handled: mail.handled, fetched: mail.fetched })
         }
         handled.push(mail)
-        continue
+      } else {
+        this._keep(mail)
       }
-      this._keep(mail)
     }
     this._next()
     handled.sort((a, b) => a.handled - b.handled)
     for (const mail of handled) this._handled.set(mail.id, mail.handled)
     await this._prune()
     const { mirrors } = this.network
-    const peering = mirrors.length ? this.network.peering() : null
     this._session = this.network.wakeup.session(this.address, {
-      discoveryKey: crypto.discoveryKey(this.address),
+      discoveryKey: this._dk,
       onannounce: (entries, peer) => this._onannounce(entries, peer),
-      onpeerremove: (peer) => this._forget(peer)
+      onpeerremove: (peer) => {
+        const ids = this._turns.get(peer)
+        this._behind.delete(peer)
+        if (!ids) return
+        this._turns.delete(peer)
+        for (const id of ids) {
+          const mail = this._mail.get(id)
+          if (--mail.queued === 0 && !mail.busy) this._mail.delete(id)
+        }
+      }
     })
     // active on both ends: whichever side comes second is the one that looks the other up
-    this._discovery = this.network.join(crypto.discoveryKey(this.address))
-    if (peering) {
+    this._discovery = this.network.join(this._dk)
+    if (mirrors.length) {
       // a mirror tells of an address only a peer that put a core under it, and the network stays
       // connected to one only while it has a core there: the core of the address itself, empty
       this._core = this.network.store.get({ key: this.address })
-      const opts = { keys: mirrors, pick: mirrors.length, referrer: this.address }
-      peering.addCoreBackground(this._core, opts)
+      this.network.peering().addCoreBackground(this._core, {
+        keys: mirrors,
+        pick: mirrors.length,
+        referrer: this.address
+      })
     }
   }
 
@@ -215,7 +251,10 @@ export class Inbox extends ReadyResource {
   // a row to read, unless this inbox has it, or one still open at this address is reading it: it is that inbox's until its read settles or it closes
   /** @private */
   _keep({ id, fetched }, wait = false) {
-    if (this._mail.has(id) || this._siblings().some((inbox) => reads(inbox, id))) return
+    if (this._mail.has(id)) return
+    for (const sib of this._siblings()) {
+      for (const read of sib._landing.values()) if (read === id) return
+    }
     this._mail.set(id, { key: b4a.from(id, 'hex'), queued: 0, busy: true })
     this._kept.push({ id, fetched, wait })
   }
@@ -234,8 +273,8 @@ export class Inbox extends ReadyResource {
         this._behind.add(peer)
         break
       }
-      const mail = this._mail.get(id) || { key, queued: 0, busy: false }
-      this._mail.set(id, mail)
+      let mail = this._mail.get(id)
+      if (!mail) this._mail.set(id, (mail = { key, queued: 0, busy: false }))
       mail.queued++
       ids.add(id)
     }
@@ -243,33 +282,33 @@ export class Inbox extends ReadyResource {
     this._next()
   }
 
-  /** @private */
-  _forget(peer) {
-    const ids = this._turns.get(peer)
-    this._behind.delete(peer)
-    if (!ids) return
-    this._turns.delete(peer)
-    for (const id of ids) {
-      const mail = this._mail.get(id)
-      if (--mail.queued === 0 && !mail.busy) this._mail.delete(id)
-    }
+  /**
+   * @param {string} id
+   * @param {Promise<{ id: string, message: Uint8Array, fetched: boolean } | null | undefined>} landing
+   * @param {() => void} [done]  Called once the read settles, before the next one is started.
+   * @private
+   */
+  _runRead(id, landing, done) {
+    this._reading++
+    this._read(id, landing)
+      .catch((err) => this.onerror(err))
+      .finally(() => {
+        this._reading--
+        done?.()
+        this._next()
+      })
   }
 
   /** @private */
   _next() {
     while (this._kept.length && this._reading < READS && !this.closing) {
-      this._reading++
       const mail = this._kept.shift()
-      this._read(mail.id, this._resume(mail))
-        .catch((err) => this.onerror(err))
-        .finally(() => {
-          this._reading--
-          this._next()
-        })
+      this._runRead(mail.id, this._resume(mail))
     }
     for (const [peer, ids] of this._turns) {
       if (this._reading >= READS || this.closing) return
-      const from = b4a.toHex(peer.stream.remotePublicKey)
+      let from = peerHex.get(peer)
+      if (!from) peerHex.set(peer, (from = b4a.toHex(peer.stream.remotePublicKey)))
       const load = this._load.get(from) || 0
       if (load >= PER_PEER) continue
       const id = idle(ids, this._mail)
@@ -282,17 +321,12 @@ export class Inbox extends ReadyResource {
       const mail = this._mail.get(id)
       mail.queued--
       mail.busy = true
-      this._reading++
       this._load.set(from, load + 1)
-      this._read(id, this._land(id, mail.key))
-        .catch((err) => this.onerror(err))
-        .finally(() => {
-          this._reading--
-          const left = this._load.get(from) - 1
-          if (left) this._load.set(from, left)
-          else this._load.delete(from)
-          this._next()
-        })
+      this._runRead(id, this._land(id, mail.key), () => {
+        const left = this._load.get(from) - 1
+        if (left) this._load.set(from, left)
+        else this._load.delete(from)
+      })
     }
   }
 
@@ -327,10 +361,9 @@ export class Inbox extends ReadyResource {
   async _land(id, key) {
     // one box for every address: a row another address keeps under this id stays as it is
     const row = await this.box.get(id)
-    if (row && !b4a.equals(row.address, this.address)) return this._settle(id)
     // closed while its row was looked up: nothing is written for a key it never asked for
-    if (this.closing) return this._settle(id)
-    await this.box.put({ id, address: this.address, message: EMPTY })
+    if ((row && !b4a.equals(row.address, this.address)) || this.closing) return this._settle(id)
+    await this._putRow(id)
     const { held, message } = await this._unseal(key, { timeout: this.timeout })
     // a core this device already held is not the inbox's to erase, whatever is announced here
     const fetched = !held
@@ -340,15 +373,17 @@ export class Inbox extends ReadyResource {
       await this._drop(id, fetched, true)
       return null
     }
-    await this.box.put({ id, address: this.address, message: EMPTY, fetched })
+    await this._putRow(id, { fetched })
     return { id, message, fetched }
   }
 
   // kept from before a restart: its message is read from its core as this device holds it, never from a peer, unless `wait`
   /** @private */
   async _resume({ id, fetched, wait }) {
-    const opts = wait ? { timeout: this.timeout } : { wait: false }
-    const { held, message } = await this._unseal(b4a.from(id, 'hex'), opts)
+    const { held, message } = await this._unseal(
+      b4a.from(id, 'hex'),
+      wait ? { timeout: this.timeout } : { wait: false }
+    )
     if (message) return { id, message, fetched }
     // a read its own close cut short says nothing of the row: it waits for the next inbox at its address
     if (this.closing) return this._settle(id)
@@ -379,23 +414,18 @@ export class Inbox extends ReadyResource {
     })
   }
 
-  // none once closing: the next mailbox open erases what was handled with keep false
-  /** @private */
-  async _erase(key) {
-    const erasing = erase(this.network.store, key, () => !this.closing)
-    this._erasing.add(erasing)
-    try {
-      return await erasing
-    } finally {
-      this._erasing.delete(erasing)
-    }
-  }
-
   // nothing of it stays, so the next announce (a mirror's, a reconnect's) reads it again
   /** @private */
   async _drop(id, fetched, retry) {
     try {
-      if (fetched) await this._erase(b4a.from(id, 'hex'))
+      if (fetched) {
+        await trackErase(
+          this._erasing,
+          this.network.store,
+          b4a.from(id, 'hex'),
+          () => !this.closing
+        )
+      }
     } finally {
       this._settle(id, retry)
     }
@@ -420,25 +450,28 @@ export class Inbox extends ReadyResource {
       }
       // on a handled row, `fetched` is a core still to erase: the next start does it if this cannot
       const erasing = (!taken || !this.keep) && fetched
-      const handled = await this._remember(id, erasing)
-      if (erasing && (await this._erase(b4a.from(id, 'hex')))) {
-        await this.box.put({ id, address: this.address, message: EMPTY, handled })
+      const handled = Date.now()
+      // in place of its row
+      await this._putRow(id, { handled, fetched: erasing })
+      this._handled.set(id, handled)
+      await this._prune()
+      // none once closing: the next mailbox open erases what was handled with keep false
+      if (
+        erasing &&
+        (await trackErase(
+          this._erasing,
+          this.network.store,
+          b4a.from(id, 'hex'),
+          () => !this.closing
+        ))
+      ) {
+        await this._putRow(id, { handled })
       }
       this._settle(id)
     } catch (err) {
       // closed meanwhile, its box may be gone with it: unrecorded, it comes again the next time its address is received
       if (!this.closed) this.onerror(err)
     }
-  }
-
-  // in place of its row
-  /** @private */
-  async _remember(id, fetched) {
-    const handled = Date.now()
-    await this.box.put({ id, address: this.address, message: EMPTY, handled, fetched })
-    this._handled.set(id, handled)
-    await this._prune()
-    return handled
   }
 
   // the oldest go once HANDLED_FOR old, or past the ceiling
@@ -452,15 +485,8 @@ export class Inbox extends ReadyResource {
   }
 }
 
-function noop() {}
-
 function isTime(handled) {
   return handled > EPOCH && handled <= Date.now()
-}
-
-function reads(inbox, id) {
-  for (const read of inbox._landing.values()) if (read === id) return true
-  return false
 }
 
 function idle(ids, mail) {

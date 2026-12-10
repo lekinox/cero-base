@@ -21,8 +21,8 @@ export async function purge(store, key) {
   const held = turns.get(store)
   if (!held) return store.purge(key)
   const id = b4a.toHex(discoveryKey(key))
-  const turn = held.get(id) || { asking: new Set(), purging: null }
-  held.set(id, turn)
+  let turn = held.get(id)
+  if (!turn) held.set(id, (turn = { asking: new Set(), purging: null }))
   turn.purging = Promise.allSettled([...turn.asking]).then(() => store.purge(key))
   try {
     return await turn.purging
@@ -44,8 +44,8 @@ export function guard(store) {
     const id = b4a.toHex(dk)
     // purged meanwhile, it finds nothing to attach
     while (held.get(id)?.purging) await held.get(id).purging.then(noop, noop)
-    const turn = held.get(id) || { asking: new Set(), purging: null }
-    held.set(id, turn)
+    let turn = held.get(id)
+    if (!turn) held.set(id, (turn = { asking: new Set(), purging: null }))
     const asking = attach.call(this, muxer, dk)
     turn.asking.add(asking)
     try {

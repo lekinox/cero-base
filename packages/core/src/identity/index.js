@@ -7,10 +7,28 @@ import c from 'compact-encoding'
 import hid from 'hypercore-id-encoding'
 
 import { CeroError } from '../lib/errors.js'
+import { toCurvePk } from '../lib/ids.js'
 
 const { ProofEncoding } = encoding
+const DERIVE_PATH = ['SLIP-0021', 'cero', 'v1', 'identity', 'encryption']
+const curveCache = new WeakMap()
 
-const DERIVE_PATH = ['SLIP-0021', 'cero', 'v1', 'identity']
+/**
+ * Run `fn` with the identity key a seed's phrase derives, cleared once `fn` settles.
+ *
+ * @template T
+ * @param {Uint8Array} seed
+ * @param {(key: IdentityKey) => T | Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+async function withMnemonic(seed, fn) {
+  const key = await IdentityKey.from({ mnemonic: bip39.entropyToMnemonic(seed) })
+  try {
+    return await fn(key)
+  } finally {
+    key.clear()
+  }
+}
 
 /**
  * @typedef {{ publicKey: Uint8Array, secretKey: Uint8Array, id: string }} KeyPair
@@ -52,7 +70,8 @@ export class Identity {
      *
      * @type {Uint8Array}
      */
-    this.topic = topicOf(publicKey)
+    this.topic = b4a.allocUnsafe(32)
+    sodium.crypto_generichash(this.topic, publicKey)
     /** @type {KeyPair} */
     this.device = { ...device, id: hid.encode(device.publicKey) }
     /** @type {Uint8Array} */
@@ -97,6 +116,40 @@ export class Identity {
   }
 
   /**
+   * Open a sealed box addressed to this device.
+   *
+   * @param {Uint8Array} sealed
+   * @returns {Uint8Array | null}
+   */
+  unseal(sealed) {
+    if (!b4a.isBuffer(sealed) || sealed.byteLength <= sodium.crypto_box_SEALBYTES) return null
+    let pair = curveCache.get(this)
+    if (!pair) {
+      pair = {
+        pk: b4a.allocUnsafe(sodium.crypto_box_PUBLICKEYBYTES),
+        sk: b4a.allocUnsafe(sodium.crypto_box_SECRETKEYBYTES)
+      }
+      sodium.crypto_sign_ed25519_pk_to_curve25519(pair.pk, this.device.publicKey)
+      sodium.crypto_sign_ed25519_sk_to_curve25519(pair.sk, this.device.secretKey)
+      curveCache.set(this, pair)
+    }
+    const message = b4a.allocUnsafe(sealed.byteLength - sodium.crypto_box_SEALBYTES)
+    return sodium.crypto_box_seal_open(message, sealed, pair.pk, pair.sk) ? message : null
+  }
+
+  /**
+   * Render the underlying seed as a BIP-39 mnemonic phrase.
+   *
+   * @returns {string}
+   */
+  toPhrase() {
+    if (!this.seed) {
+      throw CeroError.INVALID('no phrase on this device: it was linked, not created or recovered')
+    }
+    return Identity.toPhrase(this.seed)
+  }
+
+  /**
    * A device with no identity yet: it signs as itself, its own key standing for the identity,
    * until one attests it.
    *
@@ -124,35 +177,6 @@ export class Identity {
   }
 
   /**
-   * Open a sealed box addressed to this device.
-   *
-   * @param {Uint8Array} sealed
-   * @returns {Uint8Array | null}
-   */
-  unseal(sealed) {
-    if (!b4a.isBuffer(sealed) || sealed.byteLength <= sodium.crypto_box_SEALBYTES) return null
-    const publicKey = b4a.alloc(sodium.crypto_box_PUBLICKEYBYTES)
-    const secretKey = b4a.alloc(sodium.crypto_box_SECRETKEYBYTES)
-    sodium.crypto_sign_ed25519_pk_to_curve25519(publicKey, this.device.publicKey)
-    sodium.crypto_sign_ed25519_sk_to_curve25519(secretKey, this.device.secretKey)
-    const message = b4a.alloc(sealed.byteLength - sodium.crypto_box_SEALBYTES)
-    const opened = sodium.crypto_box_seal_open(message, sealed, publicKey, secretKey)
-    return opened ? message : null
-  }
-
-  /**
-   * Render the underlying seed as a BIP-39 mnemonic phrase.
-   *
-   * @returns {string}
-   */
-  toPhrase() {
-    if (!this.seed) {
-      throw CeroError.INVALID('no phrase on this device: it was linked, not created or recovered')
-    }
-    return Identity.toPhrase(this.seed)
-  }
-
-  /**
    * An identity from its seed, 16 or 32 bytes; a fresh one without. The identity key attests
    * `device` and is dropped.
    *
@@ -160,16 +184,22 @@ export class Identity {
    * @returns {Promise<Identity>}
    */
   static async create({ seed = null, words = 12, device = Identity.randomKeyPair() } = {}) {
-    seed ??= randomSeed(words)
-    if (!b4a.isBuffer(seed) || (seed.byteLength !== 16 && seed.byteLength !== 32)) {
+    if (seed == null) {
+      if (words !== 12 && words !== 24) throw CeroError.INVALID('words must be 12 or 24')
+      seed = Identity.randomBytes((words / 3) * 4)
+    } else if (!b4a.isBuffer(seed) || (seed.byteLength !== 16 && seed.byteLength !== 32)) {
       throw CeroError.INVALID('seed must be 16 or 32 bytes')
     }
-    const key = await IdentityKey.from({ mnemonic: bip39.entropyToMnemonic(seed) })
-    const publicKey = b4a.from(key.identityPublicKey)
-    const encryptionKey = key.keyChain.getSymmetricKey([...DERIVE_PATH, 'encryption'])
-    const proof = await IdentityKey.bootstrap({ identity: key.identityKeyPair }, device.publicKey)
-    key.clear()
-    return new Identity({ publicKey, encryptionKey, device, proof, seed })
+    return withMnemonic(seed, async (key) => {
+      const proof = await IdentityKey.bootstrap({ identity: key.identityKeyPair }, device.publicKey)
+      return new Identity({
+        publicKey: b4a.from(key.identityPublicKey),
+        encryptionKey: key.keyChain.getSymmetricKey(DERIVE_PATH),
+        device,
+        proof,
+        seed
+      })
+    })
   }
 
   /**
@@ -179,12 +209,11 @@ export class Identity {
    * @param {Uint8Array} seed
    * @returns {Promise<{ publicKey: Uint8Array, secretKey: Uint8Array }>}
    */
-  static async keyPair(seed) {
-    const key = await IdentityKey.from({ mnemonic: bip39.entropyToMnemonic(seed) })
-    const { publicKey, secretKey } = key.identityKeyPair
-    const pair = { publicKey: b4a.from(publicKey), secretKey: b4a.from(secretKey) }
-    key.clear()
-    return pair
+  static keyPair(seed) {
+    return withMnemonic(seed, ({ identityKeyPair: { publicKey, secretKey } }) => ({
+      publicKey: b4a.from(publicKey),
+      secretKey: b4a.from(secretKey)
+    }))
   }
 
   /**
@@ -211,9 +240,8 @@ export class Identity {
    */
   static verify(proof, data = null, publicKey = null) {
     try {
-      const opts = publicKey ? { expectedIdentity: publicKey } : {}
-      const result = IdentityKey.verify(proof, data, opts)
-      return result && { identity: result.identityPublicKey, device: result.devicePublicKey }
+      const res = IdentityKey.verify(proof, data, publicKey ? { expectedIdentity: publicKey } : {})
+      return res && { identity: res.identityPublicKey, device: res.devicePublicKey }
     } catch {
       return null
     }
@@ -251,9 +279,9 @@ export class Identity {
    * @returns {Uint8Array}
    */
   static seal(publicKey, message) {
-    const curve = b4a.alloc(sodium.crypto_box_PUBLICKEYBYTES)
-    sodium.crypto_sign_ed25519_pk_to_curve25519(curve, publicKey)
-    const sealed = b4a.alloc(message.byteLength + sodium.crypto_box_SEALBYTES)
+    const curve = toCurvePk(publicKey)
+    if (!curve) throw new Error('invalid public key')
+    const sealed = b4a.allocUnsafe(message.byteLength + sodium.crypto_box_SEALBYTES)
     sodium.crypto_box_seal(sealed, message, curve)
     return sealed
   }
@@ -264,8 +292,8 @@ export class Identity {
    * @returns {KeyPair}
    */
   static randomKeyPair() {
-    const publicKey = b4a.alloc(sodium.crypto_sign_PUBLICKEYBYTES)
-    const secretKey = b4a.alloc(sodium.crypto_sign_SECRETKEYBYTES)
+    const publicKey = b4a.allocUnsafe(sodium.crypto_sign_PUBLICKEYBYTES)
+    const secretKey = b4a.allocUnsafe(sodium.crypto_sign_SECRETKEYBYTES)
     sodium.crypto_sign_keypair(publicKey, secretKey)
     return { publicKey, secretKey, id: hid.encode(publicKey) }
   }
@@ -277,19 +305,8 @@ export class Identity {
    * @returns {Uint8Array}
    */
   static randomBytes(n = 32) {
-    const buf = b4a.alloc(n)
+    const buf = b4a.allocUnsafe(n)
     sodium.randombytes_buf(buf)
     return buf
   }
-}
-
-function randomSeed(words) {
-  if (words !== 12 && words !== 24) throw CeroError.INVALID('words must be 12 or 24')
-  return Identity.randomBytes((words / 3) * 4)
-}
-
-function topicOf(publicKey) {
-  const topic = b4a.alloc(32)
-  sodium.crypto_generichash(topic, publicKey)
-  return topic
 }

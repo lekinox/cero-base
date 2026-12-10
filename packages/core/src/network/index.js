@@ -4,15 +4,14 @@ import BlindPeering from 'blind-peering'
 import ProtomuxWakeup from 'protomux-wakeup'
 import ReadyResource from 'ready-resource'
 import safetyCatch from 'safety-catch'
-import { decode as decodeKey } from 'hypercore-id-encoding'
 import { hash } from 'hypercore-crypto'
 import HyperDHT from 'hyperdht'
 import Replicator from 'hyperjoin'
 import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
+import { toKey, capped } from '../lib/ids.js'
 import { guard } from './purge.js'
-import { Discovery } from './discovery.js'
 
 // a live remote answers our header in milliseconds; udx gives up on a silent one only after ~13 s
 const SILENT_TIMEOUT = 3000
@@ -21,13 +20,173 @@ const RELOOKUPS = [1000, 5000, 20000, 60000]
 const DIALED = 30
 const REDIAL = 1000
 
-function toKey(k) {
-  return typeof k === 'string' ? decodeKey(k) : k
+let last = 0
+// strictly increasing: topics at the same rank swap slots every rotation, the active one always ranks lower
+function stamp() {
+  return (last = Math.max(Date.now(), last + 1))
 }
 
 /** @type {(topic: Uint8Array, channel: string | null) => Uint8Array} */
 export function channelTopic(topic, channel) {
   return channel ? hash([topic, b4a.from(channel)]) : topic
+}
+
+/**
+ * Run a close step; a failure goes to safety-catch, never to the caller.
+ *
+ * @param {() => unknown} fn
+ * @returns {Promise<void>}
+ */
+async function closeQuiet(fn) {
+  try {
+    await fn()
+  } catch (err) {
+    safetyCatch(err)
+  }
+}
+
+/**
+ * @typedef {object} Session  The hyperjoin session a topic has, as far as cero uses it.
+ * @property {'inactive' | 'pinned' | 'autostarted' | 'discovering' | 'destroyed'} state
+ * @property {boolean} active
+ * @property {number} priority
+ * @property {Promise<void> | null} closing
+ * @property {{ refresh(): void } | null} discovery
+ * @property {() => void} pin
+ * @property {() => void} unpin
+ * @property {() => void} discover
+ * @property {() => Promise<void>} flush
+ * @property {() => Promise<void>} destroy
+ * @property {(event: string, listener: (session: Session) => void) => void} on
+ */
+
+/**
+ * Handle for one topic membership on a {@link Network}: a view on the session the topic has,
+ * shared by every join of it. Pinned, it announces and looks up until released; in the
+ * rotation, it announces while it holds a slot, ranked by its last touch.
+ */
+class Discovery {
+  /**
+   * @param {import('./index.js').Network} network  Owning network.
+   * @param {import('./index.js').Entry} entry  The topic's session, shared by every join of it.
+   * @param {boolean} pin
+   */
+  constructor(network, entry, pin) {
+    this.network = network
+    /** @private */
+    this.entry = entry
+    /** @private */
+    this._pinned = false
+    /** @private */
+    this._destroyed = false
+    this._pin(pin)
+    // an open ranks it first, and takes no slot from a topic in use
+    this._rank(stamp())
+  }
+
+  /** @returns {Session} */
+  get session() {
+    return this.entry.session
+  }
+  /** @returns {'inactive' | 'pinned' | 'autostarted' | 'discovering' | 'destroyed'} */
+  get state() {
+    return this.session.state
+  }
+  /** @returns {boolean} Whether the topic announces or looks up right now. */
+  get active() {
+    return this.session.active
+  }
+  /** @returns {boolean} */
+  get destroyed() {
+    return this._destroyed
+  }
+
+  /**
+   * Pin the topic and look up now: it announces and looks up until `deactivate()`, outside the
+   * rotation's budget.
+   *
+   * @returns {Promise<void>}
+   */
+  async activate() {
+    if (this._destroyed) throw CeroError.DESTROYED('Discovery')
+    this._pin(true)
+    // on a pinned session this asks for a fresh query
+    this.session.discover()
+    await this.network._rotate()
+  }
+
+  /**
+   * Unpin the topic: the rotation decides, by its last touch.
+   *
+   * @returns {Promise<void>}
+   */
+  async deactivate() {
+    if (this._destroyed) throw CeroError.DESTROYED('Discovery')
+    this._pin(false)
+    await this.network._rotate()
+  }
+
+  /** The topic was just used: it ranks first, and announces from now until `idle` ms after its last use, slot or not. */
+  touch() {
+    this._rank(stamp())
+    this.network._use(this.entry)
+  }
+
+  /**
+   * The devices that held the topic before, by their network keys: each is dialed by its key whenever the
+   * topic is on the network, whether it announces the topic or not.
+   *
+   * @param {Uint8Array[]} keys
+   */
+  know(keys) {
+    this.entry.known = keys
+    this.network._dial(this.entry)
+  }
+
+  /** Rank the topic last: it keeps a slot only while one is spare. */
+  release() {
+    this._rank(0)
+  }
+
+  /**
+   * Wait for the current announce or lookup to settle.
+   *
+   * @returns {Promise<void>}
+   */
+  async flush() {
+    if (this._destroyed) return
+    // an announce starts when the rotation runs, and only once the server listens
+    await this.network._listening
+    await this.network._rotate()
+    await this.session.flush()
+  }
+
+  /**
+   * Leave the topic, once every join of it has. Idempotent.
+   *
+   * @returns {Promise<void>}
+   */
+  async destroy() {
+    if (this._destroyed) return
+    this._destroyed = true
+    this._pin(false)
+    await this.network._leave(this)
+  }
+
+  // the session stays pinned while any join of the topic pins it
+  /** @private */
+  _pin(pinned) {
+    if (pinned === this._pinned) return
+    this._pinned = pinned
+    this.entry.pins += pinned ? 1 : -1
+    this.network._apply(this.entry)
+  }
+
+  /** @private */
+  _rank(priority) {
+    this.session.priority = priority
+    if (!this.active) this.network._refresh()
+  }
 }
 
 /**
@@ -43,7 +202,7 @@ export function channelTopic(topic, channel) {
  *
  * @typedef {object} Entry  One replicator session per topic, shared by every join of it.
  * @property {string} id
- * @property {import('./discovery.js').Session} session
+ * @property {Session} session
  * @property {import('corestore')} store  The store session the replicator session lives on.
  * @property {number} refs  Joins holding the topic.
  * @property {number} pins  Joins pinning it.
@@ -77,14 +236,16 @@ export class Network extends ReadyResource {
     this.firewall = firewall || null
     this.relayThrough = relayThrough?.map(toKey) || null
     this.channel = channel || null
+    /** @private */
+    this._channelBuf = channel ? b4a.from(channel) : null
     /** @type {import('corestore')} */
     this.store = store
     /** @type {Uint8Array[]} */
     this.mirrors = (mirrors || []).map(toKey)
     /** @type {{ active: number, idle: number, known: number, connections: number }} */
     this.presence = { active: 8, idle: 30_000, known: 8, connections: 40 }
-    for (const [name, value] of Object.entries(presence || {})) {
-      if (value !== undefined) this.presence[name] = value
+    for (const name in presence) {
+      if (presence[name] !== undefined) this.presence[name] = presence[name]
     }
 
     /** @private */
@@ -93,7 +254,6 @@ export class Network extends ReadyResource {
     this._dht = null
     /** @type {import('protomux-wakeup')} */
     this.wakeup = new ProtomuxWakeup()
-
     /** @private @type {Map<string, Entry>} */
     this._sessions = new Map()
     /** @private @type {Set<Discovery>} */
@@ -120,24 +280,20 @@ export class Network extends ReadyResource {
   get replicator() {
     return this._replicator
   }
-
   /** @returns {import('hyperdht') | null} The DHT the replicator and the mirrors share. */
   get dht() {
     return this._dht
   }
-
   /** @returns {Map<string, object>} Known peers keyed by public-key hex. */
   get peers() {
     return this._replicator ? this._replicator.peers : new Map()
   }
-
   /** @returns {Set<import('@hyperswarm/secret-stream')>} Live connection streams — the replicator's and injected. */
   get connections() {
     const streams = new Set(this._injected)
     if (this._replicator) for (const c of this._replicator.connections) streams.add(c.stream)
     return streams
   }
-
   /** @returns {boolean} */
   get suspended() {
     return this._replicator?.suspended === true
@@ -160,33 +316,38 @@ export class Network extends ReadyResource {
       // a join owns its topic until it is destroyed
       gcIdleTime: Infinity,
       // dial a peer the moment it is found, where the replicator waits up to 500 ms
-      jitter: 0
+      jitter: 0,
+      ...(this.firewall && { firewall: this.firewall }),
+      ...(this.relayThrough && { relayThrough: this.relayThrough })
     }
-    if (this.firewall) opts.firewall = this.firewall
-    if (this.relayThrough) opts.relayThrough = this.relayThrough
-
     const rep = (this._replicator = new Replicator(this.store, opts))
     // back online after a NAT rebind or a router restart, peers may hold a stale address for us
     dht.on('network-update', () => {
       if (!dht.online) return
       // the queries sent while it was away failed
-      this._watch(this._lookup()).catch(safetyCatch)
-      this._redial()
+      this._watch(this._active(true)).catch(safetyCatch)
+      // the replicator drops a device it has not seen for 15 minutes, and a resume or a new address starts no topic
+      for (const entry of this._sessions.values()) this._dial(entry)
       // a tick later: the dht's own wake-up in this event would clear a refresh made now
       setTimeout(() => this.closing || rep.server.refresh(), 0)
     })
     rep.on('connected', ({ stream, info }) => {
-      if (this.closing || this.closed) {
-        stream.destroy()
-        return
-      }
-      dropIfSilent(stream)
-      this._add(stream, info)
+      if (this.closing || this.closed) return stream.destroy()
+      // data, not packets: a peer that acked our opener and froze has answered nothing
+      // silent since we got it: a direct connection carries its handshake on the stream, so the count
+      // starts above zero
+      const seen = stream.rawStream.bytesReceived
+      const timer = setTimeout(() => {
+        if (stream.rawStream.bytesReceived === seen) stream.destroy()
+      }, SILENT_TIMEOUT)
+      timer.unref()
+      stream.once('close', () => clearTimeout(timer))
+      this.wakeup.addStream(stream)
+      this.emit('connection', stream, info)
     })
     await rep.ready()
     // the server listens in the background and a topic announces only once it does; with nothing joined, a flush ends there
     this._listening = rep.flush()
-
     if (this.mirrors.length) this.peering()
   }
 
@@ -248,21 +409,14 @@ export class Network extends ReadyResource {
       stream.noiseStream === stream
         ? stream
         : new NoiseSecretStream(isInitiator === true, stream, keyPair ? { keyPair } : undefined)
-
     this._injected.add(conn)
     conn.on('close', () => this._injected.delete(conn))
     conn.on('error', safetyCatch) // a dropped radio link must not crash the host
-
     // the replicator replicates the store on its own connections only
     this.store.replicate(conn)
-    this._add(conn, { injected: true })
-    return conn
-  }
-
-  /** @private */
-  _add(conn, info) {
     this.wakeup.addStream(conn)
-    this.emit('connection', conn, info)
+    this.emit('connection', conn, { injected: true })
+    return conn
   }
 
   /**
@@ -285,14 +439,11 @@ export class Network extends ReadyResource {
    */
   peering() {
     if (this.closing || this.closed || this._peeringClosed) throw CeroError.CLOSED('Network')
-    if (!this._blindPeering) {
-      this._blindPeering = new BlindPeering(this._dht, this.store, {
-        blindPeers: this.mirrors.map((key) => ({ key })),
-        wakeup: this.wakeup,
-        pick: 2
-      })
-    }
-    return this._blindPeering
+    return (this._blindPeering ??= new BlindPeering(this._dht, this.store, {
+      blindPeers: this.mirrors.map((key) => ({ key })),
+      wakeup: this.wakeup,
+      pick: 2
+    }))
   }
 
   /**
@@ -303,15 +454,13 @@ export class Network extends ReadyResource {
    */
   async flush({ timeout = 500 } = {}) {
     const rep = this._replicator
-    if (!rep) return
-    await capped(this._flush(rep), timeout)
-  }
-
-  /** @private */
-  async _flush(rep) {
     // a join queues its announce only when the rotation runs
-    await this._rotate()
-    await rep.flush()
+    if (rep) {
+      await capped(
+        this._rotate().then(() => rep.flush()),
+        timeout
+      )
+    }
   }
 
   /**
@@ -335,7 +484,13 @@ export class Network extends ReadyResource {
    */
   async resume() {
     if (this.closing || this.closed || !this.suspended) return
-    this._resuming = this._resume()
+    // the replicator resumes every session it holds and a destroyed one throws there: a leave in
+    // flight finishes first, and one that starts meanwhile waits in _leave
+    this._resuming = (async () => {
+      await this._dht.resume()
+      await Promise.all([...this._replicator.sessions.values()].map((session) => session.closing))
+      await this._replicator.resume()
+    })()
     try {
       await this._resuming
     } finally {
@@ -344,18 +499,8 @@ export class Network extends ReadyResource {
     await this._blindPeering?.resume()
     // the queries the replicator runs at resume fail when they go out before the network is back
     this._watch(this._active()).catch(safetyCatch)
-    this._redial()
+    for (const entry of this._sessions.values()) this._dial(entry)
     this.emit('resume')
-  }
-
-  // the replicator resumes every session it holds and a destroyed one throws there: a leave in
-  // flight finishes first, and one that starts meanwhile waits in _leave
-  /** @private */
-  async _resume() {
-    await this._dht.resume()
-    const rep = this._replicator
-    await Promise.all([...rep.sessions.values()].map((session) => session.closing))
-    await rep.resume()
   }
 
   /**
@@ -369,31 +514,22 @@ export class Network extends ReadyResource {
   join(topic, { pin = true } = {}) {
     if (this.closing || this.closed) throw CeroError.CLOSED('Network')
     if (!this._replicator) throw CeroError.NOT_READY('Network', 'network')
-    if (!isTopic(topic)) throw CeroError.INVALID('topic must be a 32-byte buffer')
+    if (!b4a.isBuffer(topic) || topic.length !== 32) {
+      throw CeroError.INVALID('topic must be a 32-byte buffer')
+    }
 
-    const key = channelTopic(topic, this.channel)
+    const key = this._channelBuf ? hash([topic, this._channelBuf]) : topic
     const id = b4a.toHex(key)
     let entry = this._sessions.get(id)
     if (!entry) {
       // a store session per topic: the root store collects no listener per topic
       const store = this.store.session()
       const session = this._replicator.join(store, key, { deferSwarming: false })
-      const made = (entry = {
-        id,
-        session,
-        store,
-        refs: 0,
-        pins: 0,
-        used: 0,
-        held: null,
-        known: [],
-        dialed: 0
-      })
-      session.on('activate', () => this._dial(made))
+      entry = { id, session, store, refs: 0, pins: 0, used: 0, held: null, known: [], dialed: 0 }
+      session.on('activate', () => this._dial(entry))
       this._sessions.set(id, entry)
     }
     entry.refs++
-
     const discovery = new Discovery(this, entry, pin)
     this._discoveries.add(discovery)
     return discovery
@@ -406,8 +542,8 @@ export class Network extends ReadyResource {
    * @returns {'inactive' | 'pinned' | 'autostarted' | 'discovering' | null} Its session's state, null when not joined.
    */
   state(topic) {
-    const entry = this._sessions.get(b4a.toHex(channelTopic(topic, this.channel)))
-    return entry ? entry.session.state : null
+    const key = this._channelBuf ? hash([topic, this._channelBuf]) : topic
+    return this._sessions.get(b4a.toHex(key))?.session.state ?? null
   }
 
   /**
@@ -430,23 +566,20 @@ export class Network extends ReadyResource {
   attach(core) {
     if (!core) throw CeroError.REQUIRED('core')
     if (!this._blindPeering) return
-    if (Autobee.isAutobee(core)) core.ready().then(() => this._mirror(core), this._onerror)
-    else this._blindPeering.addCoreBackground(core)
-  }
-
-  /** @private */
-  _mirror(bee) {
-    const peering = this._blindPeering
-    if (!peering || bee.closing) return
-    peering.addAutobaseBackground(bee)
-    // the bootstrap core leaves the writer set after the local swap, but joiners boot from it
-    peering.addCoreBackground(bee.bootstrap, { referrer: bee.key })
-    // autobee links views only through a trusted head, which a fresh database's first nodes lack
-    const views = bee.views().map((v) => this.store.get({ key: v.key }))
-    for (const view of views) peering.addCoreBackground(view, { referrer: bee.key })
-    bee.once('close', () => {
-      for (const view of views) view.close().catch(safetyCatch)
-    })
+    if (!Autobee.isAutobee(core)) return this._blindPeering.addCoreBackground(core)
+    core.ready().then(() => {
+      const peering = this._blindPeering
+      if (!peering || core.closing) return
+      peering.addAutobaseBackground(core)
+      // the bootstrap core leaves the writer set after the local swap, but joiners boot from it
+      peering.addCoreBackground(core.bootstrap, { referrer: core.key })
+      // autobee links views only through a trusted head, which a fresh database's first nodes lack
+      const views = core.views().map((v) => this.store.get({ key: v.key }))
+      for (const view of views) peering.addCoreBackground(view, { referrer: core.key })
+      core.once('close', () => {
+        for (const view of views) view.close().catch(safetyCatch)
+      })
+    }, this._onerror)
   }
 
   /** @private */
@@ -454,20 +587,14 @@ export class Network extends ReadyResource {
     this._discoveries.delete(discovery)
     const { entry } = discovery
     if (--entry.refs > 0) return
-    try {
-      await this._resuming
-    } catch (err) {
-      safetyCatch(err)
-    }
+    await this._resuming?.catch(safetyCatch)
     // joined again meanwhile and the same session carries on, or another leave of it got here first
     if (entry.refs > 0 || this._sessions.get(entry.id) !== entry) return
     this._sessions.delete(entry.id)
-    try {
+    await closeQuiet(async () => {
       await entry.session.destroy()
       await entry.store.close()
-    } catch (err) {
-      safetyCatch(err)
-    }
+    })
   }
 
   // up at once, down only after idle: a topic just used does not wait for a slot, and one at the edge of the
@@ -518,20 +645,6 @@ export class Network extends ReadyResource {
     for (const publicKey of entry.known) dialer.seen({ publicKey }, entry.session.topic, now, true)
   }
 
-  // the replicator drops a device it has not seen for 15 minutes, and a resume or a new address starts no topic
-  /** @private */
-  _redial() {
-    for (const entry of this._sessions.values()) this._dial(entry)
-  }
-
-  // an announce starts when the rotation runs, and only once the server listens
-  /** @private */
-  async _settle(session) {
-    await this._listening
-    await this._rotate()
-    await session.flush()
-  }
-
   // many joins and touches in one tick make one rotation
   /** @private */
   _refresh() {
@@ -552,27 +665,26 @@ export class Network extends ReadyResource {
     this._watch(this._active(), errors).catch(safetyCatch)
   }
 
-  /** @private */
-  _active() {
+  /**
+   * @param {boolean} [refresh]  Each active topic queries again.
+   * @returns {Session[]}
+   * @private
+   */
+  _active(refresh = false) {
     const sessions = []
     for (const { session } of this._sessions.values()) {
       // a topic still opening has run no query
-      if (session.active && session.discovery) sessions.push(session)
+      if (!session.active || !session.discovery) continue
+      if (refresh) session.discovery.refresh()
+      sessions.push(session)
     }
-    return sessions
-  }
-
-  /** @private */
-  _lookup() {
-    const sessions = this._active()
-    for (const session of sessions) session.discovery.refresh()
     return sessions
   }
 
   // once the queries of these sessions settle: if one failed and no try waits, they are tried again
   /** @private */
   async _watch(sessions, errors = this._errors()) {
-    await settled(sessions)
+    await Promise.all(sessions.map((session) => session.discovery.flush()))
     if (this._errors() > errors && this._relookup === null) this._retry(0)
   }
 
@@ -581,7 +693,7 @@ export class Network extends ReadyResource {
   _retry(i) {
     this._relookup = setTimeout(async () => {
       const errors = this._errors()
-      await settled(this._lookup())
+      await Promise.all(this._active(true).map((session) => session.discovery.flush()))
       if (this._errors() > errors) this._retry(Math.min(i + 1, RELOOKUPS.length - 1))
       else this._relookup = null
     }, RELOOKUPS[i])
@@ -596,34 +708,4 @@ export class Network extends ReadyResource {
     }
     return errors
   }
-}
-
-function settled(sessions) {
-  return Promise.all(sessions.map((session) => session.discovery.flush()))
-}
-
-// data, not packets: a peer that acked our opener and froze has answered nothing
-// silent since we got it: a direct connection carries its handshake on the stream, so the count
-// starts above zero
-function dropIfSilent(conn) {
-  const seen = conn.rawStream.bytesReceived
-  const timer = setTimeout(() => {
-    if (conn.rawStream.bytesReceived === seen) conn.destroy()
-  }, SILENT_TIMEOUT)
-  timer.unref()
-  conn.once('close', () => clearTimeout(timer))
-}
-
-// the timer goes once the race settles, or it keeps a closed process alive
-async function capped(promise, ms) {
-  let timer = null
-  try {
-    await Promise.race([promise, new Promise((resolve) => (timer = setTimeout(resolve, ms)))])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-function isTopic(x) {
-  return b4a.isBuffer(x) && x.length === 32
 }

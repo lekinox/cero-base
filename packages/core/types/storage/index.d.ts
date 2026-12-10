@@ -26,6 +26,11 @@ export type StorageOpts = {
 export type Ref = {
     name: string;
     kind: string;
+    verb: string;
+    col: string;
+    meta: {
+        kind?: string;
+    };
 };
 export type Row = import('../database/index.js').Row;
 export type SingleResult = import('../database/index.js').SingleResult;
@@ -38,7 +43,7 @@ export type ListResult = import('../database/index.js').ListResult;
  * @property {import('corestore')} [store]         Pre-existing Corestore to reuse.
  * @property {Uint8Array} [storageKey]  32-byte key encrypting the backing core at rest (bee backend only).
  *
- * @typedef {{ name: string, kind: string }} Ref
+ * @typedef {{ name: string, kind: string, verb: string, col: string, meta: { kind?: string } }} Ref
  * @typedef {import('../database/index.js').Row} Row
  * @typedef {import('../database/index.js').SingleResult} SingleResult
  * @typedef {import('../database/index.js').ListResult} ListResult
@@ -64,6 +69,8 @@ export declare class Storage extends ReadyResource {
     refs: Record<string, {
         kind?: string;
     }>;
+    /** @private @type {Map<string, Ref>} */
+    _refMap;
     /** @private */
     _cf;
     /** @private */
@@ -107,6 +114,15 @@ export declare class Storage extends ReadyResource {
         upsert?: boolean;
     }): Promise<SingleResult | null>;
     /**
+     * @param {Ref} ref
+     * @param {Record<string, unknown>} row
+     * @param {boolean} upsert  False writes nothing where no row stands.
+     * @param {boolean} merge   Merge over the row that stands, or replace it.
+     * @returns {Promise<SingleResult | null>}
+     * @private
+     */
+    private _save;
+    /**
      * Delete by id (collection) or wipe the whole single-row table.
      *
      * @param {string} name
@@ -134,16 +150,6 @@ export declare class Storage extends ReadyResource {
     watch(name: string, query?: Record<string, unknown>): import('streamx').Readable;
     /** @private */
     private _guard;
-    /**
-     * @param {string} name @returns {Ref}
-     * @private
-     */
-    private _ref;
-    /**
-     * @param {Ref} ref @returns {string}
-     * @private
-     */
-    private _col;
     /**
      * @param {Ref} ref @param {string} [id] @returns {Promise<Row | null>}
      * @private

@@ -6,6 +6,7 @@ export declare const chainOf: ({ key, proof }: {
 export declare const linkOf: (proof: any) => any;
 export declare const leftId: (memberId: any) => string;
 export declare const toldId: (memberId: any) => string;
+export declare const seatChain: (device: any) => any[];
 /**
  * 32-byte keys back to back, or none when they are not that.
  *
@@ -13,7 +14,6 @@ export declare const toldId: (memberId: any) => string;
  * @returns {Uint8Array[]}
  */
 export declare function keysOf(buf?: Uint8Array | null): Uint8Array[];
-export declare const seatChain: (device: any) => any[];
 /**
  * Build the hyperdispatch router for a spec: wires membership, builtin, and
  * spec-defined collection/action ops, returning the router plus an apply loop.

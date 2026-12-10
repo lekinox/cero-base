@@ -41,6 +41,38 @@ test('filter: fields is a list of names, anything else is INVALID', (t) => {
   }
 })
 
+test('filter: a search takes ^ and ` off like any accent, with or without other accents in the text', (t) => {
+  const rows = [
+    { id: '1', name: 'a^b' },
+    { id: '2', name: 'x`y' },
+    { id: '3', name: 'José a^b' }
+  ]
+  t.alike(
+    filter(rows, { search: 'ab' }).map((r) => r.id),
+    ['1', '3']
+  )
+  t.alike(
+    filter(rows, { search: 'xy' }).map((r) => r.id),
+    ['2']
+  )
+  t.alike(
+    filter(rows, { search: 'a^b jose' }).map((r) => r.id),
+    ['3']
+  )
+})
+
+test('filter: a limit stops the walk where slice would, whatever it is given', (t) => {
+  const rows = [1, 2, 3, 4].map((n) => ({ id: String(n), n: n % 2 }))
+  const ids = (query) => filter(rows, query).map((r) => r.id)
+  t.alike(ids({ n: 1, limit: 1 }), ['1'])
+  t.alike(ids({ reverse: true, limit: 2 }), ['4', '3'])
+  t.alike(ids({ n: 0, reverse: true, limit: 1 }), ['4'])
+  t.alike(ids({ limit: 2.5 }), ['1', '2'], 'a fraction rounds down')
+  t.alike(ids({ limit: -1 }), ['1', '2', '3'], 'a negative one counts from the end')
+  t.alike(ids({ limit: null }), [])
+  t.is(filter(rows, {}), rows, 'nothing asked, the rows themselves')
+})
+
 test('inTurn: one after the other, past a failure, each failure to its own caller', async (t) => {
   const order = []
   const first = inTurn(null, async () => {

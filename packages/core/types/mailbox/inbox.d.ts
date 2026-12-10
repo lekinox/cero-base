@@ -28,6 +28,16 @@ export declare function aged({ handled }: import('./index.js').Mail): boolean;
  */
 export declare function erase(store: import('corestore'), key: Uint8Array, live?: () => boolean): Promise<boolean>;
 /**
+ * Erase as `erase` does, holding the erase in `set` until it settles, so a close can wait for it.
+ *
+ * @param {Set<Promise<boolean>>} set
+ * @param {import('corestore')} store
+ * @param {Uint8Array} key
+ * @param {() => boolean} [live]
+ * @returns {Promise<boolean>}
+ */
+export declare function trackErase(set: Set<Promise<boolean>>, store: import('corestore'), key: Uint8Array, live?: () => boolean): Promise<boolean>;
+/**
  * Receives at the address a secret owns, direct from the sender or from a mirror. A message is
  * kept in `box` from before its block is read until `onmessage` resolves, as a row naming its
  * core, never the message, and its id stays there for HANDLED_FOR once handled; one that does not
@@ -44,6 +54,8 @@ export declare class Inbox extends ReadyResource {
         secretKey: Uint8Array;
     };
     address: Uint8Array<ArrayBufferLike>;
+    /** @private */
+    _dk;
     box: import("./index.js").Box;
     onmessage: (message: Uint8Array) => unknown;
     onerror: (err: Error) => void;
@@ -93,6 +105,13 @@ export declare class Inbox extends ReadyResource {
         after?: Promise<void>[];
         siblings?: () => Inbox[];
     });
+    /**
+     * @param {string} id
+     * @param {Partial<import('./index.js').Mail>} [extra]
+     * @returns {Promise<unknown>}
+     * @private
+     */
+    private _putRow;
     /** @private */
     private _open;
     /** @private */
@@ -108,8 +127,13 @@ export declare class Inbox extends ReadyResource {
     private _keep;
     /** @private */
     private _onannounce;
-    /** @private */
-    private _forget;
+    /**
+     * @param {string} id
+     * @param {Promise<{ id: string, message: Uint8Array, fetched: boolean } | null | undefined>} landing
+     * @param {() => void} [done]  Called once the read settles, before the next one is started.
+     * @private
+     */
+    private _runRead;
     /** @private */
     private _next;
     /** @private */
@@ -123,13 +147,9 @@ export declare class Inbox extends ReadyResource {
     /** @private */
     private _unseal;
     /** @private */
-    private _erase;
-    /** @private */
     private _drop;
     /** @private */
     private _handle;
-    /** @private */
-    private _remember;
     /** @private */
     private _prune;
 }
