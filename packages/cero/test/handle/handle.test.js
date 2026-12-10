@@ -2901,10 +2901,26 @@ test('leave: a room left is joined again with a new invite, and a row at removed
   t.teardown(() => back.close().catch(() => {}))
   t.is((await get(a.me.team, room.id)).data.state, 'in', 'in again')
   await waitUntil(async () => (await get(room.members, a.identity.id)).data)
+  // her removal is written under the room's key: a device still owed it never reads it
+  await waitUntil(async () => {
+    const { data: hers } = await get(back.status)
+    return !hers.owed && hers.epoch === (await get(room.status)).data.epoch
+  })
   await del(room.members, a.identity.id)
   await waitUntil(async () => (await get(a.me.team, room.id)).data?.state === 'removed')
   await a.me.store.del('handles', room.id)
   t.absent((await get(a.me.team, room.id)).data, 'deleted')
+})
+
+test('leave: a row the app deletes while its removal is being read is not written again', async (t) => {
+  const { room, a, onA } = await seatedTwins(t)
+  const removal = onA.store.removal.bind(onA.store)
+  onA.store.removal = async (id) => {
+    await a.me.store.del('handles', room.id)
+    return (await removal(id)) ?? { by: null }
+  }
+  await a.me._ousted(onA)
+  t.absent((await get(a.me.team, room.id)).data, 'deleted, and it stays deleted')
 })
 
 test('status: owed is true while this device waits for the keys it asked for, and false once it holds them', async (t) => {

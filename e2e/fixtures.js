@@ -40,6 +40,8 @@ export const test = base.extend({
           app,
           '--no-updates',
           '--no-devtools',
+          // what is typed on this machine while the tests run stays out of their windows
+          '--no-focus',
           '--storage',
           dir,
           '--bootstrap',
