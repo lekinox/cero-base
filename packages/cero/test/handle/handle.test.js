@@ -362,7 +362,8 @@ async function twins(t) {
   const invite = await cero.invite(room, { confirm: true })
   const a = await openHandle(t, { testnet })
   // on a device key of its own, as a phrase or a link gives it
-  const identity = await Identity.create({ seed: a.identity.seed })
+  const identity = new Identity({ seed: a.identity.seed })
+  await identity.ready()
   const b = await openHandle(t, { testnet, identity, key: a.me.store.key })
   await b.me.store.bootstrap({ recovering: true })
   const states = []
@@ -774,7 +775,8 @@ test('join: an app closed at asking and launched again completes the join', asyn
 
 test('Handle: second device claims and syncs', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
 
   const a = await openHandle(t, { testnet, identity })
   await a.me.store.bootstrap({ name: 'a' })
@@ -1096,7 +1098,8 @@ test('Handle: nested files rotate with the child room', async (t) => {
 
 test('Handle: second device opens a rotated child by id and reads every era', async (t) => {
   const testnet = await makeTestnet(t)
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
 
   const a = await openHandle(t, { testnet, identity })
   await a.me.store.bootstrap({ name: 'device-1' })
@@ -1508,7 +1511,8 @@ test('Handle: fileServer listens on the root, resolve maps coreKey→encryptionK
   )
   t.alike(resolved.key, me.store.key, 'echoes the coreKey back as key')
 
-  const stranger = await Identity.create()
+  const stranger = new Identity()
+  await stranger.ready()
   t.is(me._resolveCore(stranger.publicKey, {}), null, 'unknown core → null (404)')
 })
 

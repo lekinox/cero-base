@@ -27,7 +27,7 @@ import { getEncoding, decode as decodeAt } from '../../src/lib/spec/index.js'
 import { CeroError } from '../../src/lib/errors.js'
 import { spec as built } from '../fixtures/spec/index.js'
 
-import { makeStore, makeTestnet, makeBlindPeer, waitFor } from '../helpers/index.js'
+import { makeStore, makeTestnet, makeBlindPeer, waitFor, lifecycle } from '../helpers/index.js'
 
 test.configure({ timeout: 60000 })
 
@@ -44,12 +44,13 @@ function dated(spec, contract) {
 const spec = dated(built, 9)
 
 async function makeMailbox(t, testnet, opts = {}) {
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
   const net = new Network({ bootstrap: testnet.bootstrap, store, ...opts })
   await net.ready()
   t.teardown(() => net.close().catch(() => {}), { order: 2 })
-  const mailbox = new Mailbox(net)
+  const mailbox = new Mailbox({ network: net })
   t.teardown(() => mailbox.close().catch(() => {}), { order: 1 })
   return { mailbox, net, identity }
 }
@@ -125,23 +126,21 @@ const applied = (db, op, name) =>
     db.on('apply', onapply)
   })
 
-// ─── construction / lifecycle ──────────────────────────────────────────────
+// ─── construction ──────────────────────────────────────────────────────────
 
-test('construction: a mailbox and a database', async (t) => {
+test('constructor: a mailbox and a database are required', async (t) => {
+  t.exception.all(() => new Pairing(), /mailbox/)
   const testnet = await makeTestnet(t)
   const { mailbox } = await makeMailbox(t, testnet)
   t.exception.all(() => new Pairing({ db: {} }), /mailbox/)
   t.exception.all(() => new Pairing({ mailbox }), /db/)
 })
 
-test('ready() + close() lifecycle, both idempotent', async (t) => {
+test(`lifecycle: new Pairing({ … }), ready opens it and close closes it, each once`, async (t) => {
   const testnet = await makeTestnet(t)
-  const { pairing } = await makeHost(t, testnet)
-  await pairing.ready()
-  t.ok(pairing.opened)
+  const { pairing, mailbox, db } = await makeHost(t, testnet)
   await pairing.close()
-  await pairing.close()
-  t.ok(pairing.closed)
+  await lifecycle(t, new Pairing({ mailbox, db }))
 })
 
 test('sync: one still reading as its database closes ends as closed', async (t) => {
@@ -618,7 +617,7 @@ test('expiry: an extra device that never read its keys costs its member nothing'
   t.ok((await host.db.get('devices', seat(writer))).data, 'and the unread one keeps its seat')
 
   // the same device, back with a fresh invite, reads its keys this time
-  const again = new Mailbox(device.net)
+  const again = new Mailbox({ network: device.net })
   t.teardown(() => again.close().catch(() => {}), { order: 1 })
   const fresh = await pairing.invite()
   const result = await Pairing.join(again, fresh, { ...opts, timeout: 30000 })
@@ -733,7 +732,7 @@ test('confirm: junk sealed to the reply address leaves nothing on the joiner, th
   t.alike((await joining).key, host.db.key, 'the real reply settles the join')
   // the join closes its inbox once answered, so the next start erases the reply's core
   const key = received.find((k) => !junk.some((j) => b4a.equals(j, k)))
-  const again = new Mailbox(joiner.net, { inbox: joiner.mailbox.inbox })
+  const again = new Mailbox({ network: joiner.net, inbox: joiner.mailbox.inbox })
   t.teardown(() => again.close())
   await again.ready()
   t.absent(await stored(joiner.net, key), 'and the reply core is erased')
@@ -808,7 +807,7 @@ test('join: two replies racing settle it once, and nothing is kept after', async
   await waitFor(async () => (await joiner.mailbox.inbox.list()).every((m) => m.handled))
   t.is(kept.length, 1, 'kept once')
   // the join closed its inbox as it settled, so the next start erases what it read
-  const again = new Mailbox(joiner.net, { inbox: joiner.mailbox.inbox })
+  const again = new Mailbox({ network: joiner.net, inbox: joiner.mailbox.inbox })
   t.teardown(() => again.close())
   await again.ready()
   for (const key of keys) t.absent(await stored(joiner.net, key), 'erased')
@@ -933,7 +932,8 @@ test('link: a bare device joins, the accepter attests it, and the reply carries 
   const host = await makeHost(t, testnet)
   const { mailbox, net } = await makeMailbox(t, testnet)
   const device = Identity.randomKeyPair()
-  const bare = await Identity.bare(device)
+  const bare = new Identity({ device, bare: true })
+  await bare.ready()
   const invite = await host.pairing.invite({ role: 'owner', confirm: true, ttl: '2h' })
   const joining = Pairing.join(mailbox, invite, { identity: bare, spec })
 
@@ -949,12 +949,13 @@ test('link: a bare device joins, the accepter attests it, and the reply carries 
     device.publicKey,
     'the chain ends at this device, under the host identity'
   )
-  const me = Identity.from({
+  const me = new Identity({
     publicKey: host.identity.publicKey,
     encryptionKey: reply.encryptionKey,
     device,
     proof: reply.proof
   })
+  await me.ready()
   const db = new Database({
     store: net.store,
     identity: me,
@@ -1114,7 +1115,7 @@ test('confirm: a cancel its mailbox closes on rejects CLOSED, and one made again
   await joiner.mailbox.close()
   t.is(await code(cancelling), 'CLOSED', 'it stops announcing')
 
-  const again = new Mailbox(joiner.net)
+  const again = new Mailbox({ network: joiner.net })
   t.teardown(() => again.close())
   await host.net.resume()
   await Pairing.cancel(again, invite, { spec, writer })
@@ -1410,7 +1411,9 @@ test("refused: below the version that has an invite's secret, a spent invite kee
 test("invite: one made to a member below the version that has an invite's secret names no devices, and is minted all the same", async (t) => {
   const testnet = await makeTestnet(t)
   const host = await makeHost(t, testnet)
-  const to = (await Identity.create()).id
+  const her = new Identity()
+  await her.ready()
+  const to = her.id
   await host.pairing.invite({ to, keys: [Identity.randomKeyPair().publicKey] })
   const [row] = await invites(host.db)
   t.is(row.to, to)
@@ -1932,7 +1935,8 @@ test('promised: another device of the identity, holding the keys, keeps the prom
   // the keys as its root hands them on, a device key and a writer of its own
   const device = Identity.randomKeyPair()
   const proof = joiner.identity.link(device.publicKey)
-  const identity = Identity.from({ ...joiner.identity, device, proof })
+  const identity = new Identity({ ...joiner.identity, device, proof })
+  await identity.ready()
   const second = await opened(t, { ...other, identity }, { ...reply, writer: null })
   await second.claim()
   t.ok(second.writable, 'a device that never joined seats itself')
@@ -1957,7 +1961,8 @@ test("promised: a member's other device let in by an invite gets its keys, and i
   const other = await makeMailbox(t, testnet)
   const device = Identity.randomKeyPair()
   const proof = joiner.identity.link(device.publicKey)
-  const identity = Identity.from({ ...joiner.identity, device, proof })
+  const identity = new Identity({ ...joiner.identity, device, proof })
+  await identity.ready()
   const reply = await Pairing.join(other.mailbox, invite, { identity, spec: built, timeout: 8000 })
   t.alike(reply.key, host.db.key, 'promised to a member already, it is offered its keys')
   t.is((await promises(host.db)).length, 1, 'until its own device is seated')
@@ -1979,7 +1984,8 @@ test("promised: a reader's other device let in by an invite claims its device ro
   const other = await makeMailbox(t, testnet)
   const device = Identity.randomKeyPair()
   const proof = joiner.identity.link(device.publicKey)
-  const identity = Identity.from({ ...joiner.identity, device, proof })
+  const identity = new Identity({ ...joiner.identity, device, proof })
+  await identity.ready()
   const reply = await Pairing.join(other.mailbox, invite, { identity, spec: built, timeout: 8000 })
   t.is((await promises(host.db)).length, 1, 'promised to a reader already')
   // the promise stands while its device claims twice: the host settles it after
@@ -2013,7 +2019,8 @@ test("promised: a member's device that joined claims only once its view holds it
   const other = await makeMailbox(t, testnet)
   const device = Identity.randomKeyPair()
   const proof = joiner.identity.link(device.publicKey)
-  const identity = Identity.from({ ...joiner.identity, device, proof })
+  const identity = new Identity({ ...joiner.identity, device, proof })
+  await identity.ready()
   const reply = await Pairing.join(other.mailbox, invite, { identity, spec: built })
   const db = await opened(t, { net: other.net, identity }, reply)
   // its view as one still catching up: its member's row is there, what its own join wrote is not
@@ -2105,7 +2112,8 @@ test('promised: a linked device gets its chain in the answer, claims, and keeps 
   const link = async () => {
     const { mailbox, net } = await makeMailbox(t, testnet)
     const device = Identity.randomKeyPair()
-    const identity = await Identity.bare(device)
+    const identity = new Identity({ device, bare: true })
+    await identity.ready()
     const invite = await host.pairing.invite({ role: 'owner', confirm: true, ttl: '2h' })
     const joining = Pairing.join(mailbox, invite, { identity, spec: built })
     const mine = (row) => b4a.equals(row.key, device.publicKey)
@@ -2123,7 +2131,8 @@ test('promised: a linked device gets its chain in the answer, claims, and keeps 
   const { reply, device, net } = phone
   const { publicKey } = host.identity
   const { encryptionKey, proof } = reply
-  const identity = Identity.from({ publicKey, encryptionKey, device, proof })
+  const identity = new Identity({ publicKey, encryptionKey, device, proof })
+  await identity.ready()
   const db = await opened(t, { net, identity }, reply)
   await db.claim()
   t.ok(db.writable, 'the linked device seats itself')
@@ -2141,7 +2150,8 @@ test('promised: a device linked through a device that is then removed is offered
   // another device of the host's identity, seated: the one that links
   const device = Identity.randomKeyPair()
   const proof = host.identity.link(device.publicKey)
-  const linker = Identity.from({ ...host.identity, device, proof })
+  const linker = new Identity({ ...host.identity, device, proof })
+  await linker.ready()
   const other = await makeMailbox(t, testnet)
   for (const net of [host.net, other.net]) await net.join(host.db.discoveryKey).flush()
   const { key, encryptionKey } = host.db
@@ -2151,7 +2161,8 @@ test('promised: a device linked through a device that is then removed is offered
   const phone = Identity.randomKeyPair()
   const answers = heard(joiner.mailbox)
   const invite = await host.pairing.invite({ confirm: true })
-  const bare = await Identity.bare(phone)
+  const bare = new Identity({ device: phone, bare: true })
+  await bare.ready()
   Pairing.join(joiner.mailbox, invite, { identity: bare, spec: built, timeout: 0 }).catch(() => {})
   const { id } = await asked(host.db)
   // linked and then cut off while the host answers nobody
@@ -2173,7 +2184,8 @@ test('promised: a device linked through a device that is then removed is offered
   // a promise through a device its identity then tells the room is removed, as apply left it
   const lost = Identity.randomKeyPair()
   const link = host.identity.link(lost.publicKey)
-  const through = Identity.from({ ...host.identity, device: lost, proof: link })
+  const through = new Identity({ ...host.identity, device: lost, proof: link })
+  await through.ready()
   const told = { ...row, proof: through.link(phone.publicKey) }
   t.alike(await pairing._done([told]), [], 'a promise through a device nobody removed is owed')
   await host.db.call('revoke', { removed: lost.publicKey, standing: phone.publicKey })
@@ -2186,19 +2198,22 @@ test('link: a device told as standing links another once the device that linked 
   const testnet = await makeTestnet(t)
   const host = await makeHost(t, testnet, { spec: built })
   // the host's phone, since lost, and the tablet it had linked
-  const linked = (identity) => {
+  const linked = async (identity) => {
     const device = Identity.randomKeyPair()
-    return Identity.from({ ...identity, device, proof: identity.link(device.publicKey) })
+    const other = new Identity({ ...identity, device, proof: identity.link(device.publicKey) })
+    await other.ready()
+    return other
   }
-  const phone = linked(host.identity)
-  const tablet = linked(phone)
+  const phone = await linked(host.identity)
+  const tablet = await linked(phone)
   const told = { removed: phone.device.publicKey, standing: tablet.device.publicKey }
   await host.db.call('revoke', told)
 
   const ask = async (opts) => {
     const { mailbox } = await makeMailbox(t, testnet)
     const device = Identity.randomKeyPair()
-    const identity = await Identity.bare(device)
+    const identity = new Identity({ device, bare: true })
+    await identity.ready()
     const invite = await host.pairing.invite({ role: 'owner', confirm: true })
     const joining = Pairing.join(mailbox, invite, { identity, spec: built, ...opts })
     joining.catch(() => {})
@@ -2636,7 +2651,9 @@ test('keys asked for: a device removed after it asked is sent nothing, nor is an
 test("invite: one made to a member is single-use and waits for no accept, and 'to' is her id", async (t) => {
   const testnet = await makeTestnet(t)
   const { pairing, db } = await makeHost(t, testnet)
-  const { id } = await Identity.create()
+  const her = new Identity()
+  await her.ready()
+  const { id } = her
   t.is(await code(pairing.invite({ to: id, reuse: true })), 'INVALID', 'not reusable')
   t.is(await code(pairing.invite({ to: id, confirm: true })), 'INVALID', 'nor confirmed')
   t.is(await code(pairing.invite({ to: 'nobody' })), 'INVALID', 'nor made to what is no id')
@@ -2653,17 +2670,33 @@ test("invite: a build whose invites carry no 'to' makes none to a member, UNSUPP
   const bare = { ...spec, meta: { ...spec.meta, since: { ...since, types } } }
   const { pairing, db } = await makeHost(t, testnet, { spec: bare })
   t.is(to, 0)
-  t.is(await code(pairing.invite({ to: (await Identity.create()).id })), 'UNSUPPORTED')
+  const her = new Identity()
+  await her.ready()
+  t.is(await code(pairing.invite({ to: her.id })), 'UNSUPPORTED')
   t.alike(await invites(db), [], 'it would let in whoever holds it')
 })
 
 test('serving: invites made to a member owe no answer, any other does', async (t) => {
   const testnet = await makeTestnet(t)
   const { pairing } = await makeHost(t, testnet)
-  await pairing.invite({ to: (await Identity.create()).id })
+  const her = new Identity()
+  await her.ready()
+  await pairing.invite({ to: her.id })
   t.is(pairing.serving, false, 'her device joins with the keys it was handed')
   await pairing.invite()
   t.is(pairing.serving, true)
+})
+
+test('join and write: each readies the identity it is given', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { host, joiner } = await makeHostJoiner(t, testnet)
+  const written = new Identity()
+  const opts = { identity: written, spec, writer: crypto.keyPair() }
+  await Pairing.write(joiner.mailbox, await host.pairing.invite(), opts)
+  t.is(written.opened, true, 'written')
+  const joined = new Identity()
+  await joiner.join(await host.pairing.invite(), { identity: joined })
+  t.ok(await member(host.db, joined), 'joined')
 })
 
 test('write: the join goes into the writer core once, waiting for nothing, and a join with that writer goes on from it', async (t) => {

@@ -65,11 +65,9 @@ export function toId(key) {
  */
 export class Peers extends ReadyResource {
   /**
-   * @param {import('hyperdht')} dht
-   * @param {{ publicKey: Uint8Array, secretKey: Uint8Array }} keyPair
-   * @param {{ relayThrough?: Array<string | Uint8Array> | null }} [opts]  Blind relay keys, for a pair that cannot connect directly.
+   * @param {{ dht: import('hyperdht'), keyPair: { publicKey: Uint8Array, secretKey: Uint8Array }, relayThrough?: Array<string | Uint8Array> | null }} opts  `relayThrough`: blind relay keys, for a pair that cannot connect directly.
    */
-  constructor(dht, keyPair, { relayThrough } = {}) {
+  constructor({ dht, keyPair, relayThrough } = {}) {
     super()
     if (!dht) throw CeroError.REQUIRED('dht')
     if (!keyPair) throw CeroError.REQUIRED('keyPair')

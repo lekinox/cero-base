@@ -2,19 +2,42 @@ import test from 'brittle'
 import b4a from 'b4a'
 import bip39 from 'bip39-mnemonic'
 import { Identity } from '../../src/identity/index.js'
+import { lifecycle } from '../helpers/index.js'
 
 const KNOWN_PHRASE =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
 
-test('create: a fresh identity', async (t) => {
-  const identity = await Identity.create()
+// ─── construction ─────────────────────────────────────────────────────────
+
+test(`lifecycle: new Identity({ … }), ready opens it and close closes it, each once`, async (t) => {
+  await lifecycle(t, new Identity())
+})
+
+test('new: its device and seed are there from the start, the keys it derives once ready', async (t) => {
+  const identity = new Identity()
+  t.is(identity.device.publicKey.length, 32)
+  t.is(identity.seed.byteLength, 16)
+  t.is(identity.id, null)
+  t.is(identity.publicKey, null)
+  t.is(identity.proof, null)
+  await identity.ready()
+  t.is(typeof identity.id, 'string')
+  await identity.close()
+  t.is(typeof identity.id, 'string', 'it holds nothing open: closed, it is the same')
+})
+
+test('new: a fresh identity', async (t) => {
+  const identity = new Identity()
+  await identity.ready()
   t.ok(identity instanceof Identity)
   t.is(typeof identity.id, 'string')
   t.is(identity.publicKey.length, 32)
   t.is(identity.encryptionKey.length, 32)
   t.is(identity.topic.length, 32)
   t.is(identity.toPhrase().split(' ').length, 12)
-  t.unlike((await Identity.create()).id, identity.id, 'a different one each call')
+  const other = new Identity()
+  await other.ready()
+  t.unlike(other.id, identity.id, 'a different one each time')
 
   t.is(identity.secretKey, undefined, 'the identity secret is dropped once the device is attested')
   t.is(identity.device.publicKey.length, 32, 'this device has its own keypair')
@@ -26,33 +49,61 @@ test('create: a fresh identity', async (t) => {
   })
 })
 
-test('create: words sizes a fresh one, 12 or 24', async (t) => {
-  t.is((await Identity.create({ words: 24 })).toPhrase().split(' ').length, 24)
-  await t.exception(Identity.create({ words: 13 }), /must be 12 or 24/)
+test('new: words sizes a fresh one, 12 or 24', async (t) => {
+  const identity = new Identity({ words: 24 })
+  await identity.ready()
+  t.is(identity.toPhrase().split(' ').length, 24)
+  t.exception(() => new Identity({ words: 13 }), /must be 12 or 24/)
 })
 
-test('create: the same seed restores the same identity', async (t) => {
-  const identity = await Identity.create()
-  const again = await Identity.create({ seed: identity.seed })
+test('new: the same seed restores the same identity', async (t) => {
+  const identity = new Identity()
+  await identity.ready()
+  const again = new Identity({ seed: identity.seed })
+  await again.ready()
   t.is(again.id, identity.id)
   t.alike(again.encryptionKey, identity.encryptionKey)
   t.alike(again.topic, identity.topic)
   t.unlike(again.device.id, identity.device.id, 'a device of its own, attested by the identity')
   t.alike(Identity.verify(again.proof, null, identity.publicKey)?.device, again.device.publicKey)
   const long = Identity.randomBytes(32)
-  t.alike((await Identity.create({ seed: long })).seed, long, '32 bytes, a 24-word phrase')
+  const wide = new Identity({ seed: long })
+  await wide.ready()
+  t.is(wide.toPhrase().split(' ').length, 24, '32 bytes, a 24-word phrase')
 })
 
 test('keyPair: the identity keypair the seed writes, for the pointer core alone', async (t) => {
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const pair = await Identity.keyPair(identity.seed)
   t.alike(pair.publicKey, identity.publicKey)
   t.is(pair.secretKey.byteLength, 64)
 })
 
-test('create: a seed that is not 16 or 32 bytes throws', async (t) => {
+test('new: one given a proof is the identity as that device holds it, with nothing derived', async (t) => {
+  const a = new Identity()
+  await a.ready()
+  const device = Identity.randomKeyPair()
+  const proof = a.link(device.publicKey)
+  const { publicKey, encryptionKey } = a
+  const stored = new Identity({ publicKey, encryptionKey, device, proof })
+  t.alike(stored.publicKey, publicKey, 'what it was given is there from the start')
+  t.is(stored.id, null)
+  await stored.ready()
+  t.is(stored.id, a.id)
+  t.alike(stored.topic, a.topic)
+  t.alike(stored.encryptionKey, encryptionKey)
+  t.alike(stored.proof, proof, 'the proof it was given, not one of its own')
+  t.is(stored.seed, null)
+  const creator = new Identity({ publicKey, encryptionKey, device, proof, seed: a.seed })
+  await creator.ready()
+  t.alike(creator.seed, a.seed, 'the creating device keeps its seed')
+  t.alike(creator.proof, proof)
+})
+
+test('new: a seed that is not 16 or 32 bytes throws', (t) => {
   for (const seed of [KNOWN_PHRASE, b4a.alloc(8), b4a.alloc(64), 123, { length: 32 }]) {
-    await t.exception(Identity.create({ seed }), /seed must be 16 or 32 bytes/)
+    t.exception(() => new Identity({ seed }), /seed must be 16 or 32 bytes/)
   }
 })
 
@@ -60,7 +111,9 @@ test('toSeed and toPhrase: the phrase is the seed written out', async (t) => {
   const seed = Identity.toSeed(KNOWN_PHRASE)
   t.is(seed.byteLength, 16)
   t.is(Identity.toPhrase(seed), KNOWN_PHRASE)
-  t.is((await Identity.create({ seed })).toPhrase(), KNOWN_PHRASE)
+  const identity = new Identity({ seed })
+  await identity.ready()
+  t.is(identity.toPhrase(), KNOWN_PHRASE)
   for (const phrase of ['not a real phrase', '', 'zzz '.repeat(12).trim(), null]) {
     t.exception(() => Identity.toSeed(phrase), /BIP-39 mnemonic/)
   }
@@ -68,30 +121,39 @@ test('toSeed and toPhrase: the phrase is the seed written out', async (t) => {
 
 // ─── instance ─────────────────────────────────────────────────────────────
 
-test('instance is frozen', async (t) => {
-  const me = await Identity.create()
-  t.exception.all(() => {
-    me.id = 'tampered'
-  })
+test('its keys never change once ready', async (t) => {
+  const me = new Identity()
+  await me.ready()
+  for (const name of ['id', 'publicKey', 'encryptionKey', 'topic', 'device', 'proof', 'seed']) {
+    t.exception.all(() => {
+      me[name] = 'tampered'
+    }, name)
+  }
 })
 
 test('topic is deterministic per identity', async (t) => {
-  const me = await Identity.create({ seed: Identity.toSeed(KNOWN_PHRASE) })
-  const other = await Identity.create({ seed: Identity.toSeed(KNOWN_PHRASE) })
+  const me = new Identity({ seed: Identity.toSeed(KNOWN_PHRASE) })
+  await me.ready()
+  const other = new Identity({ seed: Identity.toSeed(KNOWN_PHRASE) })
+  await other.ready()
   t.alike(b4a.toBuffer(me.topic), b4a.toBuffer(other.topic))
 })
 
 test('topic differs for different identities', async (t) => {
-  const a = await Identity.create()
-  const b = await Identity.create()
+  const a = new Identity()
+  await a.ready()
+  const b = new Identity()
+  await b.ready()
   t.unlike(b4a.toHex(a.topic), b4a.toHex(b.topic))
 })
 
 // ─── sign / verify ────────────────────────────────────────────────────────
 
 test('sign: a proof the device signs, verified back to the identity', async (t) => {
-  const me = await Identity.create()
-  const other = await Identity.create()
+  const me = new Identity()
+  await me.ready()
+  const other = new Identity()
+  await other.ready()
   const msg = b4a.from('hello')
   const proof = me.sign(msg)
   t.ok(b4a.isBuffer(proof))
@@ -110,14 +172,16 @@ test('sign: a proof the device signs, verified back to the identity', async (t) 
 })
 
 test('link: a device attests another, which signs for the identity and links further', async (t) => {
-  const a = await Identity.create()
+  const a = new Identity()
+  await a.ready()
   const laptop = Identity.randomKeyPair()
-  const b = Identity.from({
+  const b = new Identity({
     publicKey: a.publicKey,
     encryptionKey: a.encryptionKey,
     device: laptop,
     proof: a.link(laptop.publicKey)
   })
+  await b.ready()
   t.is(b.id, a.id)
   t.is(b.seed, null, 'a linked device never has the seed')
   t.exception(() => b.toPhrase(), /no phrase on this device/)
@@ -128,13 +192,29 @@ test('link: a device attests another, which signs for the identity and links fur
   })
 
   const phone = Identity.randomKeyPair()
-  const c = Identity.from({ ...b, device: phone, proof: b.link(phone.publicKey) })
+  const c = new Identity({ ...b, device: phone, proof: b.link(phone.publicKey) })
+  await c.ready()
   t.alike(Identity.verify(c.sign(msg), msg, a.publicKey)?.device, phone.publicKey, 'depth 3')
+})
+
+test('bare: a fresh device by default, and a seed makes it the identity of the seed', async (t) => {
+  const bare = new Identity({ bare: true })
+  t.is(bare.seed, null, 'no seed is made for it')
+  await bare.ready()
+  t.alike(bare.publicKey, bare.device.publicKey)
+  t.is(bare.encryptionKey, null)
+  const seed = Identity.randomBytes(16)
+  const seeded = new Identity({ seed, bare: true })
+  const plain = new Identity({ seed })
+  await seeded.ready()
+  await plain.ready()
+  t.is(seeded.id, plain.id)
 })
 
 test('bare: a device with no identity yet signs as itself, until one attests it', async (t) => {
   const device = Identity.randomKeyPair()
-  const bare = await Identity.bare(device)
+  const bare = new Identity({ device, bare: true })
+  await bare.ready()
   t.alike(bare.publicKey, device.publicKey, 'its own key stands for the identity')
   t.is(bare.seed, null)
   const msg = b4a.from('knock')
@@ -142,34 +222,41 @@ test('bare: a device with no identity yet signs as itself, until one attests it'
     identity: device.publicKey,
     device: device.publicKey
   })
-  const a = await Identity.create()
+  const a = new Identity()
+  await a.ready()
   const proof = a.link(device.publicKey)
-  const linked = Identity.from({ publicKey: a.publicKey, encryptionKey: null, device, proof })
+  const linked = new Identity({ publicKey: a.publicKey, encryptionKey: null, device, proof })
+  await linked.ready()
   t.is(linked.id, a.id, 'attested, the same device is hers')
 })
 
 test('chain: the keys a proof chains through, the identity first', async (t) => {
-  const a = await Identity.create()
+  const a = new Identity()
+  await a.ready()
   const laptop = Identity.randomKeyPair()
-  const b = Identity.from({ ...a, seed: null, device: laptop, proof: a.link(laptop.publicKey) })
+  const b = new Identity({ ...a, seed: null, device: laptop, proof: a.link(laptop.publicKey) })
+  await b.ready()
   const phone = Identity.randomKeyPair()
-  const c = Identity.from({ ...b, device: phone, proof: b.link(phone.publicKey) })
+  const c = new Identity({ ...b, device: phone, proof: b.link(phone.publicKey) })
+  await c.ready()
   const keys = [a.publicKey, a.device.publicKey, laptop.publicKey, phone.publicKey]
   t.alike(Identity.chain(c.proof), keys)
   t.alike(Identity.chain(c.sign(b4a.from('x'))), keys, 'a data proof carries the same chain')
   t.alike(Identity.chain(b4a.from('garbage')), [], 'not a proof, no throw')
 })
 
-test('from: the proof must end at the device and at the identity', async (t) => {
-  const a = await Identity.create()
-  const other = await Identity.create()
+test('proof: it must end at the device and at the identity', async (t) => {
+  const a = new Identity()
+  await a.ready()
+  const other = new Identity()
+  await other.ready()
   const laptop = Identity.randomKeyPair()
   const proof = a.link(laptop.publicKey)
   const fields = { publicKey: a.publicKey, encryptionKey: a.encryptionKey, device: laptop, proof }
-  t.exception(() => Identity.from({ ...fields, device: Identity.randomKeyPair() }), /proof/)
-  t.exception(() => Identity.from({ ...fields, publicKey: other.publicKey }), /proof/)
-  t.exception(() => Identity.from({ ...fields, proof: b4a.from('garbage') }), /proof/)
-  t.ok(Identity.from(fields) instanceof Identity)
+  t.exception(() => new Identity({ ...fields, device: Identity.randomKeyPair() }), /proof/)
+  t.exception(() => new Identity({ ...fields, publicKey: other.publicKey }), /proof/)
+  t.exception(() => new Identity({ ...fields, proof: b4a.from('garbage') }), /proof/)
+  t.ok(new Identity(fields) instanceof Identity)
 })
 
 // ─── randomness ───────────────────────────────────────────────────────────
@@ -202,16 +289,19 @@ test('randomKeyPair: different on each call', (t) => {
 // ─── derivation properties ────────────────────────────────────────────────
 
 test('encryptionKey is derived independently from publicKey', async (t) => {
-  const me = await Identity.create({ seed: Identity.toSeed(KNOWN_PHRASE) })
+  const me = new Identity({ seed: Identity.toSeed(KNOWN_PHRASE) })
+  await me.ready()
   // Encryption key shouldn't equal publicKey
   t.unlike(b4a.toHex(me.publicKey), b4a.toHex(me.encryptionKey))
   // But it should be deterministic
-  const other = await Identity.create({ seed: Identity.toSeed(KNOWN_PHRASE) })
+  const other = new Identity({ seed: Identity.toSeed(KNOWN_PHRASE) })
+  await other.ready()
   t.alike(b4a.toBuffer(me.encryptionKey), b4a.toBuffer(other.encryptionKey))
 })
 
 test('id is z32-encoded publicKey', async (t) => {
-  const me = await Identity.create()
+  const me = new Identity()
+  await me.ready()
   // z32 encoding of 32 bytes is 52 characters
   t.is(me.id.length, 52)
   // It only contains z32 alphabet (no '0', '2', 'v', 'l', etc.)
@@ -227,12 +317,14 @@ test('id is z32-encoded publicKey', async (t) => {
 const LANGUAGES = ['english', 'spanish', 'french', 'italian', 'japanese']
 
 test('create: each BIP39 language maps the same entropy to the same identity', async (t) => {
-  const en = await Identity.create({ seed: Identity.toSeed(KNOWN_PHRASE) })
+  const en = new Identity({ seed: Identity.toSeed(KNOWN_PHRASE) })
+  await en.ready()
   const entropy = bip39.mnemonicToEntropy(KNOWN_PHRASE)
 
   for (const language of LANGUAGES) {
     const phrase = bip39.entropyToMnemonic(entropy, { language })
-    const id = await Identity.create({ seed: Identity.toSeed(phrase) })
+    const id = new Identity({ seed: Identity.toSeed(phrase) })
+    await id.ready()
     t.alike(b4a.toBuffer(id.publicKey), b4a.toBuffer(en.publicKey), `${language} → same identity`)
   }
 })
@@ -241,15 +333,18 @@ test('create: a japanese phrase (ideographic space delimiter) is accepted', asyn
   const entropy = bip39.mnemonicToEntropy(KNOWN_PHRASE)
   const jp = bip39.entropyToMnemonic(entropy, { language: 'japanese' })
   t.ok(jp.includes('　'), 'japanese phrase uses ideographic space')
-  const id = await Identity.create({ seed: Identity.toSeed(jp) })
-  const en = await Identity.create({ seed: Identity.toSeed(KNOWN_PHRASE) })
+  const id = new Identity({ seed: Identity.toSeed(jp) })
+  await id.ready()
+  const en = new Identity({ seed: Identity.toSeed(KNOWN_PHRASE) })
+  await en.ready()
   t.alike(b4a.toBuffer(id.publicKey), b4a.toBuffer(en.publicKey))
 })
 
 // the device secret, encryptionKey and seed must not be enumerable: one
 // JSON.stringify or structured logger would leak the whole identity
 test('serialization redacts key material', async (t) => {
-  const id = await Identity.create()
+  const id = new Identity()
+  await id.ready()
   t.alike(JSON.parse(JSON.stringify(id)), { id: id.id }, 'toJSON exposes only the public id')
 
   const shown = id[Symbol.for('nodejs.util.inspect.custom')]()
@@ -261,8 +356,10 @@ test('serialization redacts key material', async (t) => {
 // ─── sealed boxes (key-rotation envelopes) ─────────────────────────────────
 
 test('seal/unseal: only the addressed device opens it, not another of the identity', async (t) => {
-  const alice = await Identity.create()
-  const eve = await Identity.create()
+  const alice = new Identity()
+  await alice.ready()
+  const eve = new Identity()
+  await eve.ready()
   const secret = Identity.randomBytes(32)
 
   const box = Identity.seal(alice.device.publicKey, secret)
@@ -272,17 +369,19 @@ test('seal/unseal: only the addressed device opens it, not another of the identi
   t.is(eve.unseal(box), null, 'anyone else gets null')
 
   const laptop = Identity.randomKeyPair()
-  const aliceLaptop = Identity.from({
+  const aliceLaptop = new Identity({
     ...alice,
     device: laptop,
     proof: alice.link(laptop.publicKey)
   })
+  await aliceLaptop.ready()
   t.is(aliceLaptop.unseal(box), null, 'another device of hers has its own key')
   t.alike(aliceLaptop.unseal(Identity.seal(laptop.publicKey, secret)), secret, 'and its own box')
 })
 
 test('unseal: corrupt or truncated boxes return null, never throw', async (t) => {
-  const id = await Identity.create()
+  const id = new Identity()
+  await id.ready()
   const box = Identity.seal(id.device.publicKey, Identity.randomBytes(32))
   box[0] ^= 0xff
   t.is(id.unseal(box), null, 'corrupt box')

@@ -17,10 +17,11 @@ const CREATE = getEncoding('@cero/create')
  */
 class RPCPeer extends ReadyResource {
   /**
-   * @param {import('streamx').Duplex} ipc           Duplex IPC stream (e.g. a socket or pipe).
-   * @param {import('./index.js').Spec} spec         Spec object exposing `rpc` and `schema`.
+   * @param {object} opts
+   * @param {import('streamx').Duplex} opts.ipc           Duplex IPC stream (e.g. a socket or pipe).
+   * @param {import('./index.js').Spec} opts.spec         Spec object exposing `rpc` and `schema`.
    */
-  constructor(ipc, spec) {
+  constructor({ ipc, spec } = {}) {
     super()
     if (!ipc) throw CeroError.REQUIRED('ipc')
     if (!spec) throw CeroError.REQUIRED('spec')

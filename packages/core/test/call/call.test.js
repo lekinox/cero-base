@@ -14,7 +14,8 @@ import {
   makeDHT,
   makeUnreachableDHT,
   makeRelay,
-  waitFor
+  waitFor,
+  lifecycle
 } from '../helpers/index.js'
 
 test.configure({ timeout: 60000 })
@@ -30,7 +31,7 @@ function hex(key) {
 
 async function makePeers(t, testnet, { dht, keyPair = HyperDHT.keyPair(), relayThrough } = {}) {
   dht ??= await makeDHT(t, testnet)
-  const peers = new Peers(dht, keyPair, { relayThrough })
+  const peers = new Peers({ dht, keyPair, relayThrough })
   await peers.ready()
   t.teardown(() => peers.close(), { order: 0 })
   return peers
@@ -89,7 +90,7 @@ function app(t, udx, host = HOST) {
 }
 
 function bridge(t, stream, id, udx) {
-  const bridge = new Bridge(stream, { id: b4a.from(id), udx })
+  const bridge = new Bridge({ stream, id: b4a.from(id), udx })
   t.teardown(() => bridge.close(), { order: 0 })
   return bridge
 }
@@ -148,18 +149,30 @@ function deaf(dht) {
   }
 }
 
-test('call: each constructor names what is missing', async (t) => {
+// ─── construction ─────────────────────────────────────────────────────────
+
+test(`lifecycle: new Peers({ … }), ready opens it and close closes it, each once`, async (t) => {
+  const dht = await makeDHT(t, await makeTestnet(t))
+  await lifecycle(t, new Peers({ dht, keyPair: HyperDHT.keyPair() }))
+})
+
+test(`lifecycle: new Call({ … }), ready opens it and close closes it, each once`, async (t) => {
+  const dht = await makeDHT(t, await makeTestnet(t))
+  await lifecycle(t, new Call({ dht, keyPair: HyperDHT.keyPair(), id: 'call' }))
+})
+
+test('constructor: each names what is missing', async (t) => {
   const testnet = await makeTestnet(t)
   const dht = await makeDHT(t, testnet)
   const keyPair = HyperDHT.keyPair()
   t.exception(() => new Peers(), /dht is required/)
-  t.exception(() => new Peers(dht), /keyPair is required/)
+  t.exception(() => new Peers({ dht }), /keyPair is required/)
   t.exception(() => new Call({ dht, keyPair }), /id is required/)
   const a = await makePeers(t, testnet, { dht })
   const b = await makePeers(t, testnet)
   const [stream] = await connect(a, b)
-  t.exception(() => new Bridge(stream, { udx: dht.udx }), /id is required/)
-  t.exception(() => new Bridge(stream, { id: ID }), /udx is required/)
+  t.exception(() => new Bridge({ stream, udx: dht.udx }), /id is required/)
+  t.exception(() => new Bridge({ stream, id: ID }), /udx is required/)
 })
 
 // ─── connections by key ───────────────────────────────────────────────────
@@ -190,7 +203,7 @@ test('peers: two devices connect by key on the network DHT and keep the one conn
 // the two connections of a crossed dial, as each end sees them: what one sent, the other received
 test('peers: both ends of a crossed dial keep the same connection', async (t) => {
   const testnet = await makeTestnet(t)
-  const p = new Peers(await makeDHT(t, testnet), HyperDHT.keyPair())
+  const p = new Peers({ dht: await makeDHT(t, testnet), keyPair: HyperDHT.keyPair() })
   const conn = (name, local, remote) => ({
     name,
     local,
@@ -561,7 +574,7 @@ test('peers: a later instance reuses the key pair, a closed one refuses keys', a
   const testnet = await makeTestnet(t)
   const da = await makeDHT(t, testnet)
   const keyPair = HyperDHT.keyPair()
-  const a = new Peers(da, keyPair)
+  const a = new Peers({ dht: da, keyPair })
   await a.ready()
   const b = await makePeers(t, testnet)
   await connect(a, b)
@@ -599,7 +612,7 @@ test('peers: a key is dialed at once, while this device still announces itself',
   const db = await makeDHT(t, testnet)
   const listen = gate(db)
   const keyPair = HyperDHT.keyPair()
-  const b = new Peers(db, keyPair)
+  const b = new Peers({ dht: db, keyPair })
   t.teardown(() => b.close(), { order: 0 })
   a.add(keyPair.publicKey)
   b.add(a.keyPair.publicKey)
@@ -622,7 +635,7 @@ test('peers: nothing dials before ready, and a failed ready leaves nothing runni
   b.add(keyPair.publicKey)
 
   // the key pair still listens on this DHT
-  const second = new Peers(da, keyPair)
+  const second = new Peers({ dht: da, keyPair })
   second.set([b.keyPair.publicKey, HyperDHT.keyPair().publicKey])
   t.is(logA.length, 0, 'nothing dialed before ready')
   await t.exception(second.ready())
@@ -635,7 +648,7 @@ test('peers: nothing dials before ready, and a failed ready leaves nothing runni
   const destroyed = await makeDHT(t, testnet)
   const logD = dials(destroyed)
   await destroyed.destroy()
-  const third = new Peers(destroyed, HyperDHT.keyPair())
+  const third = new Peers({ dht: destroyed, keyPair: HyperDHT.keyPair() })
   third.add(b.keyPair.publicKey)
   await t.exception(third.ready())
   await third.close()
@@ -649,7 +662,7 @@ test('peers: nothing dials before ready, and a failed ready leaves nothing runni
   const dq = await makeDHT(t, testnet)
   deaf(dq)
   const quiet = await makePeers(t, testnet, { dht: dq })
-  const early = new Peers(await makeDHT(t, testnet), HyperDHT.keyPair())
+  const early = new Peers({ dht: await makeDHT(t, testnet), keyPair: HyperDHT.keyPair() })
   t.teardown(() => early.close(), { order: 0 })
   early.add(quiet.keyPair.publicKey)
   quiet.add(early.keyPair.publicKey)
@@ -801,7 +814,7 @@ test('bridge: a second bridge with one id on one connection is refused', async (
   const b = await makePeers(t, testnet)
   const [sa] = await connect(a, b)
   const x = bridge(t, sa, 'x', a.dht.udx)
-  t.exception(() => new Bridge(sa, { id: b4a.from('x'), udx: a.dht.udx }), /CONFLICT/)
+  t.exception(() => new Bridge({ stream: sa, id: b4a.from('x'), udx: a.dht.udx }), /CONFLICT/)
 
   sa.destroy()
   await waitFor(() => x.closed)
@@ -816,7 +829,10 @@ test('bridge: a connection carries at most 256 bridges', async (t) => {
   const aliases = new Set()
   for (let i = 0; i < 256; i++) aliases.add(bridge(t, sa, `call ${i}`, a.dht.udx).alias)
   t.is(aliases.size, 256, 'each its own alias')
-  t.exception(() => new Bridge(sa, { id: b4a.from('one more'), udx: a.dht.udx }), /CONFLICT/)
+  t.exception(
+    () => new Bridge({ stream: sa, id: b4a.from('one more'), udx: a.dht.udx }),
+    /CONFLICT/
+  )
 })
 
 test('bridge: a signal of no known type, or over 64 KiB, from the other end closes the bridge; one that does not decode, the connection', async (t) => {

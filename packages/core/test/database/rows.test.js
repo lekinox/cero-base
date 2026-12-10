@@ -11,7 +11,8 @@ const byBytes = (a, b) => b4a.compare(b4a.from(a), b4a.from(b))
 
 async function bootstrapped(t) {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const db = new Database({ store, identity, spec, encryptionKey: Identity.randomBytes(32) })
   await db.ready()
   t.teardown(() => db.close().catch(() => {}), { order: 5 })

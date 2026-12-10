@@ -3,7 +3,7 @@ import b4a from 'b4a'
 
 import { RPCServer, RPCClient, bindCodec } from '../../src/rpc/index.js'
 import { spec as echoSpec, types as T } from '../fixtures/echo-spec.js'
-import { pair } from '../helpers/index.js'
+import { pair, lifecycle } from '../helpers/index.js'
 
 // ─── helpers ──────────────────────────────────────────────────────────────
 
@@ -128,42 +128,28 @@ test('encodeAction: null data → empty buffer', async (t) => {
   t.is(spec.codec.decodeAction(handle, 'promote', buf), undefined)
 })
 
-// ─── RPCServer / RPCClient construction ───────────────────────────────────
+// ─── construction ─────────────────────────────────────────────────────────
 
-test('RPCServer: missing ipc throws', async (t) => {
-  t.exception.all(() => new RPCServer(null, freshSpec()), /ipc/)
-})
+for (const RPC of [RPCServer, RPCClient]) {
+  test(`constructor: ${RPC.name} needs an ipc stream and a spec with its rpc`, (t) => {
+    const [ipc] = pair()
+    t.exception.all(() => new RPC(), /ipc is required/)
+    t.exception.all(() => new RPC({ spec: freshSpec() }), /ipc is required/)
+    t.exception.all(() => new RPC({ ipc }), /spec is required/)
+    t.exception.all(() => new RPC({ ipc, spec: { schema: {} } }), /spec\.rpc is required/)
+  })
 
-test('RPCServer: missing spec throws', async (t) => {
-  const [s] = pair()
-  t.exception.all(() => new RPCServer(s, null), /spec/)
-})
-
-test('RPCServer: missing spec.rpc throws', async (t) => {
-  const [s] = pair()
-  t.exception.all(() => new RPCServer(s, { schema: {} }), /spec\.rpc/)
-})
-
-test('RPCClient: missing ipc throws', async (t) => {
-  t.exception.all(() => new RPCClient(null, freshSpec()), /ipc/)
-})
-
-test('RPCClient: missing spec throws', async (t) => {
-  const [s] = pair()
-  t.exception.all(() => new RPCClient(s, null), /spec/)
-})
-
-test('RPCClient: missing spec.rpc throws', async (t) => {
-  const [s] = pair()
-  t.exception.all(() => new RPCClient(s, { schema: {} }), /spec\.rpc/)
-})
-
-// ─── RPCServer / RPCClient lifecycle ──────────────────────────────────────
+  test(`lifecycle: new ${RPC.name}({ … }), ready opens it and close closes it, each once`, async (t) => {
+    const [ipc, other] = pair()
+    await lifecycle(t, new RPC({ ipc, spec: freshSpec() }))
+    other.destroy()
+  })
+}
 
 test('RPCServer.ready() binds codec on the spec', async (t) => {
   const spec = freshSpec()
   const [s, c] = pair()
-  const server = new RPCServer(s, spec)
+  const server = new RPCServer({ ipc: s, spec })
   await server.ready()
   t.ok(spec.codec)
   t.ok(typeof spec.codec.encodeRow === 'function')
@@ -175,7 +161,7 @@ test('RPCServer.ready() binds codec on the spec', async (t) => {
 test('RPCClient.ready() binds codec on the spec', async (t) => {
   const spec = freshSpec()
   const [s, c] = pair()
-  const client = new RPCClient(c, spec)
+  const client = new RPCClient({ ipc: c, spec })
   await client.ready()
   t.ok(spec.codec)
   await client.close()
@@ -186,7 +172,7 @@ test('RPCClient.ready() binds codec on the spec', async (t) => {
 test('close(): destroys the stream', async (t) => {
   const spec = freshSpec()
   const [s, c] = pair()
-  const server = new RPCServer(s, spec)
+  const server = new RPCServer({ ipc: s, spec })
   await server.ready()
   await server.close()
   t.ok(s.destroyed)
@@ -208,8 +194,8 @@ test('early frame: a request arriving before ready() is held, then answered', as
     }
   }
   const [s, c] = pair()
-  const server = new EchoServer(s, freshSpec())
-  const client = new EchoClient(c, freshSpec())
+  const server = new EchoServer({ ipc: s, spec: freshSpec() })
+  const client = new EchoClient({ ipc: c, spec: freshSpec() })
   await client.ready()
 
   const pending = client.ping('early') // frame reaches the server pre-ready
@@ -236,8 +222,8 @@ test('subclass: server registers handler, client invokes method', async (t) => {
   const specServer = freshSpec()
   const specClient = freshSpec()
   const [s, c] = pair()
-  const server = new EchoServer(s, specServer)
-  const client = new EchoClient(c, specClient)
+  const server = new EchoServer({ ipc: s, spec: specServer })
+  const client = new EchoClient({ ipc: c, spec: specClient })
   await server.ready()
   await client.ready()
   const res = await client.ping('hi')

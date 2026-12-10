@@ -158,7 +158,8 @@ async function start(dir, spec, opts = {}) {
       onerror
     })
     // it readies the network once what its inbox left to erase is erased
-    mailbox = new Mailbox(network, {
+    mailbox = new Mailbox({
+      network,
       inbox: box(local.store, 'inbox'),
       outbox: box(local.store, 'outbox'),
       onerror
@@ -266,7 +267,8 @@ export async function restore(me, phrase) {
   if (!me?._dir) throw CeroError.INVALID('me must be a cero instance')
   if (!phrase) throw CeroError.REQUIRED('phrase')
 
-  const current = await Identity.create({ seed: Identity.toSeed(phrase) })
+  const current = new Identity({ seed: Identity.toSeed(phrase) })
+  await current.ready()
   if (current.id === me.identity.id) return me
   return swap(me, { phrase })
 }
@@ -372,9 +374,10 @@ async function resolveIdentity(opts, local, done) {
   // another identity comes in only through restore, which wipes this one first
   if (done && !same) throw CeroError.INVALID('dir holds another identity: switch with cero.restore')
   // a phrase given to an unfinished setup takes over from the identity it minted
-  if (row && same) return { identity: unpack(row, seed), fresh: false, minted: false }
+  if (row && same) return { identity: await unpack(row, seed), fresh: false, minted: false }
   // a launch killed before its device row goes on from the seed it stored
-  const identity = await Identity.create({ seed: provided ?? seed, words: opts.words })
+  const identity = new Identity({ seed: provided ?? seed, words: opts.words })
+  await identity.ready()
   return { identity, fresh: !provided && !seed, minted: true }
 }
 
@@ -418,7 +421,8 @@ async function ask(local, mailbox, spec, { invite, writer, onrequest, timeout, s
         const kept = { ...row, key, encryptionKey, epochs: c.encode(epochEntries, epochs), proof }
         await local.store.put('joins', kept)
       }
-      const identity = await Identity.bare(device)
+      const identity = new Identity({ device, bare: true })
+      await identity.ready()
       reply = await Pairing.join(mailbox, row.invite, {
         identity,
         spec,
@@ -439,7 +443,8 @@ async function ask(local, mailbox, spec, { invite, writer, onrequest, timeout, s
     throw CeroError.INVALID('the reply does not link this device to the identity of the invite')
   }
   const { encryptionKey, proof } = reply
-  const identity = Identity.from({ publicKey: parsed.data, encryptionKey, device, proof })
+  const identity = new Identity({ publicKey: parsed.data, encryptionKey, device, proof })
+  await identity.ready()
   return { identity, key: reply.key, epochs: reply.epochs, id: row.id }
 }
 
@@ -448,7 +453,9 @@ function pack({ device, proof, publicKey, encryptionKey }) {
   return { publicKey: key, secretKey, proof, identity: publicKey, encryptionKey }
 }
 
-function unpack({ publicKey, secretKey, proof, identity, encryptionKey }, seed) {
+async function unpack({ publicKey, secretKey, proof, identity: key, encryptionKey }, seed) {
   const device = { publicKey, secretKey }
-  return Identity.from({ publicKey: identity, encryptionKey, device, proof, seed })
+  const identity = new Identity({ publicKey: key, encryptionKey, device, proof, seed })
+  await identity.ready()
+  return identity
 }

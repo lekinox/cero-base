@@ -916,7 +916,7 @@ test('cero: a failed open releases the storage lock so a retry succeeds', async 
 test('cero: a recovery that times out releases the storage lock', async (t) => {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
-  const phrase = (await Identity.create()).toPhrase()
+  const phrase = Identity.toPhrase(Identity.randomBytes(16))
   const opts = { bootstrap: testnet.bootstrap, phrase, recoveryTimeout: 500 }
   await t.exception(cero(dir, spec, opts), /TIMEOUT/)
   await t.exception(cero(dir, spec, opts), /TIMEOUT/, 'the retry recovers again, no lock held')
@@ -972,7 +972,8 @@ test('cero: a set-up dir keeps its identity, another phrase is INVALID', async (
   const phrase = a.identity.toPhrase()
   await a.close()
 
-  const other = await Identity.create()
+  const other = new Identity()
+  await other.ready()
   await t.exception(cero(dir, spec, { ...opts, phrase: other.toPhrase() }), /INVALID/)
   const same = await cero(dir, spec, { ...opts, phrase })
   t.is(same.id, id, 'its own phrase opens it')
@@ -1038,7 +1039,7 @@ test('peek(): a recovery or a link still waiting for a device of its identity re
   const opts = { bootstrap: testnet.bootstrap, recoveryTimeout: 500 }
 
   const recovering = await t.tmp()
-  const phrase = (await Identity.create()).toPhrase()
+  const phrase = Identity.toPhrase(Identity.randomBytes(16))
   await t.exception(cero(recovering, spec, { ...opts, phrase }), /TIMEOUT/)
   t.is(await peek(recovering, spec), 'recovering')
 
@@ -1118,7 +1119,9 @@ test('cero(): a first launch killed between its seed and its device row resumes'
   const seed = Identity.randomBytes(16)
   const writer = await killedAfterSeed(dir, 'create', seed)
   const me = await cero(dir, spec, opts)
-  t.is(me.id, (await Identity.create({ seed })).id, 'the identity of the stored seed')
+  const stored = new Identity({ seed })
+  await stored.ready()
+  t.is(me.id, stored.id, 'the identity of the stored seed')
   t.alike(me.store.keyPair.publicKey, writer.publicKey, 'with the device key it began with')
   t.ok(me.store.writable, 'created')
   await me.close()

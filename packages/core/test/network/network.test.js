@@ -22,7 +22,8 @@ import {
   waitForConnection,
   randomTopic,
   once,
-  admit
+  admit,
+  lifecycle
 } from '../helpers/index.js'
 
 test.configure({ timeout: 60000 })
@@ -78,12 +79,12 @@ test('relayThrough: relays only when forced or behind a randomized NAT', async (
   t.alike(relay(false, { dht: { randomized: true } }), [key], 'a randomized NAT relays')
 })
 
-test('new Network: a store is required', (t) => {
+test('constructor: a store is required', (t) => {
   t.exception.all(() => new Network(), /store is required/)
   t.exception.all(() => new Network({ bootstrap: [] }), /store is required/)
 })
 
-test('new Network({ store }) + ready() + close() lifecycle', async (t) => {
+test('lifecycle: its replicator is there while it is open', async (t) => {
   const testnet = await makeTestnet(t)
   const { store } = await makeStore(t)
   const net = new Network({ bootstrap: testnet.bootstrap, store })
@@ -98,22 +99,10 @@ test('new Network({ store }) + ready() + close() lifecycle', async (t) => {
   t.is(net.replicator, null, 'replicator cleared after close')
 })
 
-test('ready() is idempotent', async (t) => {
-  const testnet = await makeTestnet(t)
-  const net = await makeNet(t, testnet)
-  await net.ready()
-  await net.ready()
-  t.pass('multiple ready() calls succeed')
-})
-
-test('close() is idempotent', async (t) => {
+test(`lifecycle: new Network({ … }), ready opens it and close closes it, each once`, async (t) => {
   const testnet = await makeTestnet(t)
   const { store } = await makeStore(t)
-  const net = new Network({ bootstrap: testnet.bootstrap, store })
-  await net.ready()
-  await net.close()
-  await net.close()
-  t.pass('multiple close() calls succeed')
+  await lifecycle(t, new Network({ bootstrap: testnet.bootstrap, store }))
 })
 
 // ms the process lives on after close resolved
@@ -1137,8 +1126,10 @@ test('inject: the injected stream replicates the store, once', async (t) => {
 
 test('inject: replication + writer admission over an injected duplex, no shared DHT', async (t) => {
   const { netA, netB, storeA, storeB } = await isolated(t)
-  const idA = await Identity.create()
-  const idB = await Identity.create()
+  const idA = new Identity()
+  await idA.ready()
+  const idB = new Identity()
+  await idB.ready()
 
   const a = new Database({
     store: storeA,
@@ -1186,8 +1177,10 @@ test('inject: a database opened after the injected connection still replicates',
   netB.inject(s2, { isInitiator: false })
   t.is(netA.connections.size, 1, 'injected link counted as a connection')
 
-  const idA = await Identity.create()
-  const idB = await Identity.create()
+  const idA = new Identity()
+  await idA.ready()
+  const idB = new Identity()
+  await idB.ready()
 
   const a = new Database({
     store: storeA,

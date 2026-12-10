@@ -370,7 +370,9 @@ test('seat: a reader, a rank above your own or a room you cannot write in is DEN
     'INVALID',
     'nor one in already'
   )
-  const stranger = (await Identity.create()).id
+  const other = new Identity()
+  await other.ready()
+  const stranger = other.id
   t.is(
     await code(() => cero.invite(plans, { to: stranger, from: general })),
     'UNKNOWN',
@@ -417,7 +419,7 @@ test('seat: a pass she cannot use writes nothing on her root and nothing goes to
   const { key, encryptionKey } = plans.store
   const team = b4a.from('team')
   const hers = [{ key: b.identity.device.publicKey }]
-  const someone = [{ key: (await Identity.create()).device.publicKey }]
+  const someone = [{ key: Identity.randomKeyPair().publicKey }]
   const nowhere = Identity.randomBytes(32)
   const unread = { key: nowhere, encryptionKey: Identity.randomBytes(32), data: team }
   await add(Identity.randomBytes(64))

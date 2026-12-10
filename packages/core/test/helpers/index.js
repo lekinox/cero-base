@@ -1,4 +1,5 @@
 import createTestnet from '@hyperswarm/testnet'
+import ReadyResource from 'ready-resource'
 import Hyperswarm from 'hyperswarm'
 import BlindPeer from 'blind-peer'
 import BlindRelay from 'blind-relay'
@@ -101,6 +102,22 @@ export function observe(t, stream, expected) {
 }
 
 // ─── storage helpers ──────────────────────────────────────────────────────
+
+// what every primitive shares: ready opens it and close closes it, each once however often called
+export async function lifecycle(t, primitive) {
+  const seen = { ready: 0, close: 0 }
+  primitive.on('ready', () => seen.ready++)
+  primitive.on('close', () => seen.close++)
+  t.ok(primitive instanceof ReadyResource, 'a ready resource')
+  t.is(primitive.opened, false, 'not open before ready')
+  await Promise.all([primitive.ready(), primitive.ready()])
+  t.is(primitive.opened, true, 'open once ready')
+  await primitive.ready()
+  await Promise.all([primitive.close(), primitive.close()])
+  t.is(primitive.closed, true, 'closed once closed')
+  await primitive.close()
+  t.alike(seen, { ready: 1, close: 1 }, 'each once')
+}
 
 export async function makeStore(t, { columnFamilies = [] } = {}) {
   const dir = await t.tmp()
@@ -326,7 +343,8 @@ export async function fetch(...args) {
 // a database on its own network, joined to its topic
 export async function makePeer(t, testnet, { topic, presence, mirrors, after = {}, ...opts } = {}) {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = opts.identity || (await Identity.create())
+  const identity = opts.identity || new Identity()
+  await identity.ready()
   const network = new Network({ bootstrap: testnet.bootstrap, store, presence, mirrors })
   await network.ready()
   topic ??= identity.topic
@@ -358,7 +376,8 @@ export async function makePeer(t, testnet, { topic, presence, mirrors, after = {
 // genesis names the first member at any rank, and `members` beside it: the only batch that may
 export async function withRole(t, role, { members = [], after = {}, ...opts } = {}) {
   const { store } = await makeStore(t, { columnFamilies: ['cero/local'] })
-  const identity = await Identity.create()
+  const identity = new Identity()
+  await identity.ready()
   const db = new Database({
     store,
     identity,

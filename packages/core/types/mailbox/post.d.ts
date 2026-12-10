@@ -24,12 +24,12 @@ export declare class Post extends ReadyResource {
     /** @private */
     _discovery;
     /**
-     * @param {import('../network/index.js').Network} network
-     * @param {Uint8Array} address
-     * @param {Uint8Array | null} message
-     * @param {{ mirrors?: Uint8Array[], core?: import('hypercore'), name?: string, sealed?: boolean }} [opts]
+     * @param {{ network: import('../network/index.js').Network, address: Uint8Array, message: Uint8Array | null, mirrors?: Uint8Array[], core?: import('hypercore'), name?: string, sealed?: boolean }} opts
      */
-    constructor(network: import('../network/index.js').Network, address: Uint8Array, message: Uint8Array | null, { mirrors, core, name, sealed }?: {
+    constructor({ network, address, message, mirrors, core, name, sealed }: {
+        network: import('../network/index.js').Network;
+        address: Uint8Array;
+        message: Uint8Array | null;
         mirrors?: Uint8Array[];
         core?: import('hypercore');
         name?: string;

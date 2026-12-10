@@ -13,7 +13,7 @@ npm install @cero-base/core
 import { Identity, Network, Database } from '@cero-base/core'
 ```
 
-Each primitive but `Identity` is a `ReadyResource`: construct it, `await x.ready()`, `await x.close()`.
+Every primitive is built the same way: `new X({ … })` with one options object, `await x.ready()` to open it, `await x.close()` when you are done with it.
 
 ## Docs
 
