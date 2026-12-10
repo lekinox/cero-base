@@ -123,6 +123,26 @@ export class Storage extends ReadyResource {
   }
 
   /**
+   * Pause the store under it, and with it everything else on that store. Rows are kept.
+   *
+   * @returns {Promise<void>}
+   */
+  async suspend() {
+    this._guard()
+    await this.store.suspend()
+  }
+
+  /**
+   * Resume a suspended store.
+   *
+   * @returns {Promise<void>}
+   */
+  async resume() {
+    this._guard()
+    await this.store.resume()
+  }
+
+  /**
    * Insert (or overwrite by id) a row, stamping `id`/`createdAt`/`updatedAt`.
    *
    * @param {string} name

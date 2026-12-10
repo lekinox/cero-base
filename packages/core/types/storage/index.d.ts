@@ -95,6 +95,18 @@ export declare class Storage extends ReadyResource {
     /** @private */
     private _close;
     /**
+     * Pause the store under it, and with it everything else on that store. Rows are kept.
+     *
+     * @returns {Promise<void>}
+     */
+    suspend(): Promise<void>;
+    /**
+     * Resume a suspended store.
+     *
+     * @returns {Promise<void>}
+     */
+    resume(): Promise<void>;
+    /**
      * Insert (or overwrite by id) a row, stamping `id`/`createdAt`/`updatedAt`.
      *
      * @param {string} name
