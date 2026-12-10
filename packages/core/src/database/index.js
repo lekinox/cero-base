@@ -6,7 +6,6 @@ import ReadyResource from 'ready-resource'
 import safetyCatch from 'safety-catch'
 import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
-import { Readable } from 'streamx'
 
 import {
   ACTION,
@@ -39,6 +38,7 @@ import {
   inTurn
 } from '../lib/utils.js'
 import { wrap, unwrap } from './envelope.js'
+import { byIndex, diffRows, follow, liveList, owned } from './rows.js'
 import { EpochAutobee, Keyring, loadEpochs, plainId } from './encryption.js'
 import { CeroError } from '../lib/errors.js'
 import { Identity } from '../identity/index.js'
@@ -54,7 +54,6 @@ const KNOWN = 'cero/known'
 const keys = c.array(c.fixed32)
 const PUSH_RETRY = 5000
 const RANGE = ['gt', 'gte', 'lt', 'lte']
-const byIndex = (a, b) => (a.index ?? 0) - (b.index ?? 0)
 const point = struct([
   ['key', c.fixed32],
   ['length', c.uint]
@@ -182,6 +181,8 @@ export class Database extends ReadyResource {
     this._refMap = buildRefs(this.ns, this.refs)
     /** @private @type {Map<string, { op: string, name: string, touch: string }>} */
     this._opInfo = new Map()
+    /** @private @type {Map<string, { rows: (view: object) => Promise<{ rows: Row[], version: number }>, watchers: number }>}  The whole collections live lists keep, by collection path. */
+    this._lists = new Map()
     /** @private @type {Map<string, string>} */
     this._pushes = new Map()
     for (const [name, ref] of this._refMap) {
@@ -659,7 +660,7 @@ export class Database extends ReadyResource {
   async get(name, query) {
     this.guard()
     while (this._rebuilding) await this._rebuilding
-    return this._read(this.view, name, query)
+    return (await this._fromList(name, query)) ?? this._read(this.view, name, query)
   }
 
   /**
@@ -838,7 +839,75 @@ export class Database extends ReadyResource {
    */
   watch(name, query) {
     this.guard()
-    return subscribe({ get: () => this.get(name, query), watch: (fn) => this.onUpdate(name, fn) })
+    const scan = this._scan(name, query)
+    if (!scan) {
+      return subscribe({ get: () => this.get(name, query), watch: (fn) => this.onUpdate(name, fn) })
+    }
+    const kept = scan.where
+      ? null
+      : this._lists.get(scan.col) || { rows: liveList(scan.col, null), watchers: 0 }
+    const rowsOf = kept ? kept.rows : liveList(scan.col, scan.where)
+    let seen = 0
+    let last = ''
+    const read = async () => {
+      this.guard()
+      while (this._rebuilding) await this._rebuilding
+      const { rows, version } = await rowsOf(this.view)
+      if (version === seen) return null
+      seen = version
+      const result = page(rows, scan)
+      if (scan.limit === undefined) return result
+      const text = JSON.stringify(result)
+      if (text === last) return null
+      last = text
+      return result
+    }
+    return follow((mark) => {
+      const off = this.onUpdate(name, mark)
+      if (kept && kept.watchers++ === 0) this._lists.set(scan.col, kept)
+      return () => {
+        off()
+        if (kept && --kept.watchers === 0) this._lists.delete(scan.col)
+      }
+    }, read)
+  }
+
+  /**
+   * What a query that reads a whole collection asks of its rows. Null for a query an index or a bound already
+   * answers with a short read.
+   *
+   * @private
+   * @param {string} name
+   * @param {string | Query} [query]
+   * @returns {{ col: string, where: Record<string, unknown> | null, reverse?: boolean, limit?: number } | null}
+   */
+  _scan(name, query) {
+    const ref = this.ref(name)
+    if (ref.kind !== COLLECTION || typeof query === 'string') return null
+    const plan = query ? this._plan(name, query) : { path: ref.col, sorted: false, rest: {} }
+    if (plan.path !== ref.col || plan.sorted) return null
+    const { reverse, limit, ...where } = plan.rest
+    return { col: ref.col, where: hasKeys(where) ? where : null, reverse, limit }
+  }
+
+  /**
+   * A read of a whole collection answered from the rows a live list over it keeps, so it costs no read of the
+   * view. The rows are copies, the caller's to change. Null when no list keeps the collection.
+   *
+   * @private
+   * @param {string} name
+   * @param {string | Query} [query]
+   * @returns {Promise<ListResult | null>}
+   */
+  async _fromList(name, query) {
+    if (this._lists.size === 0) return null
+    const scan = this._scan(name, query)
+    const kept = scan && this._lists.get(scan.col)
+    if (!kept) return null
+    const { rows } = await kept.rows(this.view)
+    const result = page(scan.where ? filter(rows, scan.where) : rows, scan)
+    result.data = result.data.map(owned)
+    return result
   }
 
   /**
@@ -854,49 +923,23 @@ export class Database extends ReadyResource {
     const { limit, reverse, total, ...rest } = query
     const matches = hasKeys(rest) ? (row) => filter([row], rest).length > 0 : null
     let at = null
-    let dirty = true
-    let wake = null
-    const mark = () => {
-      dirty = true
-      if (wake !== null) wake()
-    }
-    const off = this.onUpdate(name, mark)
-    const stream = new Readable({
-      read: async (cb) => {
+    return follow(
+      (mark) => this.onUpdate(name, mark),
+      async () => {
+        const { view } = this
+        const snapshot = view.snapshot()
+        const head = view.engine.head()
+        const reset =
+          at === null || at.view !== view || head === null || !b4a.equals(at.head.key, head.key)
         try {
-          let batch = null
-          while (batch === null && !stream.destroying) {
-            if (!dirty) {
-              await new Promise((resolve) => {
-                wake = resolve
-              })
-            }
-            dirty = false
-            const { view } = this
-            const snapshot = view.snapshot()
-            const head = view.engine.head()
-            const reset =
-              at === null || at.view !== view || head === null || !b4a.equals(at.head.key, head.key)
-            try {
-              const changes = await diffRows(snapshot, col, reset ? null : at.head, matches, false)
-              at = head && { head, view }
-              batch = reset || changes.length ? { changes, reset } : null
-            } finally {
-              await snapshot.close().catch(() => {})
-            }
-          }
-          if (batch !== null) stream.push(batch)
-          cb(null)
-        } catch (err) {
-          cb(err)
+          const changes = await diffRows(snapshot, col, reset ? null : at.head, matches, false)
+          at = head && { head, view }
+          return reset || changes.length ? { changes, reset } : null
+        } finally {
+          await snapshot.close().catch(() => {})
         }
-      },
-      predestroy() {
-        off()
-        mark()
       }
-    })
-    return stream
+    )
   }
 
   /**
@@ -1694,31 +1737,6 @@ export class Database extends ReadyResource {
   }
 }
 
-/**
- * @param {{ diff: (col: string, opts: { from?: { key: Uint8Array, length: number } }) => AsyncIterable<{ left: Row | null, right: Row | null }> & { destroy: () => void } }} snapshot
- * @param {string} col
- * @param {{ key: Uint8Array, length: number } | null} from
- * @param {((row: Row) => boolean) | null} matches  Only pairs with a side it accepts, that side alone.
- * @param {boolean} boundRead  Bound the read, as for a point this device may never have applied.
- * @returns {Promise<Array<{ prev: Row | null, next: Row | null }> | null>}
- */
-async function diffRows(snapshot, col, from, matches, boundRead) {
-  const stream = snapshot.diff(col, from ? { from } : {})
-  const read = async () => {
-    const changes = []
-    for await (const { left, right } of stream) {
-      const prev = left && (!matches || matches(left)) ? left : null
-      const next = right && (!matches || matches(right)) ? right : null
-      if (prev || next) changes.push({ prev, next })
-    }
-    return changes
-  }
-  if (!boundRead || !from) return read()
-  const done = await bounded(read())
-  if (!done) stream.destroy()
-  return done ? done.value : null
-}
-
 function addHook(hooks, op, hook) {
   if (typeof hook !== 'function') throw CeroError.INVALID('hook fn must be a function')
   let registered = hooks.get(op)
@@ -1731,6 +1749,17 @@ function addHook(hooks, op, hook) {
     const index = registered.indexOf(hook)
     if (index >= 0) registered.splice(index, 1)
   }
+}
+
+/**
+ * @param {Row[]} rows  The rows a query keeps, in reading order. Not changed.
+ * @param {{ reverse?: boolean, limit?: number }} window
+ * @returns {{ data: Row[], total: number, size: number }}
+ */
+function page(rows, { reverse, limit }) {
+  const ordered = reverse ? rows.slice().reverse() : rows.slice()
+  const data = limit === undefined ? ordered : ordered.slice(0, limit)
+  return { data, total: rows.length, size: data.length }
 }
 
 /**

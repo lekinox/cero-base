@@ -437,7 +437,10 @@ export const rpc = {
   'res-rows': {
     data: required(bytes),
     total: required(int),
-    size: required(int)
+    size: required(int),
+    // a watch answers with the part of its list that changed: `drop` rows go at `start`, `data` takes their place
+    start: int,
+    drop: int
   },
   'res-handle': {
     id: required(string),
