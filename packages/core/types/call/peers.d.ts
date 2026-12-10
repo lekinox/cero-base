@@ -100,14 +100,14 @@ export declare class Peers extends ReadyResource {
     /** @private */
     _server;
     /**
-     * @param {import('hyperdht')} dht
-     * @param {{ publicKey: Uint8Array, secretKey: Uint8Array }} keyPair
-     * @param {{ relayThrough?: Array<string | Uint8Array> | null }} [opts]  Blind relay keys, for a pair that cannot connect directly.
+     * @param {{ dht: import('hyperdht'), keyPair: { publicKey: Uint8Array, secretKey: Uint8Array }, relayThrough?: Array<string | Uint8Array> | null }} opts  `relayThrough`: blind relay keys, for a pair that cannot connect directly.
      */
-    constructor(dht: import('hyperdht'), keyPair: {
-        publicKey: Uint8Array;
-        secretKey: Uint8Array;
-    }, { relayThrough }?: {
+    constructor({ dht, keyPair, relayThrough }?: {
+        dht: import('hyperdht');
+        keyPair: {
+            publicKey: Uint8Array;
+            secretKey: Uint8Array;
+        };
         relayThrough?: Array<string | Uint8Array> | null;
     });
     /** @returns {Map<string, import('@hyperswarm/secret-stream')>} The open connection to each key, by key in hex. */

@@ -281,14 +281,16 @@ export async function addHandles(me, count, from = 0, type = 'team') {
 // a bare root handle and its device store on their own network, bootstrapped unless it opens a key
 export async function openHandle(t, opts = {}) {
   const { store } = await makeStore(t)
-  const identity = opts.identity || (await Identity.create())
+  const identity = opts.identity || new Identity()
+  await identity.ready()
   const testnet = opts.testnet || (await makeTestnet(t))
   const net = await makeNet(t, testnet, null, store)
   const discovery = net.join(identity.topic)
   await discovery.flush()
   const local = new Local(null, spec, { store })
   await local.ready()
-  const mailbox = new Mailbox(net, {
+  const mailbox = new Mailbox({
+    network: net,
     inbox: box(local.store, 'inbox'),
     outbox: box(local.store, 'outbox'),
     onerror: (err) => me._onerror(err)

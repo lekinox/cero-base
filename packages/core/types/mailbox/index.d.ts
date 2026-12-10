@@ -48,6 +48,10 @@ export type Box = {
 };
 export type MailboxOpts = {
     /**
+     * Messages travel as cores in its store.
+     */
+    network: import('../network/index.js').Network;
+    /**
      * Keeps a received message until it was handled.
      */
     inbox?: Box;
@@ -79,6 +83,7 @@ export type MailboxOpts = {
  * @property {(id: string) => Promise<unknown>} del
  *
  * @typedef {object} MailboxOpts
+ * @property {import('../network/index.js').Network} network  Messages travel as cores in its store.
  * @property {Box} [inbox]                   Keeps a received message until it was handled.
  * @property {Box} [outbox]                  Keeps a sent message until a device or a mirror stored it.
  * @property {(err: Error) => void} [onerror] Called when a message fails to be handled or sent.
@@ -99,11 +104,8 @@ export declare class Mailbox extends ReadyResource {
     _resources;
     /** @private */
     _erasing;
-    /**
-     * @param {import('../network/index.js').Network} network  Messages travel as cores in its store.
-     * @param {MailboxOpts} [opts]
-     */
-    constructor(network: import('../network/index.js').Network, { inbox, outbox, onerror }?: MailboxOpts);
+    /** @param {MailboxOpts} opts */
+    constructor({ network, inbox, outbox, onerror }?: MailboxOpts);
     /**
      * The address a secret owns: share it, anyone can send to it, only the secret opens.
      *

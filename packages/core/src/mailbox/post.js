@@ -13,12 +13,9 @@ import b4a from 'b4a'
  */
 export class Post extends ReadyResource {
   /**
-   * @param {import('../network/index.js').Network} network
-   * @param {Uint8Array} address
-   * @param {Uint8Array | null} message
-   * @param {{ mirrors?: Uint8Array[], core?: import('hypercore'), name?: string, sealed?: boolean }} [opts]
+   * @param {{ network: import('../network/index.js').Network, address: Uint8Array, message: Uint8Array | null, mirrors?: Uint8Array[], core?: import('hypercore'), name?: string, sealed?: boolean }} opts
    */
-  constructor(network, address, message, { mirrors = [], core = null, name, sealed = false } = {}) {
+  constructor({ network, address, message, mirrors = [], core = null, name, sealed = false }) {
     super()
     this.network = network
     this.address = address

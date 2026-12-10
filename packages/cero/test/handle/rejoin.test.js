@@ -131,7 +131,8 @@ test('rejoin: a revoked device never re-joins; a new device of the member does',
   t.is(err?.reason, 'removed')
 
   // the member comes back on a new device: here one the phrase attests
-  const recovered = await Identity.create({ seed: b.identity.seed })
+  const recovered = new Identity({ seed: b.identity.seed })
+  await recovered.ready()
   const c = await openHandle(t, { testnet, identity: recovered })
   await c.me.store.bootstrap({ name: 'new-device-root' })
   const back = await open(c.me.team, await cero.invite(clinic))

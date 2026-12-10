@@ -1,5 +1,9 @@
 import ReadyResource from 'ready-resource';
 export type StorageOpts = {
+    /**
+     * Where it lives on disk; required without a `root` or a `store`.
+     */
+    dir?: string;
     spec: {
         database: object;
         meta?: {
@@ -37,6 +41,7 @@ export type SingleResult = import('../database/index.js').SingleResult;
 export type ListResult = import('../database/index.js').ListResult;
 /**
  * @typedef {object} StorageOpts
+ * @property {string} [dir]  Where it lives on disk; required without a `root` or a `store`.
  * @property {{ database: object, meta?: { ns?: string, refs?: Record<string, { kind?: string }> } }} spec
  * @property {'rocks' | 'bee'} backend
  * @property {import('hypercore-storage')} [root]  Pre-existing HypercoreStorage to reuse.
@@ -85,11 +90,8 @@ export declare class Storage extends ReadyResource {
     db: import('hyperdb') | null;
     /** @private */
     _writing;
-    /**
-     * @param {string} dir
-     * @param {StorageOpts} [opts]
-     */
-    constructor(dir: string, { spec, backend, root, store, storageKey }?: StorageOpts);
+    /** @param {StorageOpts} opts */
+    constructor({ dir, spec, backend, root, store, storageKey }?: StorageOpts);
     /** @private */
     private _open;
     /** @private */
@@ -174,18 +176,4 @@ export declare class Storage extends ReadyResource {
     private _write;
     /** @private */
     private _serial;
-    /**
-     * Construct a RocksDB-backed Storage.
-     *
-     * @param {string} dir
-     * @param {Omit<StorageOpts, 'backend'>} opts
-     */
-    static rocks(dir: string, opts: Omit<StorageOpts, 'backend'>): Storage;
-    /**
-     * Construct a Hyperbee2-backed Storage.
-     *
-     * @param {string} dir
-     * @param {Omit<StorageOpts, 'backend'>} opts
-     */
-    static bee(dir: string, opts: Omit<StorageOpts, 'backend'>): Storage;
 }

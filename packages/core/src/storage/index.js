@@ -16,6 +16,7 @@ Hypercore.enable(Hypercore.SMALL_WANTS)
 
 /**
  * @typedef {object} StorageOpts
+ * @property {string} [dir]  Where it lives on disk; required without a `root` or a `store`.
  * @property {{ database: object, meta?: { ns?: string, refs?: Record<string, { kind?: string }> } }} spec
  * @property {'rocks' | 'bee'} backend
  * @property {import('hypercore-storage')} [root]  Pre-existing HypercoreStorage to reuse.
@@ -33,11 +34,8 @@ Hypercore.enable(Hypercore.SMALL_WANTS)
  * corestore (`bee`).
  */
 export class Storage extends ReadyResource {
-  /**
-   * @param {string} dir
-   * @param {StorageOpts} [opts]
-   */
-  constructor(dir, { spec, backend, root, store, storageKey } = {}) {
+  /** @param {StorageOpts} opts */
+  constructor({ dir, spec, backend, root, store, storageKey } = {}) {
     super()
     if (!root && !store && (typeof dir !== 'string' || !dir)) {
       throw CeroError.REQUIRED('dir, root, or store')
@@ -298,26 +296,6 @@ export class Storage extends ReadyResource {
   _serial(write) {
     this._writing = inTurn(this._writing, write)
     return this._writing
-  }
-
-  /**
-   * Construct a RocksDB-backed Storage.
-   *
-   * @param {string} dir
-   * @param {Omit<StorageOpts, 'backend'>} opts
-   */
-  static rocks(dir, opts) {
-    return new Storage(dir, { ...opts, backend: ROCKS })
-  }
-
-  /**
-   * Construct a Hyperbee2-backed Storage.
-   *
-   * @param {string} dir
-   * @param {Omit<StorageOpts, 'backend'>} opts
-   */
-  static bee(dir, opts) {
-    return new Storage(dir, { ...opts, backend: BEE })
   }
 }
 

@@ -101,10 +101,9 @@ function encode(signal) {
  */
 export class Bridge extends EventEmitter {
   /**
-   * @param {import('@hyperswarm/secret-stream')} stream  An open connection.
-   * @param {{ id: Uint8Array, udx: import('udx-native') }} opts  `id` names the call on both ends; `udx` makes the socket, the DHT's.
+   * @param {{ stream: import('@hyperswarm/secret-stream'), id: Uint8Array, udx: import('udx-native') }} opts  `stream` is an open connection; `id` names the call on both ends; `udx` makes the socket, the DHT's.
    */
-  constructor(stream, { id, udx }) {
+  constructor({ stream, id, udx }) {
     super()
     if (!id) throw CeroError.REQUIRED('id')
     if (!udx) throw CeroError.REQUIRED('udx')
@@ -277,7 +276,7 @@ export class Call extends ReadyResource {
     super()
     if (!id) throw CeroError.REQUIRED('id')
     /** @private */
-    this._peers = new Peers(dht, keyPair, { relayThrough })
+    this._peers = new Peers({ dht, keyPair, relayThrough })
     /** @type {import('hyperdht')} */
     this.dht = dht
     this.id = typeof id === 'string' ? b4a.from(id) : id
@@ -360,7 +359,7 @@ export class Call extends ReadyResource {
   /** @private */
   _bridge(stream) {
     const id = b4a.toString(stream.remotePublicKey, 'hex')
-    const bridge = new Bridge(stream, { id: this.id, udx: this.dht.udx })
+    const bridge = new Bridge({ stream, id: this.id, udx: this.dht.udx })
     this._bridges.set(bridge, id)
     bridge.on('open', () => {
       this._announce(id)

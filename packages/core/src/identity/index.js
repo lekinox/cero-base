@@ -1,3 +1,4 @@
+import ReadyResource from 'ready-resource'
 import sodium from 'sodium-universal'
 import IdentityKey from 'keet-identity-key'
 import encoding from 'keet-identity-key/lib/encoding.js'
@@ -10,6 +11,7 @@ import { CeroError } from '../lib/errors.js'
 
 const { ProofEncoding } = encoding
 const DERIVE_PATH = ['SLIP-0021', 'cero', 'v1', 'identity', 'encryption']
+const KEYS = ['id', 'publicKey', 'encryptionKey', 'topic', 'device', 'proof', 'seed']
 const boxPairs = new WeakMap()
 const curveKeys = new WeakMap()
 
@@ -52,12 +54,14 @@ async function withMnemonic(seed, task) {
 /**
  * @typedef {{ publicKey: Uint8Array, secretKey: Uint8Array, id: string }} KeyPair
  *
- * @typedef {object} IdentityFields
- * @property {Uint8Array} publicKey        The identity's public key.
- * @property {Uint8Array} encryptionKey    Its root encryption key, derived from the seed.
- * @property {KeyPair} device              This device's signing keypair.
- * @property {Uint8Array} proof            The device's chain of attestations back to the identity.
- * @property {Uint8Array | null} [seed]    The phrase's entropy: on the device that created or recovered the identity, never on a linked one.
+ * @typedef {object} IdentityOpts
+ * @property {Uint8Array | null} [seed]           The phrase's entropy, 16 or 32 bytes: the identity it writes. A fresh one without, unless `proof` or `bare` is given.
+ * @property {12 | 24} [words]                    Sizes a fresh seed.
+ * @property {KeyPair} [device]                   This device's signing keypair, a fresh one by default.
+ * @property {Uint8Array} [publicKey]             With `proof`: the identity as a stored or linked device holds it.
+ * @property {Uint8Array | null} [encryptionKey]  With `proof`: its root encryption key.
+ * @property {Uint8Array} [proof]                 The device's chain of attestations back to `publicKey`; `INVALID` unless it chains `device` to it.
+ * @property {boolean} [bare]                     With no `seed` and no `proof`: a device with no identity yet. It signs as itself, its own key standing for the identity, until one attests it.
  *
  * @typedef {{ identity: Uint8Array, device: Uint8Array }} Verified
  */
@@ -65,39 +69,87 @@ async function withMnemonic(seed, task) {
 /**
  * A user identity, as one of its devices holds it. The identity's secret key signs exactly one
  * thing, a device's first proof, and is never kept: everything else is signed by the device key
- * and carries the proof, so a stolen device leaks only itself.
+ * and carries the proof, so a stolen device leaks only itself. `device` and `seed` are there
+ * from the start; the keys it derives are null until ready, and none changes after. It holds
+ * nothing open.
  */
-export class Identity {
-  /** @param {IdentityFields} fields */
-  constructor({ publicKey, encryptionKey, device, proof, seed = null }) {
+export class Identity extends ReadyResource {
+  /** @param {IdentityOpts} [opts] */
+  constructor({
+    seed = null,
+    words = 12,
+    device = Identity.randomKeyPair(),
+    publicKey = null,
+    encryptionKey = null,
+    proof = null,
+    bare = false
+  } = {}) {
+    super()
+    if (proof) {
+      const verified = Identity.verify(proof, null, publicKey)
+      if (!verified || !b4a.equals(verified.device, device.publicKey)) {
+        throw CeroError.INVALID('proof does not chain this device to the identity')
+      }
+    } else if (seed != null) {
+      if (!b4a.isBuffer(seed) || (seed.byteLength !== 16 && seed.byteLength !== 32)) {
+        throw CeroError.INVALID('seed must be 16 or 32 bytes')
+      }
+    } else if (!bare) {
+      if (words !== 12 && words !== 24) throw CeroError.INVALID('words must be 12 or 24')
+      seed = Identity.randomBytes((words / 3) * 4)
+    }
     /**
      * Canonical z32-encoded public key.
      *
-     * @type {string}
+     * @type {string | null}
      */
-    this.id = hid.encode(publicKey)
-    /** @type {Uint8Array} */
+    this.id = null
+    /** @type {Uint8Array | null} */
     this.publicKey = publicKey
     /**
      * Symmetric key for encrypting per-identity payloads.
      *
-     * @type {Uint8Array}
+     * @type {Uint8Array | null}
      */
     this.encryptionKey = encryptionKey
     /**
      * Hash of the public key — used as the swarm topic.
      *
-     * @type {Uint8Array}
+     * @type {Uint8Array | null}
      */
-    this.topic = b4a.allocUnsafe(32)
-    sodium.crypto_generichash(this.topic, publicKey)
+    this.topic = null
     /** @type {KeyPair} */
     this.device = { ...device, id: hid.encode(device.publicKey) }
-    /** @type {Uint8Array} */
-    this.proof = proof
     /** @type {Uint8Array | null} */
+    this.proof = proof
+    /**
+     * The phrase's entropy: on the device that created or recovered the identity, never on a linked one.
+     *
+     * @type {Uint8Array | null}
+     */
     this.seed = seed
-    Object.freeze(this)
+  }
+
+  /** @private */
+  async _open() {
+    const { device, seed } = this
+    if (!this.proof && seed) {
+      await withMnemonic(seed, async (key) => {
+        this.publicKey = b4a.from(key.identityPublicKey)
+        this.encryptionKey = key.keyChain.getSymmetricKey(DERIVE_PATH)
+        this.proof = await IdentityKey.bootstrap(
+          { identity: key.identityKeyPair },
+          device.publicKey
+        )
+      })
+    } else if (!this.proof) {
+      this.publicKey = device.publicKey
+      this.proof = await IdentityKey.bootstrap({ identity: device }, device.publicKey)
+    }
+    this.id = hid.encode(this.publicKey)
+    this.topic = b4a.allocUnsafe(32)
+    sodium.crypto_generichash(this.topic, this.publicKey)
+    for (const name of KEYS) Object.defineProperty(this, name, { writable: false })
   }
 
   /**
@@ -170,18 +222,6 @@ export class Identity {
   }
 
   /**
-   * A device with no identity yet: it signs as itself, its own key standing for the identity,
-   * until one attests it.
-   *
-   * @param {KeyPair} [device]  A fresh keypair by default.
-   * @returns {Promise<Identity>}
-   */
-  static async bare(device = Identity.randomKeyPair()) {
-    const proof = await IdentityKey.bootstrap({ identity: device }, device.publicKey)
-    return new Identity({ publicKey: device.publicKey, encryptionKey: null, device, proof })
-  }
-
-  /**
    * The keys a proof chains through: the identity, then each device down to the signer.
    *
    * @param {Uint8Array} proof
@@ -197,32 +237,6 @@ export class Identity {
   }
 
   /**
-   * An identity from its seed, 16 or 32 bytes; a fresh one without. The identity key attests
-   * `device` and is dropped.
-   *
-   * @param {{ seed?: Uint8Array | null, words?: 12 | 24, device?: KeyPair }} [opts]  `words` sizes a fresh seed; `device` is a fresh keypair by default.
-   * @returns {Promise<Identity>}
-   */
-  static async create({ seed = null, words = 12, device = Identity.randomKeyPair() } = {}) {
-    if (seed == null) {
-      if (words !== 12 && words !== 24) throw CeroError.INVALID('words must be 12 or 24')
-      seed = Identity.randomBytes((words / 3) * 4)
-    } else if (!b4a.isBuffer(seed) || (seed.byteLength !== 16 && seed.byteLength !== 32)) {
-      throw CeroError.INVALID('seed must be 16 or 32 bytes')
-    }
-    return withMnemonic(seed, async (key) => {
-      const proof = await IdentityKey.bootstrap({ identity: key.identityKeyPair }, device.publicKey)
-      return new Identity({
-        publicKey: b4a.from(key.identityPublicKey),
-        encryptionKey: key.keyChain.getSymmetricKey(DERIVE_PATH),
-        device,
-        proof,
-        seed
-      })
-    })
-  }
-
-  /**
    * The identity keypair a seed writes, for what only the identity itself may sign: the pointer
    * core it is created with. Nothing else ever takes it.
    *
@@ -234,20 +248,6 @@ export class Identity {
       publicKey: b4a.from(publicKey),
       secretKey: b4a.from(secretKey)
     }))
-  }
-
-  /**
-   * The identity as a stored or linked device holds it. The proof must chain `device` to it.
-   *
-   * @param {IdentityFields} fields
-   * @returns {Identity}
-   */
-  static from({ publicKey, encryptionKey, device, proof, seed = null }) {
-    const verified = Identity.verify(proof, null, publicKey)
-    if (!verified || !b4a.equals(verified.device, device.publicKey)) {
-      throw CeroError.INVALID('proof does not chain this device to the identity')
-    }
-    return new Identity({ publicKey, encryptionKey, device, proof, seed })
   }
 
   /**

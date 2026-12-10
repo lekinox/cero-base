@@ -550,7 +550,7 @@ export class Client extends RPCClient {
    * @param {ClientOpts} [opts]
    */
   constructor(ipc, spec, { onerror, push, phrase, invite, onrequest, webrtc } = {}) {
-    super(ipc, spec)
+    super({ ipc, spec })
     /** @private */
     this._how = { phrase, invite, onrequest }
     /** @private */

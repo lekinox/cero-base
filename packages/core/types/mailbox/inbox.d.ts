@@ -92,11 +92,11 @@ export declare class Inbox extends ReadyResource {
     /** @private */
     _core;
     /**
-     * @param {import('../network/index.js').Network} network
-     * @param {Uint8Array} secret
-     * @param {{ box: import('./index.js').Box, onmessage: (message: Uint8Array) => unknown, onerror: (err: Error) => void, keep?: boolean, timeout?: number, after?: Promise<void>[], siblings?: () => Inbox[] }} opts  `after`: closes to wait for before it opens. `siblings`: the other inboxes on its box at its address, as of the call.
+     * @param {{ network: import('../network/index.js').Network, secret: Uint8Array, box: import('./index.js').Box, onmessage: (message: Uint8Array) => unknown, onerror: (err: Error) => void, keep?: boolean, timeout?: number, after?: Promise<void>[], siblings?: () => Inbox[] }} opts  `after`: closes to wait for before it opens. `siblings`: the other inboxes on its box at its address, as of the call.
      */
-    constructor(network: import('../network/index.js').Network, secret: Uint8Array, { box, onmessage, onerror, keep, timeout, after, siblings }: {
+    constructor({ network, secret, box, onmessage, onerror, keep, timeout, after, siblings }: {
+        network: import('../network/index.js').Network;
+        secret: Uint8Array;
         box: import('./index.js').Box;
         onmessage: (message: Uint8Array) => unknown;
         onerror: (err: Error) => void;

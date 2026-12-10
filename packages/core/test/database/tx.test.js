@@ -73,7 +73,8 @@ test('tx: a refused op rejects the whole transaction and appends nothing', async
 
 test('tx: one refused op takes its allowed siblings with it', async (t) => {
   // a member may write messages, but may not evict
-  const reader = await Identity.create()
+  const reader = new Identity()
+  await reader.ready()
   const members = [{ id: reader.id, key: Identity.randomKeyPair().publicKey, role: 'reader' }]
   const { db } = await withRole(t, 'member', { members })
   const before = len(db)

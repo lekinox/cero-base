@@ -7,7 +7,15 @@ import { Network } from '../../src/network/index.js'
 import { Mailbox } from '../../src/mailbox/index.js'
 import { Inbox, erase } from '../../src/mailbox/inbox.js'
 import { Post } from '../../src/mailbox/post.js'
-import { makeStore, makeTestnet, makeNet, makeMirror, waitFor, pair } from '../helpers/index.js'
+import {
+  makeStore,
+  makeTestnet,
+  makeNet,
+  makeMirror,
+  waitFor,
+  pair,
+  lifecycle
+} from '../helpers/index.js'
 
 test.configure({ timeout: 90000 })
 
@@ -17,7 +25,7 @@ async function peer(t, testnet, opts) {
 }
 
 async function mailbox(t, testnet, opts) {
-  const box = new Mailbox(await peer(t, testnet), opts)
+  const box = new Mailbox({ network: await peer(t, testnet), ...opts })
   t.teardown(() => box.close())
   await box.ready()
   return box
@@ -58,8 +66,19 @@ test('Mailbox.keyPair opens what was encrypted to the address', (t) => {
   t.is(crypto.decrypt(sealed, Mailbox.keyPair(crypto.randomBytes(32))), null)
 })
 
-test('Mailbox: requires a network', (t) => {
+// ─── construction ─────────────────────────────────────────────────────────
+
+test('constructor: a network is required, and an inbox box reads one row by its id', async (t) => {
   t.exception(() => new Mailbox(), /network is required/)
+  t.exception(() => new Mailbox({ inbox: {} }), /network is required/)
+  const network = await peer(t, await makeTestnet(t))
+  const inbox = { list: async () => [], put: async () => {}, del: async () => {} }
+  t.exception(() => new Mailbox({ network, inbox }), /inbox box has no get\(id\)/)
+})
+
+test(`lifecycle: new Mailbox({ … }), ready opens it and close closes it, each once`, async (t) => {
+  const network = await peer(t, await makeTestnet(t))
+  await lifecycle(t, new Mailbox({ network }))
 })
 
 test('Mailbox: send to an address another mailbox receives at', async (t) => {
@@ -113,7 +132,7 @@ test('Mailbox: what the inbox kept is handed over again after a restart', async 
 
   // received, but the device stops before it is handled
   const net = await peer(t, testnet)
-  const before = new Mailbox(net, { inbox })
+  const before = new Mailbox({ network: net, inbox })
   const arrived = new Promise((resolve) => {
     before.receive(secret, () => {
       resolve()
@@ -126,7 +145,7 @@ test('Mailbox: what the inbox kept is handed over again after a restart', async 
   await sender.close()
   t.is(inbox.mail.size, 1, 'kept while unhandled')
 
-  const after = new Mailbox(net, { inbox })
+  const after = new Mailbox({ network: net, inbox })
   t.teardown(() => after.close())
   const got = await new Promise((resolve) => after.receive(secret, resolve))
   t.alike(b4a.toString(got), 'unhandled')
@@ -142,14 +161,16 @@ test('Post → Inbox: delivered direct, opened once', async (t) => {
   const address = Mailbox.getAddress(secret)
 
   const got = []
-  const inbox = new Inbox(b, secret, {
+  const inbox = new Inbox({
+    network: b,
+    secret,
     box: kept(),
     onmessage: (message) => got.push(message),
     onerror: () => {}
   })
   t.teardown(() => inbox.close())
   await inbox.ready()
-  const post = new Post(a, address, b4a.from('hello'))
+  const post = new Post({ network: a, address, message: b4a.from('hello') })
   t.teardown(() => post.close())
   await post.ready()
 
@@ -167,11 +188,11 @@ test('Post → Inbox: a second post on an already joined address still arrives',
 
   const got = []
   const onmessage = (message) => got.push(b4a.toString(message))
-  const inbox = new Inbox(b, secret, { box: kept(), onmessage, onerror: () => {} })
+  const inbox = new Inbox({ network: b, secret, box: kept(), onmessage, onerror: () => {} })
   t.teardown(() => inbox.close())
   await inbox.ready()
   for (const text of ['one', 'two']) {
-    const post = new Post(a, address, b4a.from(text))
+    const post = new Post({ network: a, address, message: b4a.from(text) })
     t.teardown(() => post.close())
     await post.ready()
     await waitFor(() => got.includes(text), { timeout: 30000 })
@@ -187,7 +208,10 @@ test('Post → Inbox: through a mirror while the owner is offline', async (t) =>
 
   // the sender has no mirror config: the mirror comes with the post
   const a = await peer(t, testnet)
-  const post = new Post(a, address, b4a.from('while you were out'), {
+  const post = new Post({
+    network: a,
+    address,
+    message: b4a.from('while you were out'),
     mirrors: [mirror]
   })
   await post.ready()
@@ -198,7 +222,9 @@ test('Post → Inbox: through a mirror while the owner is offline', async (t) =>
   // the owner comes online only now, the sender is gone
   const b = await peer(t, testnet, { mirrors: [mirror] })
   const got = []
-  const inbox = new Inbox(b, secret, {
+  const inbox = new Inbox({
+    network: b,
+    secret,
     box: kept(),
     onmessage: (message) => got.push(message),
     onerror: () => {}
@@ -219,7 +245,9 @@ test('Post → Inbox: through a mirror to an inbox already open, the two never c
   const b = await peer(t, testnet, { mirrors: [mirror], firewall: () => true })
   const got = []
   const box = kept()
-  const inbox = new Inbox(b, secret, {
+  const inbox = new Inbox({
+    network: b,
+    secret,
     box,
     onmessage: (message) => got.push(message),
     onerror: () => {}
@@ -228,7 +256,12 @@ test('Post → Inbox: through a mirror to an inbox already open, the two never c
   await inbox.ready()
 
   const a = await peer(t, testnet, { firewall: () => true })
-  const post = new Post(a, inbox.address, b4a.from('both online'), { mirrors: [mirror] })
+  const post = new Post({
+    network: a,
+    address: inbox.address,
+    message: b4a.from('both online'),
+    mirrors: [mirror]
+  })
   t.teardown(() => post.close())
   await post.ready()
 
@@ -246,7 +279,7 @@ test('Mailbox: sends before it was opened', async (t) => {
   const { store } = await makeStore(t)
   const net = new Network({ bootstrap: testnet.bootstrap, store })
   t.teardown(() => net.close())
-  const a = new Mailbox(net)
+  const a = new Mailbox({ network: net })
   t.teardown(() => a.close())
   const b = await mailbox(t, testnet)
   const secret = crypto.randomBytes(32)
@@ -285,7 +318,7 @@ test('Mailbox: the inbox hands over only the kept mail for its own address', asy
   const net = await peer(t, testnet)
 
   // received at both, handled at neither before the device stops
-  const before = new Mailbox(net, { inbox })
+  const before = new Mailbox({ network: net, inbox })
   const never = () => new Promise(() => {})
   before.receive(one, never)
   before.receive(two, never)
@@ -294,7 +327,7 @@ test('Mailbox: the inbox hands over only the kept mail for its own address', asy
   await waitFor(() => inbox.keys.length === 2, { timeout: 30000 })
   await before.close()
 
-  const owner = new Mailbox(net, { inbox })
+  const owner = new Mailbox({ network: net, inbox })
   t.teardown(() => owner.close())
   const got = []
   owner.receive(one, (message) => got.push(b4a.toString(message)))
@@ -399,7 +432,7 @@ test('Mailbox: sends through the network mirrors while the owner is offline', as
   const mirror = await makeMirror(t, testnet)
   const secret = crypto.randomBytes(32)
 
-  const sender = new Mailbox(await peer(t, testnet, { mirrors: [mirror] }))
+  const sender = new Mailbox({ network: await peer(t, testnet, { mirrors: [mirror] }) })
   await sender.send(Mailbox.getAddress(secret), b4a.from('held'))
   t.alike((await sender.outbox.list())[0].mirrors, [mirror], 'kept with its mirrors')
   await waitFor(async () => (await sender.outbox.list()).length === 0, { timeout: 30000 })
@@ -407,7 +440,7 @@ test('Mailbox: sends through the network mirrors while the owner is offline', as
   await sender.network.close()
 
   const net = await peer(t, testnet, { mirrors: [mirror] })
-  const owner = new Mailbox(net)
+  const owner = new Mailbox({ network: net })
   t.teardown(() => owner.close())
   const got = await new Promise((resolve) => owner.receive(secret, resolve))
   t.alike(b4a.toString(got), 'held')
@@ -422,7 +455,13 @@ test('Inbox: a message sealed to another address is dropped', async (t) => {
 
   const box = kept()
   const got = []
-  const inbox = new Inbox(b, secret, { box, onmessage: (m) => got.push(m), onerror: () => {} })
+  const inbox = new Inbox({
+    network: b,
+    secret,
+    box,
+    onmessage: (m) => got.push(m),
+    onerror: () => {}
+  })
   t.teardown(() => inbox.close())
   await inbox.ready()
 
@@ -443,7 +482,7 @@ test('Inbox: a message sealed to another address is dropped', async (t) => {
   await read
 
   // a real one after it, so we know the forged one was processed first
-  const post = new Post(a, address, b4a.from('yours'))
+  const post = new Post({ network: a, address, message: b4a.from('yours') })
   t.teardown(() => post.close())
   await post.ready()
   await waitFor(() => got.length > 0, { timeout: 30000 })
@@ -526,7 +565,7 @@ test('Mailbox: a restart sends again on the same core, written once', async (t) 
   const outbox = kept()
   const secret = crypto.randomBytes(32)
 
-  const before = new Mailbox(net, { outbox })
+  const before = new Mailbox({ network: net, outbox })
   await before.send(Mailbox.getAddress(secret), b4a.from('once'))
   await before.close()
   const [mail] = outbox.mail.values()
@@ -534,7 +573,7 @@ test('Mailbox: a restart sends again on the same core, written once', async (t) 
   const inbox = watched()
   const owner = await mailbox(t, testnet, { inbox })
   owner.receive(secret, () => {})
-  const after = new Mailbox(net, { outbox })
+  const after = new Mailbox({ network: net, outbox })
   t.teardown(() => after.close())
   await after.ready()
   await waitFor(() => inbox.keys.length > 0 && outbox.mail.size === 0, { timeout: 30000 })
@@ -559,13 +598,13 @@ test('Mailbox: a message stored before its sender restarted counts as delivered 
   let calls = 0
   owner.receive(secret, () => calls++)
 
-  const before = new Mailbox(net, { outbox })
+  const before = new Mailbox({ network: net, outbox })
   await before.send(Mailbox.getAddress(secret), b4a.from('once'))
   await waitFor(() => calls === 1 && dropped === 1, { timeout: 30000 })
   await before.close()
   outbox.del = del
 
-  const after = new Mailbox(net, { outbox })
+  const after = new Mailbox({ network: net, outbox })
   t.teardown(() => after.close())
   await after.ready()
   await waitFor(() => outbox.mail.size === 0, { timeout: 10000 }).catch(() => {})
@@ -578,7 +617,7 @@ test('Mailbox: keep false still reaches an offline owner through a mirror', asyn
   const mirror = await makeMirror(t, testnet)
   const secret = crypto.randomBytes(32)
 
-  const sender = new Mailbox(await peer(t, testnet, { mirrors: [mirror] }))
+  const sender = new Mailbox({ network: await peer(t, testnet, { mirrors: [mirror] }) })
   await sender.send(Mailbox.getAddress(secret), b4a.from('held'), { keep: false })
   const [mail] = await sender.outbox.list()
   await waitFor(async () => (await sender.outbox.list()).length === 0, { timeout: 30000 })
@@ -589,7 +628,7 @@ test('Mailbox: keep false still reaches an offline owner through a mirror', asyn
   await sender.network.close()
 
   const net = await peer(t, testnet, { mirrors: [mirror] })
-  const owner = new Mailbox(net)
+  const owner = new Mailbox({ network: net })
   t.teardown(() => owner.close())
   const got = await new Promise((resolve) => owner.receive(secret, resolve, { keep: false }))
   t.alike(b4a.toString(got), 'held')
@@ -699,7 +738,7 @@ test('Mailbox: keep false outlives a sender restart', async (t) => {
   const outbox = kept()
   const secret = crypto.randomBytes(32)
 
-  const before = new Mailbox(net, { outbox })
+  const before = new Mailbox({ network: net, outbox })
   await before.send(Mailbox.getAddress(secret), b4a.from('later'), { keep: false })
   await before.close()
   const [mail] = outbox.mail.values()
@@ -708,7 +747,7 @@ test('Mailbox: keep false outlives a sender restart', async (t) => {
   const owner = await mailbox(t, testnet)
   const got = []
   owner.receive(secret, (message) => got.push(b4a.toString(message)))
-  const after = new Mailbox(net, { outbox })
+  const after = new Mailbox({ network: net, outbox })
   t.teardown(() => after.close())
   await after.ready()
 
@@ -725,7 +764,7 @@ test('Mailbox: keep false erases mail handed over again after a receiver restart
   const sender = await mailbox(t, testnet)
   const net = await peer(t, testnet)
 
-  const before = new Mailbox(net, { inbox })
+  const before = new Mailbox({ network: net, inbox })
   const arrived = new Promise((resolve) => {
     before.receive(secret, () => {
       resolve()
@@ -738,7 +777,7 @@ test('Mailbox: keep false erases mail handed over again after a receiver restart
   const [key] = inbox.keys
   t.ok(await holds(net, key), 'held while unhandled')
 
-  const after = new Mailbox(net, { inbox })
+  const after = new Mailbox({ network: net, inbox })
   t.teardown(() => after.close())
   const got = await new Promise((resolve) => after.receive(secret, resolve, { keep: false }))
   t.alike(b4a.toString(got), 'again')
@@ -752,12 +791,12 @@ test('Post: given a name, it travels in the store core of that name', async (t) 
   const name = b4a.toHex(crypto.randomBytes(32))
   const address = Mailbox.getAddress(crypto.randomBytes(32))
 
-  const post = new Post(a, address, b4a.from('named'), { name })
+  const post = new Post({ network: a, address, message: b4a.from('named'), name })
   await post.ready()
   t.alike(post.key, await sentKey(a, { name }))
   await post.close()
 
-  const again = new Post(a, address, b4a.from('named'), { name })
+  const again = new Post({ network: a, address, message: b4a.from('named'), name })
   await again.ready()
   t.alike(again.key, post.key, 'the same core again')
   const core = a.store.get({ key: again.key })
@@ -770,7 +809,11 @@ test('Post: given a name, it travels in the store core of that name', async (t) 
 test('Post: key is null until opened', async (t) => {
   const testnet = await makeTestnet(t)
   const a = await peer(t, testnet)
-  const post = new Post(a, Mailbox.getAddress(crypto.randomBytes(32)), b4a.from('x'))
+  const post = new Post({
+    network: a,
+    address: Mailbox.getAddress(crypto.randomBytes(32)),
+    message: b4a.from('x')
+  })
   t.is(post.key, null)
   await post.ready()
   t.is(post.key.byteLength, 32)
@@ -792,7 +835,12 @@ test('Inbox: a message that does not open leaves no core behind', async (t) => {
   await forged.append(
     crypto.encrypt(b4a.from('not yours'), Mailbox.getAddress(crypto.randomBytes(32)))
   )
-  const post = new Post(a, Mailbox.getAddress(secret), null, { core: forged })
+  const post = new Post({
+    network: a,
+    address: Mailbox.getAddress(secret),
+    message: null,
+    core: forged
+  })
   t.teardown(() => post.close())
   await post.ready()
   await post.delivered
@@ -1044,7 +1092,13 @@ test('Mailbox: a peer asking for a core is not held up by a read of it under way
     }
     return hasCore.call(this, dk, opts)
   }
-  const inbox = new Inbox(a, secret, { box: kept(), onmessage: () => {}, onerror: () => {} })
+  const inbox = new Inbox({
+    network: a,
+    secret,
+    box: kept(),
+    onmessage: () => {},
+    onerror: () => {}
+  })
   const reading = inbox._unseal(key, { wait: false })
   await parked.promise
 
@@ -1086,7 +1140,7 @@ test('Inbox: an erase done is not owed again: a core stored again since stays at
   const box = watched()
   const net = await peer(t, testnet)
   const secret = crypto.randomBytes(32)
-  const before = new Mailbox(net, { inbox: box })
+  const before = new Mailbox({ network: net, inbox: box })
   t.teardown(() => before.close())
   before.receive(secret, () => {}, { keep: false })
   await a.send(Mailbox.getAddress(secret), b4a.from('gone'))
@@ -1101,7 +1155,7 @@ test('Inbox: an erase done is not owed again: a core stored again since stays at
   const core = net.store.get({ key })
   await core.ready()
   await core.close()
-  const after = new Mailbox(net, { inbox: box })
+  const after = new Mailbox({ network: net, inbox: box })
   t.teardown(() => after.close())
   await after.ready()
   t.ok(await holds(net, key), 'not erased again')
@@ -1114,7 +1168,7 @@ test('Inbox: turned away as its inbox closed, the next start erases it', async (
   const net = await peer(t, testnet)
   const secret = crypto.randomBytes(32)
   let release
-  const before = new Mailbox(net, { inbox: box })
+  const before = new Mailbox({ network: net, inbox: box })
   t.teardown(() => before.close())
   const inbox = before.receive(secret, () => new Promise((resolve) => (release = resolve)))
   await a.send(Mailbox.getAddress(secret), b4a.from('junk'))
@@ -1124,7 +1178,7 @@ test('Inbox: turned away as its inbox closed, the next start erases it', async (
   await waitFor(() => box.pending() === 0)
   const [key] = box.keys
 
-  const after = new Mailbox(net, { inbox: box })
+  const after = new Mailbox({ network: net, inbox: box })
   t.teardown(() => after.close())
   await after.ready()
   t.absent(await holds(net, key), 'erased at the next start')
@@ -1133,7 +1187,7 @@ test('Inbox: turned away as its inbox closed, the next start erases it', async (
   const core = net.store.get({ key })
   await core.ready()
   await core.close()
-  const later = new Mailbox(net, { inbox: box })
+  const later = new Mailbox({ network: net, inbox: box })
   t.teardown(() => later.close())
   await later.ready()
   t.ok(await holds(net, key), 'and not again: a core stored since stays')
@@ -1159,7 +1213,7 @@ test('Mailbox: what an inbox left to erase goes before its network opens', async
     opening = net.opening
     return purge(keys)
   }
-  const mailbox = new Mailbox(net, { inbox: box })
+  const mailbox = new Mailbox({ network: net, inbox: box })
   t.teardown(() => mailbox.close())
   await mailbox.ready()
   t.is(opening, null, 'erased before the network began to open')
@@ -1196,7 +1250,7 @@ test('Mailbox: close waits for the erase of what it sent with keep false, so its
   await outbox.put(mail)
   const gate = gated(net.store, await sentKey(net, mail))
   const errors = []
-  const sender = new Mailbox(net, { outbox, onerror: (err) => errors.push(err) })
+  const sender = new Mailbox({ network: net, outbox, onerror: (err) => errors.push(err) })
   t.teardown(() => sender.close())
   await sender.ready()
   await gate.started
@@ -1216,7 +1270,7 @@ test('Inbox: keep false, handled as its inbox closed, the next start erases it',
   const net = await peer(t, testnet)
   const secret = crypto.randomBytes(32)
   let release
-  const before = new Mailbox(net, { inbox: box })
+  const before = new Mailbox({ network: net, inbox: box })
   t.teardown(() => before.close())
   const inbox = before.receive(secret, () => new Promise((resolve) => (release = resolve)), {
     keep: false
@@ -1229,7 +1283,7 @@ test('Inbox: keep false, handled as its inbox closed, the next start erases it',
   const [key] = box.keys
   t.ok(await holds(net, key), 'not erased by an inbox that closed')
 
-  const after = new Mailbox(net, { inbox: box })
+  const after = new Mailbox({ network: net, inbox: box })
   t.teardown(() => after.close())
   await after.ready()
   t.absent(await holds(net, key), 'erased at the next start')
@@ -1371,7 +1425,7 @@ test('Inbox: mail a silent peer announced first still arrives through the peer t
   announce(t, silent, address, [...junk, core.key])
   await waitFor(() => heard === 1, { timeout: 30000 })
 
-  const post = new Post(honest, address, null, { core })
+  const post = new Post({ network: honest, address, message: null, core })
   t.teardown(() => post.close())
   await post.ready()
   await waitFor(() => heard === 2, { timeout: 30000 })
@@ -2035,7 +2089,7 @@ async function handledThenRestarted(t, keep, { flood = 0, newer = 0 } = {}) {
   const secret = crypto.randomBytes(32)
   const address = Mailbox.getAddress(secret)
   const a = await peer(t, testnet)
-  const post = new Post(a, address, b4a.from('once'), { mirrors: [mirror] })
+  const post = new Post({ network: a, address, message: b4a.from('once'), mirrors: [mirror] })
   await post.ready()
   await post.delivered
   await post.close()
@@ -2045,12 +2099,12 @@ async function handledThenRestarted(t, keep, { flood = 0, newer = 0 } = {}) {
   const box = kept()
   let calls = 0
   const start = () =>
-    new Inbox(b, secret, { box, onmessage: () => calls++, onerror: () => {}, keep })
+    new Inbox({ network: b, secret, box, onmessage: () => calls++, onerror: () => {}, keep })
   const first = start()
   await first.ready()
   await waitFor(() => calls === 1 && box.pending() === 0, { timeout: 30000 })
   if (flood) {
-    const sender = new Mailbox(await peer(t, testnet))
+    const sender = new Mailbox({ network: await peer(t, testnet) })
     t.teardown(() => sender.close())
     for (let i = 0; i < flood; i++) await sender.send(address, b4a.from('fresh'))
     await waitFor(() => calls === 1 + flood && box.pending() === 0, { timeout: 60000 })
@@ -2132,12 +2186,12 @@ test('Inbox: a core this device already holds is not erased when it does not ope
   await own.append(b4a.from('precious'))
   const key = own.key
   await own.close()
-  const post = new Post(a, address, null, { core: a.store.get({ key }) })
+  const post = new Post({ network: a, address, message: null, core: a.store.get({ key }) })
   t.teardown(() => post.close())
   await post.ready()
 
   // a real one after it, so we know the announced one was processed first
-  const sender = new Mailbox(a)
+  const sender = new Mailbox({ network: a })
   t.teardown(() => sender.close())
   await sender.send(address, b4a.from('real'))
   await waitFor(() => got.length > 0, { timeout: 30000 })
@@ -2161,7 +2215,7 @@ test('Inbox: keep false erases only what the inbox fetched', async (t) => {
 
   const got = []
   b.receive(secret, (m) => got.push(b4a.toString(m)), { keep: false })
-  const post = new Post(a, address, null, { core: a.store.get({ key }) })
+  const post = new Post({ network: a, address, message: null, core: a.store.get({ key }) })
   t.teardown(() => post.close())
   await post.ready()
 
@@ -2179,7 +2233,9 @@ function killed(t, net, secret, box) {
     if (dead) throw new Error('killed')
     return write(arg)
   }
-  const inbox = new Inbox(net, secret, {
+  const inbox = new Inbox({
+    network: net,
+    secret,
     box: { list: box.list, get: box.get, put: alive(box.put), del: alive(box.del) },
     onmessage: () => {},
     onerror: () => {}
@@ -2211,7 +2267,9 @@ test('Inbox: killed once a message is on its disk, before its row says so, the n
   t.pass('its sender counts it delivered, and offers it no more')
 
   const got = []
-  const next = new Inbox(b, secret, {
+  const next = new Inbox({
+    network: b,
+    secret,
     box,
     onmessage: (message) => got.push(b4a.toString(message)),
     onerror: () => {}
@@ -2238,14 +2296,19 @@ test('Inbox: killed once a block that does not open is on its disk, the next sta
     crypto.encrypt(b4a.from('not yours'), Mailbox.getAddress(crypto.randomBytes(32)))
   )
   const dying = killed(t, b, secret, box)
-  const post = new Post(a, Mailbox.getAddress(secret), null, { core: forged })
+  const post = new Post({
+    network: a,
+    address: Mailbox.getAddress(secret),
+    message: null,
+    core: forged
+  })
   t.teardown(() => post.close())
   await post.ready()
   const key = await dying
   await post.close()
   t.is(box.pending(), 1, 'its row waits for the next start')
 
-  const after = new Mailbox(b, { inbox: box })
+  const after = new Mailbox({ network: b, inbox: box })
   t.teardown(() => after.close())
   const got = []
   const next = after.receive(secret, (message) => got.push(message), { keep: false })
@@ -2276,7 +2339,9 @@ test('Inbox: rows found at a start are read sixteen at once, as announced mail i
 
   let calls = 0
   const held = []
-  const inbox = new Inbox(b, secret, {
+  const inbox = new Inbox({
+    network: b,
+    secret,
     box,
     onmessage: () => {
       calls++
@@ -2302,7 +2367,9 @@ test('Inbox: one that closed reads no more of the rows it found', async (t) => {
   await left(b, box, Mailbox.getAddress(secret), 20)
 
   const held = []
-  const inbox = new Inbox(b, secret, {
+  const inbox = new Inbox({
+    network: b,
+    secret,
     box,
     onmessage: () => new Promise((resolve) => held.push(resolve)),
     onerror: () => {}
@@ -2329,7 +2396,7 @@ test('Inbox: a key announced while its row waits to be read is read from that an
   const b = await peer(t, testnet)
   const secret = crypto.randomBytes(32)
   const address = Mailbox.getAddress(secret)
-  const post = new Post(a, address, b4a.from('late'))
+  const post = new Post({ network: a, address, message: b4a.from('late') })
   t.teardown(() => post.close())
   await post.ready()
   // a row from before a kill, its block never stored
@@ -2338,7 +2405,9 @@ test('Inbox: a key announced while its row waits to be read is read from that an
   await box.put({ id, address, message: b4a.alloc(0) })
 
   const got = []
-  const inbox = new Inbox(b, secret, {
+  const inbox = new Inbox({
+    network: b,
+    secret,
     box,
     onmessage: (message) => got.push(b4a.toString(message)),
     onerror: () => {}
@@ -2379,7 +2448,7 @@ test('Inbox: a key announced at another address than its row leaves that row as 
     await box.put({ ...row })
   }
 
-  const inbox = new Inbox(b, two, { box, onmessage: () => {}, onerror: () => {} })
+  const inbox = new Inbox({ network: b, secret: two, box, onmessage: () => {}, onerror: () => {} })
   t.teardown(() => inbox.close())
   let reads = 0
   const read = inbox._read
@@ -2402,7 +2471,7 @@ test('Inbox: closed as the block of a message is being stored, the next start ha
   const b = await peer(t, testnet)
   const secret = crypto.randomBytes(32)
   const box = kept()
-  const inbox = new Inbox(b, secret, { box, onmessage: () => {}, onerror: () => {} })
+  const inbox = new Inbox({ network: b, secret, box, onmessage: () => {}, onerror: () => {} })
   t.teardown(() => inbox.close())
   const get = b.store.get.bind(b.store)
   let key = null
@@ -2431,7 +2500,9 @@ test('Inbox: closed as the block of a message is being stored, the next start ha
   t.pass('its sender counts it delivered, and offers it no more')
 
   const got = []
-  const next = new Inbox(b, secret, {
+  const next = new Inbox({
+    network: b,
+    secret,
     box,
     onmessage: (message) => got.push(b4a.toString(message)),
     onerror: () => {}
@@ -2454,7 +2525,9 @@ test('Inbox: keep false leaves the core of a message found at a start in a row w
   const key = await dying
 
   const got = []
-  const next = new Inbox(b, secret, {
+  const next = new Inbox({
+    network: b,
+    secret,
     box,
     onmessage: (message) => got.push(b4a.toString(message)),
     onerror: () => {},
@@ -2474,7 +2547,9 @@ test('Inbox: an announced key reads its one row from the box, and lists nothing'
   const secret = crypto.randomBytes(32)
   const box = kept()
   const got = []
-  const inbox = new Inbox(b, secret, {
+  const inbox = new Inbox({
+    network: b,
+    secret,
     box,
     onmessage: (message) => got.push(b4a.toString(message)),
     onerror: () => {}
@@ -2521,7 +2596,7 @@ test('Inbox: one that closes while it looks up the row of an announced key write
     puts++
     return put(m)
   }
-  const inbox = new Inbox(b, secret, { box, onmessage: () => {}, onerror: () => {} })
+  const inbox = new Inbox({ network: b, secret, box, onmessage: () => {}, onerror: () => {} })
   t.teardown(() => inbox.close())
   await inbox.ready()
   announce(t, await peer(t, testnet), Mailbox.getAddress(secret), [crypto.randomBytes(32)])
@@ -2536,6 +2611,9 @@ test('Inbox: one that closes while it looks up the row of an announced key write
 test('Mailbox: an inbox box that cannot read a row by its id is refused', (t) => {
   const box = kept()
   const { list, put, del } = box
-  t.exception(() => new Mailbox({}, { inbox: { list, put, del } }), /INVALID: inbox box.*get/)
-  t.execution(() => new Mailbox({}, { inbox: box }))
+  t.exception(
+    () => new Mailbox({ network: {}, inbox: { list, put, del } }),
+    /INVALID: inbox box.*get/
+  )
+  t.execution(() => new Mailbox({ network: {}, inbox: box }))
 })

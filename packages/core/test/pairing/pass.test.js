@@ -21,7 +21,8 @@ const fields = (extra = {}) => ({
 const device = (identity) => ({ key: identity.device.publicKey })
 
 test('pass: each device it is sealed to opens what it carries, and a device it is not sealed to nothing', async (t) => {
-  const [phone, laptop, other] = await Promise.all([1, 2, 3].map(() => Identity.create()))
+  const [phone, laptop, other] = [new Identity(), new Identity(), new Identity()]
+  await Promise.all([phone, laptop, other].map((identity) => identity.ready()))
   const sealed = fields()
   const pass = Pass.seal([device(phone), device(laptop)], sealed)
   t.alike(Pass.open(phone, pass), sealed)
@@ -32,14 +33,16 @@ test('pass: each device it is sealed to opens what it carries, and a device it i
 })
 
 test('pass: a key no device holds the secret of gets no box, the others theirs', async (t) => {
-  const phone = await Identity.create()
+  const phone = new Identity()
+  await phone.ready()
   const pass = Pass.seal([{ key: b4a.alloc(32) }, device(phone)], fields())
   t.is(c.decode(wraps, pass).length, 1, 'one box')
   t.ok(Pass.open(phone, pass))
 })
 
 test('pass: what is not one is INVALID, sealed or opened', async (t) => {
-  const phone = await Identity.create()
+  const phone = new Identity()
+  await phone.ready()
   t.exception(() => Pass.seal([{ key: b4a.alloc(31) }], fields()), /INVALID/, 'a key of no size')
   t.exception(() => Pass.seal([device(phone)], fields({ invite: 'nope' })), /INVALID/)
   const other = Identity.randomBytes(32)
@@ -55,7 +58,8 @@ test('pass: what is not one is INVALID, sealed or opened', async (t) => {
 })
 
 test('pass: whether one fits what a room keeps is known before its invite exists, and holds once it does', async (t) => {
-  const phone = await Identity.create()
+  const phone = new Identity()
+  await phone.ready()
   const { invite, ...keys } = fields()
   const entropy = Identity.randomBytes(32)
   const epochs = (n) =>
