@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.9.0 (2026-12-10)
+
+### Refactoring
+
+- one constructor shape in core (#134)
+
+### Performance
+
+- a live list costs what changed (#133)
+- a write reads its view half as often (#131)
+
+### Other
+
+- 🚀 deps: the latest releases, the examples' included (#132)
+
 ## 3.8.3 (2026-12-07)
 
 ### Bug Fixes
