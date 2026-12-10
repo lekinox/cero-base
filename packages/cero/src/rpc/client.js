@@ -327,7 +327,16 @@ const operators = {
         wire.destroy()
       }
     })
-    wire.on('data', (snap) => out.push(this._read(name, one, snap)))
+    // a list arrives as the part that changed: the rows it keeps stay the same objects for the app
+    let list = []
+    wire.on('data', (frame) => {
+      const res = this._read(name, one, frame)
+      if (!one) {
+        list = list.slice(0, frame.start).concat(res.data, list.slice(frame.start + frame.drop))
+        res.data = list
+      }
+      out.push(res)
+    })
     // end exactly once whether the wire ends or the server destroys it (handle close)
     let ended = false
     const end = () => {

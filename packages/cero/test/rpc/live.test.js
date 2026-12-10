@@ -1,0 +1,177 @@
+import test from 'brittle'
+import b4a from 'b4a'
+import { Duplex } from 'streamx'
+
+import { put, set, get, del, watch } from '../../src/index.js'
+import { serve } from '../../src/rpc/server.js'
+import { connect } from '../../src/rpc/client.js'
+import { changedPart } from '../../src/lib/resolved.js'
+import { spec } from '../fixtures/spec/index.js'
+import { makeTestnet, waitUntil } from '../helpers/index.js'
+
+test.configure({ timeout: 90000 })
+
+function pair() {
+  let a = null
+  let b = null
+  a = new Duplex({
+    write(data, cb) {
+      b.push(data)
+      cb(null)
+    }
+  })
+  b = new Duplex({
+    write(data, cb) {
+      a.push(data)
+      cb(null)
+    }
+  })
+  return [a, b]
+}
+
+async function openPair(t) {
+  const testnet = await makeTestnet(t)
+  const [serverStream, clientStream] = pair()
+  const server = await serve(serverStream, spec, {
+    storage: await t.tmp(),
+    bootstrap: testnet.bootstrap
+  })
+  const client = await connect(clientStream, spec)
+  t.teardown(
+    async () => {
+      await client.close().catch(() => {})
+      await server.close().catch(() => {})
+    },
+    { order: 5 }
+  )
+  return { me: server.me, server, client }
+}
+
+// what each frame of a watched list carried: where it starts, how many rows it drops, how many it brings
+function frames(client) {
+  const seen = { open: false, list: [] }
+  const read = client._read
+  client._read = function (name, one, frame) {
+    const res = read.call(this, name, one, frame)
+    if (!one && seen.open) seen.list.push([frame.start, frame.drop, res.data.length])
+    return res
+  }
+  return seen
+}
+
+test('rpc: a watched list reads in the window as get() does after every write', async (t) => {
+  const { me, client } = await openPair(t)
+  const watched = [
+    ['messages', undefined],
+    ['messages', { reverse: true }],
+    ['messages', { search: 'a' }],
+    ['messages', { search: 'a', limit: 2 }],
+    ['messages', { limit: 3, reverse: true }],
+    ['files', undefined]
+  ]
+  const latest = watched.map(() => null)
+  for (const [i, [name, query]] of watched.entries()) {
+    const stream = watch(client[name], query)
+    t.teardown(() => stream.destroy())
+    stream.on('data', (snap) => (latest[i] = snap))
+  }
+  const agree = async () => {
+    for (const [i, [name, query]] of watched.entries()) {
+      const want = JSON.stringify(await get(client[name], query))
+      const same = () => JSON.stringify(latest[i]) === want
+      if (await waitUntil(same, 3000).catch(() => false)) continue
+      t.fail(`${name} ${JSON.stringify(query)} reads other than get()`)
+      return false
+    }
+    return true
+  }
+
+  let seed = 7
+  const pick = (list) => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    return list[(seed >>> 16) % list.length]
+  }
+  const texts = ['ab', 'ba', 'a', 'b', 'cab', 'x']
+  const some = async (name) => pick((await get(client[name])).data)
+  for (let round = 0; round < 60; round++) {
+    const text = pick(texts)
+    const act = pick(['new', 'new', 'set', 'del', 'many', 'file', 'file', 'unfile'])
+    const row = await some('messages')
+    if (act === 'new') await put(client.messages, { text, attachment: b4a.from([round]) })
+    if (act === 'set' && row) await set(client.messages, { id: row.id, text })
+    if (act === 'del' && row) await del(client.messages, row.id)
+    if (act === 'many') {
+      await me.store.tx(async (tx) => {
+        await tx.put('messages', { text })
+        await tx.put('messages', { text: text + 'a' })
+        if (row) await tx.del('messages', row.id)
+      })
+    }
+    if (act === 'file') {
+      await put(client.files, { data: b4a.from(`${text} ${round}`), type: 'text/plain' })
+    }
+    const file = act === 'unfile' ? await some('files') : null
+    if (file) await del(client.files, file.id)
+    if (!(await agree())) return
+  }
+  t.ok((await get(client.messages)).data.length > 3, 'rows were written')
+  t.ok((await get(client.files)).data.length > 1, 'and files')
+})
+
+test('rpc: a write to a watched list crosses as the rows that changed, and no others', async (t) => {
+  const { client } = await openPair(t)
+  const rows = []
+  for (let i = 0; i < 6; i++) rows.push((await put(client.messages, { text: `m${i}` })).data)
+  for (let i = 0; i < 3; i++) {
+    await put(client.files, { data: b4a.from(`f${i}`), type: 'text/plain' })
+  }
+
+  const seen = frames(client)
+  let messages = null
+  let files = null
+  const streams = [watch(client.messages), watch(client.files)]
+  for (const stream of streams) t.teardown(() => stream.destroy())
+  streams[0].on('data', ({ data }) => (messages = data))
+  streams[1].on('data', ({ data }) => (files = data))
+  await waitUntil(() => messages?.length === 6 && files?.length === 3)
+  const kept = messages[1]
+  seen.open = true
+
+  await put(client.messages, { text: 'm6' })
+  await waitUntil(() => messages.length === 7)
+  await set(client.messages, { id: rows[2].id, text: 'm2 again' })
+  await waitUntil(() => messages[2].text === 'm2 again')
+  await del(client.messages, rows[4].id)
+  await waitUntil(() => messages.length === 6)
+  await put(client.files, { data: b4a.from('f3'), type: 'text/plain' })
+  await waitUntil(() => files.length === 4)
+
+  t.alike(seen.list, [
+    [6, 0, 1],
+    [2, 1, 1],
+    [4, 1, 0],
+    [3, 0, 1]
+  ])
+  t.is(messages[1], kept, 'a row that did not change is the same object for the app')
+})
+
+test('rpc: the part of a list that changed lies between what both lists start and end with', (t) => {
+  const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id }))
+  const part = (held, rows) => {
+    const { start, drop, rows: fresh } = changedPart(held, rows)
+    return [start, drop, fresh]
+  }
+  t.alike(part([], [a, b]), [0, 0, [a, b]], 'a first list is all new')
+  t.alike(part([a, b], [a, b, c]), [2, 0, [c]], 'a row at the end')
+  t.alike(part([b, c], [a, b, c]), [0, 0, [a]], 'a row at the start')
+  t.alike(part([a, b, c], [a, c]), [1, 1, []], 'a row gone from the middle')
+  t.alike(part([a, b, c], [a, d, c]), [1, 1, [d]], 'a row written over')
+  t.alike(
+    part([a, b, c, d], [a, e, d]),
+    [1, 2, [e]],
+    'two rows gone and one new between the same ends'
+  )
+  t.alike(part([a, b], [a, b]), [2, 0, []], 'the same list changes nothing')
+  t.alike(part([a, b], []), [0, 2, []], 'an emptied list')
+  t.alike(part([a, b], [c, d]), [0, 2, [c, d]], 'a list with nothing kept is sent whole')
+})

@@ -33,6 +33,7 @@ import {
   dial,
   end
 } from '../lib/operators.js'
+import { sourceOf, changedPart } from '../lib/resolved.js'
 import { Line } from '../extensions/calls.js'
 
 // what a UI reaches by name: these operators, never close or a handle's privates
@@ -377,12 +378,23 @@ export class Server extends RPCServer {
       // keep-latest under backpressure: snapshots are idempotent
       let pending = null
       let blocked = false
+      const one = typeof query === 'string' || r.kind === 'single'
+      // the rows of the list as the window holds it
+      let held = []
       const onData = (snap) => {
         if (blocked) {
           pending = snap
           return
         }
-        blocked = stream.write(encodeGet(r, codec, query, snap)) === false
+        let frame = null
+        if (one) {
+          frame = encodeGet(r, codec, query, snap)
+        } else {
+          const rows = Array.isArray(snap.data) ? sourceOf(snap.data) : []
+          frame = encodeChanged(r, codec, snap, held, rows)
+          held = rows
+        }
+        blocked = stream.write(frame) === false
         if (blocked) {
           stream.once('drain', () => {
             blocked = false
@@ -630,6 +642,26 @@ function encodeGet(r, codec, query, { data, total, size }) {
     data: one ? codec.encodeRow(r.schema, wire(data)) : codec.encodeRows(r.schema, data?.map(wire)),
     total: total ?? -1,
     size: size ?? 0
+  }
+}
+
+/**
+ * A frame of a watched list: the part that changed since the window last heard, and nothing else encoded.
+ *
+ * @param {object} r
+ * @param {object} codec
+ * @param {GetResult} res
+ * @param {object[]} held  The rows of the list as the window holds it.
+ * @param {object[]} rows  The rows of the list now.
+ */
+function encodeChanged(r, codec, { total, size }, held, rows) {
+  const part = changedPart(held, rows)
+  return {
+    data: codec.encodeRows(r.schema, part.rows.map(toIds(r))),
+    total: total ?? -1,
+    size: size ?? 0,
+    start: part.start,
+    drop: part.drop
   }
 }
 

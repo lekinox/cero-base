@@ -5,6 +5,7 @@ import { onAbort, subscribe, isOptions } from '@cero-base/core/utils'
 import { CeroError } from '@cero-base/core/errors'
 
 import { LANES } from './line.js'
+import { resolvedFrom } from './resolved.js'
 
 /**
  * @typedef {import('./refs.js').Ref} Ref
@@ -185,7 +186,10 @@ const standing = (q) => (typeof q === 'string' || q?.state ? q : { ...q, state: 
 function resolveResult(ref, res) {
   if (res == null || res.data == null) return res
   const data = Array.isArray(res.data)
-    ? res.data.map((row) => resolveRow(ref, row))
+    ? resolvedFrom(
+        res.data.map((row) => resolveRow(ref, row)),
+        res.data
+      )
     : resolveRow(ref, res.data)
   return { ...res, data }
 }
@@ -203,13 +207,15 @@ function resolveRow(ref, row) {
   }
   const fields = handle.store.refs?.[ref.name]?.files
   if (!fields || !fields.length) return row
-  const out = { ...row }
+  // a row that names no file is handed on as it is: only one with a file to resolve is copied
+  let out = null
   for (const f of fields) {
-    const v = out[f]
+    const v = row[f]
     if (v == null) continue
+    out ??= { ...row }
     out[f] = resolve(v)
   }
-  return out
+  return out ?? row
 }
 
 /**

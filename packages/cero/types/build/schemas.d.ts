@@ -349,6 +349,8 @@ export declare const rpc: {
         data: import("@cero-base/core").Prim;
         total: import("@cero-base/core").Prim;
         size: import("@cero-base/core").Prim;
+        start: import("@cero-base/core").Prim;
+        drop: import("@cero-base/core").Prim;
     };
     'res-handle': {
         id: import("@cero-base/core").Prim;
