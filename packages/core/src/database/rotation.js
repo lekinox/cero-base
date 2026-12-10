@@ -2,7 +2,6 @@ import c from 'compact-encoding'
 import crypto from 'hypercore-crypto'
 import sodium from 'sodium-universal'
 import b4a from 'b4a'
-import hid from 'hypercore-id-encoding'
 
 import { REMOVE, COUNTERS, OWED, ASKS } from '../lib/constants.js'
 import { keyId } from '../lib/keys.js'

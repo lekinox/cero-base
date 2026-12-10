@@ -46,9 +46,9 @@
   "packageManager": "npm@12.2.3",
   "devDependencies": {
     "bare": "^1.40.0",
-    "lunte": "^1.8.6",
+    "lunte": "^1.8.7",
     "prettier-config-holepunch": "^2.0.0",
-    "turbo": "^2.11.13"
+    "turbo": "^2.11.14"
   },
   "overrides": {
     "react": "19.3.1"

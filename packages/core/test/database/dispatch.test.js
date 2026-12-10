@@ -7,7 +7,6 @@ import encoding from 'autobee/lib/encoding.js'
 
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
-import { Network } from '../../src/network/index.js'
 import { wrap } from '../../src/database/envelope.js'
 import { chainOf, leftId, linkOf, toldId } from '../../src/database/dispatch.js'
 import { wraps } from '../../src/database/encryption.js'

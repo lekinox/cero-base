@@ -8,9 +8,7 @@ import { Identity } from '@cero-base/core/identity'
 import { put, get, del, open } from '../../src/lib/operators.js'
 import { cero } from '../../src/index.js'
 import {
-  makeStore,
   makeTestnet,
-  makeNet,
   waitForConnection,
   waitUntil,
   openHandle,
