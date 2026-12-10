@@ -11,9 +11,7 @@ import { get, open, del } from '../../src/lib/operators.js'
 import { cero } from '../../src/index.js'
 import { spec } from '../fixtures/spec/index.js'
 import {
-  makeStore,
   makeTestnet,
-  makeNet,
   makeMirror,
   waitForConnection,
   waitUntil,

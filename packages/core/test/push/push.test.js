@@ -12,7 +12,6 @@ import { sealJoin } from '../../src/pairing/index.js'
 import {
   makeTestnet,
   makeGateway,
-  makeMirror,
   makeBlindPeer,
   makePeer,
   waitFor,
