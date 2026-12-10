@@ -14,7 +14,6 @@ import { Network } from '../../src/network/index.js'
 import { Mailbox } from '../../src/mailbox/index.js'
 import { Pairing } from '../../src/pairing/index.js'
 import hid from 'hypercore-id-encoding'
-import { admission } from '../../src/lib/utils.js'
 import {
   makeStore,
   makeTestnet,

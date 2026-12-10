@@ -6,7 +6,6 @@ import process from 'process'
 import { spawn } from 'child_process'
 
 import { Duplex } from 'streamx'
-import Protomux from 'protomux'
 import c from 'compact-encoding'
 
 import { Network, channelTopic } from '../../src/network/index.js'

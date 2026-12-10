@@ -1,7 +1,7 @@
 import test from 'brittle'
 import { Duplex } from 'streamx'
 
-import { cero, put, get } from '@cero-base/cero'
+import { put, get } from '@cero-base/cero'
 import { devtools } from '../src/tap.js'
 import { connect } from '../src/connect.js'
 import { buildSpec, openCero } from './helpers/index.js'

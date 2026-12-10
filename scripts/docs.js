@@ -2,7 +2,7 @@
 
 // fails when a doc names API the source no longer has: imports, facade verbs, methods of core objects
 import { readFileSync, readdirSync } from 'fs'
-import { resolve, dirname, relative } from 'path'
+import { resolve, dirname } from 'path'
 import { fileURLToPath } from 'url'
 
 import { cero } from '@cero-base/cero'
