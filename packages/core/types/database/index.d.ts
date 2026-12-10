@@ -574,6 +574,16 @@ export declare class Database extends ReadyResource {
      */
     watch(name: string, query?: Query): import('streamx').Readable;
     /**
+     * A query that reads a whole collection, answered from its rows kept in memory: read once, then only the rows
+     * that changed since. Null for a query an index or a bound already answers with a short read.
+     *
+     * @private
+     * @param {string} name
+     * @param {Query} [query]
+     * @returns {(() => Promise<{ data: Row[], total: number, size: number } | null>) | null}
+     */
+    private _list;
+    /**
      * Delta subscription: batches of `{ prev, next }` row pairs instead of full snapshots.
      *
      * @param {string} name

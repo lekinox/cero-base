@@ -434,27 +434,30 @@ test('rpc: watch over the wire — destroy stops emissions', async (t) => {
 
 test('rpc: a watch the client destroys stops on the worker', async (t) => {
   const { me, server, client } = await openPair(t)
+  const db = me.store
+  const following = db.listenerCount('update')
   const stream = watch(client.messages)
   await new Promise((resolve) => stream.once('data', resolve))
+  t.is(db.listenerCount('update'), following + 1, 'the worker follows the collection for it')
   stream.destroy()
   await waitUntil(() => !server._watchStreams.get(client.id)?.size)
   t.pass('the worker let go of the stream')
+  await waitUntil(() => db.listenerCount('update') === following)
+  t.pass('and no longer follows the collection')
 
   let last = null
   const live = watch(me.messages)
   live.on('data', (snap) => (last = snap))
   await waitUntil(() => last)
-  const db = me.store
-  const read = db.get
-  let reads = 0
-  db.get = (...args) => (reads++, read.apply(db, args))
   await put(me.messages, { text: 'a' })
   await waitUntil(() => last.data.length === 1)
-  db.get = read
+  t.is(
+    db.listenerCount('update'),
+    following + 1,
+    'a write is followed once, for the watch still open'
+  )
   live.destroy()
-  t.is(reads, 1, 'a write is read once, for the watch still open')
 })
-
 test('rpc: an errors stream the client drops leaves the worker', async (t) => {
   const { server, client } = await openPair(t)
   await waitUntil(() => server._errors.size === 1)
