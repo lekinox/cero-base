@@ -257,6 +257,22 @@ test('seat: a member of a room both are in is let into another, with nothing cal
   t.is((await get(a.me.handles, plans.id)).data?.state ?? 'in', 'in')
 })
 
+test('seat: the one who made it leaves before she comes: the leaving waits for her to hold it', async (t) => {
+  const { a, b, general, plans } = await sharing(t)
+  await b.me.close()
+  await cero.invite(plans, { to: b.identity.id, from: general })
+  const held = plans.store.held.bind(plans.store)
+  const waiting = new Promise((resolve) => {
+    plans.store.held = () => {
+      resolve()
+      return held()
+    }
+  })
+  await cero.leave(plans)
+  await waiting
+  t.is((await rowOf(a.me, plans.id)).state, 'leaving', 'leaving, until she comes')
+})
+
 test('invites: a code made to a member lets her in by hand and nobody else', async (t) => {
   const { testnet, b, plans } = await sharing(t)
   const code = await cero.invite(plans, { to: b.identity.id })
