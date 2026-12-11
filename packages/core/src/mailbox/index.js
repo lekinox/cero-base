@@ -2,6 +2,7 @@ import ReadyResource from 'ready-resource'
 import safetyCatch from 'safety-catch'
 import crypto from 'hypercore-crypto'
 import b4a from 'b4a'
+import Hypercore from 'hypercore'
 
 import { Inbox, keyPair, aged, trackErase } from './inbox.js'
 import { Post } from './post.js'
@@ -20,6 +21,7 @@ const EMPTY = b4a.alloc(0)
  * @property {boolean} [fetched]         The inbox fetched the core it arrived in, so it may erase it; on a handled row, it still has to.
  * @property {number} [handled]          When it was handled: the id is remembered for a while.
  * @property {boolean} [sealed]          Sent: `message` is sealed to the address, not in the clear.
+ * @property {number} [createdAt]        Sent: when, in ms. One over 30 days old is dropped unsent at the next start; one without is sent.
  *
  * @typedef {object} Box                 Where mail is kept; memory unless given a persistent one.
  * @property {() => Promise<Mail[]>} list
@@ -30,7 +32,7 @@ const EMPTY = b4a.alloc(0)
  * @typedef {object} MailboxOpts
  * @property {import('../network/index.js').Network} network  Messages travel as cores in its store.
  * @property {Box} [inbox]                   Keeps a received message until it was handled.
- * @property {Box} [outbox]                  Keeps a sent message until a device or a mirror stored it.
+ * @property {Box} [outbox]                  Keeps a sent message until a device or a mirror stored it, or it is 30 days old.
  * @property {(err: Error) => void} [onerror] Called when a message fails to be handled or sent.
  */
 
@@ -39,7 +41,7 @@ const EMPTY = b4a.alloc(0)
  * address. Both ends keep their mail until it is done with: the outbox until a device or a
  * mirror stored it, the inbox until it was handled. Give it persistent boxes and that survives a
  * restart: it sends again what was not stored and hands over again what was not handled, so a
- * message may arrive twice, never not at all.
+ * message may arrive twice. One nobody stored in 30 days is dropped at a start, unsent.
  */
 export class Mailbox extends ReadyResource {
   /** @param {MailboxOpts} opts */
@@ -86,11 +88,14 @@ export class Mailbox extends ReadyResource {
   /** @private */
   async _open() {
     for (const mail of await this.inbox.list()) {
-      if (aged(mail)) await this.inbox.del(mail.id)
+      if (aged(mail.handled)) await this.inbox.del(mail.id)
       else if (mail.handled && mail.fetched) await this._owed(mail)
     }
     await this.network.ready()
-    for (const mail of await this.outbox.list()) this._deliver(mail)
+    for (const mail of await this.outbox.list()) {
+      if (aged(mail.createdAt)) await this._drop(mail)
+      else this._deliver(mail)
+    }
   }
 
   /** @private */
@@ -155,7 +160,8 @@ export class Mailbox extends ReadyResource {
 
   /**
    * Send a message to an address. Resolves once the outbox keeps it; it is delivered in the
-   * background, and dropped from the outbox once the owner or a mirror stored it.
+   * background, and dropped from the outbox once the owner or a mirror stored it, or at the first
+   * start 30 days after it was sent, its core erased.
    *
    * @param {Uint8Array} address
    * @param {Uint8Array} message
@@ -172,7 +178,8 @@ export class Mailbox extends ReadyResource {
       message: crypto.encrypt(message, address),
       mirrors,
       keep,
-      sealed: true
+      sealed: true,
+      createdAt: Date.now()
     }
     try {
       await this.outbox.put(mail)
@@ -191,6 +198,15 @@ export class Mailbox extends ReadyResource {
     deliver(post, () => this.outbox.del(id))
       .then(() => keep || this._erase(post.key).catch(this.onerror))
       .catch(safetyCatch)
+  }
+
+  /** @private */
+  async _drop({ id, name }) {
+    try {
+      if (await this._erase(await sentKey(this.network.store, name))) await this.outbox.del(id)
+    } catch (err) {
+      this.onerror(err)
+    }
   }
 
   /** @private */
@@ -224,6 +240,12 @@ async function deliver(post, ondelivered) {
   } finally {
     await post.close()
   }
+}
+
+// the key of the core named `name`, derived as the store does, without opening it
+async function sentKey(store, name) {
+  const { publicKey } = await store.createKeyPair(name)
+  return Hypercore.key({ version: store.manifestVersion, signers: [{ publicKey }] })
 }
 
 /** @returns {Box} */

@@ -252,6 +252,7 @@ export declare const local: {
         fetched: import("@cero-base/core").Prim;
         handled: import("@cero-base/core").Prim;
         sealed: import("@cero-base/core").Prim;
+        createdAt: import("@cero-base/core").Prim;
     };
     environment: {
         channel: import("@cero-base/core").Prim;

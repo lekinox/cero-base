@@ -1346,6 +1346,27 @@ test('rpc: on a new store the client recovers with a phrase, links with an invit
   t.not(created.id, owner.id, 'a new identity')
 })
 
+test('rpc: a link on a new store whose accepting device goes before its seat rejects TIMEOUT', async (t) => {
+  const testnet = await makeTestnet(t)
+  const owner = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
+  t.teardown(() => owner.close().catch(() => {}), { order: 6 })
+  let accepting = null
+  // the accepting device gone before the linking root's database opens: no device is left to seat it
+  const hook = (root) => {
+    const ready = root.store.ready.bind(root.store)
+    root.store.ready = async () => {
+      await accepting
+      await owner.close()
+      return ready()
+    }
+  }
+  const { open } = await fresh(t, testnet, { recoveryTimeout: 1000, extensions: [hook] })
+  const linking = open({ invite: await cero.invite(owner) })
+  linking.catch(() => {})
+  accepting = accept(owner, await nextRequest(owner))
+  await t.exception(linking, /TIMEOUT/)
+})
+
 test('rpc: a recovery the worker closes on goes on at its next open and ends once a device of it is online', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }

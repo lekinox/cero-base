@@ -50,4 +50,5 @@ export const SPENT = 'spent'
 export const ASKS = 'owed'
 export const PASSES = 'seats'
 export const MAX_PASS = 64 * 1024
+export const MAX_AGE = 30 * 24 * 60 * 60 * 1000
 export const WRITE_BUFFER = 4 * 1024 * 1024

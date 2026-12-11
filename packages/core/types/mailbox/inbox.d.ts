@@ -10,12 +10,13 @@ export declare function keyPair(secret: Uint8Array): {
     secretKey: Uint8Array;
 };
 /**
- * A handled row old enough to forget; one whose `handled` is no time is not.
+ * A time over MAX_AGE ago, so what waits on it is given up; a value that is no time is not.
  *
- * @param {import('./index.js').Mail} mail
+ * @param {number} [time]
+ * @param {number} [now]
  * @returns {boolean}
  */
-export declare function aged({ handled }: import('./index.js').Mail): boolean;
+export declare function aged(time?: number, now?: number): boolean;
 /**
  * Erase the core a message travelled in, once nothing reads it. Corestore leaves a core that
  * still has a session open, and that is an error here, not silence. Nothing is erased once `live`
@@ -40,7 +41,7 @@ export declare function trackErase(pending: Set<Promise<boolean>>, store: import
 /**
  * Receives at the address a secret owns, direct from the sender or from a mirror. A message is
  * kept in `box` from before its block is read until `onmessage` resolves, as a row naming its
- * core, never the message, and its id stays there for HANDLED_FOR once handled; one that does not
+ * core, never the message, and its id stays there for MAX_AGE once handled; one that does not
  * open in time, or that `onmessage` resolves `false` on, is dropped.
  * A core the inbox fetched is erased once dropped, or once handled with `keep` false; one this
  * device held already is left alone, and so is one whose message is found at a start in a row
