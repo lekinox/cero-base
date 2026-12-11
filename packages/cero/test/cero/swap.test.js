@@ -202,7 +202,9 @@ test('link: a close while the new device waits for its seat, the accepting one g
       return ready()
     }
   }
-  const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap, extensions: [hook] })
+  // no timeout: only the close ends the wait
+  const opts = { bootstrap: a.testnet.bootstrap, extensions: [hook], recoveryTimeout: 0 }
+  const { me, dir } = await mine(t, opts)
   const id = me.id
   const linking = cero.link(me, await cero.invite(a.me))
   linking.catch(() => {})
@@ -214,6 +216,33 @@ test('link: a close while the new device waits for its seat, the accepting one g
   const again = await cero(dir, spec, { bootstrap: a.testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 4 })
   await kept(t, again, id)
+})
+
+test('link: the accepting device gone before the new one has its seat ends it TIMEOUT, and this identity stays', async (t) => {
+  const a = await ceroOpen(t)
+  let accepting = null
+  // the accepting device gone before the incoming identity's database opens: no device is left to seat it
+  const hook = (root) => {
+    if (!accepting) return
+    const ready = root.store.ready.bind(root.store)
+    root.store.ready = async () => {
+      await accepting
+      await a.me.close()
+      return ready()
+    }
+  }
+  const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap, extensions: [hook] })
+  const id = me.id
+  const linking = cero.link(me, await cero.invite(a.me))
+  linking.catch(() => {})
+  accepting = cero.accept(a.me, await asked(a.me))
+  await t.exception(linking, /TIMEOUT/)
+  await kept(t, me, id)
+  t.absent(fs.existsSync(`${dir}/main.next`), 'nothing left beside it')
+  await me.close()
+  const again = await cero(dir, spec, { bootstrap: a.testnet.bootstrap })
+  t.teardown(() => again.close().catch(() => {}), { order: 4 })
+  t.is(again.id, id, 'this identity, not the one it asked for')
 })
 
 test('link: a close once the new device has its seat ends it CLOSED, the incoming identity closed whole', async (t) => {

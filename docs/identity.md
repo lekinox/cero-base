@@ -143,10 +143,11 @@ const linked = await cero.link(me, invite, { onrequest: (id) => show(id) })
 
 `cero.link` is the same switch by a device invite: it links beside `me`, as `cero()` with `invite`
 does, and replaces `me` only once accepted. It waits for the accept as long as the invite lasts,
-since the other device is in the user's other hand. A code that is no device invite
-(`INVALID_INVITE`), `DENIED`, or a newer `restore` or `link` (`CLOSED`) leaves `me` as it was; the
-other device keeps the request until the invite expires. Closing `me` while it waits ends it with
-`CLOSED` too.
+since the other device is in the user's other hand. Once accepted, it waits up to `recoveryTimeout`
+(30 s by default) for a device of that identity to seat it. A code that is no device invite
+(`INVALID_INVITE`), `DENIED`, `TIMEOUT` when no device seats it, or a newer `restore` or `link`
+(`CLOSED`) leaves `me` as it was; the other device keeps the request until the invite expires.
+Closing `me` while it waits ends it with `CLOSED` too.
 An app whose worker opens cero before the user chooses, as one driven over RPC does, offers all
 three ways in from one screen with `cero.restore` and `cero.link`.
 

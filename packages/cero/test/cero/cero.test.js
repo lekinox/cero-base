@@ -2509,13 +2509,23 @@ test('link: a denied cero.link rejects DENIED', async (t) => {
 
 test('link: cero.link waits for the accept as long as the invite lasts, whatever the recovery timeout', async (t) => {
   const a = await ceroOpen(t)
-  const b = await ceroOpen(t, { testnet: a.testnet, recoveryTimeout: 1 })
+  const b = await ceroOpen(t, { testnet: a.testnet, recoveryTimeout: 10000 })
+  const join = Pairing.join
+  let waits = null
+  Pairing.join = (mailbox, invite, opts) => {
+    waits = opts.timeout
+    return join.call(Pairing, mailbox, invite, opts)
+  }
+  t.teardown(() => {
+    Pairing.join = join
+  })
   const linking = cero.link(b.me, await cero.invite(a.me))
   linking.catch(() => {})
   await cero.accept(a.me, await asked(a.me))
   const linked = await linking
   t.teardown(() => linked.close().catch(() => {}), { order: 1 })
-  t.is(linked.id, a.me.id, 'linked, not timed out')
+  t.is(linked.id, a.me.id, 'linked')
+  t.is(waits, 0, 'the reply waited on until the invite expires, not the recovery timeout')
 })
 
 test('link: a denied launch opens as a new identity the next time, nothing left to resume', async (t) => {
