@@ -36,6 +36,10 @@ export type Mail = {
      * Sent: `message` is sealed to the address, not in the clear.
      */
     sealed?: boolean;
+    /**
+     * Sent: when, in ms. One over 30 days old is dropped unsent at the next start; one without is sent.
+     */
+    createdAt?: number;
 };
 export type Box = {
     list: () => Promise<Mail[]>;
@@ -56,7 +60,7 @@ export type MailboxOpts = {
      */
     inbox?: Box;
     /**
-     * Keeps a sent message until a device or a mirror stored it.
+     * Keeps a sent message until a device or a mirror stored it, or it is 30 days old.
      */
     outbox?: Box;
     /**
@@ -75,6 +79,7 @@ export type MailboxOpts = {
  * @property {boolean} [fetched]         The inbox fetched the core it arrived in, so it may erase it; on a handled row, it still has to.
  * @property {number} [handled]          When it was handled: the id is remembered for a while.
  * @property {boolean} [sealed]          Sent: `message` is sealed to the address, not in the clear.
+ * @property {number} [createdAt]        Sent: when, in ms. One over 30 days old is dropped unsent at the next start; one without is sent.
  *
  * @typedef {object} Box                 Where mail is kept; memory unless given a persistent one.
  * @property {() => Promise<Mail[]>} list
@@ -85,7 +90,7 @@ export type MailboxOpts = {
  * @typedef {object} MailboxOpts
  * @property {import('../network/index.js').Network} network  Messages travel as cores in its store.
  * @property {Box} [inbox]                   Keeps a received message until it was handled.
- * @property {Box} [outbox]                  Keeps a sent message until a device or a mirror stored it.
+ * @property {Box} [outbox]                  Keeps a sent message until a device or a mirror stored it, or it is 30 days old.
  * @property {(err: Error) => void} [onerror] Called when a message fails to be handled or sent.
  */
 /**
@@ -93,7 +98,7 @@ export type MailboxOpts = {
  * address. Both ends keep their mail until it is done with: the outbox until a device or a
  * mirror stored it, the inbox until it was handled. Give it persistent boxes and that survives a
  * restart: it sends again what was not stored and hands over again what was not handled, so a
- * message may arrive twice, never not at all.
+ * message may arrive twice. One nobody stored in 30 days is dropped at a start, unsent.
  */
 export declare class Mailbox extends ReadyResource {
     network: import("../index.js").Network;
@@ -149,7 +154,8 @@ export declare class Mailbox extends ReadyResource {
     };
     /**
      * Send a message to an address. Resolves once the outbox keeps it; it is delivered in the
-     * background, and dropped from the outbox once the owner or a mirror stored it.
+     * background, and dropped from the outbox once the owner or a mirror stored it, or at the first
+     * start 30 days after it was sent, its core erased.
      *
      * @param {Uint8Array} address
      * @param {Uint8Array} message
@@ -162,6 +168,8 @@ export declare class Mailbox extends ReadyResource {
     }): Promise<void>;
     /** @private */
     private _deliver;
+    /** @private */
+    private _drop;
     /** @private */
     private _erase;
     /** @private */

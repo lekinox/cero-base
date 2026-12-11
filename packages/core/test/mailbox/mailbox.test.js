@@ -1493,6 +1493,36 @@ test('Mailbox: opening drops handled rows over 30 days old, at any address', asy
   t.ok(box.mail.has(fresh), 'one handled since is kept')
 })
 
+test('Mailbox: opening drops outbox mail over 30 days old and erases its core, and sends what is younger', async (t) => {
+  const testnet = await makeTestnet(t)
+  const net = await peer(t, testnet)
+  const outbox = kept()
+  const secret = crypto.randomBytes(32)
+
+  // sent while nobody receives, then the sender stops
+  const before = new Mailbox({ network: net, outbox })
+  await before.send(Mailbox.getAddress(crypto.randomBytes(32)), b4a.from('nobody'))
+  await before.send(Mailbox.getAddress(secret), b4a.from('late'))
+  await before.close()
+  const [old, young] = outbox.mail.values()
+  t.ok(old.createdAt > 0 && old.createdAt <= Date.now(), 'kept with the time it was sent')
+  const key = await sentKey(net, old)
+  t.ok(await holds(net, key), 'in a core of its own')
+  old.createdAt = Date.now() - 31 * 864e5
+  young.createdAt = Date.now() - 29 * 864e5
+
+  const owner = await mailbox(t, testnet)
+  const got = []
+  owner.receive(secret, (message) => got.push(b4a.toString(message)))
+  const after = new Mailbox({ network: net, outbox })
+  t.teardown(() => after.close())
+  await after.ready()
+  t.absent(outbox.mail.has(old.id), 'the old one is dropped as it opens')
+  t.absent(await holds(net, key), 'and its core erased')
+  await waitFor(() => got.length > 0, { timeout: 30000 })
+  t.alike(got, ['late'], 'the younger one is still sent')
+})
+
 test('Inbox: close lets go of a read still waiting for its block: one appended after is not read, and its row waits', async (t) => {
   const testnet = await makeTestnet(t)
   const box = kept()
