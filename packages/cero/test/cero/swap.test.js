@@ -13,11 +13,14 @@ test.configure({ timeout: 90000 })
 const asked = (me) =>
   waitUntil(async () => (await get(me.requests)).data.find((r) => !r.admitted) || null)
 
+// a recovery nobody answers ends soon, in the tests that end one that way
+const SOON = { recoveryTimeout: 1000 }
+
 // this device with something written, and the phrase of an identity nobody here can recover: no device holds it
 async function mine(t, opts = {}) {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
-  const me = await cero(dir, spec, { bootstrap: testnet.bootstrap, recoveryTimeout: 1000, ...opts })
+  const me = await cero(dir, spec, { bootstrap: testnet.bootstrap, ...opts })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
   await put(me.messages, { text: 'mine' })
   const other = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
@@ -47,14 +50,14 @@ async function kept(t, me, id) {
 }
 
 test('restore: a phrase no device answers for keeps this identity open, with its data', async (t) => {
-  const { me, phrase } = await mine(t)
+  const { me, phrase } = await mine(t, SOON)
   const id = me.id
   await t.exception(restore(me, phrase), /TIMEOUT/)
   await kept(t, me, id)
 })
 
 test('restore: the launch after a failed recovery opens this identity, nothing left to retry', async (t) => {
-  const { me, dir, testnet, phrase } = await mine(t)
+  const { me, dir, testnet, phrase } = await mine(t, SOON)
   const id = me.id
   await t.exception(restore(me, phrase), /TIMEOUT/)
   await me.close()
@@ -231,7 +234,7 @@ test('link: the accepting device gone before the new one has its seat ends it TI
       return ready()
     }
   }
-  const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap, extensions: [hook] })
+  const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap, extensions: [hook], ...SOON })
   const id = me.id
   const linking = cero.link(me, await cero.invite(a.me))
   linking.catch(() => {})
