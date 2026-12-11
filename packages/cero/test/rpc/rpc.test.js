@@ -516,6 +516,8 @@ test('rpc: a room reads as in over the bridge, and its state once it has one', a
     ['in'],
     'and in a list'
   )
+  // alone in the room, a leave carried on takes the row at once
+  me._carryOn = async () => {}
   await me.store.set('handles', { id: team.id, state: 'leaving' })
   t.is((await get(client.team, team.id)).data.state, 'leaving')
 })
