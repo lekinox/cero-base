@@ -176,24 +176,20 @@ import { cero } from '@cero-base/cero/extensions'
 import { Guests } from './guests.js'
 
 export class Expo {
-  // a constructor cannot await, so opening goes through static factories
-  static async create(me, profile) {
-    const handle = await cero.open(me.expo, { name: profile.name })
-    await cero.set(handle.profile, profile)
-    return new Expo(handle)
+  // { id } opens a fair, { profile } makes one
+  constructor({ me, id, profile }) {
+    this.me = me
+    this.id = id
+    this.profile = profile
   }
 
-  static async open(me, id) {
-    return new Expo(await cero.open(me.expo, { id }))
-  }
-
-  constructor(handle) {
-    this.handle = handle
-    this.guests = new Guests(handle)
-  }
-
-  get id() {
-    return this.handle.id
+  // a constructor cannot await: ready() opens the handle
+  async ready() {
+    const { me, id, profile } = this
+    this.handle = await cero.open(me.expo, id ? { id } : { name: profile.name })
+    if (profile) await cero.set(this.handle.profile, profile)
+    this.id = this.handle.id
+    this.guests = new Guests(this.handle)
   }
 
   rename(name) {
@@ -207,20 +203,22 @@ export class Expo {
 ```
 
 ```js
-const fair = await Expo.create(me, { name: 'Health 2026', city: 'San José' })
+const fair = new Expo({ me, profile: { name: 'Health 2026', city: 'San José' } })
+await fair.ready()
 const { data: ana } = await fair.guests.create({ name: 'Ana' })
 await fair.guests.seen(ana.id)
 await fair.rename('Health Fair 2026')
 
 // in a UI, the same class on the client's me
-const again = await Expo.open(me, id)
+const again = new Expo({ me, id })
+await again.ready()
 await again.guests.create({ name: 'Marta' })
 ```
 
 - **Wrap the handle, never extend it.** Keep it in a field, as `this.handle`. A handle is Cero's: do
   not subclass `Handle` or add methods to one.
-- **Open through static factories.** A constructor cannot await, so `Expo.create` and `Expo.open`
-  open the handle and pass it in.
+- **Build it as Cero builds its own.** `new Expo({ … })` with one options object, then `ready()`: a
+  constructor cannot await, so `ready()` opens the handle.
 - **Hand Cero the handle, not the class.** Outside the class, call `cero.watch(fair.handle.guests)`,
   not `cero.watch(fair.guests)`.
 - **It runs where it is called**, like a function: only the verbs inside travel to the worker.

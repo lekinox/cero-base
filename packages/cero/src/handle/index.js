@@ -691,7 +691,8 @@ export class Handle extends ReadyResource {
     if (!removal && !refusal && !out) return
     const fields = { by: removal?.by ?? null, reason: refusal?.reason || null }
     const ended = { state: 'removed', ...fields, encryptionKey: null, epochs: null }
-    await this.store.set('handles', { id: child.id, ...ended })
+    // the app may have deleted the row since it was read: a removal never makes one
+    await this.store.set('handles', { id: child.id, ...ended }, { upsert: false })
   }
 
   /**

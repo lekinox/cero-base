@@ -31,7 +31,8 @@ const cmd = command(
     '--bootstrap [nodes]',
     'DHT bootstrap nodes, host:port comma separated (a local test network)'
   ),
-  flag('--no-devtools', 'start without the detached DevTools')
+  flag('--no-devtools', 'start without the detached DevTools'),
+  flag('--no-focus', 'show the window without taking the keyboard from the app in front (e2e)')
 )
 
 // the app's own folder, and the switches Chromium and Node read themselves (a test driver passes them first), are not its flags
@@ -51,6 +52,7 @@ const pearStore = cmd.flags.storage
 const updates = cmd.flags.updates
 const bootstrap = cmd.flags.bootstrap
 const devtools = cmd.flags.devtools
+const focus = cmd.flags.focus
 
 ipcMain.on('pkg', (event) => {
   event.returnValue = pkg
@@ -167,7 +169,7 @@ async function createWindow() {
     }
   })
 
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => (focus ? win.show() : win.showInactive()))
 
   const runtime = getPear()
 
