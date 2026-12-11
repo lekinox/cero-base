@@ -2363,6 +2363,8 @@ test('handles: a row written with no state is stored in, and takes the changes i
   t.ok(await refused(me.store.set('handles', { id: room.id, state: 'left' })), 'nor straight out')
   await me.store.set('handles', { id: room.id, name: 'renamed' })
   t.is((await get(me.team, room.id)).data.state, 'in', 'another field changes and it stays')
+  // alone in the room, a leave carried on takes the row at once
+  me._carryOn = async () => {}
   await me.store.set('handles', { id: room.id, state: 'leaving' })
   t.is((await get(me.team, room.id)).data.state, 'leaving', 'in to leaving')
 })
@@ -2795,6 +2797,8 @@ test('handles: a topics row is kept for a handle in or joining, and dropped once
   const room = await open(me.team, { name: 'clinic' })
   const topic = b4a.toHex(room.store.discoveryKey)
   await waitUntil(async () => (await me.local.store.get('topics', topic)).data)
+  // alone in the room, a leave carried on takes the row at once
+  me._carryOn = async () => {}
   await me.store.set('handles', { id: room.id, state: 'leaving' })
   await waitUntil(async () => !(await me.local.store.get('topics', topic)).data)
   t.ok((await get(me.team, room.id)).data.encryptionKey, 'its row still has the key')
