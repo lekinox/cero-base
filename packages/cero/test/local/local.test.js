@@ -110,6 +110,22 @@ test('box: a handled row keeps its place across a reopen', async (t) => {
   t.is(row.handled, 7)
 })
 
+test('box: a sent row keeps when it was put, so the mailbox can give it up once it is old', async (t) => {
+  const dir = await t.tmp()
+  let local = new Local(dir, spec)
+  await local.ready()
+  const before = Date.now()
+  const mail = { id: 'aa', address: b4a.alloc(32, 1), message: b4a.alloc(0), name: 'core' }
+  await box(local.store, 'outbox').put(mail)
+  await local.close()
+
+  local = new Local(dir, spec)
+  await local.ready()
+  t.teardown(() => local.close())
+  const [row] = await box(local.store, 'outbox').list()
+  t.ok(row.createdAt >= before, 'the time it was put')
+})
+
 test('box: get reads the one row under an id, null when there is none', async (t) => {
   const dir = await t.tmp()
   const local = new Local(dir, spec)
