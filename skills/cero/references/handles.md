@@ -146,6 +146,8 @@ await cero.cancel(me, invite) // give up for good: true when it cancelled one
 const { data: row } = await cero.get(me.room, id) // state: 'asking', 'joining', 'in', or how it ended
 ```
 
+A join nobody answered in 2 days is cancelled at a launch.
+
 A join the handle turns away rejects `DENIED` once a member who can invite is online, with
 `err.reason` saying why: `'revoked'`, `'spent'` for a single-use invite someone already used,
 `'removed'` for an invite minted before your removal or spent by one, or `'denied'` for an invite
@@ -272,7 +274,7 @@ await cero.leave(room) // its row reads leaving, then is gone on every device
 carries it: it takes you out of the handle's members, at any role, waits until another device or a
 mirror holds that, then deletes the row, keeps none of the handle's keys and closes it. Alone in the
 handle, with nobody let in who has yet to come, there is nobody to wait for and the row goes at once.
-An app closed on the way goes on at its next launch, and a leave nobody held in 30 days is given up
+An app closed on the way goes on at its next launch, and a leave nobody held in 2 days is given up
 at one. Removed by someone else, the row reads `removed`, with
 the remover's id in `by`. A seat taken with an invite that had already ended, where this device
 could not see it yet, reads `removed` too, with no `by` and the `reason` its join would have been

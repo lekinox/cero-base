@@ -8,6 +8,7 @@ export { Ref } from '../lib/refs.js';
 export declare const durations: {
     close: number;
     carry: number;
+    file: number;
 };
 export type Network = import('@cero-base/core/network').Network;
 export type Local = import('../local/index.js').Local;
@@ -491,6 +492,8 @@ export declare class Handle extends ReadyResource {
     private _spent;
     /** @private */
     private _cancel;
+    /** @private */
+    private _giveUp;
     /** @private */
     private _check;
     /** @private */

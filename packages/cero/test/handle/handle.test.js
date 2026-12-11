@@ -1561,6 +1561,20 @@ test('files: put(handle.files, { data, type }) uploads and returns a resolved fi
   t.is(row.name, 'pic.png')
 })
 
+test('files: the bytes of a file no reachable device holds are waited for so long, then TIMEOUT', async (t) => {
+  const { me } = await openHandle(t)
+  const { data: file } = await put(me.files, { data: b4a.from('a tiny png'), type: 'image/png' })
+  const { blobId } = decodeId(file.id)
+  await me.blobs.hyperblobs.core.clear(blobId.blockOffset, blobId.blockOffset + blobId.blockLength)
+  const waits = durations.file
+  durations.file = 50
+  t.teardown(() => {
+    durations.file = waits
+  })
+  const err = await me._bytes(file.id).catch((e) => e)
+  t.is(err.code, 'TIMEOUT', 'the copy gives up, to be tried again')
+})
+
 // ─── Phase 4: file() field resolution on get/watch ───────────────────────────
 
 test('files: set(profile, { avatar: file.id }) → get(profile) yields avatar as a resolved file', async (t) => {
@@ -2595,6 +2609,24 @@ test('handles: a launch keeps a cancel another device asked, and deletes a denie
   t.ok((await get(last.handles, 'month')).data, 'the younger one stays')
 })
 
+test('handles: a join nobody answered is cancelled at a launch once it is over 2 days old', async (t) => {
+  const { me, dir, testnet } = await ceroOpen(t)
+  const day = 24 * 60 * 60 * 1000
+  for (const [id, days] of [
+    ['young', 1],
+    ['old', 3]
+  ]) {
+    await me.store.set('handles', standing(id, 'asking'))
+    const { data: row } = await me.store.get('handles', id)
+    await me.store.call('add-handle', { ...row, updatedAt: Date.now() - days * day })
+  }
+  await me.close()
+  const again = await cero(dir, spec, { bootstrap: testnet.bootstrap })
+  t.teardown(() => again.close().catch(() => {}), { order: 5 })
+  t.is((await get(again.handles, 'young')).data.state, 'asking', 'one a day old still asks')
+  t.is((await get(again.handles, 'old')).data.state, 'cancelled', 'one 3 days old is cancelled')
+})
+
 test('handles: a held cancel leaves the writer and the row of a join under another invite', async (t) => {
   const { me } = await ceroOpen(t)
   const held = { publicKey: b4a.alloc(32, 1), secretKey: b4a.alloc(64, 1), invite: 'first' }
@@ -2904,12 +2936,12 @@ test('leave: someone accepted who has yet to take her seat may still hold the le
   t.is((await get(me.team, room.id)).data.state, 'leaving', 'leaving, until she comes')
 })
 
-test('leave: a leaving nobody held is given up at a launch once it is over 30 days old', async (t) => {
+test('leave: a leaving nobody held is given up at a launch once it is over 2 days old', async (t) => {
   const { me: host, testnet } = await ceroOpen(t)
   const { me, dir } = await ceroOpen(t, { testnet })
   const day = 24 * 60 * 60 * 1000
   const rooms = []
-  for (const days of [29, 31]) {
+  for (const days of [1, 3]) {
     const room = await open(host.team, { name: `clinic ${days}` })
     const joined = await open(me.team, await cero.invite(room))
     await waitUntil(async () => (await get(room.members, me.identity.id)).data)
@@ -2934,8 +2966,8 @@ test('leave: a leaving nobody held is given up at a launch once it is over 30 da
   await me.close()
   const again = await cero(dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
-  t.is((await get(again.team, young.id)).data?.state, 'leaving', 'one 29 days old still waits')
-  t.absent((await get(again.team, old.id)).data, 'one 31 days old is gone')
+  t.is((await get(again.team, young.id)).data?.state, 'leaving', 'one a day old still waits')
+  t.absent((await get(again.team, old.id)).data, 'one 3 days old is gone')
   t.absent((await again.local.store.get('handle-keypairs', old.id)).data, 'with its writer')
   t.ok((await again.local.store.get('handle-keypairs', young.id)).data, 'the younger keeps its own')
 })
