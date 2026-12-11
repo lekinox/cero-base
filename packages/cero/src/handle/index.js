@@ -648,7 +648,7 @@ export class Handle extends ReadyResource {
   }
 
   // a leaving row is carried by every device of the identity seated in its room: its removal of
-  // herself, held by another device or a mirror, then the row goes
+  // herself, held by another device or a mirror, then the row goes. Alone in it there is nobody to hold it
   /** @private */
   _depart(type, id) {
     if (this._departing.has(id)) return
@@ -660,7 +660,7 @@ export class Handle extends ReadyResource {
         const out = await child.store.removed(this.identity.id)
         // a launch finds a leave the app closed under before her removal was appended
         if (!out) await child.store.del('members', this.identity.id)
-        await child.store.held()
+        if (!(await alone(child.store))) await child.store.held()
         if (out === 'removed') return
         const { data: row } = await this.store.get('handles', id)
         if (row?.state !== 'leaving') return
@@ -1858,7 +1858,8 @@ export class Handle extends ReadyResource {
   }
 
   // the rows that ended go, with their keypairs, once the app had `KEPT` to show why; a cancel sooner,
-  // at a launch of the device that asked once a peer holds it: another device may yet owe it
+  // at a launch of the device that asked once a peer holds it: another device may yet owe it. A leaving
+  // nobody held in that time is given up the same way
   /** @private */
   async _sweep() {
     const old = Date.now() - KEPT
@@ -1888,8 +1889,9 @@ export class Handle extends ReadyResource {
         if (encryptionKey || (await this._asked(id, invite, writer))) this._start(invite, type)
       }
     }
-    for (const { id, type } of (await this.store.get('handles', { state: 'leaving' })).data) {
-      this._depart(type, id)
+    const old = Date.now() - KEPT
+    for (const row of (await this.store.get('handles', { state: 'leaving' })).data) {
+      if (row.updatedAt >= old) this._depart(row.type, row.id)
     }
     // a join another device ended stops here
     for (const join of [...this._joining.values()]) {
@@ -2488,8 +2490,8 @@ export class Handle extends ReadyResource {
   }
 }
 
-// the states a row ends in, read through their index at launch, and how long one stays
-const SWEPT = ['cancelled', 'denied', 'expired', 'removed', 'left']
+// the states a row ends in, and the one it leaves in, read through their index at launch, and how long one stays
+const SWEPT = ['cancelled', 'denied', 'expired', 'removed', 'left', 'leaving']
 const KEPT = 30 * 24 * 60 * 60 * 1000
 
 // how a join ends, as its row says it and as `open` throws it
@@ -2697,6 +2699,17 @@ async function refused(db, identity) {
 }
 
 // whether a room let this identity in, by any of its devices
+// nobody seated in it, and nobody let in who has yet to come
+async function alone(db) {
+  if ((await db.get('devices', { limit: 1 })).data.length) return false
+  const [{ data: requests }, { data: invites }] = await Promise.all([
+    db.get('requests'),
+    db.get('invites')
+  ])
+  const live = (invite) => !(invite.expires && invite.expires <= Date.now())
+  return !requests.some((row) => row.promised) && !invites.some((i) => i.keys && live(i))
+}
+
 async function promised(db, identity) {
   if ((await db.get('members', identity.id)).data) return true
   const { data: requests } = await db.get('requests')
