@@ -19,6 +19,7 @@ import {
 } from './response.js'
 import { Mailbox } from '../mailbox/index.js'
 import { Post } from '../mailbox/post.js'
+import { aged } from '../mailbox/inbox.js'
 import { Identity } from '../identity/index.js'
 import { wraps, opened } from '../database/encryption.js'
 import { wrap } from '../database/envelope.js'
@@ -45,6 +46,17 @@ const writing = new Map()
  */
 function expired({ expires }, now = Date.now()) {
   return expires > 0 && now > expires
+}
+
+/**
+ * A join's answer is over once its invite expired, or 30 days after the join: its joiner is gone.
+ *
+ * @param {{ expires: number, createdAt?: number }} row
+ * @param {number} [now]
+ * @returns {boolean}
+ */
+function lapsed(row, now = Date.now()) {
+  return expired(row, now) || aged(row.createdAt, now)
 }
 
 /**
@@ -450,7 +462,7 @@ export class Pairing extends ReadyResource {
     const canRemove = can(role, REMOVE)
     if (inviter && canRemove) {
       for (const row of requests) {
-        if (row.promised && expired(row, now)) {
+        if (row.promised && lapsed(row, now)) {
           await this._call('deny', row.id, { reason: 'expired' })
         }
       }
@@ -463,7 +475,7 @@ export class Pairing extends ReadyResource {
     }
     this._arm([...invitesAndSpent, ...requests], now)
     const settled = new Set(done)
-    const over = (row) => row.promised && (settled.has(row) || expired(row))
+    const over = (row) => row.promised && (settled.has(row) || lapsed(row))
     const owed = inviter ? requests.filter((row) => row.admitted && !over(row)) : []
     const refused = inviter ? refusals : []
     const secrets = new Map(invitesAndSpent.map((row) => [row.id, row.secret]))
@@ -552,7 +564,7 @@ export class Pairing extends ReadyResource {
         )
         if (others.some((device) => !unread.has(device.id))) {
           await this._call('del-request', row.id)
-        } else if (others.every((device) => expired(unread.get(device.id))) && can(role, REMOVE)) {
+        } else if (others.every((device) => lapsed(unread.get(device.id))) && can(role, REMOVE)) {
           await this._call('del-member', memberId)
         }
       }
@@ -632,7 +644,7 @@ export class Pairing extends ReadyResource {
     }
     const gone = []
     for (const row of rows) {
-      if (!expired(row)) {
+      if (!lapsed(row)) {
         if (!posts.has(row.id)) {
           const { network } = this.mailbox
           const post = new Post({

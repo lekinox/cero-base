@@ -675,6 +675,95 @@ test('expiry: a device still within its invite keeps its member in while another
   t.is((await owed()).length, 2, 'and both are still owed')
 })
 
+const joinId = (pair) =>
+  hid.encode(Hypercore.key({ version: 2, signers: [{ publicKey: pair.publicKey }] }))
+
+// two joins left unanswered on an invite that never expires, read `days` later; `one`: one identity
+async function stale(t, testnet, { spec: built = spec, days = [31, 29], one = false } = {}) {
+  const host = await makeHost(t, testnet, { spec: built })
+  const invite = await host.pairing.invite({ reuse: true })
+  await host.pairing.close()
+  const joiners = [await makeJoiner(t, testnet), await makeJoiner(t, testnet)]
+  const writers = joiners.map(() => crypto.keyPair())
+  const joins = joiners.map(({ mailbox, identity }, i) =>
+    Pairing.join(mailbox, invite, {
+      identity: one ? joiners[0].identity : identity,
+      spec: built,
+      writer: writers[i],
+      timeout: 0
+    }).catch((e) => e)
+  )
+  const get = host.db.get.bind(host.db)
+  const owed = async () => (await get('requests')).data
+  await waitFor(async () => (await owed()).length === 2)
+  for (const joiner of joiners) await joiner.mailbox.close()
+  await Promise.all(joins)
+
+  const ids = writers.map(joinId)
+  const ages = new Map(ids.map((id, i) => [id, days[i]]))
+  host.db.get = async (...args) => {
+    const read = await get(...args)
+    if (args[0] !== 'requests' || args.length > 1) return read
+    const at = (row) => Date.now() - ages.get(row.id) * 864e5
+    return { ...read, data: read.data.map((row) => ({ ...row, createdAt: at(row) })) }
+  }
+  // the ops this device writes
+  const ops = []
+  const call = host.db.call.bind(host.db)
+  host.db.call = (op, data) => {
+    ops.push(op)
+    return call(op, data)
+  }
+  const pairing = new Pairing({ mailbox: host.mailbox, db: host.db })
+  t.teardown(() => pairing.close())
+  await pairing.ready()
+  return { host, pairing, ops, owed, ids, joiners }
+}
+
+test('expiry: a joiner gone 30 days on an invite that never expires is removed as at expiry, a younger one still offered its keys', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { host, pairing, ops, owed, ids, joiners } = await stale(t, testnet)
+  const [old, young] = ids
+  const gone = async () => !(await member(host.db, joiners[0].identity))
+  t.ok(await waitFor(gone, { timeout: 10000 }).catch(() => false), 'the old one is removed')
+  t.ok(ops.includes('del-member'), 'by the op an expiry writes')
+  t.alike(
+    (await owed()).map((row) => row.id),
+    [young],
+    'and no longer owed'
+  )
+  t.ok(await member(host.db, joiners[1].identity), 'the younger one stays')
+  t.ok(pairing._replies.has(young), 'offered its keys')
+  t.absent(pairing._replies.has(old), 'and the old one no more')
+  t.ok(pairing.serving, 'so the device still serves')
+})
+
+test('expiry: two devices of a new member gone 30 days do not keep each other in', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { host, ops, owed, joiners } = await stale(t, testnet, { one: true, days: [31, 31] })
+  const gone = async () => !(await member(host.db, joiners[0].identity))
+  t.ok(await waitFor(gone, { timeout: 10000 }).catch(() => false), 'she is removed')
+  t.ok(ops.includes('del-member'), 'by the op an expiry writes')
+  t.alike(await owed(), [], 'nothing left owed')
+})
+
+test('expiry: a promise 30 days old on an invite that never expires is withdrawn as at expiry, a younger one still offered its keys', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { host, pairing, ops, owed, ids } = await stale(t, testnet, { spec: built })
+  const [old, young] = ids
+  const withdrawn = async () => (await refusals(host.db)).some((row) => row.id === old)
+  t.ok(await waitFor(withdrawn, { timeout: 10000 }).catch(() => false), 'the old one is refused')
+  t.ok(ops.includes('deny'), 'by the op an expiry writes')
+  t.absent(ops.includes('del-member'), 'and that op alone: it was no member yet')
+  t.is((await refusals(host.db)).find((row) => row.id === old)?.reason, 'expired', 'as expired')
+  t.alike(
+    (await owed()).map((row) => row.id),
+    [young],
+    'and no longer promised'
+  )
+  t.ok(pairing._replies.has(young), 'the younger one is still offered its keys')
+})
+
 // ─── confirm invites: a member accepts ─────────────────────────────────────
 
 test('confirm: a join waits as a request until a member accepts it', async (t) => {
