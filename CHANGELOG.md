@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.10.0 (2026-12-11)
+
+### Bug Fixes
+
+- a cancel for a join let in (#138)
+- limits on waits (#137)
+- leaves nobody holds (#136)
+- deterministic tests (#135)
+
 ## 3.9.0 (2026-12-10)
 
 ### Refactoring
