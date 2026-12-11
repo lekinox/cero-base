@@ -2363,6 +2363,8 @@ test('handles: a row written with no state is stored in, and takes the changes i
   t.ok(await refused(me.store.set('handles', { id: room.id, state: 'left' })), 'nor straight out')
   await me.store.set('handles', { id: room.id, name: 'renamed' })
   t.is((await get(me.team, room.id)).data.state, 'in', 'another field changes and it stays')
+  // alone in the room, a leave carried on takes the row at once
+  me._carryOn = async () => {}
   await me.store.set('handles', { id: room.id, state: 'leaving' })
   t.is((await get(me.team, room.id)).data.state, 'leaving', 'in to leaving')
 })
@@ -2795,6 +2797,8 @@ test('handles: a topics row is kept for a handle in or joining, and dropped once
   const room = await open(me.team, { name: 'clinic' })
   const topic = b4a.toHex(room.store.discoveryKey)
   await waitUntil(async () => (await me.local.store.get('topics', topic)).data)
+  // alone in the room, a leave carried on takes the row at once
+  me._carryOn = async () => {}
   await me.store.set('handles', { id: room.id, state: 'leaving' })
   await waitUntil(async () => !(await me.local.store.get('topics', topic)).data)
   t.ok((await get(me.team, room.id)).data.encryptionKey, 'its row still has the key')
@@ -2851,6 +2855,89 @@ test('leave: an app closed while leaving goes on at the next launch', async (t) 
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
   await waitUntil(async () => !(await get(again.team, room.id)).data)
   t.is(await room.store.removed(me.identity.id), 'left', 'the launch carried it out')
+})
+
+test('leave: alone in the room, with nobody to hold the leaving, the row goes', async (t) => {
+  const { me } = await ceroOpen(t)
+  const room = await open(me.team, { name: 'notes' })
+  await cero.leave(room)
+  await waitUntil(async () => !(await get(me.team, room.id)).data)
+  t.pass('gone with no other device and no mirror')
+})
+
+test('leave: with someone else in the room, the row waits for a device to hold the leaving', async (t) => {
+  const { me: host, testnet } = await ceroOpen(t)
+  const room = await open(host.team, { name: 'clinic' })
+  const { me } = await ceroOpen(t, { testnet })
+  const joined = await open(me.team, await cero.invite(room))
+  await waitUntil(async () => (await get(room.members, me.identity.id)).data)
+  await host.close()
+  const held = joined.store.held.bind(joined.store)
+  const waiting = new Promise((resolve) => {
+    joined.store.held = () => {
+      resolve()
+      return held()
+    }
+  })
+  await cero.leave(joined)
+  await waiting
+  t.is((await get(me.team, room.id)).data.state, 'leaving', 'leaving, with nobody there to hold it')
+})
+
+test('leave: someone accepted who has yet to take her seat may still hold the leaving, so the row waits', async (t) => {
+  const { me, testnet } = await ceroOpen(t)
+  const room = await open(me.team, { name: 'gated' })
+  const peer = await ceroOpen(t, { testnet })
+  open(peer.me.team, await cero.invite(room, { confirm: true })).catch(() => {})
+  const request = await nextRequest(room)
+  await peer.me.close()
+  await accept(room, request)
+  const held = room.store.held.bind(room.store)
+  const waiting = new Promise((resolve) => {
+    room.store.held = () => {
+      resolve()
+      return held()
+    }
+  })
+  await cero.leave(room)
+  await waiting
+  t.is((await get(me.team, room.id)).data.state, 'leaving', 'leaving, until she comes')
+})
+
+test('leave: a leaving nobody held is given up at a launch once it is over 30 days old', async (t) => {
+  const { me: host, testnet } = await ceroOpen(t)
+  const { me, dir } = await ceroOpen(t, { testnet })
+  const day = 24 * 60 * 60 * 1000
+  const rooms = []
+  for (const days of [29, 31]) {
+    const room = await open(host.team, { name: `clinic ${days}` })
+    const joined = await open(me.team, await cero.invite(room))
+    await waitUntil(async () => (await get(room.members, me.identity.id)).data)
+    rooms.push({ id: room.id, joined, days })
+  }
+  await host.close()
+  for (const { id, joined, days } of rooms) {
+    await cero.leave(joined)
+    const { data: row } = await me.store.get('handles', id)
+    t.is(row.state, 'leaving')
+    await me.store.call('add-handle', { ...row, updatedAt: Date.now() - days * day })
+  }
+  const [young, old] = rooms
+  const carried = []
+  const depart = me._depart.bind(me)
+  me._depart = (type, id) => {
+    carried.push(id)
+    return depart(type, id)
+  }
+  await me._carryOn()
+  t.alike(carried, [young.id], 'only the younger is carried on')
+  await me.close()
+  const again = await cero(dir, spec, { bootstrap: testnet.bootstrap })
+  t.teardown(() => again.close().catch(() => {}), { order: 5 })
+  t.is((await get(again.team, young.id)).data?.state, 'leaving', 'one 29 days old still waits')
+  t.absent((await get(again.team, old.id)).data, 'one 31 days old is gone')
+  t.absent((await again.local.store.get('handle-keypairs', old.id)).data, 'with its writer')
+  t.ok((await again.local.store.get('handle-keypairs', young.id)).data, 'the younger keeps its own')
 })
 
 test('removed: a removal by an admin reads removed with her id in by, and the row keeps no key', async (t) => {
