@@ -67,7 +67,7 @@ const REQUESTS = {
 
 const STATES = {
   asking: ['joining', 'denied', 'expired', 'cancelled'],
-  joining: ['in', 'denied'],
+  joining: ['in', 'denied', 'cancelled'],
   in: ['leaving', 'removed'],
   leaving: ['left', 'removed'],
   left: [],

@@ -1332,7 +1332,8 @@ export class Handle extends ReadyResource {
         writer: null,
         waiting: 0,
         end: null,
-        running: null
+        running: null,
+        room: null
       }
       join.done = new Promise((resolve, reject) => {
         join.resolve = resolve
@@ -1388,7 +1389,7 @@ export class Handle extends ReadyResource {
       if (running !== join.running) return taken?._end()
       join.entering = true
       await this._stand(id, 'joining', keys(reply))
-      const child = await this._enter(join.type, reply, invite, taken)
+      const child = await this._enter(join.type, reply, invite, taken, join)
       // every waiter takes its own hold once the row reads in: this one is let go, idle until the app opens it
       child.close().catch(this._onerror)
       settle(join.resolve, child)
@@ -1685,6 +1686,13 @@ export class Handle extends ReadyResource {
     join.running?.abort()
   }
 
+  // over for good: stopped, and the room it was entering closed under it
+  /** @private */
+  _quit(join, end) {
+    this._stop(join, end)
+    join.room?._end().catch(safetyCatch)
+  }
+
   // a join's row: `asking` with its invite and no keys. A join that ended under this invite ends the same way again
   /** @private */
   async _ask(type, invite, given = null) {
@@ -1743,8 +1751,11 @@ export class Handle extends ReadyResource {
     const { data: row } = await this.store.get('handles', id)
     // a join ends its own request once it chose its writer, one seated or over stays as it reads
     const own = !join || (!!join.writer && row?.writer === hid.encode(join.writer.publicKey))
+    // let in, only her cancel ends it: a join stopped here because another device of hers took the seat
+    // ends CANCELLED too, and leaves the row to that one
     const ends =
-      (row?.state === 'asking' && own) || (row?.state === 'joining' && state === 'denied')
+      (row?.state === 'asking' && own) ||
+      (row?.state === 'joining' && (state === 'denied' || (state === 'cancelled' && !join)))
     if (!state || !ends || (join && row.invite !== join.invite)) return false
     const reason = err.reason ?? null
     try {
@@ -1788,7 +1799,7 @@ export class Handle extends ReadyResource {
    * @returns {Promise<Handle>}
    * @private
    */
-  async _enter(type, reply, invite, taken = null) {
+  async _enter(type, reply, invite, taken = null, join = null) {
     const id = hid.encode(reply.key)
     // open here on another writer than the seat it enters on, the room is one this identity lost, or
     // whose seat never counted: it ends before the new seat opens it
@@ -1815,6 +1826,8 @@ export class Handle extends ReadyResource {
     })
     inflight.catch(safetyCatch)
     this._loading?.set(id, inflight)
+    // a cancel closes this room under the join: what waits on a room nobody serves ends there
+    if (join) join.room = child
     try {
       await child.ready()
       // let in by a promise, the device that asked seats itself: its claim writes the member row. One
@@ -1862,17 +1875,21 @@ export class Handle extends ReadyResource {
       this._loading?.delete(id)
       await child._end().catch(safetyCatch)
       throw err
+    } finally {
+      if (join) join.room = null
     }
   }
 
   // the rows that ended go, with their keypairs, once the app had `KEPT` to show why; a cancel sooner,
   // at a launch of the device that asked once a peer holds it: another device may yet owe it. A leaving
-  // nobody held in that time is given up the same way, and a join nobody answered in it is cancelled
+  // nobody held in that time is given up the same way, and a join not in by then is cancelled
   /** @private */
   async _sweep() {
     const old = Date.now() - KEPT
-    for (const row of (await this.store.get('handles', { state: 'asking' })).data) {
-      if (row.updatedAt < old) await this._giveUp(row.id)
+    for (const state of ['asking', 'joining']) {
+      for (const row of (await this.store.get('handles', { state })).data) {
+        if (row.updatedAt < old) await this._giveUp(row.id)
+      }
     }
     const gone = []
     for (const state of SWEPT) {
@@ -1910,7 +1927,7 @@ export class Handle extends ReadyResource {
       if (join.alone !== undefined) continue
       const { data: row } = await this.store.get('handles', join.id)
       if (row?.invite === join.invite && OVER[row.state?.toUpperCase()]) {
-        this._stop(join, ENDS[row.state](row.reason))
+        this._quit(join, ENDS[row.state](row.reason))
       }
     }
     for (const ask of (await this.local.store.get('asks')).data) await this._check(ask)
