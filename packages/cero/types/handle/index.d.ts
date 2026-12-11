@@ -507,6 +507,8 @@ export declare class Handle extends ReadyResource {
     /** @private */
     private _stop;
     /** @private */
+    private _quit;
+    /** @private */
     private _ask;
     /** @private */
     private _stand;

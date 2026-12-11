@@ -550,7 +550,7 @@ test('join: a cancel under the invite a device asked with, once a second device 
   t.ok(await waitUntil(left, 5000).catch(() => false), 'and the request that stood leaves the room')
 })
 
-test('join: a cancel the answer beats once it read the row asking cancels nothing, and the join lands', async (t) => {
+test('join: a cancel the join beats once it read the row asking cancels nothing, and the join lands', async (t) => {
   const testnet = await makeTestnet(t)
   const host = await openHandle(t, { testnet })
   const room = await open(host.me.team, { name: 'clinic' })
@@ -560,13 +560,13 @@ test('join: a cancel the answer beats once it read the row asking cancels nothin
   const request = await nextRequest(room)
   const read = me.store.get
   let asking = null
-  // the answer lands right after the cancel read the row
+  // she is in right after the cancel read the row
   me.store.get = async function (name, query) {
     const result = await read.call(this, name, query)
     if (name !== 'handles' || query !== room.id || asking) return result
     asking = result
     await accept(room, request)
-    await waitUntil(async () => (await read.call(this, name, query)).data?.encryptionKey)
+    await waitUntil(async () => (await read.call(this, name, query)).data?.state === 'in')
     return asking
   }
   t.is(await cero.cancel(me, invite), false, 'nothing was cancelled')
@@ -574,6 +574,69 @@ test('join: a cancel the answer beats once it read the row asking cancels nothin
   const joined = await joining
   t.is(joined.id, room.id, 'the join lands')
   await joined.close()
+})
+
+test('join: a cancel ends a join let in whose room is no longer reached', async (t) => {
+  const { me: host, testnet } = await ceroOpen(t)
+  const room = await open(host.team, { name: 'clinic' })
+  const invite = await cero.invite(room)
+  const { me } = await ceroOpen(t, { testnet })
+  // the room goes as the join enters it: nobody is left to seat this device
+  const entering = new Promise((resolve) => {
+    const enter = me._enter.bind(me)
+    me._enter = async (...args) => {
+      await host.close()
+      resolve()
+      return enter(...args)
+    }
+  })
+  const joining = open(me.team, invite).catch((e) => e)
+  await entering
+  t.is((await get(me.team, room.id)).data.state, 'joining', 'let in, not seated')
+  t.is(await cero.cancel(me, invite), true, 'cancelled')
+  t.is((await joining).code, 'CANCELLED', 'the open hears it')
+  const { data: row } = await get(me.team, room.id)
+  t.is(row.state, 'cancelled')
+  t.absent(row.encryptionKey, 'no key on its row')
+  t.is(me._joining.size, 0, 'and nothing goes on joining')
+})
+
+test('join: a cancel from her other device ends a join let in on this one whose room is no longer reached', async (t) => {
+  const { me: host, testnet } = await ceroOpen(t)
+  const room = await open(host.team, { name: 'clinic' })
+  const invite = await cero.invite(room)
+  const a = await ceroOpen(t, { testnet })
+  const b = await ceroOpen(t, { testnet, phrase: a.me.identity.toPhrase() })
+  await waitUntil(() => b.me.store.writable)
+  const entering = new Promise((resolve) => {
+    const enter = a.me._enter.bind(a.me)
+    a.me._enter = async (...args) => {
+      await host.close()
+      resolve()
+      return enter(...args)
+    }
+  })
+  const joining = open(a.me.team, invite).catch((e) => e)
+  await entering
+  await waitUntil(async () => (await get(b.me.team, room.id)).data?.state === 'joining')
+  t.is(await cero.cancel(b.me, invite), true, 'cancelled there')
+  t.is((await joining).code, 'CANCELLED', 'the open here hears it')
+  await waitUntil(() => a.me._joining.size === 0)
+  t.pass('and nothing goes on joining')
+})
+
+test('handles: a join stopped on this device leaves a row let in as it reads, and her cancel ends it', async (t) => {
+  const { me } = await ceroOpen(t)
+  await me.store.set('handles', standing('room', 'joining'))
+  const join = { invite: 'first', writer: null }
+  t.is(await me._over('room', CeroError.CANCELLED(), join), false, 'its own stop ends nothing')
+  t.is(
+    (await get(me.handles, 'room')).data.state,
+    'joining',
+    'the row is left to the device let in'
+  )
+  t.is(await me._over('room', CeroError.CANCELLED()), true, 'her cancel does')
+  t.is((await get(me.handles, 'room')).data.state, 'cancelled')
 })
 
 test('join: a cancel as the app closes reaches onerror with nothing', async (t) => {
@@ -2244,7 +2307,7 @@ test('devices: two devices of the identity that tell a room at the same moment r
 
 const MOVES = {
   asking: ['joining', 'denied', 'expired', 'cancelled'],
-  joining: ['in', 'denied'],
+  joining: ['in', 'denied', 'cancelled'],
   in: ['leaving', 'removed'],
   leaving: ['left', 'removed']
 }
@@ -2395,7 +2458,8 @@ test('handles: two devices of one identity that write conflicting states end on 
   await waitUntil(async () => (await get(b.me.handles, 'room')).data && b.me.store.writable)
 
   await b.me.network.suspend()
-  await a.me.store.set('handles', { id: 'room', state: 'joining' })
+  // two ends, neither of which the other may follow
+  await a.me.store.set('handles', { id: 'room', state: 'expired' })
   await b.me.store.set('handles', { id: 'room', state: 'cancelled', reason: 'app' })
   await b.me.network.resume()
 
@@ -2609,22 +2673,24 @@ test('handles: a launch keeps a cancel another device asked, and deletes a denie
   t.ok((await get(last.handles, 'young')).data, 'the younger one stays')
 })
 
-test('handles: a join nobody answered is cancelled at a launch once it is over 2 days old', async (t) => {
+test('handles: a join not in after 2 days, asking or let in, is cancelled at a launch', async (t) => {
   const { me, dir, testnet } = await ceroOpen(t)
   const day = 24 * 60 * 60 * 1000
-  for (const [id, days] of [
-    ['young', 1],
-    ['old', 3]
-  ]) {
-    await me.store.set('handles', standing(id, 'asking'))
-    const { data: row } = await me.store.get('handles', id)
-    await me.store.call('add-handle', { ...row, updatedAt: Date.now() - days * day })
+  for (const state of ['asking', 'joining']) {
+    for (const days of [1, 3]) {
+      const id = `${state}-${days}`
+      await me.store.set('handles', standing(id, state))
+      const { data: row } = await me.store.get('handles', id)
+      await me.store.call('add-handle', { ...row, updatedAt: Date.now() - days * day })
+    }
   }
   await me.close()
   const again = await cero(dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
-  t.is((await get(again.handles, 'young')).data.state, 'asking', 'one a day old still asks')
-  t.is((await get(again.handles, 'old')).data.state, 'cancelled', 'one 3 days old is cancelled')
+  for (const state of ['asking', 'joining']) {
+    t.is((await get(again.handles, `${state}-1`)).data.state, state, `${state} a day stays`)
+    t.is((await get(again.handles, `${state}-3`)).data.state, 'cancelled', `${state} 3 days ends`)
+  }
 })
 
 test('handles: a held cancel leaves the writer and the row of a join under another invite', async (t) => {

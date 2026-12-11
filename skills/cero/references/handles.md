@@ -146,7 +146,7 @@ await cero.cancel(me, invite) // give up for good: true when it cancelled one
 const { data: row } = await cero.get(me.room, id) // state: 'asking', 'joining', 'in', or how it ended
 ```
 
-A join nobody answered in 2 days is cancelled at a launch.
+`cero.cancel` ends a join that is `asking` or `joining`. One not in after 2 days is cancelled at a launch.
 
 A join the handle turns away rejects `DENIED` once a member who can invite is online, with
 `err.reason` saying why: `'revoked'`, `'spent'` for a single-use invite someone already used,
