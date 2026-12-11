@@ -334,7 +334,9 @@ export const local = {
     // received and handled, when: the row stays so a mirror announcing it again is ignored
     handled: uint,
     // sent: the message is sealed to the address; absent, it is in the clear and sealed to go out
-    sealed: bool
+    sealed: bool,
+    // sent, when: one nobody stored is given up once it is old
+    createdAt: int
   },
   environment: {
     channel: required(string)

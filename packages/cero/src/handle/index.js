@@ -39,8 +39,9 @@ import { extensionsOf } from '../extensions/index.js'
 export { Ref } from '../lib/refs.js'
 
 // `close`: how long one step of a close may run before onerror hears its name; the close waits for it all
-// the same. `carry`: how long a device leaves a promise to the device of hers it was made for
-export const durations = { close: 10000, carry: TIMEOUT }
+// the same. `carry`: how long a device leaves a promise to the device of hers it was made for. `file`: how long
+// a copy waits for the bytes of a file this device lacks
+export const durations = { close: 10000, carry: TIMEOUT, file: TIMEOUT }
 
 /**
  * @typedef {import('@cero-base/core/network').Network} Network
@@ -1111,7 +1112,11 @@ export class Handle extends ReadyResource {
     const blobs = new Blobs({ store: this.store.store, key: coreKey, encryptionKey })
     try {
       await blobs.ready()
-      return await blobs.get(blobId)
+      return await blobs.get(blobId, { timeout: durations.file })
+    } catch (err) {
+      // nobody who holds it is reachable: what copies it tries again at its next pass
+      if (err.code === 'REQUEST_TIMEOUT') throw CeroError.TIMEOUT(`file ${id}`)
+      throw err
     } finally {
       await blobs.close()
     }
@@ -1583,12 +1588,15 @@ export class Handle extends ReadyResource {
   // ends it for good from any device: its row reads cancelled, so no device and no restart carries it on
   /** @private */
   async _cancel(invite) {
-    const root = this.root
-    const id = hid.encode(Invite.parse(invite).key)
-    if (!(await root._over(id, CeroError.CANCELLED()))) return false
-    const join = root._joining.get(id)
+    return this.root._giveUp(hid.encode(Invite.parse(invite).key))
+  }
+
+  /** @private */
+  async _giveUp(id) {
+    if (!(await this._over(id, CeroError.CANCELLED()))) return false
+    const join = this._joining.get(id)
     if (join) {
-      root._stop(join, CeroError.CANCELLED())
+      this._stop(join, CeroError.CANCELLED())
       await join.done.catch(safetyCatch)
     }
     return true
@@ -1859,10 +1867,13 @@ export class Handle extends ReadyResource {
 
   // the rows that ended go, with their keypairs, once the app had `KEPT` to show why; a cancel sooner,
   // at a launch of the device that asked once a peer holds it: another device may yet owe it. A leaving
-  // nobody held in that time is given up the same way
+  // nobody held in that time is given up the same way, and a join nobody answered in it is cancelled
   /** @private */
   async _sweep() {
     const old = Date.now() - KEPT
+    for (const row of (await this.store.get('handles', { state: 'asking' })).data) {
+      if (row.updatedAt < old) await this._giveUp(row.id)
+    }
     const gone = []
     for (const state of SWEPT) {
       for (const row of (await this.store.get('handles', { state })).data) {
@@ -2490,9 +2501,10 @@ export class Handle extends ReadyResource {
   }
 }
 
-// the states a row ends in, and the one it leaves in, read through their index at launch, and how long one stays
+// the states a row ends in, and the one it leaves in, read through their index at launch
 const SWEPT = ['cancelled', 'denied', 'expired', 'removed', 'left', 'leaving']
-const KEPT = 30 * 24 * 60 * 60 * 1000
+// how long an ended row stays for the app to show why, and how long one waits on someone else
+const KEPT = 2 * 24 * 60 * 60 * 1000
 
 // how a join ends, as its row says it and as `open` throws it
 const OVER = { DENIED: 'denied', EXPIRED: 'expired', CANCELLED: 'cancelled' }

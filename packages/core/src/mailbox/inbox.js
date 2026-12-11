@@ -5,13 +5,13 @@ import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
 import { keyedTurn } from '../lib/wait.js'
+import { MAX_AGE } from '../lib/constants.js'
 import { purge } from '../network/purge.js'
 
 const NS = b4a.from('cero/mailbox')
 const READS = 16
 const PER_PEER = 4
 const QUEUED = 32
-const HANDLED_FOR = 30 * 24 * 60 * 60 * 1000
 const HANDLED = 65536
 const EPOCH = Date.UTC(2026, 0)
 const EMPTY = b4a.alloc(0)
@@ -37,13 +37,14 @@ export function keyPair(secret) {
 }
 
 /**
- * A handled row old enough to forget; one whose `handled` is no time is not.
+ * A time over MAX_AGE ago, so what waits on it is given up; a value that is no time is not.
  *
- * @param {import('./index.js').Mail} mail
+ * @param {number} [time]
+ * @param {number} [now]
  * @returns {boolean}
  */
-export function aged({ handled }) {
-  return isTime(handled) && Date.now() - handled >= HANDLED_FOR
+export function aged(time, now = Date.now()) {
+  return isTime(time, now) && now - time >= MAX_AGE
 }
 
 function exclusive(store, key, task) {
@@ -97,7 +98,7 @@ export async function trackErase(pending, store, key, live) {
 /**
  * Receives at the address a secret owns, direct from the sender or from a mirror. A message is
  * kept in `box` from before its block is read until `onmessage` resolves, as a row naming its
- * core, never the message, and its id stays there for HANDLED_FOR once handled; one that does not
+ * core, never the message, and its id stays there for MAX_AGE once handled; one that does not
  * open in time, or that `onmessage` resolves `false` on, is dropped.
  * A core the inbox fetched is erased once dropped, or once handled with `keep` false; one this
  * device held already is left alone, and so is one whose message is found at a start in a row
@@ -449,15 +450,15 @@ export class Inbox extends ReadyResource {
   /** @private */
   async _prune() {
     for (const [id, handled] of this._handled) {
-      if (this._handled.size <= HANDLED && Date.now() - handled < HANDLED_FOR) break
+      if (this._handled.size <= HANDLED && Date.now() - handled < MAX_AGE) break
       this._handled.delete(id)
       await this.box.del(id)
     }
   }
 }
 
-function isTime(handled) {
-  return handled > EPOCH && handled <= Date.now()
+function isTime(time, now = Date.now()) {
+  return time > EPOCH && time <= now
 }
 
 function idle(ids, mailById) {

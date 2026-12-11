@@ -95,8 +95,10 @@ function pack({ mirrors = [], keep = true, ...mail }) {
   return { ...mail, mirrors: b4a.concat(mirrors), erase: !keep }
 }
 
-function unpack({ id, address, message, mirrors, name, erase, fetched, handled, sealed }) {
+function unpack(row) {
+  const { id, address, message, mirrors, name, erase, fetched, handled, sealed, createdAt } = row
   const keys = []
   for (let i = 0; i < (mirrors?.byteLength || 0); i += 32) keys.push(mirrors.subarray(i, i + 32))
-  return { id, address, message, mirrors: keys, name, keep: !erase, fetched, handled, sealed }
+  const keep = !erase
+  return { id, address, message, mirrors: keys, name, keep, fetched, handled, sealed, createdAt }
 }

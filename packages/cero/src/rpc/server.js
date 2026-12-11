@@ -309,7 +309,7 @@ export class Server extends RPCServer {
         const { invite } = stream.data
         const onrequest = (id) => stream.write({ request: id })
         // as link() waits: the invite's lifetime, a denial ends it
-        if (!this._booting) await this._start({ invite, onrequest, recoveryTimeout: 0 })
+        if (!this._booting) await this._start({ invite, onrequest, replyTimeout: 0 })
         else {
           await this._booting
           await this._adopt(link(this.me, invite, { onrequest }))

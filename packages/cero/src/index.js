@@ -288,8 +288,8 @@ export async function link(me, invite, { onrequest } = {}) {
   if (!invite) throw CeroError.REQUIRED('invite')
   const device = Invite.parse(invite).data?.byteLength === 32
   if (!device) throw CeroError.INVALID_INVITE('not a device invite')
-  // the other device is in someone's other hand: the wait is the invite's lifetime, deny ends it
-  return swap(me, { invite, onrequest, recoveryTimeout: 0 })
+  // the other device is in someone's other hand: the wait for its reply is the invite's lifetime, deny ends it
+  return swap(me, { invite, onrequest, replyTimeout: 0 })
 }
 
 // Another identity comes in beside this one: `me` stays open and untouched until the new one has opened, so a
@@ -391,7 +391,8 @@ async function pendingLink(local) {
 
 // the root's join: this device, bare, knocks with the invite and waits for a device of the identity
 // to let it in. What it learns is kept in its joins row, so a killed launch resumes it
-async function ask(local, mailbox, spec, { invite, writer, onrequest, timeout, signal }, pending) {
+async function ask(local, mailbox, spec, opts, pending) {
+  const { invite, writer, onrequest, timeout, replyTimeout = timeout, signal } = opts
   const parsed = Invite.parse(invite ?? pending.invite)
   if (parsed.data?.byteLength !== 32) throw CeroError.INVALID_INVITE('not a device invite')
   const secret = pending?.device ?? Identity.randomKeyPair().secretKey
@@ -427,7 +428,7 @@ async function ask(local, mailbox, spec, { invite, writer, onrequest, timeout, s
         identity,
         spec,
         writer,
-        timeout,
+        timeout: replyTimeout,
         keep,
         signal
       })

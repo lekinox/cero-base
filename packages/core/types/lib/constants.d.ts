@@ -37,4 +37,5 @@ export declare const SPENT = "spent";
 export declare const ASKS = "owed";
 export declare const PASSES = "seats";
 export declare const MAX_PASS: number;
+export declare const MAX_AGE: number;
 export declare const WRITE_BUFFER: number;

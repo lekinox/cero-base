@@ -21,6 +21,8 @@ import {
   t
 } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
+import { decodeId } from '@cero-base/core/blobs/codec'
+import { durations } from '../../src/handle/index.js'
 import { profileSync, handleSync, bundled } from '../../src/extensions/index.js'
 import { mirror } from '../../src/extensions/mirror.js'
 import { makeTestnet, waitUntil, waitForConnection, fetch } from '../helpers/index.js'
@@ -952,6 +954,35 @@ test("profileSync: a reader's name reaches the room when her avatar is a file", 
     return data?.name === 'reader' ? data : null
   })
   t.is(m.avatar, null, 'a file is a write she has no seat for')
+})
+
+test('profileSync: a room closed here opens again when no device online holds the file its telling copies', async (t) => {
+  const errors = []
+  const built = await buildSpec(t, 'ps-unserved', fileSchema, fileSync)
+  const me = await openCero(t, built, { keepOpen: 0, onerror: (err) => errors.push(err.code) })
+  const room = await open(me.room)
+  await cero.close(room)
+  const { data: file } = await put(me.files, { data: b4a.from('avatar'), type: 'image/png' })
+  const { blobId } = decodeId(file.id)
+  // as when another device of hers put the file and went offline
+  await me.blobs.hyperblobs.core.clear(blobId.blockOffset, blobId.blockOffset + blobId.blockLength)
+  const waits = durations.file
+  durations.file = 50
+  t.teardown(() => {
+    durations.file = waits
+  })
+  const telling = new Promise((resolve) => {
+    const tell = me._tellRoom.bind(me)
+    me._tellRoom = (...args) => {
+      resolve()
+      return tell(...args)
+    }
+  })
+  await set(me.profile, { name: 'jb', avatar: file.id })
+  await telling
+  const again = await open(me.room, { id: room.id })
+  t.is(again.id, room.id, 'open, once the copy gave up')
+  t.ok(errors.includes('TIMEOUT'), 'which the app hears of')
 })
 
 test('profileSync: a file avatar set to null is cleared in the room for every member', async (t) => {
