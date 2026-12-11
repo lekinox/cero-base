@@ -1867,18 +1867,14 @@ export class Handle extends ReadyResource {
 
   // the rows that ended go, with their keypairs, once the app had `KEPT` to show why; a cancel sooner,
   // at a launch of the device that asked once a peer holds it: another device may yet owe it. A leaving
-  // nobody held within `WAITED` is given up the same way, and a join nobody answered in it is cancelled
+  // nobody held in that time is given up the same way, and a join nobody answered in it is cancelled
   /** @private */
   async _sweep() {
-    const waited = Date.now() - WAITED
-    for (const row of (await this.store.get('handles', { state: 'asking' })).data) {
-      if (row.updatedAt < waited) await this._giveUp(row.id)
-    }
     const old = Date.now() - KEPT
-    const gone = []
-    for (const row of (await this.store.get('handles', { state: 'leaving' })).data) {
-      if (row.updatedAt < waited) gone.push(row.id)
+    for (const row of (await this.store.get('handles', { state: 'asking' })).data) {
+      if (row.updatedAt < old) await this._giveUp(row.id)
     }
+    const gone = []
     for (const state of SWEPT) {
       for (const row of (await this.store.get('handles', { state })).data) {
         if (row.updatedAt < old) gone.push(row.id)
@@ -1904,9 +1900,9 @@ export class Handle extends ReadyResource {
         if (encryptionKey || (await this._asked(id, invite, writer))) this._start(invite, type)
       }
     }
-    const waited = Date.now() - WAITED
+    const old = Date.now() - KEPT
     for (const row of (await this.store.get('handles', { state: 'leaving' })).data) {
-      if (row.updatedAt >= waited) this._depart(row.type, row.id)
+      if (row.updatedAt >= old) this._depart(row.type, row.id)
     }
     // a join another device ended stops here
     for (const join of [...this._joining.values()]) {
@@ -2505,11 +2501,10 @@ export class Handle extends ReadyResource {
   }
 }
 
-// the states a row ends in, read through their index at launch, and how long one stays
-const SWEPT = ['cancelled', 'denied', 'expired', 'removed', 'left']
-const KEPT = 30 * 24 * 60 * 60 * 1000
-// how long a row waits on someone else: a leave for a device to hold it, a join for an answer
-const WAITED = 2 * 24 * 60 * 60 * 1000
+// the states a row ends in, and the one it leaves in, read through their index at launch
+const SWEPT = ['cancelled', 'denied', 'expired', 'removed', 'left', 'leaving']
+// how long an ended row stays for the app to show why, and how long one waits on someone else
+const KEPT = 2 * 24 * 60 * 60 * 1000
 
 // how a join ends, as its row says it and as `open` throws it
 const OVER = { DENIED: 'denied', EXPIRED: 'expired', CANCELLED: 'cancelled' }

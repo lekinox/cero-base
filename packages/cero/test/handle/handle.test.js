@@ -2561,7 +2561,7 @@ test('handles: a row is deleted while in or leaving, never while asking or joini
   }
 })
 
-test('handles: a launch keeps a cancel another device asked, and deletes a denied, expired, removed or left row once it is over 30 days old', async (t) => {
+test('handles: a launch keeps a cancel another device asked, and deletes a denied, expired, removed or left row once it is over 2 days old', async (t) => {
   const { me, dir, testnet } = await ceroOpen(t)
   const relaunch = async (was) => {
     await was.close()
@@ -2578,11 +2578,11 @@ test('handles: a launch keeps a cancel another device asked, and deletes a denie
   }
   await me.store.set('handles', standing('cancelled', 'cancelled'))
   await me.store.set('handles', { ...standing('denied', 'denied'), reason: 'full' })
-  await me.store.set('handles', { ...standing('month', 'denied'), reason: 'full' })
-  await aged(me.store, 'month', 29)
+  await me.store.set('handles', { ...standing('young', 'denied'), reason: 'full' })
+  await aged(me.store, 'young', 1)
   for (const state of ['expired', 'removed', 'left']) {
     await me.store.set('handles', standing(state, state))
-    await aged(me.store, state, 31)
+    await aged(me.store, state, 3)
   }
 
   const next = await relaunch(me)
@@ -2601,12 +2601,12 @@ test('handles: a launch keeps a cancel another device asked, and deletes a denie
     ['denied', 'full'],
     'a denied row stays, with its reason'
   )
-  t.is((await read('month'))?.state, 'denied', 'a denied row 29 days old stays')
-  await aged(next.store, 'denied', 31)
+  t.is((await read('young'))?.state, 'denied', 'a denied row a day old stays')
+  await aged(next.store, 'denied', 3)
 
   const last = await relaunch(next)
-  t.absent((await get(last.handles, 'denied')).data, 'and is gone over 30 days old')
-  t.ok((await get(last.handles, 'month')).data, 'the younger one stays')
+  t.absent((await get(last.handles, 'denied')).data, 'and is gone over 2 days old')
+  t.ok((await get(last.handles, 'young')).data, 'the younger one stays')
 })
 
 test('handles: a join nobody answered is cancelled at a launch once it is over 2 days old', async (t) => {
@@ -2639,7 +2639,7 @@ test('handles: a held cancel leaves the writer and the row of a join under anoth
   t.is((await get(me.handles, 'room')).data?.state, 'asking', 'and so does its row')
 })
 
-test('handles: a cancel no peer took goes at a launch once it is over 30 days old, and so does a request no peer took back', async (t) => {
+test('handles: a cancel no peer took goes at a launch once it is over 2 days old, and so does a request no peer took back', async (t) => {
   const { me, dir, testnet } = await ceroOpen(t)
   const retract = Handle.prototype._retract
   Handle.prototype._retract = async () => true
@@ -2653,7 +2653,7 @@ test('handles: a cancel no peer took goes at a launch once it is over 30 days ol
     return new Promise(() => {})
   }
   t.teardown(() => void (Pairing.cancel = cancel))
-  const at = Date.now() - 31 * 24 * 60 * 60 * 1000
+  const at = Date.now() - 3 * 24 * 60 * 60 * 1000
   await me.store.set('handles', standing('young', 'cancelled'))
   await me.store.set('handles', standing('old', 'cancelled'))
   const { data: row } = await me.store.get('handles', 'old')
@@ -2676,11 +2676,11 @@ test('handles: a cancel no peer took goes at a launch once it is over 30 days ol
   const again = await cero(dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
   t.ok((await get(again.handles, 'young')).data, 'a cancel still owed stays')
-  t.absent((await get(again.handles, 'old')).data, 'and goes over 30 days old')
+  t.absent((await get(again.handles, 'old')).data, 'and goes over 2 days old')
   const asked = async (id) => (await again.local.store.get('asks', id)).data
   await waitUntil(async () => !(await asked('old')))
   t.ok(await asked('young'), 'a request still announced stays')
-  t.absent(announced.includes('old'), 'and one over 30 days old goes unannounced')
+  t.absent(announced.includes('old'), 'and one over 2 days old goes unannounced')
 })
 
 test('handles: a request taken back is announced once, however often the rows move', async (t) => {

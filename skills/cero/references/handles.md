@@ -278,8 +278,8 @@ An app closed on the way goes on at its next launch, and a leave nobody held in 
 at one. Removed by someone else, the row reads `removed`, with
 the remover's id in `by`. A seat taken with an invite that had already ended, where this device
 could not see it yet, reads `removed` too, with no `by` and the `reason` its join would have been
-turned away with. A removal, and a join that ended `denied` or `expired`, stays 30 days so
-the app can show why, then goes at a launch; a cancelled join goes at a launch of the device that asked once the room holds the cancel, 30 days at most, and a leave
+turned away with. A removal, and a join that ended `denied` or `expired`, stays 2 days so
+the app can show why, then goes at a launch; a cancelled join goes at a launch of the device that asked once the room holds the cancel, 2 days at most, and a leave
 leaves no row. The app deletes an ended row whenever it likes, with `cero.del(me.room, id)`, and a
 new code joins again; a row still `in`, `leaving`, `asking` or `joining` is `REFUSED`. The last
 owner of a handle others are in gets `INVALID` from `cero.leave`, and nothing is written: make
