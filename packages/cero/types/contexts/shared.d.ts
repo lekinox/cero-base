@@ -28,6 +28,7 @@ declare class SharedContext extends Context {
     _begin(): void;
     _ready(): void;
     _seat(served?: number): Promise<void>;
+    _track(): void;
     _claim(served: any): Promise<void>;
     _arrive(): void;
     _carry(): Promise<void>;
