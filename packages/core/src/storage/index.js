@@ -238,6 +238,7 @@ export class Storage extends ReadyResource {
   watch(name, query) {
     this._guard()
     resolveRef(this._refMap, name)
+    query = clone(query)
     const { db } = this
     return subscribe({
       get: () => this.get(name, query),
@@ -256,7 +257,7 @@ export class Storage extends ReadyResource {
 
   /** @private */
   _read({ kind, col }, id) {
-    if (kind === SINGLE) return this.db.findOne(col, {})
+    if (kind === SINGLE) return this.db.get(col, {})
     return id == null ? null : this.db.get(col, { id })
   }
 

@@ -9,7 +9,6 @@ declare class Sync {
     _asked: boolean;
     _turns: WeakMap<WeakKey, any>;
     _marks: WeakMap<WeakKey, any>;
-    _keeps: WeakMap<WeakKey, any>;
     static sweep: {
         (ctx: any, ...args: any[]): any;
         start: (ctx: any, ...args: any[]) => any;
@@ -18,7 +17,9 @@ declare class Sync {
     run(ctx: any): Promise<void> | Promise<boolean>;
     _all(): Promise<void>;
     _update(ctx: any): Promise<import("@cero-base/core").SingleResult>;
-    _keep(ctx: any, fields: any): Promise<import("@cero-base/core").SingleResult>;
+    _keep({ id }: {
+        id: any;
+    }, fields: any): Promise<import("@cero-base/core").SingleResult>;
     _mark(ctx: any, { removed, mark }: {
         mark: any;
         removed: any;

@@ -4,18 +4,6 @@ export type Row = Record<string, unknown> & {
     index?: number;
 };
 /**
- * @typedef {Record<string, unknown> & { id: string, index?: number }} Row
- */
-/**
- * The order a collection reads in: by `index`. Sorting is stable, so rows with one index stay as the view
- * holds them, by id.
- *
- * @param {Row} a
- * @param {Row} b
- * @returns {number}
- */
-export declare function byIndex(a: Row, b: Row): number;
-/**
  * @param {{ diff: (col: string, opts: { from?: { key: Uint8Array, length: number } }) => AsyncIterable<{ left: Row | null, right: Row | null }> & { destroy: () => void } }} snapshot
  * @param {string} col
  * @param {{ key: Uint8Array, length: number } | null} from

@@ -21,11 +21,11 @@ async function bootstrapped(t) {
   return { db }
 }
 
-function reads(t, view) {
+function reads(t, view, path = '@cero/records') {
   const { find } = view
   const paths = []
   view.find = function (col, ...args) {
-    if (col.startsWith('@cero/records')) paths.push(col)
+    if (col.startsWith(path)) paths.push(col)
     return find.call(this, col, ...args)
   }
   t.teardown(() => (view.find = find))
@@ -97,6 +97,80 @@ test('get: filtered bounds compare strings even when byte order differs', async 
   }
 })
 
+test('get: repeated searches share one scan and return independent pages until a write', async (t) => {
+  const { db } = await bootstrapped(t)
+  const attachment = b4a.from('saved')
+  for (const id of ['c', 'a', 'b']) await db.put('messages', { id, text: 'Café ' + id, attachment })
+  const paths = reads(t, db.view, '@cero/messages')
+  const query = { search: 'cafe', fields: ['text'], limit: 1 }
+  const fields = ['text']
+  const reading = db.get('messages', { fields, search: 'cafe', limit: 2 })
+  fields[0] = 'id'
+  const first = await reading
+  t.is(first.total, 3)
+  first.data[0].attachment.fill(0)
+  first.data.pop()
+  const last = await db.get('messages', { ...query, reverse: true })
+  t.is(last.data[0].id, 'b')
+  t.is(last.total, 3)
+  last.data[0].text = 'edited'
+  const all = await db.get('messages', { ...query, limit: 3 })
+  t.alike(
+    all.data.map((row) => row.id),
+    ['c', 'a', 'b']
+  )
+  t.alike(all.data[0].attachment, attachment)
+  t.is(all.data[2].text, 'Café b')
+  t.alike(paths, ['@cero/messages'])
+  t.is((await db.get('messages', { ...query, fields })).total, 0)
+  t.is((await db.get('messages', { ...query, gt: 'b' })).total, 1)
+  t.is((await db.get('messages', query)).total, 3)
+  await db.set('messages', { id: 'c', text: 'gone' })
+  t.is((await db.get('messages', query)).data[0].id, 'a')
+  await db.del('messages', 'a')
+  t.is((await db.get('messages', query)).total, 1)
+  await db.put('messages', { id: 'd', text: 'cafe' })
+  t.is((await db.get('messages', query)).total, 2)
+})
+
+test('a search larger than the saved ID list keeps its entire result and order', async (t) => {
+  const { db } = await bootstrapped(t)
+  const ids = Array.from({ length: 65 }, (_, i) => String(i))
+  await db.tx(async (tx) => {
+    for (const id of ids) await tx.put('records', { id, text: 'match' })
+    await tx.put('messages', { id: 'other', text: 'match' })
+  })
+  const query = { search: 'match', fields: ['text'] }
+  const paths = reads(t, db.view)
+  t.is((await db.get('messages', query)).total, 1)
+  t.is((await db.get('records', { ...query, limit: 0 })).total, ids.length)
+  const all = await db.get('records', { ...query, reverse: true })
+  t.alike(
+    all.data.map((row) => row.id),
+    ids.toReversed()
+  )
+  t.is(paths.length, 2, 'large searches do not retain their keys')
+})
+
+test('exact totals follow the view and only count a whole collection once', async (t) => {
+  const { db } = await bootstrapped(t)
+  for (const id of ['c', 'a', 'b']) await db.put('records', { id, text: id })
+  const paths = reads(t, db.view)
+  const query = { limit: 1, total: true }
+  const first = await db.get('records', query)
+  const last = await db.get('records', { ...query, reverse: true, limit: 2 })
+  t.alike([first.total, last.total], [3, 3])
+  t.alike([first.data[0].id, last.data[0].id], ['c', 'b'])
+  t.is(paths.filter((path) => path === '@cero/records').length, 1)
+  t.is((await db.get('records', { ...query, lt: 'c' })).total, 2)
+  t.is((await db.get('records', { ...query, limit: 0 })).total, 3)
+  t.is((await db.get('records', { limit: 1 })).total, null)
+  await db.del('records', 'b')
+  t.is((await db.get('records', query)).total, 2)
+  await db.put('records', { id: 'd', text: 'd' })
+  t.is((await db.get('records', query)).total, 3)
+})
+
 test('get: a watched collection already has the rows and total of an ordered page', async (t) => {
   const { db } = await bootstrapped(t)
   for (const id of ['c', 'a', 'b']) await db.put('records', { id, text: id })
@@ -123,6 +197,95 @@ test('get: a watched collection already has the rows and total of an ordered pag
   )
   t.is((await db.get('records', { limit: 5 })).total, 2)
   t.alike(paths, [])
+})
+
+test('a filtered watch shares its matches across pages until the last reader leaves', async (t) => {
+  const { db } = await bootstrapped(t)
+  for (const id of ['c', 'a', 'b']) await db.put('records', { id, text: 'Café ' + id })
+  const paths = reads(t, db.view)
+  const query = { search: 'cafe', fields: ['text'] }
+  const first = db.watch('records', { ...query, limit: 1 })
+  const last = db.watch('records', { fields: ['text'], search: 'cafe', reverse: true, limit: 2 })
+  t.teardown(() => {
+    first.destroy()
+    last.destroy()
+  })
+  const [a, b] = await Promise.all(
+    [first, last].map((stream) => stream[Symbol.asyncIterator]().next())
+  )
+  t.is(a.value.data[0].id, 'c')
+  t.is(b.value.data[0].id, 'b')
+  a.value.data[0].text = 'edited'
+  const page = await db.get('records', { ...query, limit: 2, total: true })
+  t.is(page.total, 3)
+  t.is(page.data[0].text, 'Café c')
+  page.data[1].text = 'changed'
+  t.is(b.value.data[1].text, 'Café a')
+  first.destroy()
+  await db.set('records', { id: 'a', text: 'other' })
+  await db.del('records', 'b')
+  const result = await db.get('records', query)
+  t.is(result.total, 1)
+  t.is(result.data[0].id, 'c')
+  t.alike(paths, ['@cero/records'], 'one initial scan for both streams and every page')
+  last.destroy()
+  await db.get('records', query)
+  t.is(paths.length, 2, 'the last destroy releases the list')
+})
+
+test('a watch keeps its original fields and never supplies a different filter', async (t) => {
+  const { db } = await bootstrapped(t)
+  await db.put('records', { id: 'match', text: 'other' })
+  await db.put('records', { id: 'other', text: 'match' })
+  const fields = ['text']
+  const stream = db.watch('records', { fields, search: 'match' })
+  t.teardown(() => stream.destroy())
+  fields[0] = 'id'
+  const first = (await stream[Symbol.asyncIterator]().next()).value
+  t.is(first.data[0].id, 'other')
+  const byId = await db.get('records', { fields, search: 'match' })
+  t.is(byId.data[0].id, 'match')
+  await db.put('records', { id: 'new', text: 'match' })
+  t.is((await db.get('records', { search: 'match', fields: ['text'] })).total, 2)
+  t.is((await db.get('records', { search: 'other', fields: ['text'] })).total, 1)
+})
+
+test('reads and watches keep byte and non-finite filters separate from null', async (t) => {
+  const { db } = await bootstrapped(t)
+  const attachment = b4a.from('saved')
+  await db.put('messages', { id: 'plain', text: 'plain' })
+  await db.put('messages', { id: 'file', text: 'file', attachment })
+  const reading = db.get('messages', { search: 'file', attachment })
+  const plain = db.watch('messages', { attachment: null })
+  const file = db.watch('messages', { attachment })
+  t.teardown(() => {
+    plain.destroy()
+    file.destroy()
+  })
+  attachment.fill(0)
+  t.is((await reading).data[0]?.id, 'file')
+  const ids = async (stream) =>
+    (await stream[Symbol.asyncIterator]().next()).value.data.map((row) => row.id)
+  t.alike(await ids(plain), ['plain'])
+  t.alike(await ids(file), ['file'])
+  t.is((await db.get('messages', { attachment: NaN })).total, 0)
+  t.is((await db.get('messages', { attachment })).total, 0)
+})
+
+test('single records use their key even with a watch and after deletion', async (t) => {
+  const { db } = await bootstrapped(t)
+  const scans = reads(t, db.view, '@cero/profile')
+  const stream = db.watch('profile')
+  t.teardown(() => stream.destroy())
+  const iter = stream[Symbol.asyncIterator]()
+  t.alike((await iter.next()).value, { data: null })
+  await db.set('profile', { name: 'first', avatar: b4a.from('saved') })
+  const { data } = (await iter.next()).value
+  data.avatar.fill(0)
+  t.alike((await db.get('profile')).data.avatar, b4a.from('saved'))
+  await db.del('profile')
+  t.alike((await iter.next()).value, { data: null })
+  t.alike(scans, [])
 })
 
 test('watch: editing a result cannot corrupt another reader or hide a deletion', async (t) => {

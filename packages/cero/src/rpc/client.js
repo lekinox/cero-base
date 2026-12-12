@@ -246,31 +246,26 @@ const HERE = {
   watch({ ctx, name, local, store }, query) {
     if (!store) return remote(ctx, name, local, query)
     const source = store.watch(name)
-    if (!query?.changes) return ctx.own(source)
-    const stream = new Snapshots({ changes: true, predestroy: () => source.destroy() })
-    source.on('data', (item) => stream.add(item))
-    return ctx.own(stream)
+    return ctx.own(query?.changes ? new Snapshots({ changes: true }).follow(source) : source)
   }
 }
 
 function remote(ctx, name, local = false, query) {
-  const { changes, ...rows } = typeof query === 'object' ? { ...query } : {}
-  const plain = typeof query === 'object' && query ? rows : query
+  const list = query && typeof query === 'object'
+  const { changes, ...rows } = list ? query : {}
+  const plain = list ? rows : query
   const asked = plain === undefined ? null : c.encode(c.any, plain)
   const wire = ctx[CLIENT].rpc.watch({ handle: ctx.id, ref: name, local, query: asked })
-  const stream = new Snapshots({ changes, predestroy: () => wire.destroy() })
-  let list = []
-  wire.on('data', ({ data, start, drop }) => {
+  let held = []
+  const decode = ({ data, start, drop }) => {
     const item = c.decode(c.any, data)
     if (Array.isArray(item.data)) {
-      list = replace(list, start, drop, item.data)
-      item.data = list.slice()
+      held = replace(held, start, drop, item.data)
+      item.data = held.slice()
     }
-    stream.add(item)
-  })
-  wire.on('error', (err) => stream.destroy(err.code === 'CHANNEL_CLOSED' ? null : err))
-  wire.on('close', () => stream.destroy())
-  return stream
+    return item
+  }
+  return new Snapshots({ changes }).follow(wire, decode, 'CHANNEL_CLOSED')
 }
 
 function follow(me, messaging, onerror) {

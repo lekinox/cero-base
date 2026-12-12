@@ -344,7 +344,7 @@ export function makeDispatcher({
   const isSingle = (name) => refs[name]?.kind === SINGLE
   const verbOf = (name) => refs[name]?.verb || name
   const storedOf = (view, name, id) =>
-    isSingle(name) ? view.findOne(col(name), {}) : rowOf(view, col(name), id)
+    isSingle(name) ? view.get(col(name), {}) : rowOf(view, col(name), id)
 
   function encode(route, value, stamp) {
     if (route !== upgrade) {
