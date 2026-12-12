@@ -92,7 +92,7 @@ export declare function bindings(webrtc?: Bindings | null): Bindings | null;
 export declare class Media {
     webrtc: Bindings;
     /** @type {MediaStream | null} The camera and microphone. */
-    _camera: MediaStream | null;
+    camera: MediaStream | null;
     /** @type {MediaStream | null} */
     screen: MediaStream | null;
     _muted: {

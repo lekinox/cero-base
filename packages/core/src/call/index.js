@@ -124,10 +124,10 @@ export class Bridge extends EventEmitter {
     /** The local port media last came from; 0 before any. */
     this.sender = 0
     /** @type {import('udx-native/lib/socket.js')} */
-    this._socket = udx.createSocket()
-    this._socket.bind(0, HOST)
+    this.socket = udx.createSocket()
+    this.socket.bind(0, HOST)
     /** @type {number} The port to send media to. */
-    this.port = this._socket.address().port
+    this.port = this.socket.address().port
     /** @private */
     this._key = key
     /** @private */
@@ -147,11 +147,11 @@ export class Bridge extends EventEmitter {
     /** @private */
     this._onclose = () => this.close()
     link.ids.add(key)
-    this._socket.on('message', (datagram, { host, port }) => {
+    this.socket.on('message', (datagram, { host, port }) => {
       if (host !== HOST) return
       if (port !== this.sender) {
         this.sender = port
-        for (const queued of this._in) this._socket.trySend(queued, port, HOST)
+        for (const queued of this._in) this.socket.trySend(queued, port, HOST)
         this._in = []
       }
       if (this._routed) this._forward(datagram)
@@ -187,7 +187,7 @@ export class Bridge extends EventEmitter {
   /** @returns {Promise<void>} Resolves once the socket is closed. */
   close() {
     if (this._closing) return this._closing
-    this._closing = this._socket.close().catch(safetyCatch)
+    this._closing = this.socket.close().catch(safetyCatch)
     this.closed = true
     this.stream.off('close', this._onclose)
     this._mux.unpair({ protocol: PROTOCOL, id: this.id })
@@ -242,7 +242,7 @@ export class Bridge extends EventEmitter {
 
   /** @private */
   _inbound(datagram) {
-    if (this.sender) this._socket.trySend(datagram, this.sender, HOST)
+    if (this.sender) this.socket.trySend(datagram, this.sender, HOST)
     else keep(this._in, datagram, DATAGRAMS)
   }
 

@@ -1221,7 +1221,7 @@ test('media: a muted microphone says 0 once and is not read; unmuted, it speaks 
   media.update(row(true))
   await waitUntil(() => said.at(-1)[0] === 2)
   t.pass('so does a microphone its row shows muted, and on again')
-  const camera = media._camera
+  const camera = media.camera
   media.share(null)
   await waitUntil(() => media._sampling === null && said.at(-1)[0] === 0)
   media.share(camera)

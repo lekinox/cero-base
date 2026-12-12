@@ -1,6 +1,6 @@
 import { Pairing } from '@cero-base/core';
 declare class Members extends Pairing {
-    _context: any;
+    context: any;
     _looks: Map<any, any>;
     _watching: Set<any>;
     _turn: number;

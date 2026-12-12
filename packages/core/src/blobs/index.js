@@ -43,7 +43,7 @@ export class Blobs extends ReadyResource {
     /** @type {import('hypercore') | null} */
     this.core = null
     /** @type {import('hyperblobs') | null} */
-    this._hyperblobs = null
+    this.hyperblobs = null
   }
 
   /**
@@ -86,15 +86,15 @@ export class Blobs extends ReadyResource {
     this.core = this._ns.get(opts)
     await this.core.ready()
 
-    this._hyperblobs = new Hyperblobs(this.core)
-    await this._hyperblobs.ready()
+    this.hyperblobs = new Hyperblobs(this.core)
+    await this.hyperblobs.ready()
 
     if (this.network) this.network.attach(this.core)
   }
 
   /** @private */
   async _close() {
-    if (this._hyperblobs) await this._hyperblobs.close()
+    if (this.hyperblobs) await this.hyperblobs.close()
     if (this.core) await this.core.close()
     if (this._ns) await this._ns.close()
   }
@@ -108,7 +108,7 @@ export class Blobs extends ReadyResource {
   async put(input) {
     this._guard()
     if (input == null) throw CeroError.REQUIRED('input')
-    if (b4a.isBuffer(input)) return this._hyperblobs.put(b4a.toBuffer(input))
+    if (b4a.isBuffer(input)) return this.hyperblobs.put(b4a.toBuffer(input))
     if (isReadable(input)) return this._putStream(input)
     throw CeroError.INVALID('input must be a buffer or a Readable stream')
   }
@@ -122,7 +122,7 @@ export class Blobs extends ReadyResource {
    */
   async get(blobId, opts) {
     this._guard()
-    return this._hyperblobs.get(blobId, opts)
+    return this.hyperblobs.get(blobId, opts)
   }
 
   /**
@@ -134,7 +134,7 @@ export class Blobs extends ReadyResource {
    */
   createReadStream(blobId, opts) {
     this._guard()
-    return this._hyperblobs.createReadStream(blobId, opts)
+    return this.hyperblobs.createReadStream(blobId, opts)
   }
 
   /**
@@ -145,7 +145,7 @@ export class Blobs extends ReadyResource {
    */
   async clear(blobId) {
     this._guard()
-    await this._hyperblobs.clear(blobId)
+    await this.hyperblobs.clear(blobId)
   }
 
   /**
@@ -154,7 +154,7 @@ export class Blobs extends ReadyResource {
    * @private
    */
   async _putStream(input) {
-    const ws = this._hyperblobs.createWriteStream()
+    const ws = this.hyperblobs.createWriteStream()
     await new Promise((resolve, reject) => {
       input.on('error', reject)
       ws.on('error', reject)
