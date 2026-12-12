@@ -98,8 +98,8 @@ class Line extends Lanes {
     await call(this._shared.callEnd, { call: (await this._seat()).call })
   }
 
-  held() {
-    return this._shared.database.held()
+  waitHeld() {
+    return this._shared.database.waitHeld()
   }
 
   send(id, port, data) {

@@ -13,7 +13,7 @@ const leaving = Tasks.tasked(async function leave(ctx) {
   const { data: listed } = await get(me.handles, ctx.id)
   const old = listed?.state === 'leaving' && listed.updatedAt < Date.now() - ENDED_KEPT
   await removeYou(ctx)
-  if (!old && !(await alone(ctx))) await ctx.database.held()
+  if (!old && !(await alone(ctx))) await ctx.database.waitHeld()
   await del(me.handles, ctx.id)
   if (old) await del(me.local['handle-keypairs'], ctx.id)
   await ctx.close({ all: true })
@@ -32,7 +32,7 @@ async function removeDevice(me) {
   const mine = devices.find((device) => device.id === me.device.id)
   if (mine && devices.length === 1) throw CeroError.INVALID('last device')
   if (mine) await del(me.devices, mine.id)
-  return me.database.held()
+  return me.database.waitHeld()
 }
 
 const removing = new WeakMap()
@@ -43,7 +43,8 @@ function removeYou(ctx) {
     const { handles } = ctx.entry.me
     const began = (await get(handles, ctx.id)).data?.state === 'leaving'
     if (!began) await set(handles, { id: ctx.id, state: 'leaving' })
-    if (!(await ctx.database.removed(you))) await del(ctx.members, you)
+    const { status } = (await ctx.database.getMember(you)) ?? {}
+    if (status !== 'removed' && status !== 'left') await del(ctx.members, you)
   }
   const running = removing.get(ctx) ?? remove().finally(() => removing.delete(ctx))
   removing.set(ctx, running)

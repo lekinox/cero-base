@@ -103,7 +103,7 @@ export declare class Rotation {
      * @param {{ stamp: number, commit: Uint8Array }} row
      * @returns {Uint8Array | null}
      */
-    held(row: {
+    getSecret(row: {
         stamp: number;
         commit: Uint8Array;
     }): Uint8Array | null;

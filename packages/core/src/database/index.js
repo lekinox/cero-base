@@ -75,6 +75,7 @@ const DRY_HOST = [
  * `unwritable`, `behind` (the database's version passed this build's contract).
  *
  * @typedef {Record<string, unknown>} Row  A row, fields by name.
+ * @typedef {{ status: 'member' | 'removed' | 'left', by: string | null, keys: { removed: Uint8Array[], standing: Uint8Array[] } }} Membership  How a member stands, read with her row.
  * @typedef {{ data: Row | null }} SingleResult
  * @typedef {{ data: Row[], total: number | null, size: number }} ListResult  `total` is null when a limited read skipped the full count — pass `{ total: true }` to force it.
  * @typedef {{ id?: string, index?: number, gt?: string, gte?: string, lt?: string, lte?: string, reverse?: boolean, limit?: number, search?: string, fields?: string[], total?: boolean }} Query
@@ -663,31 +664,24 @@ export class Database extends ReadyResource {
   }
 
   /**
-   * Whether a member is out for good, as this device has seen it: `'removed'` by another member, `'left'` on her
-   * own, or null while she is a member, never was one, or her going has not reached this device. A member let in
-   * again after is a member: null.
+   * A member as this device has seen her: her row, with `status`, `'member'`, `'removed'` by another member or
+   * `'left'` on her own, with `by`, who removed her, and with `keys`, the device keys her devices reported here
+   * as `removed` and `standing`, 32 bytes each. One removed or gone has no row left: `id` alone. Null for one
+   * who never was a member, or whose going has not reached this device.
    *
    * @param {string} memberId
-   * @returns {Promise<'removed' | 'left' | null>}
+   * @returns {Promise<(Row & Membership) | null>}
    */
-  async removed(memberId) {
+  async getMember(memberId) {
     this.guard()
-    if ((await this.get('members', memberId)).data) return null
-    if (await this._vget(REMOVALS, memberId)) return 'removed'
-    return (await this._vget(REMOVALS, leftId(memberId))) ? 'left' : null
-  }
-
-  /**
-   * What a member's devices told this database of her device keys, 32 bytes each: those removed, and those that
-   * stand.
-   *
-   * @param {string} memberId
-   * @returns {Promise<{ removed: Uint8Array[], standing: Uint8Array[] }>}
-   */
-  async told(memberId) {
-    this.guard()
-    const row = await this._vget(REMOVALS, toldId(memberId))
-    return { removed: keysOf(row?.removed), standing: keysOf(row?.standing) }
+    const { data: row } = await this.get('members', memberId)
+    const out = row ? null : await this._vget(REMOVALS, memberId)
+    const left = row || out ? null : await this._vget(REMOVALS, leftId(memberId))
+    if (!row && !out && !left) return null
+    const told = await this._vget(REMOVALS, toldId(memberId))
+    const keys = { removed: keysOf(told?.removed), standing: keysOf(told?.standing) }
+    const status = row ? 'member' : out ? 'removed' : 'left'
+    return { ...(row ?? { id: memberId }), status, by: out?.by ?? null, keys }
   }
 
   /**
@@ -695,61 +689,47 @@ export class Database extends ReadyResource {
    *
    * @returns {Promise<Uint8Array[]>}
    */
-  async removals() {
+  async getRemovedKeys() {
     this.guard()
     const rows = await this.view.find(`@${this.ns}/${REMOVALS}`, {}).toArray()
     return rows.filter((row) => !row.id.includes(':')).map((row) => hid.decode(row.id))
   }
 
   /**
-   * Who removed a member, from the record of her removal: null while none reached this device, and
-   * for one who left on her own.
+   * Resolves true once another device or a mirror holds every block this device wrote. With `applied`, once a
+   * device seated here, other than this one and those whose keys are in `except`, wrote a node this view
+   * applied with every block this device wrote in its causal past: a peer that only holds those blocks may be
+   * a removed device, which passes them on to no one. False when `timeout` ends first; 0 is no limit.
    *
-   * @param {string} memberId
-   * @returns {Promise<{ by: string | null } | null>}
-   */
-  async removal(memberId) {
-    if ((await this.removed(memberId)) !== 'removed') return null
-    return { by: (await this._vget(REMOVALS, memberId)).by ?? null }
-  }
-
-  /**
-   * Resolves once another device or a mirror holds every block this device wrote.
-   *
-   * @returns {Promise<void>}
-   */
-  async held() {
-    this.guard()
-    const core = this.bee.local
-    const { length } = core
-    if (core.remoteContiguousLength >= length) return
-    await awaitEvent(core, ['remote-contiguous-length'], () => {
-      if (this.closing || core.closed) throw CeroError.CLOSED('Database')
-      return core.remoteContiguousLength >= length ? null : undefined
-    })
-  }
-
-  /**
-   * Whether a device seated here, other than this one and those whose keys are `removed`, wrote a
-   * node this view applied with every block this device wrote in its causal past, within `timeout`.
-   * A peer that only holds those blocks may be a removed device, which passes them on to no one.
-   *
-   * @param {Uint8Array[]} removed
-   * @param {number} timeout
+   * @param {{ applied?: boolean, except?: Uint8Array[], timeout?: number }} [opts]
    * @returns {Promise<boolean>}
    */
-  async heard(removed, timeout) {
+  async waitHeld({ applied = false, except = [], timeout = 0 } = {}) {
     this.guard()
-    const { length } = this
-    if (length === 0) return true
+    const late = { timeout, coalesce: applied, onTimeout: () => false }
+    const core = this.bee.local
+    const { length } = applied ? this : core
+    if (applied && length === 0) return true
+    if (applied) {
+      return awaitEvent(
+        this,
+        ['update'],
+        async () => {
+          if (this.closing || this.closed) throw CeroError.CLOSED('Database')
+          return (await this._heard(except, length)) ? true : undefined
+        },
+        late
+      )
+    }
+    if (core.remoteContiguousLength >= length) return true
     return awaitEvent(
-      this,
-      ['update'],
-      async () => {
-        if (this.closing || this.closed) throw CeroError.CLOSED('Database')
-        return (await this._heard(removed, length)) ? true : undefined
+      core,
+      ['remote-contiguous-length'],
+      () => {
+        if (this.closing || core.closed) throw CeroError.CLOSED('Database')
+        return core.remoteContiguousLength >= length ? true : undefined
       },
-      { timeout, coalesce: true, onTimeout: () => false }
+      late
     )
   }
 
@@ -1068,7 +1048,7 @@ export class Database extends ReadyResource {
       if (entry.entropy?.byteLength !== 32) continue
       const row = rows.find((r) => r.stamp === entry.stamp)
       if (!row) this.rotation.keep(entry, from)
-      if (!row?.commit || this.rotation.held(row)) continue
+      if (!row?.commit || this.rotation.getSecret(row)) continue
       if (!b4a.equals(crypto.hash(entry.entropy), row.commit)) continue
       this.keyring.add(entry.stamp, entry.entropy, entry.epoch)
       added = true
@@ -1079,18 +1059,29 @@ export class Database extends ReadyResource {
   }
 
   /**
-   * @returns {Promise<boolean>} Whether this device asked for keys it lacks and its ask still stands.
+   * How this database stands on this device: `writable`, `behind`, how many versions this release is behind
+   * what it applied, `version`, `epoch`, the key it writes under, and `owed`, whether this device asked for
+   * keys it lacks and its ask still stands.
+   *
+   * @returns {Promise<{ writable: boolean, behind: number, version: number, epoch: number, owed: boolean }>}
    */
-  async owed() {
+  async getStatus() {
     this.guard()
-    return !!(await this._vget(ASKS, this._writerId))
+    const { current, seqs } = this.keyring
+    return {
+      writable: this.writable,
+      behind: this.behind || 0,
+      version: await this.dispatcher.version(this.view),
+      epoch: (current && seqs.get(current)) || 0,
+      owed: !!(await this._vget(ASKS, this._writerId))
+    }
   }
 
   /**
    * @returns {Promise<boolean>} Whether every device this database removed is out of the key this
    * device writes under: no rotation is owed, and this device holds the newest key.
    */
-  async rotated() {
+  async hasRotated() {
     this.guard()
     const owed = await this.view.get(`@${this.ns}/${COUNTERS}`, { name: OWED })
     return !owed?.value && !(await this.rotation.lacks())

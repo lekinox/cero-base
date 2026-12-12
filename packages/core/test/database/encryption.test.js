@@ -1089,7 +1089,7 @@ test('rotate: a key sealed to a seat nobody took yet owes no other, and the key 
   await a.db.call('add-invite', { ...seat, id: 'seat', keys: key })
   await a.db.rotate()
   const seq = a.db.keyring.seq
-  t.ok(await a.db.rotated(), 'sealed to the devices the seat names, nothing more is owed')
+  t.ok(await a.db.hasRotated(), 'sealed to the devices the seat names, nothing more is owed')
   // the key check runs after every update: one that found a rotation owed here would rotate on and on
   for (const text of ['one', 'two', 'three']) {
     await a.db.put('messages', { text })
@@ -2040,7 +2040,7 @@ test('rotate: a rotation set aside is never the newest key: a device it was not 
   await waitFor(async () => (await epochRows(other.db)).some((r) => r.stamp === 888))
   t.is(await other.db.rotation.lacks(), false)
   await other.db.rotation._audit()
-  t.is(await other.db.owed(), false, 'no ask')
+  t.is((await other.db.getStatus()).owed, false, 'no ask')
 })
 
 test('rotate: blocks met under a thousand stamps no row holds leave at most the cap remembered, and a stamp goes once its row lands', async (t) => {
@@ -2150,8 +2150,8 @@ test('rotate: a remover demoted while away rotates, sealed to two devices, and a
   // from the start: a key handed over quickly leaves its ask row in the view for one update only
   const owes = []
   kept.db.on('update', () =>
-    kept.db.owed().then(
-      (is) => owes.push(is),
+    kept.db.getStatus().then(
+      ({ owed }) => owes.push(owed),
       () => {}
     )
   )
@@ -2217,7 +2217,7 @@ test('rotate: a remover demoted while away rotates, sealed to two devices, and a
   await waitFor(async () => (await texts(kept.db)).includes('after'), { timeout: 30000 })
   t.pass('and what comes after')
   t.ok(owes.includes(true), 'owed while it waited')
-  await waitFor(async () => !(await kept.db.owed()))
+  await waitFor(async () => !(await kept.db.getStatus()).owed)
   t.pass('and no longer')
 })
 
@@ -2502,14 +2502,14 @@ test('ask: a device of a plain member left out of the newest key asks once, from
   await b.db.rotation._audit()
   await a.db.rotation._audit()
   t.alike(await asks(a.db), [], 'a device that opens the newest key asks for nothing')
-  t.is(await b.db.owed(), false)
+  t.is((await b.db.getStatus()).owed, false)
 
   await leftOut(a)
   await waitFor(async () => (await asks(a.db)).length === 1)
   const [row] = await asks(a.db)
   t.is(row.id, hid.encode(b.db.writerKey), 'its own device')
   t.alike(row.reply, Mailbox.getAddress(b.db.keyPair.secretKey), 'where its writer receives')
-  await waitFor(() => b.db.owed())
+  await waitFor(async () => (await b.db.getStatus()).owed)
   const { length } = b.db
   await b.db.rotation._audit()
   await b.db.rotation._audit()
@@ -2530,7 +2530,7 @@ test('ask: a device that only reads asks the same way, with no seat', async (t) 
   await waitFor(async () => (await asks(a.db)).length === 1)
   t.is((await asks(a.db))[0].id, hid.encode(r.db.writerKey))
   t.absent(r.db.writable, 'it took no seat to ask')
-  await waitFor(() => r.db.owed())
+  await waitFor(async () => (await r.db.getStatus()).owed)
   t.pass('and is owed its keys')
 })
 

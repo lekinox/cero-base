@@ -64,7 +64,7 @@ declare class Line extends Lanes {
     close(): any;
     ring(to: any): Promise<void>;
     finish(): Promise<void>;
-    held(): any;
+    waitHeld(): any;
     send(id: any, port: any, data: any): void;
     say(level: any): void;
     _flag(lane: any, on: any): Promise<void>;

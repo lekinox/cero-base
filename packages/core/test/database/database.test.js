@@ -2498,6 +2498,14 @@ test('replication: claim() — same identity, second device, admitted by A’s m
   t.ok(seen, 'a saw b row after claim')
 })
 
+test('replication: with nobody else there, a wait for what this device wrote ends false at its timeout', async (t) => {
+  const { db } = await makeDb(t)
+  await db.bootstrap({ name: 'alone' })
+  await db.put('messages', { text: 'unheard' })
+  t.is(await db.waitHeld({ timeout: 200 }), false, 'nobody holds it')
+  t.is(await db.waitHeld({ applied: true, timeout: 200 }), false, 'and nobody applied it')
+})
+
 test('replication: heard once another device writes over what this one wrote, not once a peer holds it, and never by a removed device', async (t) => {
   const testnet = await makeTestnet(t)
   const topic = randomTopic()
@@ -2513,15 +2521,21 @@ test('replication: heard once another device writes over what this one wrote, no
   )
 
   const { data: row } = await a.db.put('messages', { text: 'from-a' })
-  const removed = a.db.heard([seat.key], 30000)
-  await a.db.held()
+  const removed = a.db.waitHeld({ applied: true, except: [seat.key], timeout: 30000 })
+  await a.db.waitHeld()
   await waitFor(async () => (await b.db.get('messages', row.id)).data)
-  t.absent(await a.db.heard([], 500), 'a peer that holds it has not heard it')
+  t.absent(
+    await a.db.waitHeld({ applied: true, timeout: 500 }),
+    'a peer that holds it has not heard it'
+  )
 
-  const heard = a.db.heard([], 15000)
+  const heard = a.db.waitHeld({ applied: true, timeout: 15000 })
   await b.db.put('messages', { text: 'from-b' })
   t.ok(await heard, 'heard once the other device writes over it')
-  t.absent(await a.db.heard([seat.key], 1000), 'never by a removed device')
+  t.absent(
+    await a.db.waitHeld({ applied: true, except: [seat.key], timeout: 1000 }),
+    'never by a removed device'
+  )
   await a.db.close()
   t.absent(await removed.catch(() => false), 'and a wait cut short by a close hears nothing')
 })

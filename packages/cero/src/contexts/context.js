@@ -152,16 +152,16 @@ for (const name of RESOURCES) {
 function status(ctx) {
   const read = async () => {
     const { database, entry } = ctx
-    const { current, seqs } = database.keyring
+    const { writable, epoch, behind, version, owed } = await database.getStatus()
     const data = {
       role: (await get(ctx.members, ctx.identity.id)).data?.role ?? null,
-      writable: database.writable,
-      epoch: (current && seqs.get(current)) || 0,
+      writable,
+      epoch,
       suspended: entry.me.suspended,
-      behind: database.behind || 0,
-      version: await database.dispatcher.version(database.view),
+      behind,
+      version,
       nearby: entry.me.device.bluetooth?.state ?? null,
-      owed: await database.owed()
+      owed
     }
     return { data: ctx === entry.me ? data : { ...data, topic: b4a.toHex(database.discoveryKey) } }
   }
