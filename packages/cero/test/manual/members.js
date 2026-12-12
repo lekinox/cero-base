@@ -98,7 +98,7 @@ async function open(dir, opts, id, member) {
   const room = await cero.open(me.team, { id })
   const result = { open: now() - start }
   // the room's writers read into the device's topics row: a read before it ends waits for it
-  await me._indexing
+  await me.topics.store.follow()
   result.settled = now() - start
   result.rss = rss() - before
   result.cores = cores(me)
@@ -145,7 +145,7 @@ async function sync(dir, opts, invite) {
   // the next write is timed once the join has settled here: its request goes once the admin saw the keys read
   const own = hid.encode(room.database.writerKey)
   for await (const { data } of cero.watch(room.requests)) if (!data.some((r) => r.id === own)) break
-  await me._indexing
+  await me.topics.store.follow()
   result.settled = now() - start
   const { total } = await cero.get(room.members, { limit: 1, total: true })
   console.log(JSON.stringify({ ...result, members: total }))
@@ -173,7 +173,7 @@ if (mode === 'build') {
   ;({ me, ...result } = await sync(dir, opts, rest[1]))
 }
 // the pass over the changed rows has finished: the next launch has none to read
-await me._indexing
+await me.topics.store.follow()
 await me.close()
 await testnet?.destroy()
 console.log(JSON.stringify(result))
