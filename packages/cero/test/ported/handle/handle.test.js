@@ -49,7 +49,9 @@ import {
   openHandle,
   ceroOpen,
   addHandles,
-  refusedAtClaim
+  refusedAtClaim,
+  statusIn,
+  toldIn
 } from '../helpers/index.js'
 
 // ─── Phase 4: root getter, fileServer, blobs, files ops ─────────────────────
@@ -648,10 +650,10 @@ test('Handle: a removal heard as the root closes reaches onerror with nothing', 
   const { me } = await ceroOpen(t, { onerror: (err) => errors.push(err) })
   const room = await open(me.team, { name: 'clinic' })
   // the root closes while the room reads who removed this identity
-  room.database.removal = async () => {
+  room.database.getMember = async () => {
     me.close().catch(() => {})
     await waitUntil(() => me.database.closed)
-    return { by: me.identity.id }
+    return { id: me.identity.id, status: 'removed', by: me.identity.id }
   }
   let ousted = null
   // what the room writes to the root once it read it
@@ -1913,7 +1915,7 @@ const sits = async (room, peer) =>
 // what a room was told of the identity's device keys, once it names the removed one
 const toldOf = (room, removed) =>
   waitUntil(async () => {
-    const told = await room.database.told(room.identity.id)
+    const told = await toldIn(room.database, room.identity.id)
     return names(told.removed, deviceKey(removed)) ? told : null
   })
 
@@ -1957,9 +1959,9 @@ test('devices: an app closed as a rotation is carried to the root reports nothin
   await seats(a.me, 2)
   // the app closes between the last read of the carry and its write
   const { database: store } = a.me
-  const rotated = store.rotated.bind(store)
+  const rotated = store.hasRotated.bind(store)
   let closing = null
-  store.rotated = async () => {
+  store.hasRotated = async () => {
     const yes = await rotated()
     closing ||= a.me.close()
     await closing
@@ -2038,7 +2040,7 @@ test('devices: a removed device that never sat in a room holds no key the room w
   t.is(room.database.keyring.seq, 1, 'the room writes under a key minted after the removal')
 
   const tablet = await linkTo(t, a)
-  const told = () => room.database.told(room.identity.id)
+  const told = () => toldIn(room.database, room.identity.id)
   await waitUntil(async () => names((await told()).standing, deviceKey(tablet)))
   await put(room.messages, { text: 'later' })
   t.is(room.database.keyring.seq, 1, 'a room told only of a new device keeps its key')
@@ -2145,7 +2147,7 @@ test('devices: a room below the version that brings revoke is told nothing, and 
   await del(a.me.devices, phone.me.device.id)
   // no seat is deleted the old way: it stays until the type takes the removal
   t.ok(await sits(room, phone), 'its seat stays')
-  t.alike(await room.database.told(a.me.id), { removed: [], standing: [] }, 'with nothing told')
+  t.alike(await toldIn(room.database, a.me.id), { removed: [], standing: [] }, 'with nothing told')
 })
 
 test('devices: a root update tells the rooms a device has open', async (t) => {
@@ -2171,7 +2173,7 @@ test('devices: a room made after a removal holds it from its first batch, and ro
   await passed(a.me)
 
   const room = await open(a.me.team, { name: 'clinic' })
-  const told = await room.database.told(a.me.id)
+  const told = await toldIn(room.database, a.me.id)
   t.ok(names(told.removed, deviceKey(phone)), 'the removal is in the room')
   t.ok(names(told.standing, deviceKey(a)), 'with the device that stands')
   await a.me.sync()
@@ -2187,10 +2189,10 @@ test('devices: a room made while the root still owes the rotation of a removal r
   await seats(a.me, 2)
   a.me.database.rotation._rotate = () => Promise.reject(new Error('lost'))
   await del(a.me.devices, phone.me.device.id)
-  t.absent(await a.me.database.rotated(), 'the root owes its rotation')
+  t.absent(await a.me.database.hasRotated(), 'the root owes its rotation')
 
   const room = await open(a.me.team, { name: 'clinic' })
-  t.ok(names((await room.database.told(a.me.id)).removed, deviceKey(phone)), 'the removal is in')
+  t.ok(names((await toldIn(room.database, a.me.id)).removed, deviceKey(phone)), 'the removal is in')
   t.is(room.database.keyring.seq, 1, 'and the room writes under a key minted after it')
   t.ok(errors.length > 0, 'the failed rotation reported')
 })
@@ -2258,7 +2260,7 @@ test('devices: two devices of the identity that tell a room at once leave the sa
   t.ok(names(rows[0].standing, deviceKey(a)) && names(rows[0].standing, deviceKey(b)))
   await Promise.all([a.me.sync(), b.me.sync()])
   t.alike([room.database.length, mine.database.length], lengths, 'and neither tells again')
-  t.alike(await room.database.told(a.me.id), await mine.database.told(a.me.id))
+  t.alike(await toldIn(room.database, a.me.id), await toldIn(mine.database, a.me.id))
 })
 
 test('devices: two devices of the identity that tell a room at the same moment rotate it at most twice, and both read on', async (t) => {
@@ -2950,7 +2952,7 @@ test('leave: the row reads leaving, then is gone on every device of the identity
   }
   // an update that lands before the leaving reads the row as it stood
   for (const s of seen) t.alike(s.slice(s[0] === 'in' ? 1 : 0), ['leaving'], 'leaving, then gone')
-  t.is(await room.database.removed(a.identity.id), 'left', 'the room holds her leaving')
+  t.is(await statusIn(room.database, a.identity.id), 'left', 'the room holds her leaving')
 })
 
 test('leave: alone in the room, with nobody to hold the leaving, the row goes', async (t) => {
@@ -2968,11 +2970,11 @@ test('leave: with someone else in the room, the row waits for a device to hold t
   const joined = await open(me.team, await cero.invite(room))
   await waitUntil(async () => (await get(room.members, me.identity.id)).data)
   await host.close()
-  const held = joined.database.held.bind(joined.database)
+  const held = joined.database.waitHeld.bind(joined.database)
   const waiting = new Promise((resolve) => {
-    joined.database.held = () => {
-      resolve()
-      return held()
+    joined.database.waitHeld = (opts) => {
+      if (!opts?.applied) resolve()
+      return held(opts)
     }
   })
   await cero.leave(joined)
@@ -2988,11 +2990,11 @@ test('leave: someone accepted who has yet to take her seat may still hold the le
   const request = await nextRequest(room)
   await peer.me.close()
   await accept(room, request)
-  const held = room.database.held.bind(room.database)
+  const held = room.database.waitHeld.bind(room.database)
   const waiting = new Promise((resolve) => {
-    room.database.held = () => {
-      resolve()
-      return held()
+    room.database.waitHeld = (opts) => {
+      if (!opts?.applied) resolve()
+      return held(opts)
     }
   })
   await cero.leave(room)
@@ -3035,10 +3037,11 @@ test('leave: a leaving nobody held is given up at a launch once it is over 2 day
 
 test('leave: a row the app deletes while its removal is being read is not written again', async (t) => {
   const { room, a, onA } = await seatedTwins(t)
-  const removal = onA.database.removal.bind(onA.database)
-  onA.database.removal = async (id) => {
+  const getMember = onA.database.getMember.bind(onA.database)
+  onA.database.getMember = async (id) => {
     await a.me.database.del('handles', room.id)
-    return (await removal(id)) ?? { by: null }
+    const member = await getMember(id)
+    return { ...member, id, status: 'removed', by: member?.by ?? null }
   }
   await a.me.shared.markRemoved(onA)
   t.absent((await get(a.me.team, room.id)).data, 'deleted, and it stays deleted')
@@ -3051,14 +3054,14 @@ test('leave: an app closed while leaving goes on at the next launch', async (t) 
   const joined = await open(me.team, await cero.invite(room))
   await waitUntil(async () => (await get(room.members, me.identity.id)).data)
   // the rest of the leave is held: nobody holds her removal while this app runs
-  joined.database.held = () => new Promise(() => {})
+  joined.database.waitHeld = () => new Promise(() => {})
   await cero.leave(joined)
   t.is((await get(me.team, room.id)).data.state, 'leaving')
   await me.close()
   const again = await cero(dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
   await waitUntil(async () => !(await get(again.team, room.id)).data)
-  t.is(await room.database.removed(me.identity.id), 'left', 'the launch carried it out')
+  t.is(await statusIn(room.database, me.identity.id), 'left', 'the launch carried it out')
 })
 
 test('removed: a removal by an admin reads removed with her id in by, and the row keeps no key', async (t) => {
@@ -3151,7 +3154,7 @@ test('devices: a room where the identity only reads is told by a device of hers 
 
   await del(phone.me.devices, b.me.device.id)
   const told = await waitUntil(async () => {
-    const told = await room.database.told(b.me.id)
+    const told = await toldIn(room.database, b.me.id)
     return names(told.removed, deviceKey(b)) ? told : null
   })
   t.alike(told.standing, [deviceKey(phone)], 'told the key that stands')
@@ -3174,7 +3177,7 @@ test('devices: a room where the identity only reads is told by the device of her
   await b.me.sync()
   t.absent(seen.database.writable, 'a reader has no seat')
   const told = await waitUntil(async () => {
-    const told = await room.database.told(b.me.id)
+    const told = await toldIn(room.database, b.me.id)
     return names(told.removed, deviceKey(phone)) ? told : null
   })
   t.alike(told.standing, [deviceKey(b)], 'told the key that stands')
@@ -3201,7 +3204,7 @@ test('devices: a room the identity reads only from the removed device is told by
 
   await del(me.devices, phone.me.device.id)
   const told = await waitUntil(async () => {
-    const told = await news.database.told(me.id)
+    const told = await toldIn(news.database, me.id)
     return names(told.removed, deviceKey(phone)) ? told : null
   })
   t.alike(told.standing, [deviceKey(laptop)], 'told by the laptop')
@@ -3247,7 +3250,7 @@ test('devices: a room the identity only reads, told by a pass as its host drops 
   await phone.me.device.network.resume()
 
   const told = await waitUntil(async () => {
-    const told = await news.database.told(me.id)
+    const told = await toldIn(news.database, me.id)
     return names(told.removed, deviceKey(phone))
   }, 20000).catch(() => false)
   t.ok(told, 'the host hears the removal')
@@ -3294,7 +3297,7 @@ test('devices: a room the identity only reads, told by a pass that only the remo
   await host.me.device.network.resume()
 
   const told = await waitUntil(async () => {
-    const told = await news.database.told(me.id)
+    const told = await toldIn(news.database, me.id)
     return names(told.removed, deviceKey(phone))
   }, 20000).catch(() => false)
   t.ok(told, 'the host hears the removal')
@@ -3343,7 +3346,7 @@ test('devices: a room the identity only reads, open as its host and the removed 
   await phone.me.device.network.resume()
 
   const told = await waitUntil(async () => {
-    const told = await news.database.told(again.id)
+    const told = await toldIn(news.database, again.id)
     return names(told.removed, deviceKey(phone))
   }, 20000).catch(() => false)
   t.ok(told, 'the host hears the removal')
@@ -3402,17 +3405,17 @@ test('devices: a room no peer holds the telling of stays untold, and the next pa
   const me = await relaunch(t, laptop)
   await waitUntil(async () => (await me.database.get('handles', seen.id)).data?.state === 'in')
 
-  const { heard } = Database.prototype
+  const { waitHeld } = Database.prototype
   let tries = 0
-  Database.prototype.heard = async function (removed, timeout) {
+  Database.prototype.waitHeld = async function (opts) {
     const theirs = this === news.database || this === seen.database
-    if (theirs || !b4a.equals(this.key, news.database.key)) {
-      return heard.call(this, removed, timeout)
+    if (!opts?.applied || theirs || !b4a.equals(this.key, news.database.key)) {
+      return waitHeld.call(this, opts)
     }
     tries++
     throw new Error('nobody holds it')
   }
-  t.teardown(() => (Database.prototype.heard = heard))
+  t.teardown(() => (Database.prototype.waitHeld = waitHeld))
   await del(me.devices, phone.me.device.id)
   await waitUntil(() => tries >= 1)
   await me.device.tasks.flush()
@@ -3425,7 +3428,7 @@ test('devices: a room no peer holds the telling of stays untold, and the next pa
   const { data: told } = await me.device.storage.get('handle-keypairs', seen.id)
   t.absent(told?.told && b4a.equals(told.told, removed), 'nor does the pass count it')
 
-  Database.prototype.heard = heard
+  Database.prototype.waitHeld = waitHeld
   await me.sync()
   await passed(me)
   t.pass('the next pass tells it')
@@ -3486,7 +3489,7 @@ test('devices: a room below the version that brings revoke, where the identity o
   await phone.me.sync()
   await phone.me.device.tasks.flush()
   t.alike(errors, [], 'a reader there has nothing to tell it by')
-  t.alike(await room.database.told(b.me.id), { removed: [], standing: [] }, 'and tells nothing')
+  t.alike(await toldIn(room.database, b.me.id), { removed: [], standing: [] }, 'and tells nothing')
 
   await phone.me.close()
   // told at its next open, not by the launch: a build that brings the route starts no pass of its own
@@ -3590,7 +3593,11 @@ test('devices: a device its own root does not seat tells no room', async (t) => 
     return name === 'devices' ? { ...res, data: res.data.filter((row) => !out(row)) } : res
   }
   await mine.entry.me.sync(mine)
-  t.alike(await mine.database.told(phone.me.id), { removed: [], standing: [] }, 'it tells nothing')
+  t.alike(
+    await toldIn(mine.database, phone.me.id),
+    { removed: [], standing: [] },
+    'it tells nothing'
+  )
   t.ok(await sits(mine, phone), 'and keeps its seat until a device that stands tells')
 })
 
@@ -3604,7 +3611,7 @@ async function relaunch(t, peer, opts = {}) {
 
 // what a pass marks a room told with: the root's removed device keys, then those that stand
 async function lists(me) {
-  const removed = await me.database.removals()
+  const removed = await me.database.getRemovedKeys()
   const standing = (await get(me.devices)).data.flatMap((row) => row.key ?? [])
   return { removed, standing, told: b4a.concat([...removed, ...standing]) }
 }
@@ -3671,7 +3678,7 @@ async function toldAtOpen(t, a, ids, phone) {
     for (const id of ids) {
       const room = await open(again.team, { id })
       t.ok(
-        names((await room.database.told(again.id)).removed, deviceKey(phone)),
+        names((await toldIn(room.database, again.id)).removed, deviceKey(phone)),
         'the room was told'
       )
     }

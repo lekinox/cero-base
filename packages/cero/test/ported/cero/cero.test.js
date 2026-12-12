@@ -2609,7 +2609,7 @@ test('status: a room whose root is behind prunes no device from it', async (t) =
   await me.database.write([['upgrade', { version: me.database.version + 1 }]])
   await waitUntil(() => room.database.behind !== null || null)
   // the root, past this build, reads this device as removed
-  me.database.removals = async () => [me.identity.device.publicKey]
+  me.database.getRemovedKeys = async () => [me.identity.device.publicKey]
   await t.exception(me.sync(room), /BEHIND/, 'the room does not write')
   t.alike((await get(room.devices)).data, rows, 'a removal it cannot follow is not taken')
 })

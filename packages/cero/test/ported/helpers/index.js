@@ -163,6 +163,15 @@ export async function refusedAtClaim(t, root, team, invite, first) {
   return cero.open(team, invite).catch((err) => err)
 }
 
+// how a member stands in a database, and the device keys her devices reported there
+export async function statusIn(database, id) {
+  return (await database.getMember(id))?.status ?? null
+}
+
+export async function toldIn(database, id) {
+  return (await database.getMember(id))?.keys ?? { removed: [], standing: [] }
+}
+
 export async function waitUntil(fn, timeout = 30000, step = 50) {
   const deadline = Date.now() + timeout
   while (Date.now() < deadline) {

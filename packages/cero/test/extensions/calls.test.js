@@ -961,9 +961,9 @@ test('close: an app closing leaves its calls first', async (t) => {
   await cero.dial(b.room)
   await peersOf(one, 1)
   const { database: store } = b.room
-  const { held } = store
+  const { waitHeld: held } = store
   let asked = false
-  store.held = function () {
+  store.waitHeld = function () {
     asked = true
     return held.call(this)
   }

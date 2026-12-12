@@ -124,7 +124,8 @@ async function markRemoved(ctx, out = false) {
   const { me } = ctx.entry
   const { data: listed } = await get(me.handles, ctx.id)
   if (!listed || !['in', 'leaving'].includes(listed.state ?? 'in')) return
-  const removal = await ctx.database.removal(ctx.identity.id)
+  const member = await ctx.database.getMember(ctx.identity.id)
+  const removal = member?.status === 'removed' ? member : null
   const refusal = removal ? null : await refused(ctx)
   if (!removal && !refusal && !out) return
   const why = { by: removal?.by ?? null, reason: refusal?.reason ?? null }
@@ -167,7 +168,7 @@ function carry(ctx) {
     const epochs = c.encode(epochEntries, ctx.database.keyring.all())
     const { data: row } = await get(me.handles, ctx.id)
     if (!row || b4a.equals(row.epochs || b4a.alloc(0), epochs)) return
-    if (!(await me.database.rotated())) return
+    if (!(await me.database.hasRotated())) return
     await set(me.handles, { id: row.id, epochs })
   }
   const learn = async () => {
@@ -175,11 +176,11 @@ function carry(ctx) {
     if (row?.epochs) await ctx.database.learn(c.decode(epochEntries, row.epochs))
   }
   const quiet = (err) => err.code === 'CLOSED' || ctx.onerror(err)
-  const onepoch = () => save().catch(quiet)
+  const onEpoch = () => save().catch(quiet)
   const databases = [ctx.database, me.database]
-  databases.forEach((database) => database.on('epoch', onepoch))
+  databases.forEach((database) => database.on('epoch', onEpoch))
   const unlearn = me.database.onUpdate('handles', () => learn().catch(quiet))
-  return () => databases.forEach((database) => database.off('epoch', onepoch)) || unlearn()
+  return () => databases.forEach((database) => database.off('epoch', onEpoch)) || unlearn()
 }
 
 class SharedContexts {
