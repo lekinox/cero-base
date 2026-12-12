@@ -68,7 +68,6 @@ class SharedContext extends Context {
 
   _ready() {
     this.id ??= hid.encode(this.database.key)
-    this._stopWith(this.entry.me.topics.store.track(this))
     this._stopWith(this.pair.takeInvites())
   }
 
@@ -77,6 +76,10 @@ class SharedContext extends Context {
     if (this._joining && !database.writable) await this._carry()
     else if (!database.writable && database.length === 0) await this._claim(served)
     await this.entry.me.sync(this)
+  }
+
+  _track() {
+    this._stopWith(this.entry.me.topics.store.track(this))
   }
 
   async _claim(served) {
@@ -339,6 +342,7 @@ class SharedContexts {
     try {
       await context.ready()
       if (opts.id) await context._seat(opts.served)
+      context._track()
     } catch (err) {
       const turned = again && err.code === 'DENIED'
       const beside = turned && (await context._standBeside().catch(() => false))
