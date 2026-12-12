@@ -29,13 +29,21 @@ declare class Files {
     _key(stamp: any): any;
     _serve(entry: any, key: any): void;
     bytes(id: any): Promise<Uint8Array<ArrayBufferLike>>;
-    file(id: any): {
+    file(id: any, { blobId, type }?: {
+        coreKey: Uint8Array;
+        blobId: import("@cero-base/core/blobs/codec").RawBlobId;
+        type: string;
+    }): {
         id: any;
         type: string;
         size: number;
         url: any;
     };
-    _serves(id: any): any;
+    _serves({ coreKey, blobId, type }: {
+        blobId: any;
+        coreKey: any;
+        type: any;
+    }): any;
     _resolve(row: any, unserved: any): any;
 }
 export { Files };

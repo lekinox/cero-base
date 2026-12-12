@@ -7,6 +7,11 @@ import { fileOf } from './device.js'
 import { changedPart } from './changes.js'
 import { ACTION_ADD_FILE, FILE_UNSERVED, waits } from './constants.js'
 
+function mapRows(found, one) {
+  const { data } = found
+  return { ...found, data: Array.isArray(data) ? data.map(one) : one(data) }
+}
+
 class Files {
   constructor(ctx) {
     this.ctx = ctx
@@ -25,17 +30,12 @@ class Files {
 
   async get(name, query) {
     const found = await this.rows.get(name, query)
-    const resolve = (row) => this._resolve(row)
-    return {
-      ...found,
-      data: Array.isArray(found.data) ? found.data.map(resolve) : resolve(found.data)
-    }
+    return mapRows(found, (row) => this._resolve(row))
   }
 
   filed(ref, found) {
     if (!found?.data || !ref.store.refs?.[ref.name]?.files?.length) return found
-    const one = (row) => this._filed(ref, row)
-    return { ...found, data: Array.isArray(found.data) ? found.data.map(one) : one(found.data) }
+    return mapRows(found, (row) => this._filed(ref, row))
   }
 
   _filed(ref, row) {
@@ -43,8 +43,10 @@ class Files {
     if (!fields?.length) return row
     const out = { ...row }
     for (const field of fields) {
-      if (!this._serves(out[field])) this.get(this.ctx.files.name, out[field]).catch(() => {})
-      out[field] = this.file(out[field])
+      const id = row[field]
+      const decoded = decodeId(id)
+      if (!this._serves(decoded)) this.get(this.ctx.files.name, id).catch(() => {})
+      out[field] = this.file(id, decoded)
     }
     return out
   }
@@ -71,7 +73,7 @@ class Files {
       for (const row of held.slice(part.start, part.start + part.drop)) unserved.delete(row)
       for (const row of [...unserved]) unserved.delete(row) && one(row, unserved)
       const fresh = part.rows.map((row) => one(row, unserved))
-      out = [...out.slice(0, part.start), ...fresh, ...out.slice(part.start + part.drop)]
+      out = out.slice(0, part.start).concat(fresh, out.slice(part.start + part.drop))
       held = found.data
       return { ...found, data: out.slice() }
     }
@@ -140,14 +142,12 @@ class Files {
     }
   }
 
-  file(id) {
-    const { blobId, type } = decodeId(id)
+  file(id, { blobId, type } = decodeId(id)) {
     const url = this.ctx.entry.me.device.files.getLink(id)
     return { id, type, size: blobId.byteLength, url }
   }
 
-  _serves(id) {
-    const { coreKey, blobId, type } = decodeId(id)
+  _serves({ coreKey, blobId, type }) {
     const { served } = this.ctx.entry.me.device
     const entry = fileOf(coreKey, blobId, servedType(type) === type ? type : FILE_UNSERVED)
     return served.has(b4a.toHex(coreKey)) || served.has(entry)
@@ -155,14 +155,15 @@ class Files {
 
   _resolve(row, unserved) {
     if (!row) return row
-    const { coreKey, blobId, type } = decodeId(row.id)
+    const decoded = decodeId(row.id)
+    const { coreKey, blobId, type } = decoded
     const log = b4a.equals(coreKey, this.ctx.database.key)
     const key = !log && this._key(row.stamp)
     const own = this.ctx.entry.me.device.served.has(b4a.toHex(coreKey))
     const served = servedType(type) === type ? type : FILE_UNSERVED
     if (key && !own) this._serve(fileOf(coreKey, blobId, served), key)
     else if (!key && !log) unserved?.add(row)
-    return { ...row, ...this.file(row.id) }
+    return { ...row, ...this.file(row.id, decoded) }
   }
 }
 

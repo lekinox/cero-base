@@ -3,7 +3,6 @@ import { CeroError } from '@cero-base/core/errors'
 import { inTurn } from '@cero-base/core/utils'
 import { Line, ghost } from './line.js'
 import { muted } from './lanes.js'
-import { touched } from '../lib/changes.js'
 import { call, del, get, put } from '../operators/crud.js'
 import { close } from '../operators/close.js'
 import { open } from '../operators/open.js'
@@ -29,7 +28,7 @@ class Calls {
   follow(ctx) {
     if (!this.types.has(ctx.type)) return null
     const step = () => this._queue(() => this._ring(ctx).then(() => this._mark(ctx)))
-    const off = touched(ctx.database, 'participants', step)
+    const off = ctx.database.onUpdate('participants', step)
     step()
     return () => {
       off()

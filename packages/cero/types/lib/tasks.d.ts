@@ -7,7 +7,7 @@ declare class Tasks extends ReadyResource {
     onerror: any;
     running: Map<any, any>;
     _paused: any;
-    _saving: Promise<void>;
+    _saving: Set<any>;
     static operations: {};
     static tasked(operator: any): {
         (ctx: any, ...args: any[]): any;
