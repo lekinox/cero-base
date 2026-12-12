@@ -27,11 +27,11 @@ import { keyId } from '../lib/keys.js'
 import { bounded, awaitEvent } from '../lib/wait.js'
 import { tryDecode, struct } from '../lib/encoding.js'
 import { buildRefs, resolveRef } from '../lib/refs.js'
+import { byId, readById, matcher, filter } from '../lib/query.js'
 import {
   subscribe,
   admission,
   can,
-  filter,
   checkFields,
   checkRequired,
   stamp,
@@ -88,7 +88,7 @@ const DRY_HOST = [
  * @typedef {Record<string, unknown>} Row  A row, fields by name.
  * @typedef {{ data: Row | null }} SingleResult
  * @typedef {{ data: Row[], total: number | null, size: number }} ListResult  `total` is null when a limited read skipped the full count — pass `{ total: true }` to force it.
- * @typedef {{ gt?: string, gte?: string, lt?: string, lte?: string, reverse?: boolean, limit?: number, search?: string, fields?: string[], total?: boolean }} Query
+ * @typedef {{ id?: string, index?: number, gt?: string, gte?: string, lt?: string, lte?: string, reverse?: boolean, limit?: number, search?: string, fields?: string[], total?: boolean }} Query
  * @typedef {{ kind: string, verb: string, name: string }} Ref
  * @typedef {object} HookContext
  * @property {string} op                                One of `put`, `set`, `del`, or an action name.
@@ -661,7 +661,13 @@ export class Database extends ReadyResource {
   async get(name, query) {
     this.guard()
     while (this._rebuilding) await this._rebuilding
-    return (await this._fromList(name, query)) ?? this._read(this.view, name, query)
+    const scan = this._lists.size ? this._scan(name, query) : null
+    const kept = scan && this._lists.get(scan.col)
+    if (!kept) return this._read(this.view, name, query)
+    const { rows } = await kept.rows(this.view)
+    const result = page(filter(rows, scan.where), scan)
+    result.data = result.data.map(owned)
+    return result
   }
 
   /**
@@ -813,7 +819,7 @@ export class Database extends ReadyResource {
   async _read(view, name, query) {
     const ref = this.ref(name)
     if (ref.kind === SINGLE) return { data: await view.findOne(ref.col, {}) }
-    if (typeof query === 'string') return { data: await view.get(ref.col, { id: query }) }
+    if (byId(query)) return readById(view, ref.col, query, query.limit)
     if (!query) {
       const rows = await view.find(ref.col, {}).toArray()
       if (rows.length > 1) rows.sort(byIndex)
@@ -884,31 +890,11 @@ export class Database extends ReadyResource {
    */
   _scan(name, query) {
     const ref = this.ref(name)
-    if (ref.kind !== COLLECTION || typeof query === 'string') return null
+    if (ref.kind !== COLLECTION || byId(query)) return null
     const plan = query ? this._plan(name, query) : { path: ref.col, sorted: false, rest: {} }
     if (plan.path !== ref.col || plan.sorted) return null
     const { reverse, limit, ...where } = plan.rest
     return { col: ref.col, where: hasKeys(where) ? where : null, reverse, limit }
-  }
-
-  /**
-   * A read of a whole collection answered from the rows a live list over it keeps, so it costs no read of the
-   * view. The rows are copies, the caller's to change. Null when no list keeps the collection.
-   *
-   * @private
-   * @param {string} name
-   * @param {string | Query} [query]
-   * @returns {Promise<ListResult | null>}
-   */
-  async _fromList(name, query) {
-    if (this._lists.size === 0) return null
-    const scan = this._scan(name, query)
-    const kept = scan && this._lists.get(scan.col)
-    if (!kept) return null
-    const { rows } = await kept.rows(this.view)
-    const result = page(scan.where ? filter(rows, scan.where) : rows, scan)
-    result.data = result.data.map(owned)
-    return result
   }
 
   /**
@@ -921,12 +907,13 @@ export class Database extends ReadyResource {
   changes(name, query = {}) {
     this.guard()
     const { col } = this.ref(name)
-    const { limit, reverse, total, ...rest } = query
-    const matches = hasKeys(rest) ? (row) => filter([row], rest).length > 0 : null
+    const where = { ...query }
+    let matches
     let at = null
     return follow(
       (mark) => this.onUpdate(name, mark),
       async () => {
+        if (matches === undefined) matches = matcher(where)
         const { view } = this
         const snapshot = view.snapshot()
         const head = view.engine.head()
@@ -1643,6 +1630,10 @@ export class Database extends ReadyResource {
       if (!query.search && !hasRange) pushWindow(range, rest)
       return { path: `${col}-${indexName}`, range, rest, sorted: true }
     }
+    if (ref?.orderIndex && Number.isSafeInteger(rest.index) && rest.index >= 0) {
+      const key = { index: rest.index }
+      return { path: `${col}-index`, range: { gte: key, lte: key }, rest, sorted: true }
+    }
     if (!equalKeys.length && !query.search) {
       if (hasRange) {
         const range = {}
@@ -1758,8 +1749,7 @@ function addHook(hooks, op, hook) {
  * @returns {{ data: Row[], total: number, size: number }}
  */
 function page(rows, { reverse, limit }) {
-  const ordered = reverse ? rows.slice().reverse() : rows.slice()
-  const data = limit === undefined ? ordered : ordered.slice(0, limit)
+  const data = reverse ? filter(rows, { reverse, limit }) : rows.slice(0, limit)
   return { data, total: rows.length, size: data.length }
 }
 

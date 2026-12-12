@@ -98,6 +98,8 @@ export type ListResult = {
     size: number;
 };
 export type Query = {
+    id?: string;
+    index?: number;
     gt?: string;
     gte?: string;
     lt?: string;
@@ -196,7 +198,7 @@ export type HookFn = (ctx: HookContext) => unknown;
  * @typedef {Record<string, unknown>} Row  A row, fields by name.
  * @typedef {{ data: Row | null }} SingleResult
  * @typedef {{ data: Row[], total: number | null, size: number }} ListResult  `total` is null when a limited read skipped the full count — pass `{ total: true }` to force it.
- * @typedef {{ gt?: string, gte?: string, lt?: string, lte?: string, reverse?: boolean, limit?: number, search?: string, fields?: string[], total?: boolean }} Query
+ * @typedef {{ id?: string, index?: number, gt?: string, gte?: string, lt?: string, lte?: string, reverse?: boolean, limit?: number, search?: string, fields?: string[], total?: boolean }} Query
  * @typedef {{ kind: string, verb: string, name: string }} Ref
  * @typedef {object} HookContext
  * @property {string} op                                One of `put`, `set`, `del`, or an action name.
@@ -585,16 +587,6 @@ export declare class Database extends ReadyResource {
      * @returns {{ col: string, where: Record<string, unknown> | null, reverse?: boolean, limit?: number } | null}
      */
     private _scan;
-    /**
-     * A read of a whole collection answered from the rows a live list over it keeps, so it costs no read of the
-     * view. The rows are copies, the caller's to change. Null when no list keeps the collection.
-     *
-     * @private
-     * @param {string} name
-     * @param {string | Query} [query]
-     * @returns {Promise<ListResult | null>}
-     */
-    private _fromList;
     /**
      * Delta subscription: batches of `{ prev, next }` row pairs instead of full snapshots.
      *
