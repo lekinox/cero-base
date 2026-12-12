@@ -190,7 +190,7 @@ test('files: a read looks a file row up only until its file is served; a table w
   const item = { data: [{ id: 'm', text: 'hi' }] }
   const { store } = theirs.files
   t.is(
-    store.filed(theirs.messages, item),
+    store.fill(theirs.messages, item),
     item,
     'a get of a table with no file field copies nothing'
   )

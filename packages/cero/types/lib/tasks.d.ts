@@ -9,7 +9,7 @@ declare class Tasks extends ReadyResource {
     _paused: any;
     _saving: Set<any>;
     static operations: {};
-    static tasked(operator: any): {
+    static define(operator: any): {
         (ctx: any, ...args: any[]): any;
         start: (ctx: any, ...args: any[]) => any;
     };

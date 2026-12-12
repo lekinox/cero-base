@@ -74,7 +74,7 @@ test('lifecycle: its core, key and id are there while it is open', async (t) => 
   t.ok(blobs.key)
   t.ok(blobs.discoveryKey)
   t.is(typeof blobs.id, 'string')
-  t.ok(blobs._hyperblobs)
+  t.ok(blobs.hyperblobs)
   await blobs.close()
   t.is(blobs.closed, true)
 })
@@ -192,11 +192,11 @@ test('clear(blobId): get with wait:false returns null afterwards', async (t) => 
 
 // ─── escape hatch ────────────────────────────────────────────────────────
 
-test('blobs._hyperblobs exposes the underlying instance', async (t) => {
+test('blobs.hyperblobs exposes the underlying instance', async (t) => {
   const { blobs } = await makeBlobs(t)
-  t.ok(blobs._hyperblobs)
-  t.is(typeof blobs._hyperblobs.put, 'function')
-  t.is(typeof blobs._hyperblobs.get, 'function')
+  t.ok(blobs.hyperblobs)
+  t.is(typeof blobs.hyperblobs.put, 'function')
+  t.is(typeof blobs.hyperblobs.get, 'function')
 })
 
 // ─── input validation ───────────────────────────────────────────────────

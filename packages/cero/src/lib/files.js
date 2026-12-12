@@ -33,13 +33,13 @@ class Files {
     return mapRows(found, (row) => this._resolve(row))
   }
 
-  filed(ref, found) {
+  fill(ref, found) {
     const fields = ref.store.refs?.[ref.name]?.files
     if (!found?.data || !fields?.length) return found
-    return mapRows(found, (row) => this._filed(fields, row))
+    return mapRows(found, (row) => this._fill(fields, row))
   }
 
-  _filed(fields, row) {
+  _fill(fields, row) {
     let out = row
     for (const field of fields) {
       const id = row[field]
@@ -61,7 +61,7 @@ class Files {
     const mine = ref.store === this
     const fields = ref.store.refs?.[ref.name]?.files
     if (!mine && !fields?.length) return (found) => found
-    const one = (row, unserved) => (mine ? this._resolve(row, unserved) : this._filed(fields, row))
+    const one = (row, unserved) => (mine ? this._resolve(row, unserved) : this._fill(fields, row))
     const unserved = new Set()
     let [held, out, pruned] = [[], [], device.pruned]
     return (found) => {
