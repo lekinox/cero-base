@@ -7,13 +7,13 @@ import * as acorn from 'acorn'
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src')
 
 // raised on purpose, in the change that adds the feature needing it, never to make a check pass
-const LIMITS = { total: 4501, file: 220, fn: 40, depth: 3 }
+const LIMITS = { total: 4498, file: 220, fn: 40, depth: 3 }
 
 // one file for one concern: these are larger than the rest, and named
 const LARGER = {
   [path.join('calls', 'line.js')]: 233,
   [path.join('contexts', 'private.js')]: 269,
-  [path.join('contexts', 'shared.js')]: 350,
+  [path.join('contexts', 'shared.js')]: 347,
   [path.join('lib', 'device.js')]: 262,
   [path.join('lib', 'pulse.js')]: 351,
   [path.join('rpc', 'client.js')]: 261
