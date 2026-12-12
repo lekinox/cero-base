@@ -2,7 +2,7 @@ import b4a from 'b4a'
 import { Readable } from 'streamx'
 
 import { bounded } from '../lib/wait.js'
-import { matcher, owned } from '../lib/query.js'
+import { matcher, clone } from '../lib/query.js'
 import { inTurn } from '../lib/utils.js'
 
 /**
@@ -146,7 +146,7 @@ export function liveList(col, where) {
  * Keep unchanged rows stable within a watch, without sharing mutable rows between readers.
  * @returns {(rows: Row[]) => Row[]}
  */
-export function watchRows() {
+export function snapshots() {
   const copies = new WeakMap()
   const shown = []
   let previous = []
@@ -154,7 +154,7 @@ export function watchRows() {
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i]
       if (row === previous[i]) continue
-      if (!copies.has(row)) copies.set(row, owned(row))
+      if (!copies.has(row)) copies.set(row, clone(row))
       shown[i] = copies.get(row)
     }
     previous = rows

@@ -940,7 +940,7 @@ test('of thousands of rooms a connection brings as due 32 wake, the rest give th
     })
   }
   const changes = fake.map((next) => ({ prev: null, next }))
-  b.me.device.pulse.rows.push({ changes, reset: false })
+  b.me.device.pulse._changes.push({ changes, reset: false })
   const signers = fake.map((f) => crypto.keyPair(crypto.hash([NS, f.encryptionKey])))
   const last = signers[n - 1]
   await waitUntil(() => following(service, last) === 1, 60000)

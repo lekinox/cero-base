@@ -63,7 +63,7 @@ declare class Device extends ReadyResource {
         wait: any;
         tracks: Map<any, any>;
         byKey: Map<any, any>;
-        rows: any;
+        _changes: any;
         client: any;
         early: Set<any>;
         syncing: Set<any>;

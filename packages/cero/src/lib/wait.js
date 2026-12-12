@@ -7,8 +7,8 @@ async function within(promise, ms, what) {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer))
 }
 
-function overdue(promise, ms, what, onerror) {
-  const timer = setTimeout(() => onerror(CeroError.TIMEOUT(what)), ms)
+function overdue(promise, ms, what, onTimeout) {
+  const timer = setTimeout(() => onTimeout(CeroError.TIMEOUT(what)), ms)
   return Promise.resolve(promise).finally(() => clearTimeout(timer))
 }
 

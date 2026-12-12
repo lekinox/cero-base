@@ -47,7 +47,7 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
   const fold = (entries, target, fromExt) => {
     for (const [k, v] of Object.entries(entries)) {
       if (v && v.kind === 'extend') {
-        if (v.later) throw CeroError.INVALID(`'${k}' extends a builtin: ${holds}`)
+        if (v.later) throw CeroError.INVALID(`'${k}' extends a builtin: ${LATER_HINT}`)
         const type = internal.defs.main[k]?.type
         if (!type) throw CeroError.INVALID(`'${k}' is not an extendable builtin`)
         if ('memberId' in v.fields) throw CeroError.INVALID(written('memberId', k))
@@ -67,13 +67,13 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
     const schema = typeof ext.schema === 'function' ? ext.schema(types) : ext.schema
     if (schema) fold(schema, defs, true)
   }
-  fold(tasks, defs, true)
+  fold(TASKS, defs, true)
 
   const { local: own, ...root } = defs
   const handles = {}
   for (const [name, child] of Object.entries(root)) {
     if (!isPlainHandle(child)) continue
-    if (child.later) throw CeroError.INVALID(`'${name}' is a handle type: ${holds}`)
+    if (child.later) throw CeroError.INVALID(`'${name}' is a handle type: ${LATER_HINT}`)
     handles[name] = child
     root[name] = { kind: 'handle', type: name }
   }
@@ -128,7 +128,7 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
 const str = (v) => (typeof v === 'string' ? v : null)
 
 // what this device has still to finish: folded in last, as an extension's table, so no other is renumbered
-const tasks = {
+const TASKS = {
   local: {
     'pending-tasks': t.collection({
       op: t.required(t.string),
@@ -196,7 +196,7 @@ function extendBuiltins(refs, extend) {
   }
 }
 
-const holds = 't.later holds back a field, a collection, a single or an action'
+const LATER_HINT = 't.later holds back a field, a collection, a single or an action'
 
 const written = (field, name) => `'${field}' in '${name}' is a field Cero writes, rename it`
 
@@ -206,25 +206,25 @@ function register(name, node, ctx) {
   const route = routes.find((r) => ctx.taken.routes.has(r))
   if (route) throw CeroError.INVALID(`'${name}' makes Cero's route '${route}', rename it`)
   if (ctx.taken.types.has(name)) throw CeroError.INVALID(`'${name}' is a builtin type, rename it`)
-  const fields = Object.keys(node.fields)
-  const marked = fields.filter((f) => node.fields[f].later)
+  const names = Object.keys(node.fields)
+  const marked = names.filter((field) => node.fields[field].later)
   const held = node.later ? `'${name}'` : marked.length > 0 && `'${marked[0]}' in '${name}'`
   if (ctx.scope === 'local' && held) {
     throw CeroError.INVALID(`${held} is local: t.later holds back what a database shares`)
   }
-  ctx.things.push({ name, type: fqn, fields, later: node.later === true, marked })
+  ctx.things.push({ name, type: fqn, fields: names, later: node.later === true, marked })
   const { kind, indexes } = node
   const collection = kind === 'collection'
   if (!collection && kind !== 'single' && kind !== 'action') return
-  const typeFields = internal.fields(node.fields)
+  const fields = internal.fields(node.fields)
   if (collection) {
     const field = internal.base.find((f) => f.name in node.fields)
     if (field) throw CeroError.INVALID(written(field.name, name))
-    typeFields.unshift(...internal.base)
+    fields.unshift(...internal.base)
   } else if (kind === 'single' && 'memberId' in node.fields) {
     throw CeroError.INVALID(written('memberId', name))
   }
-  ctx.types.push({ name, compact: false, fields: typeFields })
+  ctx.types.push({ name, compact: false, fields })
   const ref = { kind, path: [name], schema: fqn }
   ctx.meta.refs[name] = ref
   if (kind === 'action') {
@@ -243,8 +243,8 @@ function register(name, node, ctx) {
   if (!collection) return
 
   if (indexes) ref.indexes = indexes
-  for (const [idx, key] of Object.entries(indexes || {})) {
-    ctx.indexes.push({ name: `${name}-${idx}`, collection: fqn, key })
+  for (const [index, key] of Object.entries(indexes || {})) {
+    ctx.indexes.push({ name: `${name}-${index}`, collection: fqn, key })
   }
   // The implicit index lets main collections push reverse and limit down to the database.
   if (ctx.scope === 'main' && !indexes?.index) {

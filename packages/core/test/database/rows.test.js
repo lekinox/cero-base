@@ -3,7 +3,7 @@ import b4a from 'b4a'
 
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
-import { owned } from '../../src/lib/query.js'
+import { clone } from '../../src/lib/query.js'
 import { follow, liveList } from '../../src/database/rows.js'
 import { collect, makeStore, once, waitFor } from '../helpers/index.js'
 import { spec } from '../fixtures/spec/index.js'
@@ -506,7 +506,7 @@ test("get: rows served from a live list are the caller's to change", async (t) =
   t.is(seen[0][0].text, 'kept')
 
   const nested = { list: [{ a: 1 }], bytes: b4a.from('b') }
-  const copy = owned(nested)
+  const copy = clone(nested)
   copy.list[0].a = 2
   copy.list.push({ a: 3 })
   t.alike(nested.list, [{ a: 1 }], 'lists and rows inside a row are copied too')

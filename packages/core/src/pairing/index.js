@@ -713,7 +713,7 @@ export class Pairing extends ReadyResource {
       }
       done(answer)
     }
-    const onreply = async (message) => {
+    const onReply = async (message) => {
       if (settling) return false
       const answer = mine ? proven(message, mine.secretKey, parsed.address) : message
       const response = answer && tryDecode(Response, answer)
@@ -736,7 +736,7 @@ export class Pairing extends ReadyResource {
     const { network } = mailbox
     const core = coreOf(network.store, writer)
     const reads = timeout > 0 ? { timeout: Math.min(timeout, 30000) } : {}
-    const inbox = mailbox.receive(writer.secretKey, onreply, { keep: false, ...reads })
+    const inbox = mailbox.receive(writer.secretKey, onReply, { keep: false, ...reads })
     const post = new Post({
       network,
       address: parsed.key,
@@ -748,10 +748,10 @@ export class Pairing extends ReadyResource {
       inbox.close().catch(safetyCatch)
       fail(err)
     }
-    const onabort = () => stop(CeroError.CLOSED('join'))
-    if (signal?.aborted) onabort()
-    signal?.addEventListener('abort', onabort)
-    mailbox.once('close', onabort)
+    const onAbort = () => stop(CeroError.CLOSED('join'))
+    if (signal?.aborted) onAbort()
+    signal?.addEventListener('abort', onAbort)
+    mailbox.once('close', onAbort)
     const timer = timeout > 0 ? setTimeout(() => stop(CeroError.TIMEOUT('join')), timeout) : null
     const left = parsed.expires - Date.now()
     const expiry =
@@ -769,8 +769,8 @@ export class Pairing extends ReadyResource {
     } finally {
       clearTimeout(timer)
       clearTimeout(expiry)
-      signal?.removeEventListener('abort', onabort)
-      mailbox.off('close', onabort)
+      signal?.removeEventListener('abort', onAbort)
+      mailbox.off('close', onAbort)
       await Promise.allSettled([inbox.close(), post.close()])
     }
   }
@@ -812,9 +812,9 @@ export class Pairing extends ReadyResource {
     if (mailbox.closing || mailbox.closed) throw CeroError.CLOSED('cancel')
     const { network } = mailbox
     const { promise: closed, reject } = Promise.withResolvers()
-    const onclose = () => reject(CeroError.CLOSED('cancel'))
+    const onClose = () => reject(CeroError.CLOSED('cancel'))
     closed.catch(safetyCatch)
-    mailbox.once('close', onclose)
+    mailbox.once('close', onClose)
     const core = coreOf(network.store, writer)
     let post = null
     try {
@@ -845,7 +845,7 @@ export class Pairing extends ReadyResource {
       })
       await Promise.race([post.ready().then(() => post.delivered), closed])
     } finally {
-      mailbox.off('close', onclose)
+      mailbox.off('close', onClose)
       await (post || core).close().catch(safetyCatch)
     }
   }

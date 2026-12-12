@@ -5,44 +5,53 @@ import { cero } from '../../src/index.js'
 import { Snapshots } from '../../src/lib/changes.js'
 import { makeTestnet, spec } from '../utils.js'
 
-const count = Number(process.env.N || 10000)
-const warmup = 5
-const runs = warmup + 31
-const position = (i) => Math.floor((i * count) / runs)
-const idOf = (i) => String(i).padStart(String(count).length, '0')
-const now = () => Number(process.hrtime.bigint()) / 1e6
+const COUNT = Number(process.env.N || 10000)
+const WARMUP = 5
+const RUNS = WARMUP + 31
+
+function position(i) {
+  return Math.floor((i * COUNT) / RUNS)
+}
+
+function idOf(i) {
+  return String(i).padStart(String(COUNT).length, '0')
+}
+
+function now() {
+  return Number(process.hrtime.bigint()) / 1e6
+}
 
 async function measure(label, run) {
   const samples = []
-  for (let i = 0; i < runs; i++) {
+  for (let i = 0; i < RUNS; i++) {
     const start = now()
     await run(i)
-    if (i >= warmup) samples.push(now() - start)
+    if (i >= WARMUP) samples.push(now() - start)
   }
   samples.sort((a, b) => a - b)
   const median = samples[Math.floor(samples.length / 2)]
   console.log(label, median.toFixed(4), 'ms median')
 }
 
-test(`reads and changes with ${count} rows`, async (t) => {
+test(`reads and changes with ${COUNT} rows`, async (t) => {
   const { bootstrap } = await makeTestnet(t)
   const me = await cero(await t.tmp(), spec, { bootstrap })
   t.teardown(() => cero.close(me), { order: 5 })
-  for (let start = 0; start < count; start += 500) {
+  for (let start = 0; start < COUNT; start += 500) {
     await cero.tx(me, async (tx) => {
-      for (let i = start; i < Math.min(count, start + 500); i++) {
+      for (let i = start; i < Math.min(COUNT, start + 500); i++) {
         await cero.put(tx.messages, { id: idOf(i), text: 'message ' + i })
       }
     })
   }
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < COUNT; i++) {
     await cero.put(me.local.tasks, { id: idOf(i), text: 'task ' + i })
   }
 
   // Run the control before any full scans can warm the decoder.
   await measure('latest 20 messages', async () => {
     const { data } = await cero.get(me.messages, { reverse: true, limit: 20 })
-    if (data.length !== Math.min(20, count) || data[0].index !== count) {
+    if (data.length !== Math.min(20, COUNT) || data[0].index !== COUNT) {
       throw new Error('wrong page')
     }
   })
@@ -64,15 +73,15 @@ test(`reads and changes with ${count} rows`, async (t) => {
     const { data } = await cero.get(me.messages, { index })
     if (data.length !== 1 || data[0].index !== index) throw new Error('wrong index')
   })
-  const middle = Math.floor(count / 2)
+  const middle = Math.floor(COUNT / 2)
   const id = idOf(middle)
   const stream = cero.watch(me.messages, { changes: true })
   const it = stream[Symbol.asyncIterator]()
   const initial = (await it.next()).value
-  t.is(initial.changes.length, count)
+  t.is(initial.changes.length, COUNT)
   await measure('latest 20 messages with total while watched', async () => {
     const result = await cero.get(me.messages, { reverse: true, limit: 20, total: true })
-    if (result.total !== count || result.data[0].id !== idOf(count - 1)) {
+    if (result.total !== COUNT || result.data[0].id !== idOf(COUNT - 1)) {
       throw new Error('wrong watched page')
     }
   })

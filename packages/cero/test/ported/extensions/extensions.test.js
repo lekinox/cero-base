@@ -1227,18 +1227,18 @@ test('watch: closing the root cascades and destroys child streams', async (t) =>
 
 test('watch: destroying manually de-registers — close does not double-destroy', async (t) => {
   const me = await openManual(t, await buildSpec(t, 'own-manual'))
-  const owned = me._given.size
+  const owned = me._owned.size
   const stream = watch(me.notes)
   stream.destroy()
   await waitUntil(() => stream.destroyed)
-  t.is(me._given.size, owned, 'manual destroy removed it from the owned set')
+  t.is(me._owned.size, owned, 'manual destroy removed it from the owned set')
   await me.close()
   t.pass('manual destroy then close is safe')
 })
 
 test('watch: open/close churn does not accumulate owned streams', async (t) => {
   const me = await openManual(t, await buildSpec(t, 'own-churn'))
-  const owned = me._given.size
+  const owned = me._owned.size
   const streams = []
   for (let i = 0; i < 20; i++) {
     const room = await open(me.room)
@@ -1249,7 +1249,7 @@ test('watch: open/close churn does not accumulate owned streams', async (t) => {
     await waitUntil(() => streams.every((s) => s.destroyed)),
     'every child watch destroyed on its own close'
   )
-  t.is(me._given.size, owned, 'root owns nothing — no per-room leak')
+  t.is(me._owned.size, owned, 'root owns nothing — no per-room leak')
 })
 
 test('own(): ties an arbitrary destroyable to the handle close', async (t) => {

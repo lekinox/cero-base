@@ -8,7 +8,7 @@ import ReadyResource from 'ready-resource'
 
 import { ROCKS, BEE, SINGLE, WRITE_BUFFER } from '../lib/constants.js'
 import { buildRefs, prepareRow, resolveRef } from '../lib/refs.js'
-import { byId, equalFields, idRange, owned, readById, readList, windowed } from '../lib/query.js'
+import { byId, equalFields, idRange, clone, readById, readList, windowed } from '../lib/query.js'
 import { subscribe, checkFields, inTurn } from '../lib/utils.js'
 import { CeroError } from '../lib/errors.js'
 
@@ -178,14 +178,14 @@ export class Storage extends ReadyResource {
    */
   _save(ref, row, upsert, merge) {
     checkFields(ref.name, ref.meta, row)
-    const input = owned(row)
+    const input = clone(row)
     // Queue the read with the write so a merge sees all earlier inserts and deletes.
-    return this._serial(async () => {
+    return this._enqueue(async () => {
       const existing = await this._read(ref, input?.id)
       if (!upsert && !existing) return null
       const stored = prepareRow(ref, input, existing, merge)
       await this.db.insert(ref.col, stored)
-      return { data: owned(stored) }
+      return { data: clone(stored) }
     })
   }
 
@@ -199,7 +199,7 @@ export class Storage extends ReadyResource {
   async del(name, id) {
     this._guard()
     const { col } = resolveRef(this._refMap, name)
-    await this._serial(() => this.db.delete(col, id != null ? { id } : {}))
+    await this._enqueue(() => this.db.delete(col, id != null ? { id } : {}))
   }
 
   /**
@@ -214,7 +214,7 @@ export class Storage extends ReadyResource {
     this._guard()
     const ref = resolveRef(this._refMap, name)
     const { kind, col } = ref
-    if (kind === SINGLE) return { data: owned(await this._read(ref)) }
+    if (kind === SINGLE) return { data: clone(await this._read(ref)) }
     if (byId(query)) return readById(this.db, col, query, query.limit ?? undefined)
 
     const { reverse, limit, total = false, ...where } = query ?? {}
@@ -261,7 +261,7 @@ export class Storage extends ReadyResource {
   }
 
   /** @private */
-  _serial(write) {
+  _enqueue(write) {
     const pending = inTurn(this._writing, async () => {
       try {
         const result = await write()

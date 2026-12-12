@@ -167,5 +167,5 @@ export declare class Storage extends ReadyResource {
     /** @private */
     private _read;
     /** @private */
-    private _serial;
+    private _enqueue;
 }

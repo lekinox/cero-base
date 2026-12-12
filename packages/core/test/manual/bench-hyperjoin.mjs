@@ -4,16 +4,19 @@ import process from 'process'
 import b4a from 'b4a'
 import { connectPair, makeNet, makeTestnet, once, randomTopic } from '../helpers/index.js'
 
-const count = Number(process.env.N || 1000)
-const burst = Math.min(count, Number(process.env.BURST || 32))
-const now = () => Number(process.hrtime.bigint()) / 1e6
+const COUNT = Number(process.env.N || 1000)
+const BURST = Math.min(COUNT, Number(process.env.BURST || 32))
 
-test(`Hyperjoin with ${count} topics and ${burst} concurrent requests`, async (t) => {
+function now() {
+  return Number(process.hrtime.bigint()) / 1e6
+}
+
+test(`Hyperjoin with ${COUNT} topics and ${BURST} concurrent requests`, async (t) => {
   const testnet = await makeTestnet(t)
   const net = await makeNet(t, testnet)
-  const topics = Array.from({ length: count }, () => net.join(randomTopic(), { pin: false }))
+  const topics = Array.from({ length: COUNT }, () => net.join(randomTopic(), { pin: false }))
   await net.flush({ timeout: 10000 })
-  const group = topics.slice(-burst)
+  const group = topics.slice(-BURST)
   const rep = net.replicator
   let refreshes = 0
   const refresh = rep.refresh.bind(rep)
@@ -37,15 +40,15 @@ test(`Hyperjoin with ${count} topics and ${burst} concurrent requests`, async (t
     console.log(label, median(times).toFixed(3), 'ms median,', median(passes), 'refreshes')
   }
   await measure('one topic flush', () => group[0].flush())
-  await measure('parallel topic flushes', () => Promise.all(group.map((d) => d.flush())))
+  await measure('parallel topic flushes', () => Promise.all(group.map((topic) => topic.flush())))
   await measure('parallel network flushes', () =>
     Promise.all(group.map(() => net.flush({ timeout: 10000 })))
   )
   await measure('unpin already released topics', () =>
-    Promise.all(group.map((d) => d.deactivate()))
+    Promise.all(group.map((topic) => topic.deactivate()))
   )
-  t.is(rep.sessions.size, count)
-  t.is(rep.activeSessions.length, Math.min(count, net.presence.active))
+  t.is(rep.sessions.size, COUNT)
+  t.is(rep.activeSessions.length, Math.min(COUNT, net.presence.active))
 
   const peer = await makeNet(t, testnet)
   const writer = net.store.get({ name: 'bench' })
@@ -59,7 +62,7 @@ test(`Hyperjoin with ${count} topics and ${burst} concurrent requests`, async (t
     const offset = writer.length
     const blocks = Array.from({ length: 16 }, (_, i) => b4a.alloc(16384, (offset + i) % 256))
     const append = writer.append(blocks)
-    const pending = flush ? group.map((d) => d.flush()) : []
+    const pending = flush ? group.map((topic) => topic.flush()) : []
     await Promise.all([append, ...pending])
     const rows = await Promise.all(blocks.map((_, i) => reader.get(offset + i, { timeout: 10000 })))
     if (!rows.every((row, i) => b4a.equals(row, blocks[i]))) throw new Error('block mismatch')
