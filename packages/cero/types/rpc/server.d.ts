@@ -57,27 +57,18 @@ declare class Server extends RPCServer {
     }>;
     _target(handle: any, ref: any, local: any): any;
     _crossing(out: any): {
-        denied: any;
         out?: undefined;
         line?: undefined;
         context?: undefined;
     } | {
-        denied?: undefined;
-        out?: undefined;
-        line?: undefined;
-        context?: undefined;
-    } | {
-        denied?: undefined;
         out: any;
         line?: undefined;
         context?: undefined;
     } | {
-        denied?: undefined;
         out?: undefined;
         line: any;
         context?: undefined;
     } | {
-        denied?: undefined;
         out?: undefined;
         line?: undefined;
         context: {

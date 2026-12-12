@@ -64,6 +64,57 @@ test('a relaunch opens the same root: the same you, and your data still there', 
   await close(again)
 })
 
+test('watched reads, a commit and an aborted transaction leave exactly the expected rows after reopen', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const dir = await t.tmp()
+  const me = await cero(dir, spec, { bootstrap })
+  t.teardown(() => close(me))
+  for (const id of ['a', 'b', 'c']) await put(me.messages, { id, text: 'saved ' + id })
+  const stream = cero.watch(me.messages, { changes: true })
+  const reader = stream[Symbol.asyncIterator]()
+  const first = (await reader.next()).value
+  const original = JSON.stringify(first)
+  const page = await get(me.messages, { reverse: true, limit: 2, total: true })
+  page.data[0].text = 'only in memory'
+  page.data.pop()
+  await cero.tx(me, async (tx) => {
+    await cero.set(tx.messages, { id: 'a', text: 'saved edit' })
+    await cero.del(tx.messages, 'b')
+    await put(tx.messages, { id: 'd', text: 'saved d' })
+  })
+  const next = (await reader.next()).value
+  t.is(JSON.stringify(first), original, 'the first snapshot and changes were not rewritten')
+  t.alike(next.changes.map(({ prev, next }) => [prev?.id, next?.id]).sort(), [
+    [undefined, 'd'],
+    ['a', 'a'],
+    ['b', undefined]
+  ])
+  await t.exception(
+    cero.tx(me, async (tx) => {
+      await cero.del(tx.messages, 'c')
+      await put(tx.messages, { id: 'e', text: 'never committed' })
+      throw new Error('abort')
+    }),
+    /abort/
+  )
+  const expected = await get(me.messages)
+  t.alike(expected.data.map(({ id, text }) => [id, text]).sort(), [
+    ['a', 'saved edit'],
+    ['c', 'saved c'],
+    ['d', 'saved d']
+  ])
+  t.alike(next.data, expected.data)
+  const query = Object.freeze({ gte: 'b', lt: 'e', search: 'saved', limit: 1 })
+  const filtered = await get(me.messages, query)
+  t.is(filtered.total, 2)
+  stream.destroy()
+  await close(me)
+  const again = await cero(dir, spec, { bootstrap })
+  t.teardown(() => close(again))
+  t.alike(await get(again.messages), expected)
+  t.alike(await get(again.messages, query), filtered)
+})
+
 test('your second device: invited, let in, and your data on both', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }

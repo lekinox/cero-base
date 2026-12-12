@@ -68,11 +68,7 @@ export declare function liveList(col: string, where: Record<string, unknown> | n
     version: number;
 }>;
 /**
- * A copy of a row for a caller to keep and change: the row a list holds stays as the view gave it. Bytes are
- * not copied, as a read from the view hands them.
- *
- * @template T
- * @param {T} value
- * @returns {T}
+ * Keep unchanged rows stable within a watch, without sharing mutable rows between readers.
+ * @returns {(rows: Row[]) => Row[]}
  */
-export declare function owned<T>(value: T): T;
+export declare function watchRows(): (rows: Row[]) => Row[];

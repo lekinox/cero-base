@@ -1,24 +1,15 @@
 import { CeroError } from '@cero-base/core/errors'
 
 async function within(promise, ms, what) {
-  let timer = null
-  const late = new Promise((resolve, reject) => {
-    if (ms) timer = setTimeout(() => reject(CeroError.TIMEOUT(what)), ms)
-  })
-  try {
-    return await Promise.race([promise, late])
-  } finally {
-    clearTimeout(timer)
-  }
+  if (!ms) return promise
+  const { promise: late, reject } = Promise.withResolvers()
+  const timer = setTimeout(() => reject(CeroError.TIMEOUT(what)), ms)
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
 }
 
-async function overdue(promise, ms, what, onerror) {
+function overdue(promise, ms, what, onerror) {
   const timer = setTimeout(() => onerror(CeroError.TIMEOUT(what)), ms)
-  try {
-    return await promise
-  } finally {
-    clearTimeout(timer)
-  }
+  return Promise.resolve(promise).finally(() => clearTimeout(timer))
 }
 
 async function until(emitters, check, signal) {

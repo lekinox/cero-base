@@ -11,7 +11,7 @@ import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
 import { toKey } from '../lib/keys.js'
-import { capped } from '../lib/wait.js'
+import { capped, inTurn } from '../lib/wait.js'
 import { guard } from './purge.js'
 
 const SILENT_TIMEOUT = 3000
@@ -50,7 +50,7 @@ async function closeQuiet(step) {
  * @property {boolean} active
  * @property {number} priority
  * @property {Promise<void> | null} closing
- * @property {{ refresh(): void } | null} discovery
+ * @property {{ refresh(): void, flush(): Promise<void>, stats: { errors: number, refresh: number } } | null} discovery
  * @property {() => void} pin
  * @property {() => void} unpin
  * @property {() => void} discover
@@ -109,7 +109,7 @@ class Discovery {
     if (this._destroyed) throw CeroError.DESTROYED('Discovery')
     this._pin(true)
     this.session.discover()
-    await this.network._rotate()
+    await this.network._rotate().ready
   }
 
   /**
@@ -120,7 +120,7 @@ class Discovery {
   async deactivate() {
     if (this._destroyed) throw CeroError.DESTROYED('Discovery')
     this._pin(false)
-    await this.network._rotate()
+    await this.network._rotating
   }
 
   /** The topic was just used: it ranks first, and announces from now until `idle` ms after its last use, slot or not. */
@@ -153,7 +153,7 @@ class Discovery {
   async flush() {
     if (this._destroyed) return
     await this.network._listening
-    await this.network._rotate()
+    await this.network._rotating
     await this.session.flush()
   }
 
@@ -180,7 +180,7 @@ class Discovery {
   /** @private */
   _rank(priority) {
     this.session.priority = priority
-    if (!this.active) this.network._refresh()
+    if (!this.active || (priority === 0 && this.state === 'autostarted')) this.network._rotate()
   }
 }
 
@@ -205,6 +205,8 @@ class Discovery {
  * @property {ReturnType<typeof setTimeout> | null} held  Set while a touch keeps it announcing.
  * @property {Uint8Array[]} known  Network keys of devices that held the topic before.
  * @property {number} dialed  When they were last dialed.
+ * @property {number} errors  Discovery failures already observed.
+ * @property {number} failedAt  Successful queries at the last failure, or -1 before any failure.
  */
 
 /**
@@ -261,7 +263,11 @@ export class Network extends ReadyResource {
     /** @private */
     this._listening = null
     /** @private */
-    this._refreshing = false
+    this._rotating = null
+    /** @private */
+    this._pending = null
+    /** @private @type {Set<Entry>} */
+    this._active = new Set()
     /** @private */
     this._resuming = null
     /** @private */
@@ -317,8 +323,7 @@ export class Network extends ReadyResource {
     this._replicator = replicator
     dht.on('network-update', () => {
       if (!dht.online) return
-      this._watch(this._active(true)).catch(safetyCatch)
-      for (const entry of this._sessions.values()) this._dial(entry)
+      this._reconnect(true)
       setTimeout(() => this.closing || replicator.server.refresh(), 0)
     })
     replicator.on('connected', ({ stream, info }) => {
@@ -358,22 +363,9 @@ export class Network extends ReadyResource {
     this._dht = null
     if (dht) await dht.destroy().catch(safetyCatch)
 
-    if (this._blindPeering) {
-      try {
-        await this._blindPeering.close()
-      } catch (err) {
-        safetyCatch(err)
-      }
-      this._blindPeering = null
-    }
-
-    if (this.wakeup) {
-      try {
-        await this.wakeup.destroy()
-      } catch (err) {
-        safetyCatch(err)
-      }
-    }
+    await closeQuiet(() => this._blindPeering?.close())
+    this._blindPeering = null
+    await closeQuiet(() => this.wakeup?.destroy())
   }
 
   /**
@@ -436,13 +428,10 @@ export class Network extends ReadyResource {
    * @returns {Promise<void>}
    */
   async flush({ timeout = 500 } = {}) {
-    const replicator = this._replicator
-    if (replicator) {
-      await capped(
-        this._rotate().then(() => replicator.flush()),
-        timeout
-      )
-    }
+    if (!this._replicator) return
+    const pass = this._rotate()
+    pass.flushed ??= pass.ready.then(() => this._replicator?.flush())
+    await capped(pass.flushed, timeout)
   }
 
   /**
@@ -468,7 +457,11 @@ export class Network extends ReadyResource {
     if (this.closing || this.closed || !this.suspended) return
     this._resuming = (async () => {
       await this._dht.resume()
-      await Promise.all([...this._replicator.sessions.values()].map((session) => session.closing))
+      const leaving = []
+      for (const session of this._replicator.sessions.values()) {
+        if (session.closing) leaving.push(session.closing)
+      }
+      await Promise.all(leaving)
       await this._replicator.resume()
     })()
     try {
@@ -477,9 +470,16 @@ export class Network extends ReadyResource {
       this._resuming = null
     }
     await this._blindPeering?.resume()
-    this._watch(this._active()).catch(safetyCatch)
-    for (const entry of this._sessions.values()) this._dial(entry)
+    this._reconnect(false)
     this.emit('resume')
+  }
+
+  /** @private */
+  _reconnect(refresh) {
+    for (const entry of this._active) {
+      this._dial(entry)
+      this._watch(entry, refresh).catch(safetyCatch)
+    }
   }
 
   /**
@@ -503,8 +503,24 @@ export class Network extends ReadyResource {
     if (!entry) {
       const store = this.store.session()
       const session = this._replicator.join(store, key, { deferSwarming: false })
-      entry = { id, session, store, refs: 0, pins: 0, used: 0, held: null, known: [], dialed: 0 }
-      session.on('activate', () => this._dial(entry))
+      entry = {
+        id,
+        session,
+        store,
+        refs: 0,
+        pins: 0,
+        used: 0,
+        held: null,
+        known: [],
+        dialed: 0,
+        errors: 0,
+        failedAt: -1
+      }
+      session.on('activate', () => {
+        this._active.add(entry)
+        this._dial(entry)
+      })
+      session.on('deactivate', () => this._active.delete(entry))
       this._sessions.set(id, entry)
     }
     entry.refs++
@@ -566,6 +582,9 @@ export class Network extends ReadyResource {
     await this._resuming?.catch(safetyCatch)
     if (entry.refs > 0 || this._sessions.get(entry.id) !== entry) return
     this._sessions.delete(entry.id)
+    this._active.delete(entry)
+    clearTimeout(entry.held)
+    entry.held = null
     await closeQuiet(async () => {
       await entry.session.destroy()
       await entry.store.close()
@@ -602,73 +621,58 @@ export class Network extends ReadyResource {
     if (pinned === (entry.session.state === 'pinned')) return
     if (pinned) entry.session.pin()
     else entry.session.unpin()
-    this._refresh()
+    this._rotate()
   }
 
   /** @private */
   _dial(entry) {
     const dialer = this._replicator?.dialer
-    if (!dialer || !entry.session.active) return
+    if (!dialer || !entry.session.active || !entry.known.length) return
     const now = Date.now()
     entry.dialed = now
     for (const publicKey of entry.known) dialer.seen({ publicKey }, entry.session.topic, now, true)
   }
 
   /** @private */
-  _refresh() {
-    if (this._refreshing) return
-    this._refreshing = true
-    queueMicrotask(() => {
-      this._refreshing = false
-      this._rotate()
+  _rotate() {
+    if (this._pending) return this._pending
+    // Share a pass until Hyperjoin starts it. Changes during the pass queue one more.
+    this._rotating = inTurn(this._rotating, async () => {
+      this._pending = null
+      if (!this._replicator || this.closing) return
+      await this._replicator.refresh().catch(safetyCatch)
+      for (const entry of this._active) this._watch(entry).catch(safetyCatch)
     })
+    this._pending = { ready: this._rotating, flushed: null }
+    return this._pending
   }
 
   /** @private */
-  async _rotate() {
-    const errors = this._errors()
-    await this._replicator?.refresh().catch(safetyCatch)
-    this._watch(this._active(), errors).catch(safetyCatch)
-  }
-
-  /**
-   * @param {boolean} [refresh]  Each active topic queries again.
-   * @returns {Session[]}
-   * @private
-   */
-  _active(refresh = false) {
-    const sessions = []
-    for (const { session } of this._sessions.values()) {
-      if (!session.active || !session.discovery) continue
-      if (refresh) session.discovery.refresh()
-      sessions.push(session)
-    }
-    return sessions
-  }
-
-  /** @private */
-  async _watch(sessions, errors = this._errors()) {
-    await Promise.all(sessions.map((session) => session.discovery.flush()))
-    if (this._errors() > errors && this._relookup === null) this._retry(0)
+  async _watch(entry, refresh = false, attempt = 0) {
+    const { discovery } = entry.session
+    if (!discovery || this.suspended || this.closing) return
+    if (refresh) discovery.refresh()
+    await discovery.flush()
+    if (this.suspended || this.closing || !this._active.has(entry)) return
+    const { stats } = discovery
+    if (stats.errors === entry.errors) return
+    entry.errors = stats.errors
+    entry.failedAt = stats.refresh
+    if (this._relookup === null) this._retry(attempt)
   }
 
   /** @private */
   _retry(attempt) {
-    this._relookup = setTimeout(async () => {
-      const errors = this._errors()
-      await Promise.all(this._active(true).map((session) => session.discovery.flush()))
-      if (this._errors() > errors) this._retry(Math.min(attempt + 1, RELOOKUPS.length - 1))
-      else this._relookup = null
+    this._relookup = setTimeout(() => {
+      this._relookup = null
+      const next = Math.min(attempt + 1, RELOOKUPS.length - 1)
+      for (const entry of this._active) {
+        // A successful query since the failure has already recovered this topic.
+        if (entry.failedAt === entry.session.discovery?.stats.refresh) {
+          this._watch(entry, true, next).catch(safetyCatch)
+        }
+      }
     }, RELOOKUPS[attempt])
     this._relookup.unref()
-  }
-
-  /** @private */
-  _errors() {
-    let errors = 0
-    for (const { session } of this._sessions.values()) {
-      errors += session.discovery?.stats.errors ?? 0
-    }
-    return errors
   }
 }

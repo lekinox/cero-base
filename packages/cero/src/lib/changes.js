@@ -26,22 +26,22 @@ function withChanges() {
   let last = null
   return (item) => {
     const rows = Array.isArray(item.data) ? item.data : [item.data]
-    const shown = { ...item, changes: changed(last ?? [], rows), reset: last === null }
-    // The caller may sort or empty its copy of the list.
-    last = rows.slice()
+    const held = last ?? []
+    const part = changedPart(held, rows)
+    const shown = { ...item, changes: changed(held, part), reset: last === null }
+    last = replace(held, part.start, part.drop, part.rows)
     return shown
   }
 }
 
-function changed(before, rows) {
-  const { start, drop, rows: fresh } = changedPart(before, rows)
+function changed(before, { start, drop, rows }) {
   const was = new Map()
   for (let i = start; i < start + drop; i++) {
     const row = before[i]
     if (row != null) was.set(row.id, row)
   }
   const changes = []
-  for (const next of fresh) {
+  for (const next of rows) {
     if (next == null) continue
     const prev = was.get(next.id) ?? null
     was.delete(next.id)
@@ -63,4 +63,13 @@ function changedPart(held, rows) {
   return { start, drop: held.length - start - same, rows: rows.slice(start, rows.length - same) }
 }
 
-export { Snapshots, changedPart }
+// Both arrays are private. The caller may reorder or empty a published snapshot.
+function replace(held, start, drop, rows) {
+  if (drop === held.length) return rows
+  if (start + drop === held.length) held.length = start
+  else if (drop !== rows.length) return held.slice(0, start).concat(rows, held.slice(start + drop))
+  for (let i = 0; i < rows.length; i++) held[start + i] = rows[i]
+  return held
+}
+
+export { Snapshots, changedPart, replace }

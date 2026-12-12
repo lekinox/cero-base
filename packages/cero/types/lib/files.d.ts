@@ -12,7 +12,7 @@ declare class Files {
     over(batch: any): any;
     get(name: any, query: any): Promise<any>;
     filed(ref: any, found: any): any;
-    _filed(ref: any, row: any): any;
+    _filed(fields: any, row: any): any;
     watch(name: any, query: any): any;
     resolving(ref: any): (found: any) => any;
     put(name: any, { data, type, name: called, from }: {

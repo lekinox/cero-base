@@ -98,9 +98,11 @@ export function bindCodec(spec) {
     return ref.schema
   }
 
+  const encodeRow = (type, row) => (row == null ? EMPTY : schema.encode(type, row))
+  const decodeRow = (type, encoded) => (encoded?.length ? schema.decode(type, encoded) : undefined)
   spec.codec = {
-    encodeRow: (type, row) => (row == null ? EMPTY : schema.encode(type, row)),
-    decodeRow: (type, encoded) => (encoded?.length ? schema.decode(type, encoded) : undefined),
+    encodeRow,
+    decodeRow,
     encodeRows: (type, rows) =>
       c.encode(ROWS, { data: (rows ?? []).map((row) => schema.encode(type, row)) }),
     decodeRows(type, encoded) {
@@ -110,14 +112,8 @@ export function bindCodec(spec) {
     },
     encodeCreate: (row) => (row == null ? EMPTY : c.encode(CREATE, row)),
     decodeCreate: (encoded) => (encoded?.length ? c.decode(CREATE, encoded) : {}),
-    encodeAction: (handle, op, data) => {
-      const type = actionSchema(handle, op)
-      return data == null ? EMPTY : schema.encode(type, data)
-    },
-    decodeAction: (handle, op, encoded) => {
-      const type = actionSchema(handle, op)
-      return encoded?.length ? schema.decode(type, encoded) : undefined
-    }
+    encodeAction: (handle, op, data) => encodeRow(actionSchema(handle, op), data),
+    decodeAction: (handle, op, encoded) => decodeRow(actionSchema(handle, op), encoded)
   }
   return spec
 }

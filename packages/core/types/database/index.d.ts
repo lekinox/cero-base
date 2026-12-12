@@ -302,12 +302,10 @@ export declare class Database extends ReadyResource {
     push: boolean;
     /** @private @type {Map<string, { name: string, kind: string, verb: string, col: string, meta: Record<string, unknown> }>} */
     _refMap;
-    /** @private @type {Map<string, { op: string, name: string, touch: string }>} */
+    /** @private @type {Map<string, { op: string, name: string, touch: string, push?: string }>} */
     _opInfo;
     /** @private @type {Map<string, { rows: (view: object) => Promise<{ rows: Row[], version: number }>, watchers: number }>}  The whole collections live lists keep, by collection path. */
     _lists;
-    /** @private @type {Map<string, string>} */
-    _pushes;
     keyPair: import("../index.js").KeyPair;
     /** @private */
     _onerror;
@@ -480,6 +478,8 @@ export declare class Database extends ReadyResource {
      * @returns {Promise<T>}
      */
     tx<T>(callback: (tx: Database) => Promise<T> | T): Promise<T>;
+    /** @private */
+    private _serial;
     /**
      * Encode and append dispatch ops. Buffers into the active `tx` queue if one
      * is open.
@@ -584,7 +584,7 @@ export declare class Database extends ReadyResource {
      * @private
      * @param {string} name
      * @param {string | Query} [query]
-     * @returns {{ col: string, where: Record<string, unknown> | null, reverse?: boolean, limit?: number } | null}
+     * @param {boolean} [reading]  A get can also take an ordered page from a list already held.
      */
     private _scan;
     /**
@@ -761,13 +761,9 @@ export declare class Database extends ReadyResource {
     /** @private */
     private _stamp;
     /** @private */
-    private _seatless;
-    /** @private */
     private _dryRun;
     /** @private */
     private _plan;
-    /** @private */
-    private _total;
     /** @private */
     private _member;
     /** @private */

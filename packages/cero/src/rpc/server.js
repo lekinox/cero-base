@@ -117,13 +117,17 @@ class Server extends RPCServer {
     const [ref, local, ...rest] = c.decode(c.any, args)
     if (!RPC_VERBS.includes(verb)) throw CeroError.UNKNOWN('verb', verb)
     if (verb === 'close' && handle === this.me?.id) return { data: c.encode(c.any, {}) }
-    const run = async () => RUN[verb](this._target(handle, ref, local), ...rest)
-    const out = await run().catch((err) => {
+    let reply
+    try {
+      const target = this._target(handle, ref, local)
+      reply = this._crossing(await RUN[verb](target, ...rest))
+    } catch (err) {
       if (!CeroError.isCeroError(err)) this._report(err)
-      return denial(err)
-    })
+      if (err.code !== 'DENIED') throw err
+      reply = { denied: err.reason ?? null }
+    }
     if (verb === 'close' || verb === 'leave') this._release(handle)
-    return { data: c.encode(c.any, this._crossing(out)) }
+    return { data: c.encode(c.any, reply) }
   }
 
   _target(handle, ref, local) {
@@ -140,7 +144,6 @@ class Server extends RPCServer {
 
   _crossing(out) {
     const line = out instanceof Lanes
-    if (out instanceof Denial) return { denied: out.reason }
     if (!line && !(out instanceof Context)) return out === undefined ? {} : { out }
     this.contexts.set(out.id, out)
     this.held.set(out.id, line ? 1 : (this.held.get(out.id) ?? 0) + 1)
@@ -208,17 +211,6 @@ class Server extends RPCServer {
 function lane(line, name) {
   if (!(name in line.refs)) throw CeroError.UNKNOWN('ref', name)
   return { ctx: line, name, store: line }
-}
-
-class Denial {
-  constructor(reason) {
-    this.reason = reason ?? null
-  }
-}
-
-function denial(err) {
-  if (err.code !== 'DENIED') throw err
-  return new Denial(err.reason)
 }
 
 function fail(stream, err) {

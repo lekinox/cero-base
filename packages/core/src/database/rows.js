@@ -2,7 +2,7 @@ import b4a from 'b4a'
 import { Readable } from 'streamx'
 
 import { bounded } from '../lib/wait.js'
-import { matcher } from '../lib/query.js'
+import { matcher, owned } from '../lib/query.js'
 import { inTurn } from '../lib/utils.js'
 
 /**
@@ -61,27 +61,25 @@ export async function diffRows(snapshot, col, from, matches, boundRead) {
  * @returns {Readable}
  */
 export function follow(listen, step) {
-  let dirty = true
-  let wake = null
+  // A touch clears the wait even if it arrives while step is still reading.
+  let next = null
   const mark = () => {
-    dirty = true
-    if (wake !== null) wake()
+    next?.resolve()
+    next = null
   }
   const off = listen(mark)
   const stream = new Readable({
     read: async (cb) => {
       try {
-        let found = null
-        while (found === null && !stream.destroying) {
-          if (!dirty) {
-            await new Promise((resolve) => {
-              wake = resolve
-            })
-          }
-          dirty = false
-          found = await step()
+        while (!stream.destroying) {
+          if (next) await next.promise
+          if (stream.destroying) break
+          next = Promise.withResolvers()
+          const value = await step()
+          if (value === null) continue
+          if (!stream.destroying) stream.push(value)
+          break
         }
-        if (found !== null) stream.push(found)
         cb(null)
       } catch (err) {
         cb(err)
@@ -145,23 +143,24 @@ export function liveList(col, where) {
 }
 
 /**
- * A copy of a row for a caller to keep and change: the row a list holds stays as the view gave it. Bytes are
- * not copied, as a read from the view hands them.
- *
- * @template T
- * @param {T} value
- * @returns {T}
+ * Keep unchanged rows stable within a watch, without sharing mutable rows between readers.
+ * @returns {(rows: Row[]) => Row[]}
  */
-export function owned(value) {
-  if (Array.isArray(value)) return value.map(owned)
-  if (value === null || typeof value !== 'object') return value
-  if (Object.getPrototypeOf(value) !== Object.prototype) return value
-  const copy = { ...value }
-  for (const key in copy) {
-    const inner = copy[key]
-    if (inner !== null && typeof inner === 'object') copy[key] = owned(inner)
+export function watchRows() {
+  const copies = new WeakMap()
+  const shown = []
+  let previous = []
+  return (rows) => {
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]
+      if (row === previous[i]) continue
+      if (!copies.has(row)) copies.set(row, owned(row))
+      shown[i] = copies.get(row)
+    }
+    previous = rows
+    shown.length = rows.length
+    return shown.slice()
   }
-  return copy
 }
 
 /** @type {WeakMap<object, Map<string, { from: number, to: number, key: Uint8Array, changes: Promise<Array<{ prev: Row | null, next: Row | null }>> }>>} */
