@@ -4,7 +4,7 @@ import { Blobs } from '@cero-base/core/blobs'
 import { checkType, servedType, encodeId, decodeId } from '@cero-base/core/blobs/codec'
 import { blobEpochKey } from '@cero-base/core/database/encryption'
 import { fileOf } from './device.js'
-import { changedPart } from './changes.js'
+import { changedPart, replace } from './changes.js'
 import { ACTION_ADD_FILE, FILE_UNSERVED, waits } from './constants.js'
 
 function mapRows(found, one) {
@@ -34,16 +34,17 @@ class Files {
   }
 
   filed(ref, found) {
-    if (!found?.data || !ref.store.refs?.[ref.name]?.files?.length) return found
-    return mapRows(found, (row) => this._filed(ref, row))
+    const fields = ref.store.refs?.[ref.name]?.files
+    if (!found?.data || !fields?.length) return found
+    return mapRows(found, (row) => this._filed(fields, row))
   }
 
-  _filed(ref, row) {
-    const fields = ref.store.refs?.[ref.name]?.files?.filter((name) => row[name] != null)
-    if (!fields?.length) return row
-    const out = { ...row }
+  _filed(fields, row) {
+    let out = row
     for (const field of fields) {
       const id = row[field]
+      if (id == null) continue
+      if (out === row) out = { ...row }
       const decoded = decodeId(id)
       if (!this._serves(decoded)) this.get(this.ctx.files.name, id).catch(() => {})
       out[field] = this.file(id, decoded)
@@ -58,8 +59,9 @@ class Files {
   resolving(ref) {
     const { device } = this.ctx.entry.me
     const mine = ref.store === this
-    if (!mine && !ref.store.refs?.[ref.name]?.files?.length) return (found) => found
-    const one = (row, unserved) => (mine ? this._resolve(row, unserved) : this._filed(ref, row))
+    const fields = ref.store.refs?.[ref.name]?.files
+    if (!mine && !fields?.length) return (found) => found
+    const one = (row, unserved) => (mine ? this._resolve(row, unserved) : this._filed(fields, row))
     const unserved = new Set()
     let [held, out, pruned] = [[], [], device.pruned]
     return (found) => {
@@ -70,10 +72,10 @@ class Files {
         for (const row of held) unserved.add(row)
       }
       const part = changedPart(held, found.data)
-      for (const row of held.slice(part.start, part.start + part.drop)) unserved.delete(row)
+      for (let i = part.start; i < part.start + part.drop; i++) unserved.delete(held[i])
       for (const row of [...unserved]) unserved.delete(row) && one(row, unserved)
       const fresh = part.rows.map((row) => one(row, unserved))
-      out = out.slice(0, part.start).concat(fresh, out.slice(part.start + part.drop))
+      out = replace(out, part.start, part.drop, fresh)
       held = found.data
       return { ...found, data: out.slice() }
     }

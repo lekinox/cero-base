@@ -630,6 +630,87 @@ test('suspend() drops live connections; resume() reconnects', async (t) => {
 
 // ─── rotation ─────────────────────────────────────────────────────────────
 
+test('rotation: a burst of topic and network flushes shares one pass', async (t) => {
+  const net = await makeNet(t, await makeTestnet(t))
+  const topics = Array.from({ length: 16 }, () => net.join(randomTopic(), { pin: false }))
+  await net.flush({ timeout: 10000 })
+  const rep = net.replicator
+  const refresh = rep.refresh.bind(rep)
+  const flush = rep.flush.bind(rep)
+  let rotations = 0
+  let flushes = 0
+  rep.refresh = () => {
+    rotations++
+    return refresh()
+  }
+  rep.flush = () => {
+    flushes++
+    return flush()
+  }
+  await Promise.all(topics.flatMap((topic) => [topic.flush(), net.flush()]))
+  t.is(rotations, 1, 'one pass over all topics')
+  t.is(flushes, 1, 'one flush of the shared replicator')
+  t.is(rep.activeSessions.length, net.presence.active)
+  await Promise.all(topics.map((topic) => topic.flush()))
+  await Promise.all(topics.map((topic) => topic.deactivate()))
+  t.is(rotations, 1, 'settled topics with no pins have no new work')
+})
+
+test('flush: callers share the work and keep their own timeouts', async (t) => {
+  const net = await makeNet(t, await makeTestnet(t))
+  await net.flush({ timeout: 10000 })
+  const rep = net.replicator
+  const flush = rep.flush
+  const slow = Promise.withResolvers()
+  let calls = 0
+  let finished = false
+  rep.flush = () => {
+    calls++
+    return slow.promise
+  }
+  const short = net.flush({ timeout: 1 })
+  const long = net.flush({ timeout: 10000 }).then(() => {
+    finished = true
+  })
+  await short
+  t.absent(finished, 'the short timeout left the other caller waiting')
+  slow.resolve()
+  await long
+  rep.flush = flush
+  t.is(calls, 1)
+})
+
+test('rotation: a join during a refresh gets a later pass without overlapping it', async (t) => {
+  const net = await makeNet(t, await makeTestnet(t))
+  await net.flush({ timeout: 10000 })
+  const rep = net.replicator
+  const refresh = rep.refresh.bind(rep)
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let running = 0
+  let most = 0
+  let passes = 0
+  rep.refresh = async () => {
+    most = Math.max(most, ++running)
+    if (++passes === 1) {
+      started.resolve()
+      await release.promise
+    }
+    await refresh()
+    running--
+  }
+  const first = net.flush({ timeout: 10000 })
+  await started.promise
+  const late = net.join(randomTopic())
+  const activated = late.activate()
+  release.resolve()
+  await Promise.all([first, activated])
+  await late.session.flush()
+  t.is(most, 1)
+  t.is(passes, 2)
+  t.ok(late.session.isAnnounced)
+})
+
 test('rotation: the budget caps what announces, a touch ranks in, a pin never leaves', async (t) => {
   const testnet = await makeTestnet(t)
   const net = await makeNet(t, testnet, { presence: { active: 2, idle: 0 } })
@@ -1005,7 +1086,10 @@ test('resume(): queries that went through are not run again', async (t) => {
 test('a topic joined while the network is away is found once it is back', RETRIES, async (t) => {
   const testnet = await makeTestnet(t)
   const a = await makeNet(t, testnet)
-  await a.flush({ timeout: 5000 })
+  const healthy = a.join(randomTopic())
+  await healthy.flush()
+  const { stats } = healthy.session.discovery
+  const announced = stats.announce
   await Promise.all(testnet.nodes.map((node) => node.suspend()))
   const topic = randomTopic()
   a.join(topic)
@@ -1016,6 +1100,7 @@ test('a topic joined while the network is away is found once it is back', RETRIE
   // the replicator alone would query again in ten minutes
   await until(() => b.connections.size > 0)
   t.pass('a peer new to the topic found it')
+  t.is(stats.announce, announced, 'the successful topic did not have to announce again')
 })
 
 test(

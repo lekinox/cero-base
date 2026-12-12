@@ -699,12 +699,7 @@ export class Pairing extends ReadyResource {
     if (!mailbox.opened) await mailbox.ready()
     if (!identity.opened) await identity.ready()
     const mine = parsed.own ? Mailbox.keyPair(writer.secretKey) : null
-    let resolve
-    let fail
-    const answered = new Promise((resolveAnswer, rejectAnswer) => {
-      resolve = resolveAnswer
-      fail = rejectAnswer
-    })
+    const { promise: answered, resolve, reject: fail } = Promise.withResolvers()
     let settling = false
     let isExpired = false
     const settle = async (answer, done) => {
@@ -816,10 +811,8 @@ export class Pairing extends ReadyResource {
   static async cancel(mailbox, invite, { spec, writer }) {
     if (mailbox.closing || mailbox.closed) throw CeroError.CLOSED('cancel')
     const { network } = mailbox
-    let onclose = null
-    const closed = new Promise((resolve, reject) => {
-      onclose = () => reject(CeroError.CLOSED('cancel'))
-    })
+    const { promise: closed, reject } = Promise.withResolvers()
+    const onclose = () => reject(CeroError.CLOSED('cancel'))
     closed.catch(safetyCatch)
     mailbox.once('close', onclose)
     const core = coreOf(network.store, writer)

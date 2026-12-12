@@ -63,7 +63,7 @@ declare class Device extends ReadyResource {
         wait: any;
         tracks: Map<any, any>;
         byKey: Map<any, any>;
-        rows: import("streamx").Readable<import("streamx").ReadableEvents>;
+        rows: any;
         client: any;
         early: Set<any>;
         syncing: Set<any>;

@@ -101,12 +101,12 @@ class PrivateContext extends Context {
     const report = (err) => this.closing || this.onerror(err)
     const sync = () => this.sync().catch(report)
     this._stopWith(this.database.onUpdate('devices', sync))
-    const follow = () => this.topics.store.follow().catch(report)
-    this._stopWith(this.database.onUpdate('handles', follow))
-    follow()
-    const carry = () => resume(this).catch(report)
-    this._stopWith(this.database.onUpdate('handles', carry))
-    carry()
+    const changed = () => {
+      this.topics.store.follow().catch(report)
+      resume(this).catch(report)
+    }
+    this._stopWith(this.database.onUpdate('handles', changed))
+    changed()
     if (!this._setup) return
     const { name, isMobile, pairingTimeout: timeout } = this.device.options
     await this.database.bootstrap({ name, isMobile, recovering: this._setup !== 'create', timeout })

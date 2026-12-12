@@ -3,7 +3,7 @@ import { profileSync, handleSync } from './sync.js'
 import { pulse } from './pulse.js'
 import { calls } from './calls.js'
 import { t, schema } from '../lib/spec.js'
-import * as shared from '../operators/index.js'
+import * as operators from '../operators/shared.js'
 
 /**
  * @typedef {object} Extension
@@ -27,41 +27,7 @@ function extensionsOf(spec, given) {
   return (list ?? bundled).map((e) => (typeof e === 'function' ? { setup: e } : e))
 }
 
-const { link, restore, ...operators } = shared
 const cero = { t, schema, ...operators }
 
-export {
-  get,
-  watch,
-  put,
-  set,
-  del,
-  call,
-  dial,
-  end,
-  share,
-  unshare,
-  mute,
-  tx,
-  supports,
-  before,
-  after,
-  open,
-  close,
-  suspend,
-  resume,
-  activate,
-  nearby,
-  invite,
-  accept,
-  deny,
-  revoke,
-  cancel,
-  leave,
-  rotate,
-  phrase,
-  receive,
-  send,
-  inbox
-} from '../operators/index.js'
+export * from '../operators/shared.js'
 export { bundled, extensionsOf, profileSync, handleSync, pulse, calls, t, schema, cero }

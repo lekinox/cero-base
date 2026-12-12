@@ -6,11 +6,10 @@ import Hyperbee2 from 'hyperbee2'
 import HyperDB from 'hyperdb'
 import ReadyResource from 'ready-resource'
 
-import { ROCKS, BEE, SINGLE, COLLECTION, QUERY_RESERVED, WRITE_BUFFER } from '../lib/constants.js'
-import { genId } from '../lib/ids.js'
-import { buildRefs, resolveRef } from '../lib/refs.js'
-import { byId, readById, filter } from '../lib/query.js'
-import { subscribe, checkFields, checkRequired, stamp, inTurn } from '../lib/utils.js'
+import { ROCKS, BEE, SINGLE, WRITE_BUFFER } from '../lib/constants.js'
+import { buildRefs, prepareRow, resolveRef } from '../lib/refs.js'
+import { byId, equalFields, idRange, owned, readById, readList, windowed } from '../lib/query.js'
+import { subscribe, checkFields, inTurn } from '../lib/utils.js'
 import { CeroError } from '../lib/errors.js'
 
 Hypercore.enable(Hypercore.SMALL_WANTS)
@@ -107,7 +106,8 @@ export class Storage extends ReadyResource {
   /** @private */
   async _close() {
     if (this.db) {
-      if (this.db.flush) await this._serial(() => this.db.flush())
+      await this._writing
+      await this.db.flush?.()
       await this.db.close()
       this.db = null
     }
@@ -176,17 +176,17 @@ export class Storage extends ReadyResource {
    * @returns {Promise<SingleResult | null>}
    * @private
    */
-  async _save(ref, row, upsert, merge) {
+  _save(ref, row, upsert, merge) {
     checkFields(ref.name, ref.meta, row)
-    const existing = await this._read(ref, row?.id)
-    if (!upsert && !existing) return null
-    const base = merge ? { ...existing, ...row } : { ...row, id: row.id ?? genId() }
-    /** @type {Row} */
-    const stored = ref.kind === SINGLE ? base : stamp(base, existing?.createdAt)
-    checkRequired(ref.name, ref.meta, stored)
-    if (ref.kind === COLLECTION && !stored.id) stored.id = genId()
-    await this._write(ref, stored)
-    return { data: stored }
+    const input = owned(row)
+    // Queue the read with the write so a merge sees all earlier inserts and deletes.
+    return this._serial(async () => {
+      const existing = await this._read(ref, input?.id)
+      if (!upsert && !existing) return null
+      const stored = prepareRow(ref, input, existing, merge)
+      await this.db.insert(ref.col, stored)
+      return { data: owned(stored) }
+    })
   }
 
   /**
@@ -199,10 +199,7 @@ export class Storage extends ReadyResource {
   async del(name, id) {
     this._guard()
     const { col } = resolveRef(this._refMap, name)
-    await this._serial(async () => {
-      await this.db.delete(col, id != null ? { id } : {})
-      await this.db.flush()
-    })
+    await this._serial(() => this.db.delete(col, id != null ? { id } : {}))
   }
 
   /**
@@ -215,25 +212,19 @@ export class Storage extends ReadyResource {
    */
   async get(name, query) {
     this._guard()
-    const { kind, col } = resolveRef(this._refMap, name)
-    if (kind === SINGLE) return { data: await this.db.findOne(col, {}) }
+    const ref = resolveRef(this._refMap, name)
+    const { kind, col } = ref
+    if (kind === SINGLE) return { data: owned(await this._read(ref)) }
     if (byId(query)) return readById(this.db, col, query, query.limit ?? undefined)
 
-    if (query && (query.search || hasEquality(query))) {
-      const rows = await this.db.find(col, {}).toArray()
-      const matched = filter(rows, { ...query, limit: undefined })
-      const data = query.limit != null ? matched.slice(0, query.limit) : matched
-      return { data, total: matched.length, size: data.length }
-    }
-
-    const data = await this.db.find(col, query ? range(query) : {}).toArray()
-    if (query?.limit == null || data.length < query.limit) {
-      return { data, total: data.length, size: data.length }
-    }
-    const unlimited = query.total
-      ? await this.db.find(col, range({ ...query, limit: undefined })).toArray()
-      : null
-    return { data, total: unlimited?.length ?? null, size: data.length }
+    const { reverse, limit, total = false, ...where } = query ?? {}
+    const page = { reverse: !!reverse, limit: limit ?? undefined, total }
+    const filtered = where.search || equalFields(where).length
+    const range = idRange(where, filtered)
+    const plan = filtered
+      ? { path: col, range, rest: { ...where, ...page } }
+      : windowed(col, range, page)
+    return readList(this.db, plan)
   }
 
   /**
@@ -263,55 +254,29 @@ export class Storage extends ReadyResource {
     if (!this.db) throw CeroError.NOT_READY('Storage', 'storage')
   }
 
-  /**
-   * @param {Ref} ref @param {string} [id] @returns {Promise<Row | null>}
-   * @private
-   */
-  async _read(ref, id) {
-    try {
-      if (ref.kind === SINGLE) return await this.db.findOne(ref.col, {})
-      return id == null ? null : ((await this.db.get(ref.col, { id })) ?? null)
-    } catch (err) {
-      this._guard()
-      throw err
-    }
+  /** @private */
+  _read({ kind, col }, id) {
+    if (kind === SINGLE) return this.db.findOne(col, {})
+    return id == null ? null : this.db.get(col, { id })
   }
 
-  /**
-   * @param {Ref} ref @param {Row} row @returns {Promise<void>}
-   * @private
-   */
-  async _write(ref, row) {
-    await this._serial(async () => {
+  /** @private */
+  _serial(write) {
+    const pending = inTurn(this._writing, async () => {
       try {
-        await this.db.insert(ref.col, row)
-        await this.db.flush()
+        const result = await write()
+        if (this.db.updated()) await this.db.flush()
+        return result
       } catch (err) {
         this._guard()
         throw err
       }
     })
+    // Keep only a completion signal, so a large result can be collected after the caller drops it.
+    this._writing = pending.then(
+      () => {},
+      () => {}
+    )
+    return pending
   }
-
-  /** @private */
-  _serial(write) {
-    this._writing = inTurn(this._writing, write)
-    return this._writing
-  }
-}
-
-/**
- * @param {Record<string, unknown>} query
- * @returns {boolean}
- */
-function hasEquality(query) {
-  for (const field in query) {
-    if (Object.hasOwn(query, field) && !QUERY_RESERVED.has(field)) return true
-  }
-  return false
-}
-
-function range({ gt, gte, lt, lte, reverse, limit }) {
-  const bound = (id) => (id === undefined ? undefined : { id })
-  return { gt: bound(gt), gte: bound(gte), lt: bound(lt), lte: bound(lte), reverse, limit }
 }

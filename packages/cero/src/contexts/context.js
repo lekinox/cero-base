@@ -18,7 +18,7 @@ class Context extends ReadyResource {
     this.onerror = onerror
     this.suspended = false
     this._resources = {}
-    this._given = []
+    this._given = new Set()
     this.trace = (what, fields) => ontrace({ what, context: this.id, ...fields })
     this._hold(resources)
   }
@@ -108,13 +108,13 @@ class Context extends ReadyResource {
   own(resource) {
     const part = { close: () => resource.destroy?.(), holders: !this._arriving }
     if (this.closing) part.close()
-    else this._given.push(part)
-    resource.once?.('close', () => this._given.splice(this._given.indexOf(part) >>> 0, 1))
+    else this._given.add(part)
+    resource.once?.('close', () => this._given.delete(part))
     return resource
   }
 
   _disown() {
-    for (const part of this._given.filter((part) => part.holders)) part.close()
+    for (const part of [...this._given]) if (part.holders) part.close()
   }
 
   get signal() {
@@ -128,7 +128,7 @@ class Context extends ReadyResource {
 
   _stopWith(part) {
     if (typeof part === 'function') part = { close: part }
-    if (part && part !== this && typeof part.close === 'function') this._given.push(part)
+    if (part && part !== this && typeof part.close === 'function') this._given.add(part)
   }
 
   async _reach(moment) {

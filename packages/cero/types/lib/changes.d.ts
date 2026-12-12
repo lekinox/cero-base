@@ -14,4 +14,5 @@ declare function changedPart(held: any, rows: any): {
     drop: number;
     rows: any;
 };
-export { Snapshots, changedPart };
+declare function replace(held: any, start: any, drop: any, rows: any): any;
+export { Snapshots, changedPart, replace };

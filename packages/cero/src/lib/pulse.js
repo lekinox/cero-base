@@ -6,7 +6,7 @@ import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
 import { CeroError } from '@cero-base/core'
 import { epochEntries } from '@cero-base/core/database/encryption'
-import { get, set, del, watch } from '../operators/crud.js'
+import { get, set, del } from '../operators/crud.js'
 import { open } from '../operators/open.js'
 import { close } from '../operators/close.js'
 import { activate } from '../operators/activate.js'
@@ -63,7 +63,6 @@ class Pulse extends ReadyResource {
     client.on('connect', () => this._connected())
     client.on('announce', ({ publicKey, bumped }) => this._noticed(publicKey, bumped))
     client.connect()
-    this.rows = watch(me.handles)
     this._list().catch(this._report)
     const types = Object.keys(me.shared.spec.handles ?? {})
     this.heard = types.map((type) => me.shared.each(type, (ctx) => this._hear(ctx)))
@@ -97,11 +96,21 @@ class Pulse extends ReadyResource {
   }
 
   async _list() {
-    for await (const { data: rows } of this.rows) {
-      const ids = new Set(rows.map((row) => row.id))
-      const gone = [...this.tracks.keys()].filter((id) => !ids.has(id))
-      for (const id of gone) await this._drop(id).catch(this._report)
-      for (const row of rows) await this._add(row).catch(this._report)
+    const { me } = this
+    await me.opening
+    if (this.closing || me.closing) return
+    this.rows = me.database.changes(me.handles.name, { state: 'in' })
+    for await (const { changes, reset } of this.rows) {
+      // A rebuilt view starts from scratch and cannot say which old rooms disappeared.
+      if (reset && this.tracks.size) {
+        const present = new Set(changes.map(({ next }) => next.id))
+        const gone = [...this.tracks.keys()].filter((id) => !present.has(id))
+        for (const id of gone) await this._drop(id).catch(this._report)
+      }
+      for (const { prev, next } of changes) {
+        if (this.closing) return
+        await (next ? this._add(next) : this._drop(prev.id)).catch(this._report)
+      }
     }
   }
 
@@ -114,22 +123,10 @@ class Pulse extends ReadyResource {
     const since = data?.since ?? Date.now()
     const kept = { heard: data?.heard ?? 0, told: data?.told ?? 0, owed: !!data?.owed }
     const epoch = data?.epoch ?? keys.secrets.length - 1
+    const times = { since, due: since, seen: since, shown: kept.heard, prior: kept.told }
     const state = { landed: null, timer: null, stale: false, saved: Promise.resolve() }
-    state.shown = kept.heard
-    const told = { prior: kept.told, seen: since, on: 0, sent: 0, check: 0 }
-    const window = { pace: null, again: false, last: 0 }
-    const track = {
-      id,
-      type,
-      ...keys,
-      since,
-      due: since,
-      ...kept,
-      epoch,
-      ...state,
-      ...told,
-      ...window
-    }
+    const window = { on: 0, sent: 0, check: 0, pace: null, again: false, last: 0 }
+    const track = { id, type, ...keys, epoch, ...kept, ...times, ...state, ...window }
     this.tracks.set(id, track)
     this.byKey.set(hex(track), track)
     const early = this.early.delete(id)

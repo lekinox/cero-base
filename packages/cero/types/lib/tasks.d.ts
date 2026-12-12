@@ -24,6 +24,7 @@ declare class Tasks extends ReadyResource {
     _close(): void;
     run(op: any, ctx: any, ...args: any[]): Promise<any>;
     start(op: any, ctx: any, ...args: any[]): Promise<void>;
+    _matching(op: any, match: any): any[];
     unheard(op: any, match: any): void;
     _task(op: any, ctx: any, args: any): Promise<any>;
     suspend(): void;

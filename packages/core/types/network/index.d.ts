@@ -8,6 +8,11 @@ export type Session = {
     closing: Promise<void> | null;
     discovery: {
         refresh(): void;
+        flush(): Promise<void>;
+        stats: {
+            errors: number;
+            refresh: number;
+        };
     } | null;
     pin: () => void;
     unpin: () => void;
@@ -22,7 +27,7 @@ export type Session = {
  * @property {boolean} active
  * @property {number} priority
  * @property {Promise<void> | null} closing
- * @property {{ refresh(): void } | null} discovery
+ * @property {{ refresh(): void, flush(): Promise<void>, stats: { errors: number, refresh: number } } | null} discovery
  * @property {() => void} pin
  * @property {() => void} unpin
  * @property {() => void} discover
@@ -171,6 +176,14 @@ export type Entry = {
      * When they were last dialed.
      */
     dialed: number;
+    /**
+     * Discovery failures already observed.
+     */
+    errors: number;
+    /**
+     * Successful queries at the last failure, or -1 before any failure.
+     */
+    failedAt: number;
 };
 /**
  * @typedef {object} NetworkOpts
@@ -193,6 +206,8 @@ export type Entry = {
  * @property {ReturnType<typeof setTimeout> | null} held  Set while a touch keeps it announcing.
  * @property {Uint8Array[]} known  Network keys of devices that held the topic before.
  * @property {number} dialed  When they were last dialed.
+ * @property {number} errors  Discovery failures already observed.
+ * @property {number} failedAt  Successful queries at the last failure, or -1 before any failure.
  */
 /**
  * Peer discovery and connections on hyperjoin, plus a shared wakeup channel. Every connection,
@@ -238,7 +253,11 @@ export declare class Network extends ReadyResource {
     /** @private */
     _listening;
     /** @private */
-    _refreshing;
+    _rotating;
+    /** @private */
+    _pending;
+    /** @private @type {Set<Entry>} */
+    _active;
     /** @private */
     _resuming;
     /** @private */
@@ -308,6 +327,8 @@ export declare class Network extends ReadyResource {
      * @returns {Promise<void>}
      */
     resume(): Promise<void>;
+    /** @private */
+    private _reconnect;
     /**
      * Join a 32-byte topic and return a Discovery handle. Pinned by default: it announces and
      * looks up now; `pin: false` leaves it to the rotation.
@@ -352,20 +373,10 @@ export declare class Network extends ReadyResource {
     /** @private */
     private _dial;
     /** @private */
-    private _refresh;
-    /** @private */
     private _rotate;
-    /**
-     * @param {boolean} [refresh]  Each active topic queries again.
-     * @returns {Session[]}
-     * @private
-     */
-    private _active;
     /** @private */
     private _watch;
     /** @private */
     private _retry;
-    /** @private */
-    private _errors;
 }
 export {};

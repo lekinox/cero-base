@@ -14,6 +14,45 @@ export declare function searchHit(row: Record<string, unknown>, term: string, fi
  * @returns {((row: Record<string, unknown>) => boolean) | null}
  */
 export declare function matcher(query?: Record<string, unknown> | null): ((row: Record<string, unknown>) => boolean) | null;
+export declare function equalFields(query: any): string[];
+export declare function hasBounds(query: any): boolean;
+export declare function idRange(query: any, filtered: any): {};
+export declare function windowed(path: any, range: any, query: any, countFrom?: any): {
+    path: any;
+    range: any;
+    rest: any;
+    countFrom: any;
+};
+/** @param {Record<string, unknown>} query */
+export declare function splitQuery({ reverse, limit, ...where }: Record<string, unknown>): {
+    reverse: unknown;
+    limit: unknown;
+    where: {
+        [x: string]: unknown;
+    };
+};
+/**
+ * @param {import('hyperdb')} view
+ * @param {{ path: string, range: Record<string, unknown>, rest: Record<string, unknown>, countFrom?: string, sort?: (a: object, b: object) => number }} plan
+ */
+export declare function readList(view: import('hyperdb'), { path, range, rest, countFrom, sort }: {
+    path: string;
+    range: Record<string, unknown>;
+    rest: Record<string, unknown>;
+    countFrom?: string;
+    sort?: (a: object, b: object) => number;
+}): Promise<{
+    data: Record<string, unknown>[];
+    total: number;
+    size: number;
+}>;
+/**
+ * Bytes may point into cached storage blocks, even in a newly decoded row.
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
+export declare function owned<T>(value: T): T;
 /** @param {string | Record<string, unknown>} [query] @returns {boolean} */
 export declare function byId(query?: string | Record<string, unknown>): boolean;
 /**

@@ -298,10 +298,8 @@ export class Rotation {
   /** @private */
   async _carry(ops) {
     const { db } = this
-    let done = null
-    this.carrying = new Promise((resolve) => {
-      done = resolve
-    })
+    const { promise, resolve } = Promise.withResolvers()
+    this.carrying = promise
     try {
       await Promise.allSettled(db._writes)
       const devices = await this._staying(ops)
@@ -319,7 +317,7 @@ export class Rotation {
       throw err
     } finally {
       this.carrying = null
-      done()
+      resolve()
     }
   }
 
