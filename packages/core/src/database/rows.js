@@ -2,24 +2,12 @@ import b4a from 'b4a'
 import { Readable } from 'streamx'
 
 import { bounded } from '../lib/wait.js'
-import { matcher, clone } from '../lib/query.js'
+import { byIndex, matcher, clone } from '../lib/query.js'
 import { inTurn } from '../lib/utils.js'
 
 /**
  * @typedef {Record<string, unknown> & { id: string, index?: number }} Row
  */
-
-/**
- * The order a collection reads in: by `index`. Sorting is stable, so rows with one index stay as the view
- * holds them, by id.
- *
- * @param {Row} a
- * @param {Row} b
- * @returns {number}
- */
-export function byIndex(a, b) {
-  return (a.index ?? 0) - (b.index ?? 0)
-}
 
 function kept(row, matches) {
   return row && (!matches || matches(row)) ? row : null
@@ -111,12 +99,11 @@ export function liveList(col, where) {
   let reading = null
   const read = async (view) => {
     const head = view.engine.head()
-    const known = rows !== null && at !== null && at.view === view && head !== null
-    if (!known || !b4a.equals(at.head.key, head.key)) {
+    if (!head || at?.view !== view || !b4a.equals(at.head.key, head.key)) {
       matches = matcher(where)
       const all = await view.find(col, {}).toArray()
       const next = matches ? all.filter(matches) : all
-      if (next.length > 1) next.sort(byIndex)
+      next.sort(byIndex)
       if (rows === null || JSON.stringify(rows) !== JSON.stringify(next)) version++
       rows = next
       at = head && { head, view }
@@ -125,16 +112,14 @@ export function liveList(col, where) {
     if (at.head.length === head.length) return
     const changes = await changedSince(view, col, at.head, head)
     at = { head, view }
-    let changed = false
     for (const { prev: left, next: right } of changes) {
       const prev = kept(left, matches)
       const next = kept(right, matches)
       if (!prev && !next) continue
       if (prev && (!next || inOrder(prev, next) !== 0)) take(rows, prev)
       if (next) place(rows, next)
-      changed = true
+      version++
     }
-    if (changed) version++
   }
   return async (view) => {
     await (reading = inTurn(reading, () => read(view)))
@@ -164,7 +149,7 @@ export function snapshots() {
 }
 
 /** @type {WeakMap<object, Map<string, { from: number, to: number, key: Uint8Array, changes: Promise<Array<{ prev: Row | null, next: Row | null }>> }>>} */
-const read = new WeakMap()
+const DIFFS = new WeakMap()
 
 /**
  * The rows of a collection that differ between two points of a view, read once for every list that asks for the
@@ -177,28 +162,18 @@ const read = new WeakMap()
  * @returns {Promise<Array<{ prev: Row | null, next: Row | null }>>}
  */
 function changedSince(view, col, from, head) {
-  let byCollection = read.get(view)
-  if (!byCollection) {
-    byCollection = new Map()
-    read.set(view, byCollection)
-  }
-  const kept = byCollection.get(col)
-  if (
-    kept &&
-    kept.from === from.length &&
-    kept.to === head.length &&
-    b4a.equals(kept.key, head.key)
-  ) {
-    return kept.changes
-  }
+  if (!DIFFS.has(view)) DIFFS.set(view, new Map())
+  const lists = DIFFS.get(view)
+  const last = lists.get(col)
+  const same = last?.from === from.length && last.to === head.length
+  if (same && b4a.equals(last.key, head.key)) return last.changes
   const snapshot = view.snapshot()
   const changes = diffRows(snapshot, col, from, null, false).finally(() =>
     snapshot.close().catch(() => {})
   )
-  const entry = { from: from.length, to: head.length, key: head.key, changes }
-  byCollection.set(col, entry)
+  lists.set(col, { from: from.length, to: head.length, key: head.key, changes })
   changes.catch(() => {
-    if (byCollection.get(col) === entry) byCollection.delete(col)
+    if (lists.get(col)?.changes === changes) lists.delete(col)
   })
   return changes
 }

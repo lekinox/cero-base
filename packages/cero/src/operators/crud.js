@@ -18,7 +18,10 @@ import { HANDLE_ENDED } from '../lib/constants.js'
  * @returns {Promise<SingleResult | ListResult>}
  */
 async function get(ref, query) {
-  await ref.ctx?.opening
+  if (!ref.ctx?.opened && ref.ctx?.opening) {
+    query = structuredClone(query)
+    await ref.ctx.opening
+  }
   const found = await ref.store.get(...reading(ref, query))
   const type = typeof query === 'string' && typeOf(ref)
   if (type && found.data?.type !== type) return { data: null }
@@ -39,27 +42,18 @@ async function get(ref, query) {
  */
 function watch(ref, query, { signal } = {}) {
   const byId = typeof query === 'string'
-  const { changes, ...rows } = byId ? {} : { ...query }
-  let source = null
-  const stream = new Snapshots({
-    changes,
-    destroy(done) {
-      source?.destroy()
-      done(null)
-    }
-  })
+  const { changes, ...rows } = byId || !query ? {} : structuredClone(query)
+  const stream = new Snapshots({ changes })
   const start = () => {
     if (stream.destroying) return
-    source = ref.store.watch(...reading(ref, byId ? query : rows))
-    const filing = ref.ctx?.files?.store.resolving?.(ref) ?? ((item) => item)
-    source.on('data', (item) => stream.add(filing(item)))
-    source.on('error', (err) => stream.destroy(err))
-    source.on('close', () => stream.destroy())
+    const source = ref.store.watch(...reading(ref, byId ? query : rows))
+    stream.follow(source, ref.ctx?.files?.store.resolving?.(ref))
   }
   Promise.resolve(ref.ctx?.opening)
     .then(start, () => stream.destroy())
     .catch((err) => stream.destroy(err))
-  onAbort(signal, () => stream.destroy())
+  const off = onAbort(signal, () => stream.destroy())
+  if (off) stream.once('close', off)
   return ref.ctx?.own?.(stream) ?? stream
 }
 

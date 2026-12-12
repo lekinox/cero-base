@@ -1,11 +1,24 @@
 import { Readable } from 'streamx'
 
 class Snapshots extends Readable {
-  constructor({ changes = false, ...opts } = {}) {
-    super(opts)
+  constructor({ changes = false } = {}) {
+    super()
     this.show = changes ? withChanges() : (item) => item
+    this._source = null
     this._newest = null
     this._wanted = false
+  }
+
+  follow(source, map = (item) => item, ignore = null) {
+    this._source = source
+    source.on('data', (item) => this.add(map(item)))
+    source.on('error', (err) => this.destroy(ignore && err.code === ignore ? null : err))
+    source.on('close', () => this.destroy())
+    return this
+  }
+
+  _predestroy() {
+    this._source?.destroy()
   }
 
   _read(done) {
@@ -25,41 +38,39 @@ class Snapshots extends Readable {
 function withChanges() {
   let last = null
   return (item) => {
-    const rows = Array.isArray(item.data) ? item.data : [item.data]
-    const held = last ?? []
-    const part = changedPart(held, rows)
-    const shown = { ...item, changes: changed(held, part), reset: last === null }
-    last = replace(held, part.start, part.drop, part.rows)
-    return shown
-  }
-}
+    const data = Array.isArray(item.data) ? item.data : [item.data]
+    const before = last ?? []
+    const { start, drop, rows } = changedPart(before, data)
+    const was = new Map()
+    for (let i = 0; i < drop; i++) {
+      const row = before[start + i]
+      if (row != null && row !== rows[i]) was.set(row.id, row)
+    }
 
-function changed(before, { start, drop, rows }) {
-  const was = new Map()
-  for (let i = start; i < start + drop; i++) {
-    const row = before[i]
-    if (row != null) was.set(row.id, row)
+    const changes = []
+    for (let i = 0; i < rows.length; i++) {
+      const next = rows[i]
+      if (next == null || (i < drop && next === before[start + i])) continue
+      const prev = was.get(next.id) ?? null
+      was.delete(next.id)
+      if (prev === next || (prev && JSON.stringify(prev) === JSON.stringify(next))) continue
+      changes.push({ prev, next })
+    }
+    for (const prev of was.values()) changes.push({ prev, next: null })
+    const reset = last === null
+    last = replace(before, start, drop, rows)
+    return { ...item, changes, reset }
   }
-  const changes = []
-  for (const next of rows) {
-    if (next == null) continue
-    const prev = was.get(next.id) ?? null
-    was.delete(next.id)
-    if (prev === next || (prev && JSON.stringify(prev) === JSON.stringify(next))) continue
-    changes.push({ prev, next })
-  }
-  for (const prev of was.values()) changes.push({ prev, next: null })
-  return changes
 }
 
 function changedPart(held, rows) {
   const most = Math.min(held.length, rows.length)
   let start = 0
   while (start < most && held[start] === rows[start]) start++
+  const prev = held.length - 1
+  const next = rows.length - 1
   let same = 0
-  while (same < most - start && held[held.length - 1 - same] === rows[rows.length - 1 - same]) {
-    same++
-  }
+  while (same < most - start && held[prev - same] === rows[next - same]) same++
   return { start, drop: held.length - start - same, rows: rows.slice(start, rows.length - same) }
 }
 

@@ -2613,13 +2613,15 @@ test('handles: a page of one type among 500 with some left reads the rooms in th
     'of rooms in'
   )
   t.is(page.total, 250 - gone.length, 'the exact total')
+  const active = teams.filter((id) => !gone.includes(id))
+  t.alike(
+    page.data.map((row) => row.id),
+    active.slice(0, 50)
+  )
   t.alike(
     reads,
-    [
-      ['@cero/handles-type', 50],
-      ['@cero/handles-type', undefined]
-    ],
-    'the page and its count from the index'
+    [['@cero/handles-type', undefined]],
+    'one index read supplies both the page and count'
   )
 })
 
@@ -3709,15 +3711,19 @@ test('devices: a device removed in the root while three rooms are closed is told
 test('devices: a close while the pass tells rooms resolves with every room it opened closed, and the next launch goes on', async (t) => {
   const { a, ids, phone } = await closedRooms(t)
   const errors = []
-  const me = await relaunch(t, a, { onerror: (err) => errors.push(err) })
+  let me
   let closing = null
   const first = await tally(
     async () => {
+      // Relaunch can already be opening rooms for an unfinished pass.
+      me = await relaunch(t, a, { onerror: (err) => errors.push(err) })
       await del(me.devices, phone.me.device.id)
       await waitUntil(() => closing !== null)
       await closing
     },
-    () => (closing ??= me.close())
+    (db) => {
+      if (db.parent === me?.database) closing ??= me.close()
+    }
   )
   t.ok(first.rooms.length > 0, 'the pass had rooms open')
   t.ok(

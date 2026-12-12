@@ -347,17 +347,14 @@ test("the device's own time, kept by the service, wakes nothing after a restart"
 })
 
 test('heard never moves on a write made here', async (t) => {
-  const { service, a, b, room } = await scene(t)
-  // only this device writes from here: the other is gone, and the last time the service holds is taken in
+  const { a, b, room } = await scene(t)
   await b.me.close()
-  await waitUntil(async () => {
-    const at = (await service.server.lookup(signer(room).publicKey))?.bumped
-    const { since = 0, told = 0 } = await row(a, room)
-    return !at || Math.max(since, told) >= at
-  })
-  const { heard } = await row(a, room)
+  // An earlier remote write can still be waiting for its local pulse row to be saved.
+  const track = a.me.device.pulse._tracks.get(room.id)
+  await waitUntil(async () => !track.again && (await row(a, room)).heard === track.heard)
+  const { heard, told } = track
   await put(room.messages, { text: 'mine' })
-  await waitUntil(async () => (await row(a, room)).told > heard)
+  await waitUntil(async () => (await row(a, room)).told > told)
   t.is((await row(a, room)).heard, heard)
   t.absent(a.pulses.find((p) => p.heard > heard))
 })
