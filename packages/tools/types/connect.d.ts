@@ -28,7 +28,7 @@ export declare class Session {
     stream: import("streamx").Duplex<import("streamx").DuplexEvents>;
     token: string;
     /** @type {Map<number, { resolve: (value: unknown) => void, reject: (err: Error) => void }>} */
-    pending: Map<number, {
+    _pending: Map<number, {
         resolve: (value: unknown) => void;
         reject: (err: Error) => void;
     }>;

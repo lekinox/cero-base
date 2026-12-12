@@ -7,7 +7,7 @@ import { del, get, put, set } from '../operators/crud.js'
 import { CALL_LANES, CALL_FLAGS, CALL_DURATIONS } from '../lib/constants.js'
 import { Calls, ids } from '../calls/index.js'
 
-const schema = {
+const SCHEMA = {
   calls: t.collection({
     by: t.string,
     rung: t.json,
@@ -58,7 +58,7 @@ function calls({ types } = {}) {
     schema(names) {
       const unknown = types?.find((type) => !names.includes(type))
       if (unknown) throw CeroError.INVALID('calls: no type ' + unknown)
-      const typed = Object.fromEntries((types ?? names).map((type) => [type, schema]))
+      const typed = Object.fromEntries((types ?? names).map((type) => [type, SCHEMA]))
       return { ...typed, local: { rings, lines } }
     },
     setup(me) {

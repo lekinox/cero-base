@@ -7,7 +7,7 @@ import { get, set, del } from './crud.js'
  * @typedef {import('../lib/types.js').Context} Context
  */
 
-const leaving = Tasks.tasked(async function leave(ctx) {
+const leaving = Tasks.define(async function leave(ctx) {
   const { me } = ctx.entry
   if (ctx === me) return removeDevice(ctx)
   const { data: listed } = await get(me.handles, ctx.id)

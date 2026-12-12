@@ -55,7 +55,7 @@ class Members extends Pairing {
     const fields = { key, encryptionKey, epochs: keyring.all(), data: b4a.from(ctx.type) }
     if (!Pass.fits(devices, fields)) throw CeroError.INVALID('too many keys to seal')
     const invite = await this.invite({ ...opts, keys: devices.map((seat) => seat.key) })
-    await ctx.database.rotation.settled()
+    await ctx.database.rotation.waitSettled()
     const { data: live } = await get(ctx.invites, b4a.toHex(Invite.parse(invite).id))
     if (!live) return invite
     const pass = Pass.seal(devices, { ...fields, epochs: keyring.all(), invite })

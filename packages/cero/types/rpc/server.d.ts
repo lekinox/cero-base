@@ -25,7 +25,7 @@ declare class Server extends RPCServer {
     options: {};
     onerror: (...data: any[]) => void;
     me: any;
-    starting: Promise<void>;
+    _starting: Promise<void>;
     contexts: Map<any, any>;
     held: Map<any, any>;
     streams: Set<any>;

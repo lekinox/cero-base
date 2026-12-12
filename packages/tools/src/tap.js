@@ -80,8 +80,8 @@ function makeRedactor(opt) {
 class Ring {
   constructor(max) {
     this.max = max
-    this.items = []
-    this.subs = new Set()
+    this._items = []
+    this._subs = new Set()
   }
 
   /**
@@ -90,9 +90,9 @@ class Ring {
    * @returns {void}
    */
   push(e) {
-    this.items.push(e)
-    if (this.items.length > this.max) this.items.shift()
-    for (const fn of this.subs) fn(e)
+    this._items.push(e)
+    if (this._items.length > this.max) this._items.shift()
+    for (const fn of this._subs) fn(e)
   }
 
   /**
@@ -100,7 +100,7 @@ class Ring {
    * @returns {OpEvent[]}
    */
   snapshot() {
-    return this.items.slice()
+    return this._items.slice()
   }
 
   /**
@@ -109,19 +109,19 @@ class Ring {
    * @returns {() => boolean} unsubscribe
    */
   subscribe(fn) {
-    this.subs.add(fn)
-    return () => this.subs.delete(fn)
+    this._subs.add(fn)
+    return () => this._subs.delete(fn)
   }
 }
 
 /** Periodic `stats(me)` sampler with snapshot + live subscription. */
 class Sampler {
   constructor(me, interval) {
-    this.subs = new Set()
-    this.latest = stats(me, Date.now())
+    this._subs = new Set()
+    this._latest = stats(me, Date.now())
     this.timer = setInterval(() => {
-      this.latest = stats(me, Date.now())
-      for (const fn of this.subs) fn(this.latest)
+      this._latest = stats(me, Date.now())
+      for (const fn of this._subs) fn(this._latest)
     }, interval)
   }
 
@@ -130,7 +130,7 @@ class Sampler {
    * @returns {StatsSample}
    */
   snapshot() {
-    return this.latest
+    return this._latest
   }
 
   /**
@@ -139,8 +139,8 @@ class Sampler {
    * @returns {() => boolean} unsubscribe
    */
   subscribe(fn) {
-    this.subs.add(fn)
-    return () => this.subs.delete(fn)
+    this._subs.add(fn)
+    return () => this._subs.delete(fn)
   }
 
   /**

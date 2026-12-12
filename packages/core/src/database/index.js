@@ -558,9 +558,9 @@ export class Database extends ReadyResource {
 
   /** @private */
   async _commit(ops) {
+    await this.bee.updated()
     const optimistic = !this.bee.writable && seatless(ops, this.identity.id)
     if (!this.bee.writable && !optimistic) throw CeroError.NOT_WRITABLE('Database')
-    await this.bee.updated()
     const belowTarget = this._dbVersion === null || this.target > this._dbVersion
     const upgrading = ops.some(([op]) => op === 'upgrade')
     const raise = belowTarget && !upgrading ? await this._raises() : false

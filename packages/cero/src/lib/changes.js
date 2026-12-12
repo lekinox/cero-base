@@ -4,21 +4,21 @@ class Snapshots extends Readable {
   constructor({ changes = false, ...opts } = {}) {
     super(opts)
     this.show = changes ? withChanges() : (item) => item
-    this.newest = null
-    this.wanted = false
+    this._newest = null
+    this._wanted = false
   }
 
   _read(done) {
-    this.wanted = true
-    this.add(this.newest)
+    this._wanted = true
+    this.add(this._newest)
     done(null)
   }
 
   add(item) {
-    this.newest = item
-    if (!this.wanted || !item || this.destroying) return
-    this.newest = null
-    this.wanted = this.push(this.show(item)) !== false
+    this._newest = item
+    if (!this._wanted || !item || this.destroying) return
+    this._newest = null
+    this._wanted = this.push(this.show(item)) !== false
   }
 }
 

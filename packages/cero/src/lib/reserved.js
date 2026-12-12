@@ -1,5 +1,5 @@
 // what a context, the device's own store and the UI's client carry on Bare or Node: no schema ref takes one of these names
-export const reserved = [
+export const RESERVED = [
   'addListener',
   'addOnceListener',
   'blobs',

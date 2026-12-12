@@ -8,6 +8,7 @@ import { close } from '../operators/close.js'
 import { open } from '../operators/open.js'
 import { supports } from '../operators/supports.js'
 import { CALL_DURATIONS } from '../lib/constants.js'
+import { within } from '../lib/wait.js'
 
 class Calls {
   constructor(me, types) {
@@ -76,7 +77,7 @@ class Calls {
     clearTimeout(this._timer)
     const left = await Promise.all([...this.lines.keys()].map((id) => this._hangup(id)))
     const held = left.filter(Boolean).map((line) => line.waitHeld())
-    if (held.length) await within(held, CALL_DURATIONS.quit)
+    if (held.length) await within(Promise.allSettled(held), CALL_DURATIONS.quit).catch(() => {})
   }
 
   async _hangup(id) {
@@ -191,13 +192,6 @@ function ids(to) {
   const listed = Array.isArray(to) && to.every((id) => typeof id === 'string')
   if (!listed) throw CeroError.INVALID('to takes member ids')
   return to
-}
-
-function within(promises, ms) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms)
-    Promise.allSettled(promises).then(() => resolve(clearTimeout(timer)))
-  })
 }
 
 export { Calls, ids }

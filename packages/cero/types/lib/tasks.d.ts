@@ -5,11 +5,11 @@ declare class Tasks extends ReadyResource {
     resolve: any;
     release: () => void;
     onerror: any;
-    running: Map<any, any>;
+    _running: Map<any, any>;
     _paused: any;
     _saving: Set<any>;
     static operations: {};
-    static tasked(operator: any): {
+    static define(operator: any): {
         (ctx: any, ...args: any[]): any;
         start: (ctx: any, ...args: any[]) => any;
     };

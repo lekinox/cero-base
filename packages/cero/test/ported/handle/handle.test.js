@@ -19,12 +19,12 @@ import { epochEntries } from '@cero-base/core/database/encryption'
 import { CeroError } from '@cero-base/core/errors'
 
 import { SharedContext } from '../../../src/contexts/shared.js'
-import { waits } from '../../../src/lib/constants.js'
+import { WAITS } from '../../../src/lib/constants.js'
 import { resume } from '../../../src/operators/join.js'
 import { sweep } from '../../../src/operators/asks.js'
 import { cero, schema, t as T } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
-import { defs } from '../../../src/build/internal.js'
+import { DEFS } from '../../../src/build/internal.js'
 import {
   put,
   set,
@@ -51,7 +51,7 @@ import {
   addHandles,
   refusedAtClaim,
   statusIn,
-  toldIn
+  keysOf
 } from '../helpers/index.js'
 
 // ─── Phase 4: root getter, fileServer, blobs, files ops ─────────────────────
@@ -406,10 +406,10 @@ test('a room off the network hears a device that held it before at once: the dev
 test('join: a second device reads asking, joining and in, and carries the join to in once the asking device closes after joining', async (t) => {
   const { room, invite, a, b, states } = await twins(t)
   // the second device leaves the promise to the one that asked no longer than this
-  const { carry } = waits
-  waits.carry = 100
+  const { carry } = WAITS
+  WAITS.carry = 100
   t.teardown(() => {
-    waits.carry = carry
+    WAITS.carry = carry
   })
   // the asking device stops once the keys are on its row
   a.me.shared.hold = async () => {
@@ -435,7 +435,7 @@ test('join: a cancel from a second device ends the join on the first with CANCEL
   await nextRequest(room)
   t.ok(await cero.cancel(b.me, invite), 'no join of its own, the second device cancels it')
   t.is((await joining).code, 'CANCELLED')
-  await waitUntil(() => a.me.device.tasks.running.size === 0)
+  await waitUntil(() => a.me.device.tasks._running.size === 0)
   t.pass('the first device stopped carrying it')
   await waitUntil(async () => (await get(room.requests)).data.length === 0)
   t.pass('the room no longer lists it')
@@ -588,7 +588,7 @@ test('join: a cancel ends a join let in whose room is no longer reached', async 
   const { data: row } = await get(me.team, room.id)
   t.is(row.state, 'cancelled')
   t.absent(row.encryptionKey, 'no key on its row')
-  t.is(me.device.tasks.running.size, 0, 'and nothing goes on joining')
+  t.is(me.device.tasks._running.size, 0, 'and nothing goes on joining')
 })
 
 test('join: a cancel from her other device ends a join let in on this one whose room is no longer reached', async (t) => {
@@ -611,7 +611,7 @@ test('join: a cancel from her other device ends a join let in on this one whose 
   await waitUntil(async () => (await get(b.me.team, room.id)).data?.state === 'joining')
   t.is(await cero.cancel(b.me, invite), true, 'cancelled there')
   t.is((await joining).code, 'CANCELLED', 'the open here hears it')
-  await waitUntil(() => a.me.device.tasks.running.size === 0)
+  await waitUntil(() => a.me.device.tasks._running.size === 0)
   t.pass('and nothing goes on joining')
 })
 
@@ -710,7 +710,7 @@ test('join: a second invite asked while the first join enters waits on it, and e
   await waitUntil(() => entered === 1)
   const b = open(me.team, second)
   // each open waits on a join task of its own
-  await waitUntil(() => me.device.tasks.running.size === 2)
+  await waitUntil(() => me.device.tasks._running.size === 2)
   release()
   const [x, y] = await Promise.all([a, b])
   t.teardown(() => x.close().catch(() => {}))
@@ -750,7 +750,7 @@ test('join: an invite asked once the older one heard its reply waits on it, and 
   const a = open(me.team, first)
   await waitUntil(() => replied)
   const b = open(me.team, second)
-  await waitUntil(() => me.device.tasks.running.size === 2)
+  await waitUntil(() => me.device.tasks._running.size === 2)
   release()
   const [x, y] = await Promise.all([a, b])
   t.teardown(() => x.close().catch(() => {}))
@@ -1616,10 +1616,10 @@ test('files: the bytes of a file no reachable device holds are waited for so lon
   const { blobId } = decodeId(file.id)
   const blobs = await me.files.store._writing()
   await blobs.hyperblobs.core.clear(blobId.blockOffset, blobId.blockOffset + blobId.blockLength)
-  const limit = waits.file
-  waits.file = 50
+  const limit = WAITS.file
+  WAITS.file = 50
   t.teardown(() => {
-    waits.file = limit
+    WAITS.file = limit
   })
   const err = await me.files.store.bytes(file.id).catch((e) => e)
   t.is(err.code, 'TIMEOUT', 'the copy gives up, to be tried again')
@@ -1915,7 +1915,7 @@ const sits = async (room, peer) =>
 // what a room was told of the identity's device keys, once it names the removed one
 const toldOf = (room, removed) =>
   waitUntil(async () => {
-    const told = await toldIn(room.database, room.identity.id)
+    const told = await keysOf(room.database, room.identity.id)
     return names(told.removed, deviceKey(removed)) ? told : null
   })
 
@@ -2040,7 +2040,7 @@ test('devices: a removed device that never sat in a room holds no key the room w
   t.is(room.database.keyring.seq, 1, 'the room writes under a key minted after the removal')
 
   const tablet = await linkTo(t, a)
-  const told = () => toldIn(room.database, room.identity.id)
+  const told = () => keysOf(room.database, room.identity.id)
   await waitUntil(async () => names((await told()).standing, deviceKey(tablet)))
   await put(room.messages, { text: 'later' })
   t.is(room.database.keyring.seq, 1, 'a room told only of a new device keeps its key')
@@ -2147,7 +2147,7 @@ test('devices: a room below the version that brings revoke is told nothing, and 
   await del(a.me.devices, phone.me.device.id)
   // no seat is deleted the old way: it stays until the type takes the removal
   t.ok(await sits(room, phone), 'its seat stays')
-  t.alike(await toldIn(room.database, a.me.id), { removed: [], standing: [] }, 'with nothing told')
+  t.alike(await keysOf(room.database, a.me.id), { removed: [], standing: [] }, 'with nothing told')
 })
 
 test('devices: a root update tells the rooms a device has open', async (t) => {
@@ -2173,7 +2173,7 @@ test('devices: a room made after a removal holds it from its first batch, and ro
   await passed(a.me)
 
   const room = await open(a.me.team, { name: 'clinic' })
-  const told = await toldIn(room.database, a.me.id)
+  const told = await keysOf(room.database, a.me.id)
   t.ok(names(told.removed, deviceKey(phone)), 'the removal is in the room')
   t.ok(names(told.standing, deviceKey(a)), 'with the device that stands')
   await a.me.sync()
@@ -2192,7 +2192,7 @@ test('devices: a room made while the root still owes the rotation of a removal r
   t.absent(await a.me.database.hasRotated(), 'the root owes its rotation')
 
   const room = await open(a.me.team, { name: 'clinic' })
-  t.ok(names((await toldIn(room.database, a.me.id)).removed, deviceKey(phone)), 'the removal is in')
+  t.ok(names((await keysOf(room.database, a.me.id)).removed, deviceKey(phone)), 'the removal is in')
   t.is(room.database.keyring.seq, 1, 'and the room writes under a key minted after it')
   t.ok(errors.length > 0, 'the failed rotation reported')
 })
@@ -2260,7 +2260,7 @@ test('devices: two devices of the identity that tell a room at once leave the sa
   t.ok(names(rows[0].standing, deviceKey(a)) && names(rows[0].standing, deviceKey(b)))
   await Promise.all([a.me.sync(), b.me.sync()])
   t.alike([room.database.length, mine.database.length], lengths, 'and neither tells again')
-  t.alike(await toldIn(room.database, a.me.id), await toldIn(mine.database, a.me.id))
+  t.alike(await keysOf(room.database, a.me.id), await keysOf(mine.database, a.me.id))
 })
 
 test('devices: two devices of the identity that tell a room at the same moment rotate it at most twice, and both read on', async (t) => {
@@ -2835,12 +2835,12 @@ test('Handle: a store written before the index of the handles by type lists its 
   // the spec as a release with no such index built it
   const shipped = async (dir) => {
     rmSync(dir, { recursive: true, force: true })
-    const { indexes } = defs.main.handles
-    delete defs.main.handles.indexes
+    const { indexes } = DEFS.main.handles
+    delete DEFS.main.handles.indexes
     try {
       await build(dir, sch, { extensions: [] })
     } finally {
-      defs.main.handles.indexes = indexes
+      DEFS.main.handles.indexes = indexes
     }
   }
   const load = async (dir) => (await import(pathToFileURL(join(dir, 'index.js')).href)).spec
@@ -3154,7 +3154,7 @@ test('devices: a room where the identity only reads is told by a device of hers 
 
   await del(phone.me.devices, b.me.device.id)
   const told = await waitUntil(async () => {
-    const told = await toldIn(room.database, b.me.id)
+    const told = await keysOf(room.database, b.me.id)
     return names(told.removed, deviceKey(b)) ? told : null
   })
   t.alike(told.standing, [deviceKey(phone)], 'told the key that stands')
@@ -3177,7 +3177,7 @@ test('devices: a room where the identity only reads is told by the device of her
   await b.me.sync()
   t.absent(seen.database.writable, 'a reader has no seat')
   const told = await waitUntil(async () => {
-    const told = await toldIn(room.database, b.me.id)
+    const told = await keysOf(room.database, b.me.id)
     return names(told.removed, deviceKey(phone)) ? told : null
   })
   t.alike(told.standing, [deviceKey(b)], 'told the key that stands')
@@ -3204,7 +3204,7 @@ test('devices: a room the identity reads only from the removed device is told by
 
   await del(me.devices, phone.me.device.id)
   const told = await waitUntil(async () => {
-    const told = await toldIn(news.database, me.id)
+    const told = await keysOf(news.database, me.id)
     return names(told.removed, deviceKey(phone)) ? told : null
   })
   t.alike(told.standing, [deviceKey(laptop)], 'told by the laptop')
@@ -3250,7 +3250,7 @@ test('devices: a room the identity only reads, told by a pass as its host drops 
   await phone.me.device.network.resume()
 
   const told = await waitUntil(async () => {
-    const told = await toldIn(news.database, me.id)
+    const told = await keysOf(news.database, me.id)
     return names(told.removed, deviceKey(phone))
   }, 20000).catch(() => false)
   t.ok(told, 'the host hears the removal')
@@ -3297,7 +3297,7 @@ test('devices: a room the identity only reads, told by a pass that only the remo
   await host.me.device.network.resume()
 
   const told = await waitUntil(async () => {
-    const told = await toldIn(news.database, me.id)
+    const told = await keysOf(news.database, me.id)
     return names(told.removed, deviceKey(phone))
   }, 20000).catch(() => false)
   t.ok(told, 'the host hears the removal')
@@ -3346,7 +3346,7 @@ test('devices: a room the identity only reads, open as its host and the removed 
   await phone.me.device.network.resume()
 
   const told = await waitUntil(async () => {
-    const told = await toldIn(news.database, again.id)
+    const told = await keysOf(news.database, again.id)
     return names(told.removed, deviceKey(phone))
   }, 20000).catch(() => false)
   t.ok(told, 'the host hears the removal')
@@ -3489,7 +3489,7 @@ test('devices: a room below the version that brings revoke, where the identity o
   await phone.me.sync()
   await phone.me.device.tasks.flush()
   t.alike(errors, [], 'a reader there has nothing to tell it by')
-  t.alike(await toldIn(room.database, b.me.id), { removed: [], standing: [] }, 'and tells nothing')
+  t.alike(await keysOf(room.database, b.me.id), { removed: [], standing: [] }, 'and tells nothing')
 
   await phone.me.close()
   // told at its next open, not by the launch: a build that brings the route starts no pass of its own
@@ -3594,7 +3594,7 @@ test('devices: a device its own root does not seat tells no room', async (t) => 
   }
   await mine.entry.me.sync(mine)
   t.alike(
-    await toldIn(mine.database, phone.me.id),
+    await keysOf(mine.database, phone.me.id),
     { removed: [], standing: [] },
     'it tells nothing'
   )
@@ -3678,7 +3678,7 @@ async function toldAtOpen(t, a, ids, phone) {
     for (const id of ids) {
       const room = await open(again.team, { id })
       t.ok(
-        names((await toldIn(room.database, again.id)).removed, deviceKey(phone)),
+        names((await keysOf(room.database, again.id)).removed, deviceKey(phone)),
         'the room was told'
       )
     }
@@ -4047,7 +4047,7 @@ test('join: asked again under another invite before the room holds a cancel, a l
     const data = await pending()
     return data.length === 1 && data[0].invite === under
   })
-  t.pass('one request waits, under the other invite')
+  t.pass('one request WAITS, under the other invite')
   await accept(room, (await pending())[0])
   await waitUntil(async () => (await get(again.team, room.id)).data?.state === 'in')
   t.pass('and the join under it lands')

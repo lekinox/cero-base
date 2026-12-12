@@ -5,7 +5,7 @@ import { ACTION_REVOKE } from '../lib/constants.js'
 import { Tasks } from '../lib/tasks.js'
 import { put } from './crud.js'
 
-export const create = Tasks.tasked(
+export const create = Tasks.define(
   async function create(ctx, type, name, secretKey, encryptionKey) {
     const writer = Device.keyPair(secretKey)
     const made = await ctx.shared.hold(type, { writer, encryptionKey })

@@ -18,7 +18,7 @@ export declare class Bridge extends EventEmitter {
     remote: number;
     opened: boolean;
     /** The other end routes this side's datagrams: media flows. */
-    routed: boolean;
+    _routed: boolean;
     closed: boolean;
     /** The local port media last came from; 0 before any. */
     sender: number;

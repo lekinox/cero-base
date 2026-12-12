@@ -1227,7 +1227,7 @@ test('rpc: a start at boot the worker closes under stays out of onerror', async 
   const [serverStream] = pair()
   const onerror = (err) => errors.push(err)
   const server = await serve(serverStream, spec, { storage, ...opts, pairingTimeout: 0, onerror })
-  t.ok(server.starting, 'the recovery goes on at boot')
+  t.ok(server._starting, 'the recovery goes on at boot')
   await server.close()
   t.alike(errors, [], 'nothing reached onerror')
 })
@@ -1309,7 +1309,7 @@ test('rpc: a recovery the worker closes on goes on at its next open and ends onc
 
   const first = await fresh(t, testnet, { pairingTimeout: 0 })
   first.open({ phrase }).catch(() => {})
-  await waitUntil(() => first.server.starting !== null)
+  await waitUntil(() => first.server._starting !== null)
   await first.server.close()
   // the worker gone: its pipe goes with it
   first.ipc.destroy()

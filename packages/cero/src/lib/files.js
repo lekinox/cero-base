@@ -5,7 +5,7 @@ import { checkType, servedType, encodeId, decodeId } from '@cero-base/core/blobs
 import { blobEpochKey } from '@cero-base/core/database/encryption'
 import { fileOf } from './device.js'
 import { changedPart, replace } from './changes.js'
-import { ACTION_ADD_FILE, FILE_UNSERVED, waits } from './constants.js'
+import { ACTION_ADD_FILE, FILE_UNSERVED, WAITS } from './constants.js'
 
 function mapRows(found, one) {
   const { data } = found
@@ -33,13 +33,13 @@ class Files {
     return mapRows(found, (row) => this._resolve(row))
   }
 
-  filed(ref, found) {
+  fill(ref, found) {
     const fields = ref.store.refs?.[ref.name]?.files
     if (!found?.data || !fields?.length) return found
-    return mapRows(found, (row) => this._filed(fields, row))
+    return mapRows(found, (row) => this._fill(fields, row))
   }
 
-  _filed(fields, row) {
+  _fill(fields, row) {
     let out = row
     for (const field of fields) {
       const id = row[field]
@@ -61,7 +61,7 @@ class Files {
     const mine = ref.store === this
     const fields = ref.store.refs?.[ref.name]?.files
     if (!mine && !fields?.length) return (found) => found
-    const one = (row, unserved) => (mine ? this._resolve(row, unserved) : this._filed(fields, row))
+    const one = (row, unserved) => (mine ? this._resolve(row, unserved) : this._fill(fields, row))
     const unserved = new Set()
     let [held, out, pruned] = [[], [], device.pruned]
     return (found) => {
@@ -135,7 +135,7 @@ class Files {
     const blobs = new Blobs({ store, key: coreKey, encryptionKey })
     try {
       await blobs.ready()
-      return await blobs.get(blobId, { timeout: waits.file })
+      return await blobs.get(blobId, { timeout: WAITS.file })
     } catch (err) {
       if (err.code === 'REQUEST_TIMEOUT') throw CeroError.TIMEOUT('file ' + id)
       throw err

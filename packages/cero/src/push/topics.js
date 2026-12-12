@@ -7,7 +7,7 @@ import { verify, decrypt, topic } from '@cero-base/core/push'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import { subscribe, can, inTurn, WRITE } from '@cero-base/core/utils'
 import { TOPICS_TABLE } from '../lib/constants.js'
-import { keysIn } from '../lib/keys.js'
+import { keysIn, sameBytes } from '../lib/keys.js'
 
 const heardBy = (me) => (err) => void (me.closing || me.onerror(err))
 const topical = (row) => !!row?.encryptionKey && ['in', 'joining'].includes(row.state ?? 'in')
@@ -120,8 +120,6 @@ class Topics {
     if (!sameBytes(have.writers, writers)) await storage.put(TOPICS_TABLE, { ...have, writers })
   }
 }
-
-const sameBytes = (a, b) => (a && b ? b4a.equals(a, b) : (a ?? null) === (b ?? null))
 
 function same(row, next) {
   const plain = ['handle', 'type', 'name'].every((field) => (row?.[field] ?? null) === next[field])
