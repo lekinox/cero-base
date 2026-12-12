@@ -8,16 +8,21 @@ import { fileURLToPath, pathToFileURL } from 'url'
 
 import { cero, put, set, get, open, schema, t } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
-import { Ref } from '../../src/lib/refs.js'
 import { serve } from '../../src/rpc/server.js'
-import { connect } from '../../src/rpc/client.js'
+import * as ui from '../../src/rpc/client.js'
 import { reserved } from '../../src/lib/reserved.js'
 import { bundled } from '../../src/extensions/index.js'
 import { fields } from '../../src/build/internal.js'
 import { rpc, contract, main } from '../../src/build/schemas.js'
-import { makeTestnet } from '../helpers/index.js'
+import createTestnet from '@hyperswarm/testnet'
 
 test.configure({ timeout: 60000 })
+
+async function makeTestnet(t) {
+  const net = await createTestnet(3)
+  t.teardown(() => net.destroy(), { order: 100 })
+  return net
+}
 
 const here = dirname(fileURLToPath(import.meta.url))
 const buildRoot = join(here, '..', 'fixtures', '.build-output')
@@ -255,8 +260,11 @@ test('build: a ref named like a member of the handle or the client is refused', 
   const text = t.collection({ text: t.string })
   // a name only the UI's client carries, and one only the worker's handle does
   await refused(a, 'member-ui', schema({ watch: text }), /'watch' is taken by the handle/)
+  await refused(a, 'member-sync', schema({ sync: text }), /'sync' is taken by the handle/)
   await refused(a, 'member-worker', schema({ signal: text }), /'signal' is taken by the handle/)
   await refused(a, 'member-child', schema({ room: { name: text } }), /'name' is taken/)
+  await refused(a, 'member-ctx', schema({ room: { ctx: text } }), /'ctx' is taken/)
+  await refused(a, 'member-kind', schema({ room: { kind: text } }), /'kind' is taken/)
   await refused(a, 'member-local', schema({ local: { schemaOf: text } }), /'schemaOf' is taken/)
   await refused(a, 'member-private', schema({ _pair: text }), /'_pair' is taken/)
   await refused(a, 'member-handle', schema({ store: { notes: text } }), /'store' is taken/)
@@ -271,8 +279,8 @@ test('build: the members the build refuses cover every field a handle and a clie
   const [up, down] = pair()
   const server = await serve(up, spec, { storage: await a.tmp(), bootstrap: testnet.bootstrap })
   a.teardown(() => server.close().catch(() => {}), { order: 4 })
-  const client = await connect(down, spec)
-  a.teardown(() => client.close().catch(() => {}), { order: 3 })
+  const client = await ui.connect(down, spec)
+  a.teardown(() => ui.close(client).catch(() => {}), { order: 3 })
 
   // every name `in` finds on the object, its own and its prototypes'. A ref it attached is no member, and a
   // private one is refused by its leading _
@@ -281,12 +289,12 @@ test('build: the members the build refuses cover every field a handle and a clie
     for (let p = o; p; p = Object.getPrototypeOf(p)) {
       for (const k of Object.getOwnPropertyNames(p)) names.add(k)
     }
-    const ref = (k) => Object.getOwnPropertyDescriptor(o, k)?.value instanceof Ref
+    const ref = (k) => Object.getOwnPropertyDescriptor(o, k)?.value?.ctx !== undefined
     return [...names].filter((k) => !k.startsWith('_') && !ref(k))
   }
   const worker = [me, await open(me.team), me.local]
-  const ui = [client, await open(client.team), client.local]
-  for (const o of [...worker, ...ui]) {
+  const pages = [client, await ui.open(client.team), client.local]
+  for (const o of [...worker, ...pages]) {
     a.alike(
       members(o).filter((k) => !reserved.includes(k)),
       [],
@@ -649,7 +657,7 @@ test('build: a change in a handle type raises the contract every database stamps
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, extensions: [] })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
   const room = await open(me.room, { name: 'r' })
-  t.is(room.store.version, 2, 'a room stamps its ops with it')
+  t.is(room.database.version, 2, 'a room stamps its ops with it')
 })
 
 test('build: a change to RPC alone keeps the contract', async (t) => {
@@ -1203,4 +1211,15 @@ test('build: a refused mark leaves the spec as it was', async (a) => {
   })
   await a.exception(build(dir, used, { extensions: [] }), /in use already/)
   a.alike(await read(), before, 'nothing of the refused build is on disk')
+})
+
+test('build: the table tasks are kept in is numbered after an extension’s own', async (a) => {
+  const kept = { schema: { local: { kept: t.collection({ text: t.string }) } } }
+  const dir = join(buildRoot, 'tasks-last')
+  a.teardown(() => fs.rm(dir, { recursive: true, force: true }))
+  await build(dir, fixture, { extensions: [kept] })
+  const { schema: tables } = JSON.parse(await fs.readFile(join(dir, 'local/db/db.json'), 'utf-8'))
+  const id = (name) => tables.find((table) => table.name === name).id
+  a.ok(id('drafts') < id('kept'), 'the app’s, then the extension’s')
+  a.ok(id('kept') < id('pending-tasks'), 'then the one tasks are kept in')
 })

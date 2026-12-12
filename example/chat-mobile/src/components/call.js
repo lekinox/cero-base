@@ -30,7 +30,7 @@ export function Call({ line, camera, names, onEnd }) {
   const { data: audio } = useQuery(line.audio)
   const { data: video } = useQuery(line.video)
 
-  const toggle = (lane, on) => (on === false ? cero.unmute : cero.mute)(line[lane])
+  const toggle = (lane, on) => cero.mute(line[lane], on !== false)
 
   return (
     <View

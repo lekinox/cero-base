@@ -36,7 +36,7 @@ export function useChat() {
         const me = await connect(run, {
           ...opts,
           // the id the other device shows in its requests: the user compares them before approving
-          onrequest: (request) => live() && setState({ status: 'linking', request })
+          onpairing: (request) => live() && setState({ status: 'linking', request })
         })
         if (live()) setState({ status: 'ready', me })
       } catch (err) {

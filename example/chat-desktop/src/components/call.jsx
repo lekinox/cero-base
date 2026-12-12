@@ -27,7 +27,7 @@ export function Call({ line, camera, names, onEnd }) {
   const { data: sharing } = useQuery(line.screen)
   const shared = useRef(null)
 
-  const toggle = (lane, on) => (on === false ? cero.unmute : cero.mute)(line[lane])
+  const toggle = (lane, on) => cero.mute(line[lane], on !== false)
 
   const present = async () => {
     if (sharing === true) {

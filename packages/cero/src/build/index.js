@@ -14,6 +14,7 @@ import { CeroError } from '@cero-base/core/errors'
 import { NS } from '../lib/constants.js'
 import { extensionsOf } from '../extensions/index.js'
 import { reserved } from '../lib/reserved.js'
+import { t } from '../lib/spec.js'
 import * as internal from './internal.js'
 
 /**
@@ -66,6 +67,7 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
     const schema = typeof ext.schema === 'function' ? ext.schema(types) : ext.schema
     if (schema) fold(schema, defs, true)
   }
+  fold(tasks, defs, true)
 
   const main = compile(splitMain(defs), ns, 'main', true)
   const local = compile(defs.local || {}, ns, 'local')
@@ -128,6 +130,17 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
 
 const str = (v) => (typeof v === 'string' ? v : null)
 
+// what this device has still to finish: folded in last, as an extension's table, so no other is renumbered
+const tasks = {
+  local: {
+    'pending-tasks': t.collection({
+      op: t.required(t.string),
+      scope: t.required(t.string),
+      args: t.bytes
+    })
+  }
+}
+
 async function load(specifier, specDir) {
   const url = specifier.startsWith('.')
     ? pathToFileURL(resolve(specDir, specifier)).href
@@ -163,7 +176,7 @@ function splitHandles(defs) {
 }
 
 function isPlainHandle(v) {
-  return v && typeof v === 'object' && !v.kind && !v.prim
+  return v && typeof v === 'object' && typeof v.kind !== 'string' && !v.prim
 }
 
 function compile(root, ns, scope = 'main', top = false) {

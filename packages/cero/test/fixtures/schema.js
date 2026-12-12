@@ -1,56 +1,19 @@
-import { schema, t } from '@cero-base/cero'
+import { schema, t } from '../../src/index.js'
 
-const defs = {
-  profile: t.single({
-    name: t.string,
-    avatar: t.file
-  }),
+// an app may name a table tasks, wherever it keeps one
+const tasks = t.collection({ text: t.string })
 
-  messages: t.collection({
-    text: t.string,
-    attachment: t.bytes
-  }),
-
-  clips: t.collection({
-    data: t.string
-  }),
-
-  members: t.extend({ avatar: t.bytes }),
-
+export const fixture = schema({
+  tasks,
+  local: { tasks },
+  messages: t.collection({ text: t.string }),
+  settings: t.single({ theme: t.string, picture: t.file }),
+  ping: t.action({ text: t.string }),
   team: {
-    messages: t.collection(
-      {
-        text: t.string
-      },
-      { push: true }
-    ),
-    notes: t.collection({
-      text: t.string
-    }),
-    promote: t.action({
-      memberId: t.string,
-      role: t.string
-    })
+    profile: t.single({ name: t.string, avatar: t.string, bio: t.string, picture: t.file }),
+    messages: t.collection({ text: t.string }, { push: true }),
+    notes: t.collection({ text: t.string, cover: t.file }),
+    tasks
   },
-
-  tasks: t.collection({ title: t.required(t.string), done: t.bool }),
-
-  local: {
-    drafts: t.collection({
-      text: t.string
-    }),
-    settings: t.single({
-      entropy: t.bytes
-    }),
-    tasks: t.collection({ title: t.required(t.string) })
-  }
-}
-
-export default schema(defs)
-
-// the next release of the app: what it adds is held back, so its databases stay where they are
-export const next = schema({
-  ...defs,
-  messages: t.collection({ ...defs.messages.fields, tag: t.later(t.string) }),
-  visits: t.later(t.collection({ date: t.string }))
+  group: { notes: t.collection({ text: t.string }) }
 })
