@@ -2,7 +2,8 @@ import b4a from 'b4a'
 import { Readable } from 'streamx'
 
 import { bounded } from '../lib/wait.js'
-import { filter, inTurn } from '../lib/utils.js'
+import { matcher } from '../lib/query.js'
+import { inTurn } from '../lib/utils.js'
 
 /**
  * @typedef {Record<string, unknown> & { id: string, index?: number }} Row
@@ -20,6 +21,10 @@ export function byIndex(a, b) {
   return (a.index ?? 0) - (b.index ?? 0)
 }
 
+function kept(row, matches) {
+  return row && (!matches || matches(row)) ? row : null
+}
+
 /**
  * @param {{ diff: (col: string, opts: { from?: { key: Uint8Array, length: number } }) => AsyncIterable<{ left: Row | null, right: Row | null }> & { destroy: () => void } }} snapshot
  * @param {string} col
@@ -33,8 +38,8 @@ export async function diffRows(snapshot, col, from, matches, boundRead) {
   const read = async () => {
     const changes = []
     for await (const { left, right } of stream) {
-      const prev = left && (!matches || matches(left)) ? left : null
-      const next = right && (!matches || matches(right)) ? right : null
+      const prev = kept(left, matches)
+      const next = kept(right, matches)
       if (prev || next) changes.push({ prev, next })
     }
     return changes
@@ -101,7 +106,7 @@ export function follow(listen, step) {
  *   them in the same turn, before handing them on. `version` rises when what the query keeps has changed.
  */
 export function liveList(col, where) {
-  const keeps = (row) => row !== null && (where === null || filter([row], where).length > 0)
+  let matches = null
   let rows = null
   let at = null
   let version = 0
@@ -110,22 +115,24 @@ export function liveList(col, where) {
     const head = view.engine.head()
     const known = rows !== null && at !== null && at.view === view && head !== null
     if (!known || !b4a.equals(at.head.key, head.key)) {
+      matches = matcher(where)
       const all = await view.find(col, {}).toArray()
-      const next = where ? filter(all, where) : all
+      const next = matches ? all.filter(matches) : all
       if (next.length > 1) next.sort(byIndex)
       if (rows === null || JSON.stringify(rows) !== JSON.stringify(next)) version++
       rows = next
       at = head && { head, view }
       return
     }
+    if (at.head.length === head.length) return
     const changes = await changedSince(view, col, at.head, head)
     at = { head, view }
     let changed = false
-    for (const change of changes) {
-      const prev = keeps(change.prev) ? change.prev : null
-      const next = keeps(change.next) ? change.next : null
+    for (const { prev: left, next: right } of changes) {
+      const prev = kept(left, matches)
+      const next = kept(right, matches)
       if (!prev && !next) continue
-      if (prev) take(rows, prev)
+      if (prev && (!next || inOrder(prev, next) !== 0)) take(rows, prev)
       if (next) place(rows, next)
       changed = true
     }
@@ -233,5 +240,6 @@ function take(rows, row) {
 
 function place(rows, row) {
   const at = slot(rows, row)
-  rows.splice(at, rows[at]?.id === row.id ? 1 : 0, row)
+  if (rows[at]?.id === row.id) rows[at] = row
+  else rows.splice(at, 0, row)
 }

@@ -20,6 +20,97 @@ async function bootstrapped(t) {
   return { db }
 }
 
+function reads(t, view) {
+  const { find } = view
+  const paths = []
+  view.find = function (col, ...args) {
+    if (col.startsWith('@cero/records')) paths.push(col)
+    return find.call(this, col, ...args)
+  }
+  t.teardown(() => (view.find = find))
+  return paths
+}
+
+test('get and watch: an id in a filter reads one key and still returns a filtered list', async (t) => {
+  const { db } = await bootstrapped(t)
+  await db.put('records', { id: 'a', text: 'match' })
+  await db.put('records', { id: 'b', text: 'other' })
+  const paths = reads(t, db.view)
+  const query = { id: 'a', search: 'MATCH', gte: 'a', limit: 1, reverse: true }
+  const expected = { data: [(await db.get('records', 'a')).data], total: 1, size: 1 }
+  t.alike(await db.get('records', query), expected)
+  t.alike(await db.get('records', { ...query, limit: 0 }), { data: [], total: 1, size: 0 })
+  for (const filter of [{ id: 'missing' }, { gt: 'a' }, { text: 'other' }, { search: 'none' }]) {
+    t.alike(await db.get('records', { ...query, ...filter }), { data: [], total: 0, size: 0 })
+  }
+  await t.exception(db.get('records', { id: 'missing', fields: 'text' }), /INVALID/)
+  const stream = db.watch('records', query)
+  t.teardown(() => stream.destroy())
+  const it = stream[Symbol.asyncIterator]()
+  t.alike((await it.next()).value, expected)
+  await db.set('records', { id: 'a', text: 'gone' })
+  t.alike((await it.next()).value, { data: [], total: 0, size: 0 })
+  t.alike(paths, [])
+})
+
+test('get: an exact position uses the collection index before filtering and paging', async (t) => {
+  const { db } = await bootstrapped(t)
+  await db.put('records', { id: 'z', text: 'first' })
+  await db.put('records', { id: 'a', text: 'second' })
+  const { data: row } = await db.get('records', 'a')
+  const paths = reads(t, db.view)
+  const query = { index: row.index, search: 'second', reverse: true, limit: 1 }
+  t.alike(await db.get('records', query), { data: [row], total: 1, size: 1 })
+  t.alike(await db.get('records', { ...query, limit: 0 }), { data: [], total: 1, size: 0 })
+  t.alike(await db.get('records', { ...query, text: 'first' }), { data: [], total: 0, size: 0 })
+  t.alike(paths, Array(3).fill('@cero/records-index'))
+})
+
+test('changes: the filter is fixed when the subscription starts', async (t) => {
+  const { db } = await bootstrapped(t)
+  await db.put('records', { id: 'a', text: 'first' })
+  const where = { text: 'first' }
+  const stream = db.changes('records', where)
+  t.teardown(() => stream.destroy())
+  where.text = 'second'
+  const { value } = await stream[Symbol.asyncIterator]().next()
+  t.alike(
+    value.changes.map(({ next }) => next.id),
+    ['a']
+  )
+})
+
+test('watch: an unchanged view needs no diff, and a changed one keeps untouched rows', async (t) => {
+  const key = b4a.alloc(32)
+  let length = 1
+  let reads = 0
+  const a = { id: 'a', index: 1, text: 'first' }
+  const b = { id: 'b', index: 2, text: 'second' }
+  const next = { ...a, text: 'edited' }
+  const view = {
+    engine: { head: () => ({ key, length }) },
+    find: () => ({ toArray: async () => [a, b] }),
+    snapshot: () => ({
+      diff(_, { from }) {
+        reads++
+        return from.length === length ? [] : [{ left: a, right: next }]
+      },
+      close: async () => {}
+    })
+  }
+  const read = liveList('@cero/records', null)
+  const initial = await read(view)
+  await read(view)
+  t.is(reads, 0, 'nothing moved')
+  // An edit in place needs neither to remove a slot nor to add one.
+  Object.seal(initial.rows)
+  length++
+  const { rows } = await read(view)
+  t.is(reads, 1)
+  t.is(rows[0], next)
+  t.is(rows[1], b)
+})
+
 test('watch: a list kept from the rows that changed, and a get served from it, read as the view does after every write', async (t) => {
   const { db } = await bootstrapped(t)
   const watched = [
