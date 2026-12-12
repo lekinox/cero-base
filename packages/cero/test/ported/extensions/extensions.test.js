@@ -22,7 +22,7 @@ import {
 } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
 import { decodeId } from '@cero-base/core/blobs/codec'
-import { waits } from '../../../src/lib/constants.js'
+import { WAITS } from '../../../src/lib/constants.js'
 import { profileSync, handleSync, bundled } from '../../../src/extensions/index.js'
 import { makeTestnet, waitUntil, waitForConnection, fetch } from '../helpers/index.js'
 
@@ -959,10 +959,10 @@ test('profileSync: a room closed here opens again when no device online holds th
   // as when another device of hers put the file and went offline
   const blobs = await me.files.store._writing()
   await blobs.hyperblobs.core.clear(blobId.blockOffset, blobId.blockOffset + blobId.blockLength)
-  const limit = waits.file
-  waits.file = 50
+  const limit = WAITS.file
+  WAITS.file = 50
   t.teardown(() => {
-    waits.file = limit
+    WAITS.file = limit
   })
   await set(me.profile, { name: 'jb', avatar: file.id })
   await waitUntil(() => errors.includes('TIMEOUT'))

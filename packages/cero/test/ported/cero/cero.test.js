@@ -592,7 +592,7 @@ test('invites: a pending join is listed, survives a restart, and a cancel ends i
 
   const last = await reopen(t, joiner.dir, joiner.testnet)
   t.alike(await joinsOf(last), [], 'not resumed')
-  t.is(last.device.tasks.running.size, 0)
+  t.is(last.device.tasks._running.size, 0)
 })
 
 test('invites: a join that took its seat is not resumed at boot', async (t) => {
@@ -606,7 +606,7 @@ test('invites: a join that took its seat is not resumed at boot', async (t) => {
 
   const again = await reopen(t, joiner.dir, testnet)
   t.alike(await joinsOf(again), [])
-  t.is(again.device.tasks.running.size, 0, 'nothing resumed')
+  t.is(again.device.tasks._running.size, 0, 'nothing resumed')
 })
 
 // the root's row of the room an invite leads to

@@ -22,7 +22,7 @@ async function get(ref, query) {
   const found = await ref.store.get(...reading(ref, query))
   const type = typeof query === 'string' && typeOf(ref)
   if (type && found.data?.type !== type) return { data: null }
-  return ref.ctx?.files?.store.filed?.(ref, found) ?? found
+  return ref.ctx?.files?.store.fill?.(ref, found) ?? found
 }
 
 /**

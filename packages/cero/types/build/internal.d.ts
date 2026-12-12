@@ -1,7 +1,7 @@
 export declare const contract: {
     version: number;
 };
-export declare const defs: {
+export declare const DEFS: {
     main: {
         members: {
             type: string;
@@ -70,7 +70,7 @@ export declare const defs: {
         };
     };
 };
-export declare const base: {
+export declare const BASE: {
     name: string;
     type: string;
     required: boolean;

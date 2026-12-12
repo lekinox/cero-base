@@ -24,7 +24,7 @@ export declare const JOIN_ENDS: {
     DENIED: string;
     EXPIRED: string;
 };
-export declare const waits: {
+export declare const WAITS: {
     carry: number;
     close: number;
     file: number;

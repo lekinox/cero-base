@@ -36,7 +36,7 @@ export class TapServer {
     this.redact = opts.redact || ((ref, row) => row)
     this.opts = opts
     /** @type {Map<number, () => void>} */
-    this.tracked = new Map()
+    this._tracked = new Map()
     /** @private */
     this._authed = !opts.token
     this.wire = new Framed(stream, (req) => this.onRequest(req))
@@ -195,14 +195,14 @@ export class TapServer {
 
   /** @private */
   _track(id, off) {
-    this.tracked.set(id, off)
+    this._tracked.set(id, off)
   }
 
   /** @private */
   _drop(id) {
-    const off = this.tracked.get(id)
+    const off = this._tracked.get(id)
     if (off) {
-      this.tracked.delete(id)
+      this._tracked.delete(id)
       off()
     }
   }
@@ -214,8 +214,8 @@ export class TapServer {
 
   /** @private */
   _teardown() {
-    for (const off of this.tracked.values()) off()
-    this.tracked.clear()
+    for (const off of this._tracked.values()) off()
+    this._tracked.clear()
   }
 }
 

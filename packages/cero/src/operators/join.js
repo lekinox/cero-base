@@ -18,7 +18,7 @@ const ENDED = {
   removed: () => CeroError.DENIED('removed')
 }
 
-export const join = Tasks.tasked(function join(ctx, invite, type, ...rest) {
+export const join = Tasks.define(function join(ctx, invite, type, ...rest) {
   const signal = rest.pop()
   const [pass] = rest
   const id = type === ME ? ME : hid.encode(Invite.parse(invite).key)

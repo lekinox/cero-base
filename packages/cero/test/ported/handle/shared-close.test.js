@@ -2,7 +2,7 @@ import test from 'brittle'
 
 import { open, invite, watch, put, get } from '../../../src/operators/index.js'
 import { makeTestnet, openHandle, waitUntil } from '../helpers/index.js'
-import { waits } from '../../../src/lib/constants.js'
+import { WAITS } from '../../../src/lib/constants.js'
 
 test.configure({ timeout: 45000 })
 
@@ -249,10 +249,10 @@ test('closing the device closes its idle rooms with it', async (t) => {
 test('a close step that runs past its limit is named to onerror, and the close waits for it', async (t) => {
   const errors = []
   const { me, made } = await rooms(t, 2, 1, (err) => errors.push(err))
-  const limit = waits.close
-  waits.close = 20
+  const limit = WAITS.close
+  WAITS.close = 20
   t.teardown(() => {
-    waits.close = limit
+    WAITS.close = limit
   })
 
   let release = null
