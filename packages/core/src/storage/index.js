@@ -9,7 +9,8 @@ import ReadyResource from 'ready-resource'
 import { ROCKS, BEE, SINGLE, COLLECTION, QUERY_RESERVED, WRITE_BUFFER } from '../lib/constants.js'
 import { genId } from '../lib/ids.js'
 import { buildRefs, resolveRef } from '../lib/refs.js'
-import { subscribe, filter, checkFields, checkRequired, stamp, inTurn } from '../lib/utils.js'
+import { byId, readById, filter } from '../lib/query.js'
+import { subscribe, checkFields, checkRequired, stamp, inTurn } from '../lib/utils.js'
 import { CeroError } from '../lib/errors.js'
 
 Hypercore.enable(Hypercore.SMALL_WANTS)
@@ -216,7 +217,7 @@ export class Storage extends ReadyResource {
     this._guard()
     const { kind, col } = resolveRef(this._refMap, name)
     if (kind === SINGLE) return { data: await this.db.findOne(col, {}) }
-    if (typeof query === 'string') return { data: (await this.db.get(col, { id: query })) ?? null }
+    if (byId(query)) return readById(this.db, col, query, query.limit ?? undefined)
 
     if (query && (query.search || hasEquality(query))) {
       const rows = await this.db.find(col, {}).toArray()

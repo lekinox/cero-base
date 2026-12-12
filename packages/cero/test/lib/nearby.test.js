@@ -140,7 +140,7 @@ test('a link that comes up while you open is told who you are once you are open,
   const device = Object.assign(new EventEmitter(), { links: new Set() })
   const me = {
     device,
-    database: { on() {} },
+    database: { onUpdate: (name) => t.is(name, 'profile') },
     opening: opening.promise,
     closing: false,
     onerror: t.fail

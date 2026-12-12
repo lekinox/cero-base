@@ -5,7 +5,6 @@ import { Identity, Invite, Pairing, CeroError } from '@cero-base/core'
 import { Pass } from '@cero-base/core/pairing'
 import { can, WRITE } from '@cero-base/core/utils'
 import { PASSES, PASS_LOOKS, SPENT } from './constants.js'
-import { touched } from './changes.js'
 import { until } from './wait.js'
 import { get, put, del } from '../operators/crud.js'
 import { join } from '../operators/join.js'
@@ -81,7 +80,7 @@ class Members extends Pairing {
     const ctx = this.context
     const look = () => this._takeAll(look).catch((err) => ctx.closing || ctx.onerror(err))
     look()
-    const off = touched(ctx.database, PASSES, look)
+    const off = ctx.database.onUpdate(PASSES, look)
     return () => {
       off()
       for (const { stop } of this._looks.values()) stop.abort()

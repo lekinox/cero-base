@@ -85,6 +85,27 @@ test('the same task asked twice is one task, and both callers hear it', async (t
   t.alike(await saved(local), [])
 })
 
+test('flush waits for pending saves and releases their results on success or failure', async (t) => {
+  const ran = []
+  const { tasks, local, a, work } = setup(t, (ctx, value) => ran.push(value))
+  const gate = Promise.withResolvers()
+  const put = local.put.bind(local)
+  local.put = async (name, row) => {
+    await gate.promise
+    if (c.decode(c.any, row.args)[0] === 'lost') throw new Error('lost')
+    return put(name, row)
+  }
+  const done = tasks.run(work, a, 'kept')
+  const lost = t.exception(tasks.run(work, a, 'lost'), /lost/)
+  const flush = tasks.flush()
+  gate.resolve()
+  await flush
+  t.alike(ran, ['kept'])
+  t.alike(await saved(local), [])
+  t.is(tasks._saving.size, 0)
+  await Promise.all([done, lost])
+})
+
 test('trace: each task says one line, through the context it ran on', async (t) => {
   const lines = []
   const a = new Context('a', {}, { ontrace: (line) => lines.push(line) })

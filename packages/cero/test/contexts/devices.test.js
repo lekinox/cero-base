@@ -24,6 +24,23 @@ async function seated(t, launch = {}) {
 
 const texts = async (ctx) => (await get(ctx.messages)).data.map((row) => row.text).sort()
 
+test('a sync during linking reads both device lists after the root opens', async (t) => {
+  const opening = Promise.withResolvers()
+  const key = Identity.randomBytes(32)
+  const removed = []
+  const database = {
+    refs: {},
+    removals: async () => removed.slice(),
+    get: async () => ({ data: [{ key }] })
+  }
+  const me = { database, opening: opening.promise, identity: { device: { publicKey: key } } }
+  me.devices = { ctx: me, name: 'devices', store: database }
+  const reading = readDevices(me)
+  removed.push(Identity.randomBytes(32))
+  opening.resolve()
+  t.alike((await reading).removed, removed)
+})
+
 test('a device of yours taken out is cut from the shared contexts open here as that resolves, and reads nothing written next', async (t) => {
   const { laptop, phone, room, mine } = await seated(t)
 

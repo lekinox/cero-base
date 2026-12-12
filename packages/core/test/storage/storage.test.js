@@ -193,6 +193,27 @@ for (const backend of backends) {
     t.is(r.data.length, 5)
   })
 
+  test(`[${backend}] an id with other conditions needs no scan`, async (t) => {
+    const { storage } = await make(t, backend)
+    await storage.put('drafts', { id: 'a', text: 'one' })
+    await storage.put('drafts', { id: 'b', text: 'two' })
+    const { db } = storage
+    const { find } = db
+    let scans = 0
+    db.find = function (...args) {
+      scans++
+      return find.call(this, ...args)
+    }
+    t.teardown(() => (db.find = find))
+    const one = (await storage.get('drafts', 'a')).data
+    const get = (filter) => storage.get('drafts', { id: 'a', search: 'One', ...filter })
+    t.alike(await get({ limit: 1 }), { data: [one], total: 1, size: 1 })
+    t.alike(await get({ limit: 0 }), { data: [], total: 1, size: 0 })
+    t.alike(await get({ id: 'gone' }), { data: [], total: 0, size: 0 })
+    t.alike(await get({ lt: 'a' }), { data: [], total: 0, size: 0 })
+    t.is(scans, 0)
+  })
+
   test(`[${backend}] get(name, { limit }) honors limit`, async (t) => {
     const { storage } = await make(t, backend)
     for (let i = 0; i < 5; i++) {

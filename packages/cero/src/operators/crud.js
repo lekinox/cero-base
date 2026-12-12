@@ -20,8 +20,9 @@ import { HANDLE_ENDED } from '../lib/constants.js'
 async function get(ref, query) {
   await ref.ctx?.opening
   const found = await ref.store.get(...reading(ref, query))
-  const other = typeof query === 'string' && typeOf(ref) && found.data?.type !== ref.name
-  return other ? { data: null } : filed(ref, found)
+  const type = typeof query === 'string' && typeOf(ref)
+  if (type && found.data?.type !== type) return { data: null }
+  return ref.ctx?.files?.store.filed?.(ref, found) ?? found
 }
 
 /**
@@ -137,10 +138,6 @@ function reading(ref, query) {
 
 function typeOf({ name, store }) {
   return store.refs[name]?.kind === 'handle' ? name : null
-}
-
-function filed(ref, found) {
-  return ref.ctx?.files?.store.filed?.(ref, found) ?? found
 }
 
 export { get, watch, put, set, del, call }

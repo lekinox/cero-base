@@ -253,8 +253,8 @@ class Pulse extends ReadyResource {
     if (first && bumped >= track.told && this._live) this._tell(track)
     if (bumped === track.prior) return
     if (bumped === track.told && this._live) this._tell(track)
-    const held = () => this.me.shared.contexts.some((ctx) => ctx.id === track.id)
-    const direct = Date.now() - track.heard < PULSE_DIRECT && (bumped <= track.heard || held())
+    const recent = Date.now() - track.heard < PULSE_DIRECT
+    const direct = recent && (bumped <= track.heard || this.me.shared.byId(track.id))
     if (track.due <= track.since && direct) {
       track.since = Math.max(track.since, bumped)
       return this._keep(track)
