@@ -1,491 +1,370 @@
 import Client from 'hypertracker/client'
+import ReadyResource from 'ready-resource'
 import crypto from 'hypercore-crypto'
 import c from 'compact-encoding'
 import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
-
-import { CeroError } from '@cero-base/core/errors'
+import { CeroError } from '@cero-base/core'
 import { epochEntries } from '@cero-base/core/database/encryption'
+import { get, set, del, watch } from '../operators/crud.js'
+import { open } from '../operators/open.js'
+import { close } from '../operators/close.js'
+import { activate } from '../operators/activate.js'
+import {
+  PULSE_NAMESPACE,
+  PULSE_SYNCS_AT_ONCE,
+  PULSE_LANDING_WAIT,
+  PULSE_SAVE_PACE,
+  PULSE_TELL_PACE,
+  PULSE_DIRECT,
+  PULSE_UNSURE,
+  PULSE_REPLAYED
+} from './constants.js'
 
-import { get, set, del, open, close, activate } from './operators.js'
+const [NS] = crypto.namespace(PULSE_NAMESPACE, 1)
 
-// a handle's key pair on the service comes from the newest epoch key this device holds for it, its
-// encryption key before the first rotation: a member removed since cannot sign for it, and the
-// service sees its public key, never the handle's topic
-const [NS] = crypto.namespace('cero/bump', 1)
-
-// a handle's own writes are told at most once in EVERY ms, and writes from other devices landing
-// in it kept and told to the app at most once in HEARD ms. WAKING handles are woken at once, each
-// open until a write from another device lands in it or WAIT ms pass. Of the handles a connection
-// brings as due, the newest REPLAYED are woken. A time arriving within DIRECT ms of a write from
-// another device landing is that write. A connection that died goes unnoticed for up to ~20 s,
-// so what was told in the UNSURE ms before it closed is told again
-const EVERY = 100
-const HEARD = 1000
-const WAKING = 4
-const WAIT = 10000
-const REPLAYED = 32
-const DIRECT = 5000
-const UNSURE = 30000
-
-/**
- * Follow every handle this device is in on the service at `key`: tell it of this device's writes,
- * and wake a handle when another device tells of one. A best effort: a notice may come late or
- * twice, and the data is Cero's sync's. `me` emits `'pulse'` with the handle's id and the local
- * time a write from another device landed in it.
- *
- * @param {import('../handle/index.js').Context} me
- * @param {string | Uint8Array} key  The service's public key.
- * @returns {() => void}  Stops following.
- */
-export function follow(me, key) {
-  if (!me.local.pulses) {
-    throw CeroError.INVALID('pulse: build the spec with pulse() among its extensions')
-  }
+async function follow(me, key, { wait = PULSE_LANDING_WAIT } = {}) {
+  if (!me.local.pulses) throw CeroError.INVALID('pulse not in the spec')
   const server = decode(key)
-  // a root that began to close before this setup ran has no network left to follow on
-  if (me.closing) return () => {}
-  const client = new Client(server, { dht: me.network.dht })
-  const rooms = new Map() // handle id → what this device follows of it
-  const byKey = new Map() // its public key on the service, hex → the same
-  const early = new Set() // handles written in before their topics row was read
-  const unsure = new Set() // handles told as a connection died
-  const lengths = new Map() // handle id → writer, hex → its length at its last op applied
-  const waits = new Map() // handle id → ends the wait of its wake
-  const queue = new Set()
-  const replays = new Set() // handles this connection brought as due, let wake
-  let connection = 0
-  let opened = 0 // when the connection opened: a time below it was kept by the service
-  let waking = 0
-  let stopped = false
-  let passing = null
-  let again = false
+  if (me.closing) return null
+  const following = new Pulse(me, server, wait)
+  await following.ready()
+  return following
+}
 
-  // the app's onerror throwing is no reason to stop
-  const report = (err) => {
-    if (stopped || me.closing) return
-    try {
-      me._onerror(err)
-    } catch {}
-  }
-  const live = () => !client.connecting && !client.suspended && !!client.channel?.opened
-
-  // on every handle before it opens, so a write landing as it boots is heard
-  const offs = Object.keys(me.spec.handles || {}).map((type) =>
-    me._hookType({ type }, (child) => {
-      const onapply = ({ writerKey, length }) => {
-        // a reorder applies ops again, at the length their writer wrote them at
-        if (!lengths.has(child.id)) lengths.set(child.id, new Map())
-        const writers = lengths.get(child.id)
-        const hex = b4a.toHex(writerKey)
-        if (length <= (writers.get(hex) ?? 0)) return
-        writers.set(hex, length)
-        const own = child.store.writerKey
-        if (own && b4a.equals(writerKey, own)) wrote(child.id)
-        else landed(child.id)
-      }
-      child.store.on('apply', onapply)
-      return () => child.store.off('apply', onapply)
-    })
-  )
-
-  client.on('connect', () => {
-    const on = ++connection
-    opened = Date.now()
-    replays.clear()
-    client.cork()
-    for (const room of rooms.values()) greet(room)
-    unsure.clear()
-    client.uncork()
-    client.connection.once('close', () => {
-      const since = Date.now() - UNSURE
-      for (const room of rooms.values()) {
-        if (room.on === on && room.sent > since) unsure.add(room.id)
-      }
-    })
-  })
-
-  client.on('announce', ({ publicKey, bumped }) => {
-    const room = byKey.get(b4a.toHex(publicKey))
-    if (!room) return
-    room.seen = Math.max(room.seen, bumped)
-    // a write owed was told before the service sent what it kept: at or past it, it was dropped
-    const first = room.check === connection
-    room.check = 0
-    if (first && bumped >= room.told && live()) tell(room)
-    // the service sends no device what it told on that connection: a time alike told before it is
-    // this device's own, kept; one alike told on it is another device's of the same ms, and this
-    // one's was dropped
-    if (bumped === room.prior) return
-    if (bumped === room.told && live()) tell(room)
-    // direct sync often beats the service: the write it tells of is in when told before the last
-    // write that landed, or the handle is open here
-    const direct = Date.now() - room.heard < DIRECT && (bumped <= room.heard || held(room.id))
-    if (room.due <= room.since && direct) {
-      room.since = Math.max(room.since, bumped)
-      return keep(room)
+class Pulse extends ReadyResource {
+  constructor(me, server, wait) {
+    super()
+    this.me = me
+    this.wait = wait
+    this.tracks = new Map()
+    this.byKey = new Map()
+    this.rows = null
+    this.client = new Client(server, { dht: me.device.network.dht })
+    this.early = new Set()
+    this.syncing = new Set()
+    this.unsure = new Set()
+    this.replays = new Set()
+    this.lengths = new Map()
+    this.connection = 0
+    this.began = 0
+    this._report = (err) => {
+      if (this.closing || me.closing) return
+      try {
+        me.device.options.onerror(err)
+      } catch {}
     }
-    room.due = Math.max(room.due, bumped)
-    if (room.wokenOn === connection && room.woken >= room.due) return
-    if (bumped < opened && !admit(room)) return
-    queue.add(room)
-    pump()
-  })
-
-  const onstatus = () => {
-    if (me.network.suspended) client.suspend().catch(report)
-    else if (client.suspended) client.resume()
   }
-  me.on('status', onstatus)
 
-  // the last landing of a window is kept as the root begins to close, while it can still write
-  me.own({ destroy: () => rooms.forEach(flush) })
-
-  // a cero() that fails after its setups ran never closes the root
-  me.network.once('close', stop)
-  me.ready().then(begin, () => {})
-  return stop
-
-  function begin() {
-    if (stopped) return
+  _open() {
+    const { me, client } = this
+    me.device.pulse = this
+    client.on('connect', () => this._connected())
+    client.on('announce', ({ publicKey, bumped }) => this._noticed(publicKey, bumped))
     client.connect()
-    me.on('topics', pass)
-    pass()
+    this.rows = watch(me.handles, { changes: true })
+    this._list().catch(this._report)
+    const types = Object.keys(me.shared.spec.handles ?? {})
+    this.heard = types.map((type) => me.shared.each(type, (ctx) => this._hear(ctx)))
   }
 
-  // the topics rows, read again as one changes: a handle added, gone, or with a newer epoch
-  function pass() {
-    if (passing) {
-      again = true
-      return
+  _hear(ctx) {
+    const onapply = ({ writerKey, length }) => this.applied(ctx, writerKey, length)
+    ctx.database.on('apply', onapply)
+    return () => ctx.database.off('apply', onapply)
+  }
+
+  async _close() {
+    this.me.device.pulse = null
+    this.rows?.destroy()
+    for (const off of this.heard) off()
+    this.client.close().catch(() => {})
+    await Promise.all([...this.tracks.values()].map((track) => this._end(track)))
+  }
+
+  suspend() {
+    return this.client.suspend()
+  }
+
+  resume() {
+    this.client.resume()
+  }
+
+  get _live() {
+    const { client } = this
+    return !client.connecting && !client.suspended && !!client.channel?.opened
+  }
+
+  async _list() {
+    for await (const { changes } of this.rows) {
+      for (const { prev, next } of changes) {
+        await (next ? this._add(next) : this._drop(prev.id)).catch(this._report)
+      }
     }
-    passing = (async () => {
-      do {
-        again = false
-        await read()
-      } while (again && !stopped)
-    })()
-      .catch(report)
-      .finally(() => (passing = null))
   }
 
-  async function read() {
-    const { data: rows } = await me.local.store.get('topics')
-    const ids = new Set(rows.map((row) => row.handle))
-    for (const id of [...rooms.keys()]) if (!ids.has(id)) await drop(id).catch(report)
-    for (const row of rows) {
-      const room = rooms.get(row.handle)
-      if (!room) await add(row).catch(report)
-      else if (!same(room.epochs, row.epochs)) rotated(room, row)
-    }
-  }
-
-  // `since` is the last time of the service counted as brought up to date here, `seen` the last it
-  // sent, `due` the last another device told, `told` the last this device told, `owed` a write
-  // here not told yet, `heard` when a write from another device last landed, `epoch` the newest
-  // this device told under. A handle followed for the first time hears of nothing before
-  async function add(row) {
-    const id = row.handle
-    const { data } = await get(me.local.pulses, id)
+  async _add(row) {
+    const { id, type } = row
+    const known = this.tracks.get(id)
+    if (known) return this._rotate(known, row)
+    const { data } = await get(this.me.local.pulses, id)
     const keys = keysOf(row)
     const since = data?.since ?? Date.now()
-    const room = {
+    const kept = { heard: data?.heard ?? 0, told: data?.told ?? 0, owed: !!data?.owed }
+    const epoch = data?.epoch ?? keys.secrets.length - 1
+    const state = { landed: null, timer: null, stale: false, saved: Promise.resolve() }
+    const told = { prior: kept.told, seen: since, on: 0, sent: 0, check: 0 }
+    const window = { pace: null, again: false, last: 0 }
+    const track = {
       id,
-      type: row.type,
+      type,
       ...keys,
-      heard: data?.heard ?? 0,
-      told: data?.told ?? 0,
-      prior: data?.told ?? 0,
       since,
-      seen: since,
       due: since,
-      owed: !!data?.owed,
-      epoch: data ? data.epoch : keys.newest,
-      last: 0,
-      on: 0,
-      sent: 0,
-      check: 0,
-      woken: 0,
-      wokenOn: 0,
-      timer: null,
-      again: false,
-      landing: null,
-      later: false,
-      kept: Promise.resolve(),
-      waking: false
+      ...kept,
+      epoch,
+      ...state,
+      ...told,
+      ...window
     }
-    rooms.set(id, room)
-    byKey.set(b4a.toHex(room.keyPair.publicKey), room)
-    if (!data) keep(room)
-    if (early.delete(id)) owe(room)
-    // told just before the app was stopped, maybe on a connection dead unnoticed
-    const age = Date.now() - room.told
-    if (age >= 0 && age < UNSURE) unsure.add(id)
-    if (live()) greet(room)
+    this.tracks.set(id, track)
+    this.byKey.set(hex(track), track)
+    const early = this.early.delete(id)
+    if (early) track.owed = true
+    if (!data || early) this._save(track)
+    const age = Date.now() - track.told
+    if (age >= 0 && age < PULSE_UNSURE) this.unsure.add(id)
+    if (this._live) this._greet(track)
   }
 
-  async function drop(id) {
-    const room = rooms.get(id)
-    rooms.delete(id)
-    byKey.delete(b4a.toHex(room.keyPair.publicKey))
-    queue.delete(room)
-    lengths.delete(id)
-    clearTimeout(room.timer)
-    clearTimeout(room.landing)
-    waits.get(id)?.()
-    if (live()) client.unsubscribe(room.keyPair.publicKey)
-    await room.kept
-    await del(me.local.pulses, id)
+  async _drop(id) {
+    const track = this.tracks.get(id)
+    if (!this.tracks.delete(id)) return
+    this.byKey.delete(hex(track))
+    this.lengths.delete(id)
+    this.replays.delete(track)
+    this.unsure.delete(id)
+    if (this._live) this.client.unsubscribe(track.keyPair.publicKey)
+    await this._end(track)
+    await del(this.me.local.pulses, id)
   }
 
-  function rotated(room, row) {
-    const old = room.keyPair
-    Object.assign(room, keysOf(row))
-    if (b4a.equals(old.publicKey, room.keyPair.publicKey)) return
-    byKey.delete(b4a.toHex(old.publicKey))
-    byKey.set(b4a.toHex(room.keyPair.publicKey), room)
-    if (!live()) return
-    client.unsubscribe(old.publicKey)
-    greet(room)
+  _rotate(track, row) {
+    if (same(track.epochs, row.epochs ?? null)) return
+    const old = track.keyPair.publicKey
+    this.byKey.delete(hex(track))
+    Object.assign(track, keysOf(row))
+    this.byKey.set(hex(track), track)
+    if (!this._live || b4a.equals(old, track.keyPair.publicKey)) return
+    this.client.unsubscribe(old)
+    this._greet(track)
   }
 
-  // what the service kept is asked first. A write owed is told at this time; one told as a
-  // connection died is told again as it was, so the service drops it if it had it
-  function greet(room) {
-    client.subscribe(room.keyPair.publicKey, { since: room.since + 1 })
-    room.prior = room.told
-    if (room.epoch < room.newest) retire(room)
-    if (room.owed) repay(room)
-    else if (unsure.delete(room.id)) client.announce(room.keyPair, { bump: room.told })
+  _connected() {
+    const on = ++this.connection
+    this.began = Date.now()
+    this.replays.clear()
+    this.client.cork()
+    for (const track of this.tracks.values()) this._greet(track)
+    this.unsure.clear()
+    this.client.uncork()
+    this.client.connection.once('close', () => {
+      const since = Date.now() - PULSE_UNSURE
+      for (const track of this.tracks.values()) {
+        if (track.on === on && track.sent > since) this.unsure.add(track.id)
+      }
+    })
   }
 
-  // one last time on every older key since the one this device told under, so a device still on
-  // it wakes, syncs and learns the newest; a device that told before tells again on the newest
-  function retire(room) {
-    const bump = Math.max(Date.now(), room.seen + 1)
-    for (let epoch = room.epoch; epoch < room.newest; epoch++) {
-      const secret = secretOf(room, epoch)
-      if (secret) client.announce(keyPairOf(secret), { bump })
+  _greet(track) {
+    const newest = track.secrets.length - 1
+    this.client.subscribe(track.keyPair.publicKey, { since: track.since + 1 })
+    track.prior = track.told
+    const retired = track.epoch < newest
+    for (; track.epoch < newest; track.epoch++) {
+      const secret = track.secrets[track.epoch]
+      if (secret) this.client.announce(keyPairOf(secret), { bump: time(track) })
     }
-    room.epoch = room.newest
-    if (room.told) room.owed = true
-    keep(room)
-  }
-
-  // the first write in a while is told at once, the last of those after it once the window
-  // closes, at the time it was made. One made with no connection is kept owed and told as the
-  // next one opens
-  function wrote(id) {
-    const room = rooms.get(id)
-    if (!room) return early.add(id)
-    room.last = Date.now()
-    if (!live()) return owe(room)
-    if (room.timer) {
-      room.again = true
-      return
-    }
-    tell(room)
-    coalesce(room)
-  }
-
-  function coalesce(room) {
-    room.timer = setTimeout(() => {
-      room.timer = null
-      if (!room.again || rooms.get(room.id) !== room) return
-      room.again = false
-      if (!live()) return owe(room)
-      tell(room, room.last)
-      coalesce(room)
-    }, EVERY)
-  }
-
-  function owe(room) {
-    if (room.owed) return
-    room.owed = true
-    keep(room)
-  }
-
-  // told as a subscription opens, before the time the service kept arrives
-  function repay(room) {
-    tell(room)
-    room.check = connection
-  }
-
-  // past what the service sent, which drops a time at or below it: never past a time of this
-  // device's own, so a clock that was ahead does not hold the times ahead
-  function tell(room, at = Date.now()) {
-    room.told = Math.max(at, room.seen + 1)
-    room.on = connection
-    room.sent = Date.now()
-    room.owed = false
-    client.announce(room.keyPair, { bump: room.told })
-    keep(room)
-  }
-
-  // one at a time, so the row ends as the room is, and a drop deletes it after the last
-  function keep(room) {
-    const { id, heard, told, since, owed, epoch } = room
-    const row = { id, heard, told, since, owed, epoch }
-    room.kept = room.kept.then(() => set(me.local.pulses, row)).catch(report)
-  }
-
-  // the one place a handle is brought up to date: a write from another device landing in it, by
-  // a wake or any other way. The first of a window is kept and told to the app as its batch ends,
-  // the last as the window closes
-  function landed(id) {
-    const room = rooms.get(id)
-    if (!room) return
-    room.heard = Date.now()
-    room.since = Math.max(room.since, room.due)
-    waits.get(id)?.()
-    if (room.landing) {
-      room.later = true
-      return
-    }
-    room.landing = setTimeout(() => quiet(room), HEARD)
-    queueMicrotask(() => heard(room))
-  }
-
-  function quiet(room) {
-    room.landing = null
-    if (!room.later) return
-    room.later = false
-    room.landing = setTimeout(() => quiet(room), HEARD)
-    heard(room)
-  }
-
-  function flush(room) {
-    clearTimeout(room.landing)
-    room.landing = null
-    if (!room.later) return
-    room.later = false
-    heard(room)
-  }
-
-  function heard(room) {
-    if (rooms.get(room.id) !== room) return
-    keep(room)
-    try {
-      me.emit('pulse', room.id, room.heard)
-    } catch (err) {
-      report(err)
+    if (retired && track.told) track.owed = true
+    if (track.owed) {
+      this._tell(track)
+      track.check = this.connection
+    } else if (this.unsure.delete(track.id)) {
+      this.client.announce(track.keyPair, { bump: track.told })
+    } else if (retired) {
+      this._save(track)
     }
   }
 
-  // of the handles a connection brings as due the newest REPLAYED wake: an older one waiting its
-  // turn gives its notice up for a newer
-  function admit(room) {
-    if (replays.has(room)) return true
-    if (replays.size < REPLAYED) {
-      replays.add(room)
+  applied(ctx, writerKey, length) {
+    const lengths = this.lengths.get(ctx.id) ?? this.lengths.set(ctx.id, new Map()).get(ctx.id)
+    const writer = b4a.toHex(writerKey)
+    if (length <= (lengths.get(writer) ?? 0)) return
+    lengths.set(writer, length)
+    const track = this.tracks.get(ctx.id)
+    const own = ctx.database.writerKey
+    if (own && b4a.equals(writerKey, own)) return this._wrote(ctx.id, track)
+    if (!track) return
+    Object.assign(track, { heard: Date.now(), since: Math.max(track.since, track.due) })
+    track.landed?.()
+    this._keep(track)
+  }
+
+  _wrote(id, track) {
+    if (!track) return this.early.add(id)
+    track.last = Date.now()
+    if (!this._live) return this._owe(track)
+    if (track.pace) track.again = true
+    else this._paced(track)
+  }
+
+  _paced(track, at) {
+    this._tell(track, at)
+    track.pace = setTimeout(() => {
+      track.pace = null
+      if (!track.again || this.tracks.get(track.id) !== track) return
+      track.again = false
+      if (this._live) this._paced(track, track.last)
+      else this._owe(track)
+    }, PULSE_TELL_PACE)
+  }
+
+  _owe(track) {
+    if (!track.owed) this._save(Object.assign(track, { owed: true }))
+  }
+
+  _tell(track, at) {
+    const told = { told: time(track, at), on: this.connection, sent: Date.now(), owed: false }
+    Object.assign(track, told)
+    this.client.announce(track.keyPair, { bump: track.told })
+    this._save(track)
+  }
+
+  _noticed(publicKey, bumped) {
+    const track = this.byKey.get(b4a.toHex(publicKey))
+    if (!track) return
+    track.seen = Math.max(track.seen, bumped)
+    const first = track.check === this.connection
+    track.check = 0
+    if (first && bumped >= track.told && this._live) this._tell(track)
+    if (bumped === track.prior) return
+    if (bumped === track.told && this._live) this._tell(track)
+    const held = () => this.me.shared.contexts.some((ctx) => ctx.id === track.id)
+    const direct = Date.now() - track.heard < PULSE_DIRECT && (bumped <= track.heard || held())
+    if (track.due <= track.since && direct) {
+      track.since = Math.max(track.since, bumped)
+      return this._keep(track)
+    }
+    if (bumped <= track.since) return
+    track.due = Math.max(track.due, bumped)
+    if (bumped < this.began && !this._admit(track)) return
+    this._pump()
+  }
+
+  _admit(track) {
+    const { replays } = this
+    if (replays.has(track)) return true
+    if (replays.size < PULSE_REPLAYED) {
+      replays.add(track)
       return true
     }
-    let oldest = room
-    for (const r of replays) if (queue.has(r) && r.due < oldest.due) oldest = r
-    forgo(oldest, oldest.due)
-    if (oldest === room) return false
-    queue.delete(oldest)
+    let oldest = track
+    for (const other of replays) {
+      const waiting = other.due > other.since && !this.syncing.has(other)
+      if (waiting && other.due < oldest.due) oldest = other
+    }
+    oldest.since = Math.max(oldest.since, oldest.due)
+    this._keep(oldest)
+    if (oldest === track) return false
     replays.delete(oldest)
-    replays.add(room)
+    replays.add(track)
     return true
   }
 
-  // a notice nobody served is counted as brought up to date, `heard` as it was: no connection
-  // brings it again
-  function forgo(room, at) {
-    room.since = Math.max(room.since, at)
-    keep(room)
-  }
-
-  // the newest due first, in one pass for each wake: one whose write landed as it waited leaves
-  function pump() {
-    while (waking < WAKING && !stopped) {
-      let room = null
-      for (const r of queue) {
-        if (r.due <= r.since) queue.delete(r)
-        else if (!r.waking && (!room || r.due > room.due)) room = r
+  _pump() {
+    while (this.syncing.size < PULSE_SYNCS_AT_ONCE && !this.closing) {
+      let next = null
+      for (const track of this.tracks.values()) {
+        const due = !this.syncing.has(track) && track.due > track.since
+        if (due && (!next || track.due > next.due)) next = track
       }
-      if (!room) return
-      queue.delete(room)
-      room.woken = room.due
-      room.wokenOn = connection
-      room.waking = true
-      waking++
-      wake(room).finally(() => {
-        room.waking = false
-        waking--
-        pump()
-      })
+      if (!next) return
+      this._sync(next)
     }
   }
 
-  function held(id) {
-    return [...me.children].some((child) => child.id === id)
-  }
-
-  // open, rank first, and stay open until a write from another device lands or WAIT ms pass
-  async function wake(room) {
-    const { id } = room
-    let end = null
-    let late = false
-    const waited = new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        late = true
-        end()
-      }, WAIT)
-      end = () => {
-        clearTimeout(timer)
-        if (waits.get(id) === end) waits.delete(id)
-        resolve()
-      }
-      waits.set(id, end)
-    })
+  async _sync(track) {
+    const { due } = track
+    this.syncing.add(track)
     try {
-      const h = await open(me[room.type], { id })
+      const ctx = await open(this.me[track.type], { id: track.id })
       try {
-        if (rooms.get(id) !== room) return
-        await activate(h)
-        await waited
-        if (late && rooms.get(id) === room) forgo(room, room.woken)
+        await activate(ctx)
+        if (!this.closing && this.tracks.get(track.id) === track) await this._landing(track)
       } finally {
-        await close(h)
+        await close(ctx)
       }
     } catch (err) {
-      // a handle left or removed meanwhile is no longer this device's
-      if (rooms.get(id) === room && err.code !== 'UNKNOWN') report(err)
-    } finally {
-      end()
+      if (this.tracks.get(track.id) === track && err.code !== 'UNKNOWN') this._report(err)
     }
+    track.since = Math.max(track.since, due)
+    this.syncing.delete(track)
+    if (this.tracks.get(track.id) === track) this._keep(track)
+    this._pump()
   }
 
-  function stop() {
-    if (stopped) return
-    stopped = true
-    for (const room of rooms.values()) {
-      clearTimeout(room.timer)
-      clearTimeout(room.landing)
+  async _landing(track) {
+    const { promise, resolve } = Promise.withResolvers()
+    const timer = setTimeout(resolve, this.wait)
+    track.landed = resolve
+    await promise
+    clearTimeout(timer)
+    track.landed = null
+  }
+
+  _keep(track) {
+    if (track.timer) {
+      track.stale = true
+      return
     }
-    for (const end of [...waits.values()]) end()
-    for (const off of offs) off()
-    me.off('topics', pass)
-    me.off('status', onstatus)
-    me.network.off('close', stop)
-    client.close().catch(() => {})
+    this._save(track)
+    track.timer = setTimeout(() => {
+      track.timer = null
+      if (track.stale) this._keep(track)
+    }, PULSE_SAVE_PACE)
+  }
+
+  _save(track) {
+    track.stale = false
+    const { id, heard, told, owed, since, epoch } = track
+    const row = { id, heard, told, owed, since, epoch }
+    track.saved = track.saved.then(() => set(this.me.local.pulses, row)).catch(this._report)
+  }
+
+  async _end(track) {
+    clearTimeout(track.timer)
+    clearTimeout(track.pace)
+    track.timer = null
+    if (track.stale) this._save(track)
+    track.landed?.()
+    await track.saved
   }
 }
 
-// the epochs a topics row holds, the newest of them and the key pair it gives
-function keysOf(row) {
-  const entries = row.epochs ? c.decode(epochEntries, row.epochs) : []
-  const room = { epochs: row.epochs ?? null, encryptionKey: row.encryptionKey, entries, newest: 0 }
-  for (const e of entries) room.newest = Math.max(room.newest, e.epoch)
-  return { ...room, keyPair: keyPairOf(secretOf(room, room.newest)) }
+function hex(track) {
+  return b4a.toHex(track.keyPair.publicKey)
 }
 
-// epoch 0 is the handle before its first rotation
-function secretOf({ entries, encryptionKey }, epoch) {
-  if (epoch === 0) return encryptionKey
-  return entries.find((e) => e.epoch === epoch)?.entropy ?? null
+function time(track, at = Date.now()) {
+  return Math.max(at, track.seen + 1)
+}
+
+function keysOf({ epochs = null, encryptionKey }) {
+  const secrets = [encryptionKey]
+  for (const { epoch, entropy } of epochs ? c.decode(epochEntries, epochs) : []) {
+    if (epoch > 0) secrets[epoch] = entropy
+  }
+  return { epochs, secrets, keyPair: keyPairOf(secrets.at(-1)) }
 }
 
 function keyPairOf(secret) {
@@ -500,6 +379,8 @@ function decode(key) {
   try {
     return hid.decode(key)
   } catch {
-    throw CeroError.INVALID('pulse takes the public key its service prints')
+    throw CeroError.INVALID('not a pulse key')
   }
 }
+
+export { follow }

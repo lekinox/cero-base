@@ -22,7 +22,7 @@ export function useChat() {
           ...opts,
           webrtc: { RTCPeerConnection, MediaStream },
           // the id the other device shows in its requests: the user compares them before approving
-          onrequest: (request) => !gone && setState({ status: 'linking', request })
+          onpairing: (request) => !gone && setState({ status: 'linking', request })
         })
         if (!gone) setState({ status: 'ready', me })
       } catch (err) {

@@ -241,18 +241,6 @@ had let in that has not taken its seat yet ends the same, unless a member accept
 `confirm` stay. Mint a new
 invite for anyone still expected.
 
-### Removed
-
-```js
-await cero.removed(room, memberId) // 'removed', 'left' or null
-```
-
-Whether a member is out for good, from the record the handle keeps of it: `'removed'` when another
-member took her out, `'left'` when she left. It is `null` while she is a member, once she is let in
-again, for someone who never was one, and while her going has not reached this device. A missing
-`members` row is not that record: on a device still catching up it only means not yet. Read it to
-end what the handle gave her elsewhere, a seat in another handle say.
-
 ## Remove and rotate the key
 
 ```js
@@ -293,9 +281,9 @@ handle still rotates its key, sealing you out. Removed by someone else, only a c
 `cero.close(room)` lets go of a handle on this device and keeps it in your list, to reopen by id.
 A device opens a handle once and counts who holds it: every `open`
 (by id, name or code) holds it once and every `cero.close` lets go once. The last close ends every
-`watch` its holders started, and it stays open, so a reopen gets it as it is. A watch a `'handle'`
-listener starts as it runs, as an extension's does, follows the handle for as long as it is open. A
-device keeps `keepOpen` of them, 16 by default; one more closes the least recently used. Leaving, a
+`watch` its holders started, and it stays open, so a reopen gets it as it is. A watch an extension's
+`open(handle)` starts follows the handle for as long as it is open. A
+device keeps `maxIdleOpen` of them, 16 by default; one more closes the least recently used. Leaving, a
 removal and `cero.close(me)` close it at once. Over RPC, the page's holds end when it reloads.
 
 ## List your handles

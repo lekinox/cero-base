@@ -23,7 +23,7 @@ const WRITERS = 5
 const now = () => Number(process.hrtime.bigint()) / 1e6
 const rss = () => process.memoryUsage().rss
 // the cores some session still uses
-const cores = (me) => [...me.store.store.cores.map.values()].filter((core) => !core.gc).length
+const cores = (me) => [...me.database.store.cores.map.values()].filter((core) => !core.gc).length
 
 // what a join leaves once its keys were read: the member, her device's seat and, at a rank that
 // writes, the device as a writer. Written by the room's own apply, a batch riding on a note the admin
@@ -63,7 +63,7 @@ async function admit(db, view, host, members) {
 
 async function build(me, seats, from, count, id) {
   const room = id ? await cero.open(me.team, { id }) : await cero.open(me.team, { name: 'members' })
-  const batches = admitting(room.store)
+  const batches = admitting(room.database)
   let member = null
   for (let done = 0; done < count; done += BATCH) {
     const ts = Date.now()
@@ -143,7 +143,7 @@ async function sync(dir, opts, invite) {
   await message(room, (text) => text === 'latest')
   const result = { sync: now() - start, rss: rss() - before, cores: cores(me) }
   // the next write is timed once the join has settled here: its request goes once the admin saw the keys read
-  const own = hid.encode(room.store.writerKey)
+  const own = hid.encode(room.database.writerKey)
   for await (const { data } of cero.watch(room.requests)) if (!data.some((r) => r.id === own)) break
   await me._indexing
   result.settled = now() - start

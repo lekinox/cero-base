@@ -1,21 +1,4 @@
-/**
- * A push verified against the handle its topic names, read from that handle's `topics` row alone,
- * with the row it wrote when the block rode along and this device holds the handle's keys.
- *
- * @param {import('hypercore-storage')} storage
- * @param {import('../lib/spec.js').Spec} spec
- * @param {Uint8Array} payload
- * @param {import('@cero-base/core/storage').Storage} store  The root's local store, which keeps the `topics` rows.
- * @returns {Promise<{ id: string, type: string, name: string | null, newer: boolean, ref: string | null, row: object | null } | null>}
- */
-export declare function read(storage: import('hypercore-storage'), spec: import('../lib/spec.js').Spec, payload: Uint8Array, store: import('@cero-base/core/storage').Storage): Promise<{
-    id: string;
-    type: string;
-    name: string | null;
-    newer: boolean;
-    ref: string | null;
-    row: object | null;
-} | null>;
+import { read } from './topics.js';
 /**
  * A push the platform delivered while the app is dead, verified from its storage opened
  * read-only. `null` while the live app holds the storage, which shows the activity itself, and
@@ -27,7 +10,7 @@ export declare function read(storage: import('hypercore-storage'), spec: import(
  * @param {{ storageKey?: Uint8Array }} [opts]  The key `cero()` encrypts the local store with, if any.
  * @returns {Promise<{ id: string, type: string, name: string | null, newer: boolean, ref: string | null, row: object | null } | null>}
  */
-export declare function receive(dir: string, spec: import('../lib/spec.js').Spec, payload: Uint8Array, { storageKey }?: {
+declare function receive(dir: string, spec: import('../lib/spec.js').Spec, payload: Uint8Array, { storageKey }?: {
     storageKey?: Uint8Array;
 }): Promise<{
     id: string;
@@ -49,7 +32,7 @@ export declare function receive(dir: string, spec: import('../lib/spec.js').Spec
  * @param {(push: { id: string, type: string, name: string | null, newer: boolean, ref: string | null, row: object | null }) => { title: string, body: string } | null | undefined | Promise<{ title: string, body: string } | null | undefined>} show  The show handler: what to show for a verified push, as `cero.receive` would give it to the app.
  * @returns {(ipc: import('streamx').Duplex) => void}  The worker's `start`.
  */
-export declare function push(spec: import('../lib/spec.js').Spec, show: (push: {
+declare function push(spec: import('../lib/spec.js').Spec, show: (push: {
     id: string;
     type: string;
     name: string | null;
@@ -63,3 +46,4 @@ export declare function push(spec: import('../lib/spec.js').Spec, show: (push: {
     title: string;
     body: string;
 } | null | undefined>): (ipc: import('streamx').Duplex) => void;
+export { read, receive, push };

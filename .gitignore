@@ -33,3 +33,5 @@ services/relay/key
 !/CLAUDE.md
 e2e/test-results/
 e2e/playwright-report/
+packages/cero/test/fixtures/*-spec/
+packages/cero/test/ported/fixtures/spec/

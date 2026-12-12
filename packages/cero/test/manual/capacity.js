@@ -5,8 +5,8 @@ import process from 'process'
 import createTestnet from '@hyperswarm/testnet'
 
 import { cero } from '../../src/index.js'
-import { spec } from '../fixtures/spec/index.js'
-import { addHandles, waitUntil } from '../helpers/index.js'
+import { spec } from '../ported/fixtures/spec/index.js'
+import { addHandles, waitUntil } from '../ported/helpers/index.js'
 
 const BATCH = 1000
 const CHANGES = 5
@@ -38,7 +38,7 @@ async function launch(dir, opts, id) {
   for (let i = 0; i < CHANGES; i++) {
     const followed = new Promise((resolve) => me.once('topics', resolve))
     const at = now()
-    await me.store.set('handles', { id, name: `renamed ${at}` })
+    await me.database.set('handles', { id, name: `renamed ${at}` })
     await followed
     changes.push(now() - at)
   }

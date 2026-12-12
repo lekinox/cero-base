@@ -160,7 +160,7 @@
   },
   "dependencies": {
     "@hyperswarm/secret-stream": "^6.9.2",
-    "autobee": "2.16.1",
+    "autobee": "2.16.2",
     "b4a": "^1.9.1",
     "bare-crypto": "^1.17.0",
     "bare-fs": "^4.8.8",
@@ -182,7 +182,7 @@
     "hyperdb": "^7.0.0",
     "hyperdht": "^6.37.0",
     "hyperdispatch": "^1.6.0",
-    "hyperjoin": "^1.5.0",
+    "hyperjoin": "^1.5.1",
     "hyperschema": "^1.26.2",
     "keet-identity-key": "^3.2.0",
     "ms": "^2.1.3",

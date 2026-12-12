@@ -116,7 +116,7 @@ A friend with the same `spec/` joins with `cero.open(me.room, invite)`. Another 
    30 days at most, and `cero.del(me.room, id)` deletes an ended row sooner.
 9. **A phrase recovers, it never creates.** `cero(dir, spec)` with no phrase makes a new identity;
    show `await cero.phrase(me)` to the user once. With a phrase, Cero finds one of the user's devices
-   (same `channel` and `mirrors`) and recovers, or rejects with `TIMEOUT` past `recoveryTimeout`
+   (same `channel` and `mirrors`) and recovers, or rejects with `TIMEOUT` past `pairingTimeout`
    (30 s by default, `0` waits as long as it takes). `await cero.peek(dir, spec)` reads `null` on a
    first run, `'ready'`, or `'recovering'` / `'linking'` while a recovery or a link waits for another
    device. `cero.set(me.devices, { id, name })` names a device; `cero.del(me.devices, id)` removes a
@@ -166,7 +166,7 @@ const me = await cero(ipc, spec, { onerror: console.error })
 ```
 
 On a new store the worker opens nothing until the UI connects: `cero(ipc, spec, { phrase })` recovers,
-`{ invite, onrequest }` links, neither creates, as `cero(dir, spec, opts)` does for a new device.
+`{ invite, onpairing }` links, neither creates, as `cero(dir, spec, opts)` does for a new device.
 The UI gets every verb over the wire but `before`, `after` and `tx`, which take functions and run
 only in the worker. Match errors on `err.code`: the code and message cross, and a denied join's reason. Electron uses a
 Bare worker, Expo a Bare worklet, tests a duplex pair.

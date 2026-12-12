@@ -1,11 +1,48 @@
-/**
- * Follow every handle this device is in on the service at `key`: tell it of this device's writes,
- * and wake a handle when another device tells of one. A best effort: a notice may come late or
- * twice, and the data is Cero's sync's. `me` emits `'pulse'` with the handle's id and the local
- * time a write from another device landed in it.
- *
- * @param {import('../handle/index.js').Context} me
- * @param {string | Uint8Array} key  The service's public key.
- * @returns {() => void}  Stops following.
- */
-export declare function follow(me: import('../handle/index.js').Context, key: string | Uint8Array): () => void;
+import ReadyResource from 'ready-resource';
+declare function follow(me: any, key: any, { wait }?: {
+    wait?: number;
+}): Promise<Pulse>;
+declare class Pulse extends ReadyResource {
+    me: any;
+    wait: any;
+    tracks: Map<any, any>;
+    byKey: Map<any, any>;
+    rows: import("streamx").Readable<import("streamx").ReadableEvents>;
+    client: any;
+    early: Set<any>;
+    syncing: Set<any>;
+    unsure: Set<any>;
+    replays: Set<any>;
+    lengths: Map<any, any>;
+    connection: number;
+    began: number;
+    _report: (err: any) => void;
+    heard: any[];
+    constructor(me: any, server: any, wait: any);
+    _open(): void;
+    _hear(ctx: any): () => any;
+    _close(): Promise<void>;
+    suspend(): any;
+    resume(): void;
+    get _live(): boolean;
+    _list(): Promise<void>;
+    _add(row: any): Promise<void>;
+    _drop(id: any): Promise<void>;
+    _rotate(track: any, row: any): void;
+    _connected(): void;
+    _greet(track: any): void;
+    applied(ctx: any, writerKey: any, length: any): void | Set<any>;
+    _wrote(id: any, track: any): void | Set<any>;
+    _paced(track: any, at: any): void;
+    _owe(track: any): void;
+    _tell(track: any, at: any): void;
+    _noticed(publicKey: any, bumped: any): void;
+    _admit(track: any): boolean;
+    _pump(): void;
+    _sync(track: any): Promise<void>;
+    _landing(track: any): Promise<void>;
+    _keep(track: any): void;
+    _save(track: any): void;
+    _end(track: any): Promise<void>;
+}
+export { follow };

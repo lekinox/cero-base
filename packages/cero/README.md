@@ -75,7 +75,7 @@ That is a working, encrypted, offline-first, peer-to-peer app. Your phrase, `awa
 | `@cero-base/cero/client`     | `cero(ipc, spec)` (also `connect`), `Client`, `restore`, `t`, `schema` and every operator but `before`, `after` and `tx`, for a UI process      |
 | `@cero-base/cero/extensions` | `profileSync`, `handleSync`, `calls`, `bundled`, `extensionsOf`, and a light `cero` with `t`, `schema` and the operators, for extension modules |
 
-The 30 operators, each also on the facade as `cero.put` and so on: `put`, `set`, `get`, `del`, `watch`, `call`, `open`, `tx`, `invite`, `revoke`, `rotate`, `accept`, `deny`, `leave`, `close`, `cancel`, `suspend`, `resume`, `activate`, `deactivate`, `phrase`, `nearby`, `before`, `after`, `dial`, `end`, `mute`, `unmute`, `share`, `unshare`.
+The 29 operators, each also on the facade as `cero.put` and so on: `put`, `set`, `get`, `del`, `watch`, `call`, `open`, `tx`, `invite`, `revoke`, `rotate`, `accept`, `deny`, `leave`, `close`, `cancel`, `suspend`, `resume`, `activate`, `phrase`, `nearby`, `receive`, `before`, `after`, `dial`, `end`, `mute`, `share`, `unshare`.
 
 Built on the [Pear](https://pears.com) stack: Hypercore, Autobee, HyperDB, Hyperblobs, Hyperjoin, blind-peering and Bare. Runs on Node and Bare, with TypeScript declarations.
 

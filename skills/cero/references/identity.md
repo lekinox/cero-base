@@ -42,7 +42,7 @@ if (fresh && !invite && !phrase) showOnce(await cero.phrase(me)) // showOnce is 
 `cero(dir, spec)` on an empty directory creates a new identity and stores it there. With `invite`
 it links this device to the identity that minted it; with `phrase` it recovers that identity.
 `cero.peek` tells a first run from a returning one, and from a recovery or a link still waiting for a device of its identity, without opening anything. Show the phrase once
-and make keeping it the user's job: Cero never sends it anywhere. Pass `{ words: 24 }` for a 24-word
+and make keeping it the user's job: Cero never sends it anywhere. Pass `{ phraseWords: 24 }` for a 24-word
 phrase.
 
 ## Link a device
@@ -61,7 +61,7 @@ for await (const { data } of cero.watch(me.requests, { admitted: false })) {
 // on the new device, a fresh directory
 const me = await cero('./data', spec, {
   invite, // scanned or pasted from the other device
-  onrequest: (id) => show(id), // the same id the other device shows: compare before accepting
+  onpairing: (id) => show(id), // the same id the other device shows: compare before accepting
   channel: 'my-app', // the same channel and mirrors as your other devices
   mirrors: [mirrorKey]
 })
@@ -72,7 +72,7 @@ key under your identity and sends the root's keys. From then on it is you, with 
 `cero.phrase` is `INVALID` there, and it can link further devices itself. Show the request id on
 both screens: an intercepted invite can ask in, but only the request you compared gets accepted.
 
-`cero()` waits `recoveryTimeout` (30 s by default, `0` for as long as the invite lasts) for the
+`cero()` waits `pairingTimeout` (30 s by default, `0` for as long as the invite lasts) for the
 accept and rejects `TIMEOUT`, keeping the request: the next `cero(dir, spec)`, with no invite,
 resumes it. A denied request rejects `DENIED`, and leaves nothing to resume: the next
 `cero(dir, spec)` starts fresh, as a new identity.
@@ -97,7 +97,7 @@ this device, and the device holds the phrase from then on, like the one that cre
 Use a fresh directory, and have a device of yours online, or in range with the radio on at both
 ends: `bluetooth: { on: true }` on the new one, since the recovery runs inside `cero()`. The new one
 finds it and is let in by it, with the proof the phrase gave its device key. It waits in three steps, each up to
-`recoveryTimeout` (30 s by default, `0` for as long as it takes), and rejects `TIMEOUT` when no device of yours answers.
+`pairingTimeout` (30 s by default, `0` for as long as it takes), and rejects `TIMEOUT` when no device of yours answers.
 
 The seed is stored before that wait, so a retry is plain `cero(dir, spec)` with the same channel and
 mirrors, and `cero.peek` reads `'recovering'`. It rejects `TIMEOUT` again until one of your
@@ -136,12 +136,12 @@ A phrase that is already `me`'s returns `me` unchanged. A client makes the same 
 
 ```js
 // or link it as a device of the identity behind an invite from another device
-const linked = await cero.link(me, invite, { onrequest: (id) => show(id) })
+const linked = await cero.link(me, invite, { onpairing: (id) => show(id) })
 ```
 
 `cero.link` is the same switch by a device invite: it links beside `me`, as `cero()` with `invite`
 does, and replaces `me` only once accepted. It waits for the accept as long as the invite lasts,
-since the other device is in the user's other hand. Once accepted, it waits up to `recoveryTimeout`
+since the other device is in the user's other hand. Once accepted, it waits up to `pairingTimeout`
 (30 s by default) for a device of that identity to seat it. A code that is no device invite
 (`INVALID_INVITE`), `DENIED`, `TIMEOUT` when no device seats it, or a newer `restore` or `link`
 (`CLOSED`) leaves `me` as it was; the other device keeps the request until the invite expires.
