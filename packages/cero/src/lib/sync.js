@@ -3,13 +3,13 @@ import hid from 'hypercore-id-encoding'
 import { CeroError } from '@cero-base/core/errors'
 import { admission, inTurn } from '@cero-base/core/utils'
 import { ACTION_REVOKE, SYNC_WAIT, SYNCS_AT_ONCE } from './constants.js'
-import { keysIn, hasKey, sameBytes } from './keys.js'
+import { keysIn, has, sameBytes } from './keys.js'
 import { within } from './wait.js'
 import { Tasks } from './tasks.js'
-import { supportsAction } from './members.js'
+import { supports } from './members.js'
 import { get, set } from '../operators/crud.js'
 
-const among = (keys, others) => keys.every((key) => hasKey(others, key))
+const among = (keys, others) => keys.every((key) => has(others, key))
 
 const syncs = new WeakMap()
 
@@ -26,7 +26,7 @@ async function readDevices(me) {
     database.get(devices.name)
   ])
   const standing = data.flatMap((row) => row.key ?? [])
-  if (!hasKey(standing, me.identity.device.publicKey)) return null
+  if (!has(standing, me.identity.device.publicKey)) return null
   return { removed, standing, mark: b4a.concat([...removed, ...standing]) }
 }
 
@@ -66,7 +66,7 @@ class Sync {
     const lists = await readDevices(me)
     if (!lists?.removed.length) return
     const { removed, standing } = lists
-    const revokes = await supportsAction(database, ACTION_REVOKE)
+    const revokes = await supports(database, ACTION_REVOKE)
     if (!revokes) return this._keep(ctx, { told: lists.mark })
     const none = { removed: [], standing: [] }
     const told = (await database.getMember(me.identity.id))?.keys ?? none

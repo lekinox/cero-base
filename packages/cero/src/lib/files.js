@@ -5,7 +5,7 @@ import { checkType, servedType, encodeId, decodeId } from '@cero-base/core/blobs
 import { blobEpochKey } from '@cero-base/core/database/encryption'
 import { fileOf } from './device.js'
 import { changedPart, replace } from './changes.js'
-import { ACTION_ADD_FILE, FILE_UNSERVED, waits } from './constants.js'
+import { ACTION_ADD_FILE, FILE_UNSERVED, WAITS } from './constants.js'
 
 function mapRows(found, one) {
   const { data } = found
@@ -135,7 +135,7 @@ class Files {
     const blobs = new Blobs({ store, key: coreKey, encryptionKey })
     try {
       await blobs.ready()
-      return await blobs.get(blobId, { timeout: waits.file })
+      return await blobs.get(blobId, { timeout: WAITS.file })
     } catch (err) {
       if (err.code === 'REQUEST_TIMEOUT') throw CeroError.TIMEOUT('file ' + id)
       throw err

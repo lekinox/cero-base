@@ -227,7 +227,7 @@ test('a release that fails goes to the one place for errors: the task keeps its 
     onerror: (err) => errors.push(err.message)
   })
   await tasks.ready()
-  const [task] = [...tasks.running.values()]
+  const [task] = [...tasks._running.values()]
   t.is(await task.done, 'done', 'its result is its own')
   t.alike(errors, ['close failed'])
 })

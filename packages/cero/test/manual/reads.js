@@ -96,10 +96,10 @@ test(`reads and changes with ${COUNT} rows`, async (t) => {
   // Isolate Cero's comparison from the write, database diff, and stream delivery.
   const snapshots = new Snapshots({ changes: true })
   const data = initial.data.slice()
-  snapshots.show({ data })
+  snapshots._show({ data })
   await measure('compare snapshots after one edit', (i) => {
     data[middle] = { ...data[middle], text: 'changed ' + i }
-    const { changes } = snapshots.show({ data })
+    const { changes } = snapshots._show({ data })
     if (changes.length !== 1 || changes[0].next.id !== id) throw new Error('wrong diff')
   })
   snapshots.destroy()

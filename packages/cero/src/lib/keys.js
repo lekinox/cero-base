@@ -8,7 +8,7 @@ const EMPTY = b4a.alloc(0)
  * @param {Uint8Array | null} [bytes]
  * @returns {Uint8Array[]}
  */
-export function hasKey(keys, key) {
+export function has(keys, key) {
   return keys.some((other) => b4a.equals(other, key))
 }
 

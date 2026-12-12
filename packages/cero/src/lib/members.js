@@ -15,7 +15,7 @@ const DEL = 'del-pass'
 class Members extends Pairing {
   constructor(ctx, opts) {
     super(opts)
-    this.context = ctx
+    this._context = ctx
     this._looks = new Map()
     this._watching = new Set()
     this._turn = 0
@@ -37,7 +37,7 @@ class Members extends Pairing {
   }
 
   async _inviteFrom({ from, ...opts }) {
-    const ctx = this.context
+    const ctx = this._context
     const { me } = ctx.entry
     const { to } = opts
     if (to == null) throw CeroError.INVALID("'from' needs a 'to'")
@@ -50,7 +50,7 @@ class Members extends Pairing {
     const devices = seats.filter((seat) => seat.memberId === to && seat.key)
     if (!devices.length) throw CeroError.UNKNOWN('member', to)
     await checkFree(ctx, to)
-    if (!(await supportsAction(from.database, ADD))) throw CeroError.UNSUPPORTED(ADD)
+    if (!(await supports(from.database, ADD))) throw CeroError.UNSUPPORTED(ADD)
     const { key, encryptionKey, keyring } = ctx.database
     const fields = { key, encryptionKey, epochs: keyring.all(), data: b4a.from(ctx.type) }
     if (!Pass.fits(devices, fields)) throw CeroError.INVALID('too many keys to seal')
@@ -65,7 +65,7 @@ class Members extends Pairing {
   }
 
   async _inviteById(id, opts) {
-    const { me } = this.context.entry
+    const { me } = this._context.entry
     const { data: listed } = await get(me.handles, id)
     if (!listed) throw CeroError.UNKNOWN('handle', id)
     const from = await me.shared.hold(listed.type, { id })
@@ -77,7 +77,7 @@ class Members extends Pairing {
   }
 
   takeInvites() {
-    const ctx = this.context
+    const ctx = this._context
     const look = () => this._takeAll(look).catch((err) => ctx.closing || ctx.onerror(err))
     look()
     const off = ctx.database.onUpdate(PASSES, look)
@@ -89,7 +89,7 @@ class Members extends Pairing {
   }
 
   async _takeAll(look) {
-    const { database, entry } = this.context
+    const { database, entry } = this._context
     const { me } = entry
     const turn = ++this._turn
     const rows = await database.view.find(`@${database.ns}/${PASSES}`, {}).toArray()
@@ -116,7 +116,7 @@ class Members extends Pairing {
   }
 
   _look(id, passes, look) {
-    const ctx = this.context
+    const ctx = this._context
     const rows = passes.map(({ row }) => row.id).join()
     const was = this._looks.get(id)
     if (was?.rows === rows) return
@@ -130,7 +130,7 @@ class Members extends Pairing {
   }
 
   async _watch(id, passes, signal, look) {
-    const ctx = this.context
+    const ctx = this._context
     const { me } = ctx.entry
     const readers = passes.map(({ type, pass }) => me.shared.read(type, pass))
     let taken = null
@@ -168,7 +168,7 @@ class Members extends Pairing {
   }
 
   async _read(id, { row, pass }, reader) {
-    const { me } = this.context.entry
+    const { me } = this._context.entry
     if (await this._used(row, pass)) return 'over'
     const { database } = reader
     const invite = b4a.toHex(Invite.parse(pass.invite).id)
@@ -185,7 +185,7 @@ class Members extends Pairing {
   }
 
   async _used(row, pass) {
-    const { me } = this.context.entry
+    const { me } = this._context.entry
     const { data: listed } = await get(me.handles, hid.encode(pass.key))
     const done = listed?.invite === pass.invite && listed.state !== 'asking'
     if (!done && !Invite.parse(pass.invite).expired) return false
@@ -194,7 +194,7 @@ class Members extends Pairing {
   }
 
   async _drop(row) {
-    const { database, closing } = this.context
+    const { database, closing } = this._context
     if (database.writable && !closing) await database.call(DEL, { id: row.id })
   }
 }
@@ -213,7 +213,7 @@ async function checkFree(ctx, id) {
   if (invites.some(runs)) throw CeroError.INVALID(id + ' has an invite already')
 }
 
-async function supportsAction(database, action) {
+async function supports(database, action) {
   const at = Math.min(database.version, await database.dispatcher.version(database.view))
   return (database.meta.since?.routes[`@${database.ns}/${action}`] ?? 0) <= at
 }
@@ -226,4 +226,4 @@ function openPass(identity, pass) {
   }
 }
 
-export { Members, promised, supportsAction }
+export { Members, promised, supports }

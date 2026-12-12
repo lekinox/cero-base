@@ -15,7 +15,7 @@ import { Context } from '../../src/contexts/context.js'
 import { Line } from '../../src/calls/line.js'
 import { serve } from '../../src/rpc/server.js'
 import * as ui from '../../src/rpc/client.js'
-import { Media, durations as waits } from '../../src/calls/media.js'
+import { Media, DURATIONS } from '../../src/calls/media.js'
 import { makeTestnet, waitFor } from '../utils.js'
 import { webrtc } from '../fixtures/webrtc.js'
 
@@ -169,9 +169,9 @@ function uncaught(t) {
 
 // short rounds and hold for the test, restored after it
 function sampling(t, durations) {
-  const was = { ...waits }
-  Object.assign(waits, durations)
-  t.teardown(() => Object.assign(waits, was))
+  const was = { ...DURATIONS }
+  Object.assign(DURATIONS, durations)
+  t.teardown(() => Object.assign(DURATIONS, was))
 }
 
 // the media of device z alone, its microphone on, with a connection up to each of `ids`, which z
@@ -991,9 +991,9 @@ test('media: a line that closed answers as closed in the UI, and closing it agai
 })
 
 test('media: a connection whose answer never comes is offered again at its deadline', async (t) => {
-  const was = { ...waits }
-  Object.assign(waits, { deadline: 300, grace: 300 })
-  t.teardown(() => Object.assign(waits, was))
+  const was = { ...DURATIONS }
+  Object.assign(DURATIONS, { deadline: 300, grace: 300 })
+  t.teardown(() => Object.assign(DURATIONS, was))
   const { people } = await ward(t, ['local', 'rpc'])
   const [offerer, answerer] = [...people].sort((x, y) => (x.device > y.device ? -1 : 1))
   const two = await v.dial(answerer.room, { stream: answerer.rtc.camera() })
@@ -1221,7 +1221,7 @@ test('media: a muted microphone says 0 once and is not read; unmuted, it speaks 
   media.update(row(true))
   await waitUntil(() => said.at(-1)[0] === 2)
   t.pass('so does a microphone its row shows muted, and on again')
-  const camera = media.camera
+  const camera = media._camera
   media.share(null)
   await waitUntil(() => media._sampling === null && said.at(-1)[0] === 0)
   media.share(camera)

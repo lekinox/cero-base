@@ -59,11 +59,12 @@ class Nearby {
     const link = b4a.toHex(conn.remotePublicKey)
     const { device } = this.me
     let message = null
-    const onmessage = (info) => this._heard.set(link, info) && device.emit('nearby')
+    const onMessage = (info) => this._heard.set(link, info) && device.emit('nearby')
     const send = () => {
-      const onclose = () => (message = null)
-      const channel = message ? null : mux.createChannel({ protocol: NEARBY_PROTOCOL, onclose })
-      if (channel) message = channel.addMessage({ encoding: c.json, onmessage })
+      const onClose = () => (message = null)
+      const opts = { protocol: NEARBY_PROTOCOL, onclose: onClose }
+      const channel = message ? null : mux.createChannel(opts)
+      if (channel) message = channel.addMessage({ encoding: c.json, onmessage: onMessage })
       channel?.open()
       if (this._info) message?.send(this._info)
     }

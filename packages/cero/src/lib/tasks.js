@@ -17,18 +17,18 @@ class Tasks extends ReadyResource {
 
   constructor({ table, operations = Tasks.operations, resolve, release = () => {}, onerror }) {
     super()
-    this.table = table
+    this._table = table
     this.operations = operations
     this.resolve = resolve
     this.release = release
     this.onerror = onerror
-    this.running = new Map()
+    this._running = new Map()
     this._paused = null
     this._saving = new Set()
   }
 
   async _open() {
-    for (const row of (await get(this.table)).data) this._start(row).loud = true
+    for (const row of (await get(this._table)).data) this._start(row).loud = true
   }
 
   _close() {
@@ -46,7 +46,7 @@ class Tasks extends ReadyResource {
 
   _matching(op, match) {
     const name = this._name(op)
-    return [...this.running.values()].filter(({ row }) => row.op === name && match(row.args))
+    return [...this._running.values()].filter(({ row }) => row.op === name && match(row.args))
   }
 
   unheard(op, match) {
@@ -83,8 +83,8 @@ class Tasks extends ReadyResource {
 
   async flush() {
     await Promise.allSettled(this._saving)
-    while (this.running.size) {
-      await Promise.allSettled([...this.running.values()].map((task) => task.done))
+    while (this._running.size) {
+      await Promise.allSettled([...this._running.values()].map((task) => task.done))
     }
   }
 
@@ -94,19 +94,19 @@ class Tasks extends ReadyResource {
 
   async _save(op, scope, args) {
     const id = b4a.toString(c.encode(c.any, [op, scope, args]), 'hex')
-    const { data } = await get(this.table, id)
-    return data ?? (await put(this.table, { id, op, scope, args })).data
+    const { data } = await get(this._table, id)
+    return data ?? (await put(this._table, { id, op, scope, args })).data
   }
 
   _start(kept, live = null) {
-    if (!this.running.has(kept.id)) {
+    if (!this._running.has(kept.id)) {
       const row = { ...kept, args: c.decode(c.any, kept.args) }
       const stop = new AbortController()
       const done = this._run(row, live, stop.signal)
       done.catch(() => {})
-      this.running.set(row.id, { row, stop, done, loud: false })
+      this._running.set(row.id, { row, stop, done, loud: false })
     }
-    return this.running.get(kept.id)
+    return this._running.get(kept.id)
   }
 
   async _run(row, live, signal) {
@@ -122,12 +122,12 @@ class Tasks extends ReadyResource {
     } catch (err) {
       const cut = err.code === 'CLOSED' && !signal.aborted
       if (!cut) await this._end(row, ctx, 'failed').catch(() => {})
-      const unheard = this.running.get(row.id)?.loud && !cut && !signal.aborted && !this.closing
+      const unheard = this._running.get(row.id)?.loud && !cut && !signal.aborted && !this.closing
       if (unheard) this.onerror(err)
       throw signal.aborted ? CeroError.CANCELLED(row.op + ' cancelled') : err
     } finally {
       if (ctx && !live) await this._release(ctx)
-      this.running.delete(row.id)
+      this._running.delete(row.id)
     }
   }
 
@@ -142,7 +142,7 @@ class Tasks extends ReadyResource {
   async _end(row, ctx, out) {
     if (this.closing) throw CeroError.CLOSED('tasks')
     ctx?.trace('task', { op: row.op, out })
-    await del(this.table, row.id)
+    await del(this._table, row.id)
   }
 }
 

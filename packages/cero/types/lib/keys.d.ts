@@ -4,6 +4,6 @@
  * @param {Uint8Array | null} [bytes]
  * @returns {Uint8Array[]}
  */
-export declare function hasKey(keys: any, key: any): Uint8Array[];
+export declare function has(keys: any, key: any): Uint8Array[];
 export declare function sameBytes(a: any, b: any): boolean;
 export declare function keysIn(bytes: any): any[];

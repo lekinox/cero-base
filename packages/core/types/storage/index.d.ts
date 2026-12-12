@@ -68,8 +68,8 @@ export declare class Storage extends ReadyResource {
             }>;
         };
     };
-    backend: "bee" | "rocks";
-    storageKey: Uint8Array<ArrayBufferLike>;
+    _backend: "bee" | "rocks";
+    _storageKey: Uint8Array<ArrayBufferLike>;
     ns: string;
     refs: Record<string, {
         kind?: string;

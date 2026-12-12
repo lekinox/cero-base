@@ -240,7 +240,7 @@ test('pulse refreshes only the room that changed', async (t) => {
   const { me, following } = await device(t, testnet, service)
   const first = await open(me.team, { name: 'first' })
   const second = await open(me.team, { name: 'second' })
-  await until(() => following.tracks.size === 2)
+  await until(() => following._tracks.size === 2)
   const seen = []
   const rotate = following._rotate.bind(following)
   following._rotate = (track, row) => {
@@ -254,8 +254,8 @@ test('pulse refreshes only the room that changed', async (t) => {
   t.absent(seen.includes(second.id))
   const { data } = await get(me.handles, first.id)
   following._changes.push({ reset: true, changes: [{ prev: null, next: data }] })
-  await until(() => !following.tracks.has(second.id))
-  t.ok(following.tracks.has(first.id), 'a reset keeps only the rooms in the rebuilt view')
+  await until(() => !following._tracks.has(second.id))
+  t.ok(following._tracks.has(first.id), 'a reset keeps only the rooms in the rebuilt view')
 })
 
 test('a write missed while the device was off reaches it when it starts again', async (t) => {
@@ -708,13 +708,13 @@ test('a wake that races a leave reports nothing and puts back no row', async (t)
 test('a room left leaves nothing of its track behind, so nothing writes its row back', async (t) => {
   const { b, ctx } = await scene(t)
   const pulse = b.following
-  const track = pulse.tracks.get(ctx.id)
-  pulse.replays.add(track)
-  pulse.unsure.add(ctx.id)
+  const track = pulse._tracks.get(ctx.id)
+  pulse._replays.add(track)
+  pulse._unsure.add(ctx.id)
   await leave(await open(b.me.team, { id: ctx.id }))
-  await until(() => !pulse.tracks.has(ctx.id))
-  t.absent(pulse.replays.has(track), 'not among the replays')
-  t.absent(pulse.unsure.has(ctx.id), 'nor among the unsure')
+  await until(() => !pulse._tracks.has(ctx.id))
+  t.absent(pulse._replays.has(track), 'not among the replays')
+  t.absent(pulse._unsure.has(ctx.id), 'nor among the unsure')
 })
 
 test('a time the service sends twice as a subscription opens wakes once', async (t) => {

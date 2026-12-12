@@ -15,7 +15,7 @@ declare class Device extends ReadyResource {
     };
     dir: any;
     spec: any;
-    path: any;
+    _path: any;
     storage: Storage;
     owner: {
         trace(): void;
@@ -61,18 +61,18 @@ declare class Device extends ReadyResource {
         emit(event: string | symbol, ...args: any[]): boolean;
         me: any;
         wait: any;
-        tracks: Map<any, any>;
-        byKey: Map<any, any>;
+        _tracks: Map<any, any>;
+        _byKey: Map<any, any>;
         _changes: any;
         client: any;
-        early: Set<any>;
-        syncing: Set<any>;
-        queue: Set<any>;
-        unsure: Set<any>;
-        replays: Set<any>;
-        lengths: Map<any, any>;
+        _early: Set<any>;
+        _syncing: Set<any>;
+        _queue: Set<any>;
+        _unsure: Set<any>;
+        _replays: Set<any>;
+        _lengths: Map<any, any>;
         connection: number;
-        began: number;
+        _began: number;
         _report: (err: any) => void;
         _open(): void;
         heard: any[];

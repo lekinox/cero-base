@@ -5,7 +5,7 @@ export declare const LOUDEST: number;
  * offer, and from a drop. A lost offer or answer heals at the first. How often this device's
  * microphone is read, and how long its level stays at 1 after its last loud reading.
  */
-export declare const durations: {
+export declare const DURATIONS: {
     deadline: number;
     grace: number;
     sample: number;
@@ -92,10 +92,10 @@ export declare function bindings(webrtc?: Bindings | null): Bindings | null;
 export declare class Media {
     webrtc: Bindings;
     /** @type {MediaStream | null} The camera and microphone. */
-    camera: MediaStream | null;
+    _camera: MediaStream | null;
     /** @type {MediaStream | null} */
     screen: MediaStream | null;
-    muted: {
+    _muted: {
         audio: boolean;
         video: boolean;
     };

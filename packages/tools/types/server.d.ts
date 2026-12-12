@@ -45,7 +45,7 @@ export declare class TapServer {
     redact: (ref: string, row: Record<string, unknown>) => Record<string, unknown>;
     opts: ServeOpts;
     /** @type {Map<number, () => void>} */
-    tracked: Map<number, () => void>;
+    _tracked: Map<number, () => void>;
     /** @private */
     _authed;
     wire: Framed;
