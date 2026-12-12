@@ -313,7 +313,7 @@ export declare class Database extends ReadyResource {
     _refMap;
     /** @private @type {Map<string, { op: string, name: string, touch: string, push?: string }>} */
     _opInfo;
-    /** @private @type {Map<string, { rows: (view: object) => Promise<{ rows: Row[], version: number }>, watchers: number }>}  The whole collections live lists keep, by collection path. */
+    /** @private @type {Map<string | symbol, { rows: ReturnType<typeof liveList>, watchers: number }>} */
     _lists;
     keyPair: import("../index.js").KeyPair;
     /** @private */
@@ -564,16 +564,6 @@ export declare class Database extends ReadyResource {
      * @returns {import('streamx').Readable}
      */
     watch(name: string, query?: Query): import('streamx').Readable;
-    /**
-     * What a query that reads a whole collection asks of its rows. Null for a query an index or a bound already
-     * answers with a short read.
-     *
-     * @private
-     * @param {string} name
-     * @param {string | Query} [query]
-     * @param {boolean} [reading]  A get can also take an ordered page from a list already held.
-     */
-    private _scan;
     /**
      * Delta subscription: batches of `{ prev, next }` row pairs instead of full snapshots.
      *

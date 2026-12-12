@@ -9,6 +9,7 @@ import HypercoreStorage from 'hypercore-storage'
 
 import { Storage } from '../../src/storage/index.js'
 import { WRITE_BUFFER } from '../../src/lib/constants.js'
+import { readList, windowed } from '../../src/lib/query.js'
 import { observe, waitFor, lifecycle } from '../helpers/index.js'
 import database from '../fixtures/spec/local/db/index.js'
 
@@ -95,6 +96,13 @@ for (const backend of backends) {
 
   test(`[${backend}] set on single: insert then overwrite`, async (t) => {
     const { storage } = await make(t, backend)
+    const { db } = storage
+    const { find } = db
+    db.find = function (...args) {
+      t.fail('a single row needs no range scan')
+      return find.apply(this, args)
+    }
+    t.teardown(() => (db.find = find))
     await storage.set('settings', { entropy: b4a.from('a') })
     let r = await storage.get('settings')
     t.alike(r.data.entropy, b4a.from('a'))
@@ -166,6 +174,29 @@ for (const backend of backends) {
     t.alike(data.entropy, b4a.from('keep'))
     data.entropy.fill(1)
     t.alike((await storage.get('settings')).data.entropy, b4a.from('keep'))
+  })
+
+  test(`[${backend}] concurrent sync updates preserve both markers and the room keys`, async (t) => {
+    const { storage, dir } = await make(t, backend)
+    const id = 'room'
+    const publicKey = b4a.alloc(32, 1)
+    const secretKey = b4a.alloc(64, 2)
+    const told = b4a.from('devices')
+    const stamp = b4a.from('mirrors')
+    await storage.put('handle-keypairs', { id, publicKey, secretKey })
+    await Promise.all([
+      storage.set('handle-keypairs', { id, told }),
+      storage.set('handle-keypairs', { id, stamp })
+    ])
+    await storage.close()
+    const again = new Storage({ dir, spec, backend })
+    await again.ready()
+    t.teardown(() => again.close())
+    const { data } = await again.get('handle-keypairs', id)
+    t.alike(
+      [data.publicKey, data.secretKey, data.told, data.stamp],
+      [publicKey, secretKey, told, stamp]
+    )
   })
 
   test(`[${backend}] put on collection: respects given id`, async (t) => {
@@ -306,6 +337,28 @@ for (const backend of backends) {
     await storage.put('drafts', { id: 'c1', text: 'a' })
     await storage.put('drafts', { id: 'c2', text: 'b' })
     t.is((await storage.get('drafts')).total, 2)
+  })
+
+  test(`[${backend}] exact totals stay local to each table, range and transaction`, async (t) => {
+    const { storage } = await make(t, backend)
+    for (const id of ['a', 'b', 'c']) await storage.put('drafts', { id, text: id })
+    await storage.put('tasks', { id: 'one', title: 'task' })
+    const query = { limit: 1, total: true }
+    const total = async () => (await storage.get('drafts', query)).total
+    t.is(await total(), 3)
+    t.is((await storage.get('tasks', query)).total, 1)
+    t.is((await storage.get('drafts', { ...query, gt: 'b' })).total, 1)
+    t.is(await total(), 3)
+    const tx = storage.db.transaction()
+    try {
+      await tx.delete('@cero/drafts', { id: 'b' })
+      t.is((await readList(tx, windowed('@cero/drafts', {}, query))).total, 2)
+      t.is(await total(), 3)
+    } finally {
+      await tx.close()
+    }
+    await storage.del('drafts', 'a')
+    t.is(await total(), 2)
   })
 
   // ─── watch ─────────────────────────────────────────────────────────────────

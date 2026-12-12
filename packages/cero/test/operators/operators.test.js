@@ -113,6 +113,18 @@ test('trace: a write says one line, written or failed with its code, and never h
   t.absent(JSON.stringify(lines).includes('a secret'), 'no line holds a row')
 })
 
+test('a watch captures search fields before it attaches to the store', async (t) => {
+  const { ctx } = await device(t, await makeTestnet(t), 'alice')
+  await put(ctx.messages, { id: 'a', text: 'match' })
+  const fields = ['text']
+  const stream = watch(ctx.messages, { fields, search: 'match', changes: true })
+  t.teardown(() => stream.destroy())
+  fields[0] = 'id'
+  const { value } = await stream[Symbol.asyncIterator]().next()
+  t.is(value.data[0]?.id, 'a')
+  t.alike(value.changes, [{ prev: null, next: value.data[0] }])
+})
+
 test('set changes a row, del takes it out, and a watch is told each time', async (t) => {
   const { ctx } = await device(t, await makeTestnet(t), 'alice')
 

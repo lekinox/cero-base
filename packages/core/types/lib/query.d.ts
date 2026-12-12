@@ -1,3 +1,9 @@
+/** A stable sort preserves key order for ties. @param {{ index?: number }} a @param {{ index?: number }} b */
+export declare function byIndex(a: {
+    index?: number;
+}, b: {
+    index?: number;
+}): number;
 /**
  * Whether every term is a substring of a searched field.
  *
@@ -24,9 +30,10 @@ export declare function windowed(path: any, range: any, query: any, countFrom?: 
     countFrom: any;
 };
 /** @param {Record<string, unknown>} query */
-export declare function split({ reverse, limit, ...where }: Record<string, unknown>): {
+export declare function split({ reverse, limit, total, ...where }: Record<string, unknown>): {
     reverse: unknown;
     limit: unknown;
+    total: unknown;
     where: {
         [x: string]: unknown;
     };
@@ -34,6 +41,7 @@ export declare function split({ reverse, limit, ...where }: Record<string, unkno
 /**
  * @param {import('hyperdb')} view
  * @param {{ path: string, range: Record<string, unknown>, rest: Record<string, unknown>, countFrom?: string, sort?: (a: object, b: object) => number }} plan
+ * @returns {Promise<{ data: Record<string, unknown>[], total: number | null, size: number }>}
  */
 export declare function readList(view: import('hyperdb'), { path, range, rest, countFrom, sort }: {
     path: string;
@@ -43,7 +51,7 @@ export declare function readList(view: import('hyperdb'), { path, range, rest, c
     sort?: (a: object, b: object) => number;
 }): Promise<{
     data: Record<string, unknown>[];
-    total: number;
+    total: number | null;
     size: number;
 }>;
 /**

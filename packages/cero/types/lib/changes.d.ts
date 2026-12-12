@@ -1,11 +1,14 @@
 import { Readable } from 'streamx';
 declare class Snapshots extends Readable {
     show: (item: any) => any;
+    _source: any;
     _newest: any;
     _wanted: boolean;
-    constructor({ changes, ...opts }?: {
+    constructor({ changes }?: {
         changes?: boolean;
     });
+    follow(source: any, map?: (item: any) => any, ignore?: any): this;
+    _predestroy(): void;
     _read(done: any): void;
     add(item: any): void;
 }

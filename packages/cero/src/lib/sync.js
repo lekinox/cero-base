@@ -44,7 +44,6 @@ class Sync {
     this._asked = false
     this._turns = new WeakMap()
     this._marks = new WeakMap()
-    this._keeps = new WeakMap()
   }
 
   run(ctx) {
@@ -90,11 +89,9 @@ class Sync {
     this._marks.set(ctx, this._mark(ctx, lists).catch(quiet))
   }
 
-  _keep(ctx, fields) {
-    const save = () => set(this.me.local['handle-keypairs'], { id: ctx.id, ...fields })
-    const kept = inTurn(this._keeps.get(ctx), save)
-    this._keeps.set(ctx, kept)
-    return kept
+  _keep({ id }, fields) {
+    // Storage serializes merges, including concurrent updates to the stamp and device keys.
+    if (!this.me.closing) return set(this.me.local['handle-keypairs'], { id, ...fields })
   }
 
   async _mark(ctx, { removed, mark }) {
@@ -164,10 +161,11 @@ class Sync {
       for (const { write } of mirrors) wrote = (await write(ctx)) || wrote
       if (mirrors.length) await this._keep(ctx, { stamp })
       const marked = this._marks.get(ctx)
-      const heard = wrote ? [marked, ctx.database.waitHeld()] : [marked]
-      await within(Promise.all(heard), SYNC_WAIT).catch(() => {})
-      const { data: kept } = await get(me.local['handle-keypairs'], id)
-      told = !removed.length || sameBytes(kept.told, mark)
+      const heard = wrote ? Promise.all([marked, ctx.database.waitHeld()]) : marked
+      if (heard) await within(heard, SYNC_WAIT).catch(() => {})
+      if (me.closing) return false
+      told =
+        !removed.length || sameBytes((await get(me.local['handle-keypairs'], id)).data?.told, mark)
       return told
     } finally {
       await ctx.close({ idle: had || !told })

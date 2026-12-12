@@ -11,6 +11,13 @@ function fold(s) {
 
 const IDS = new Set(['id', 'memberId'])
 const BOUNDS = ['gt', 'gte', 'lt', 'lte']
+/** @type {WeakMap<object, Map<string, number>>} */
+const TOTALS = new WeakMap()
+
+/** A stable sort preserves key order for ties. @param {{ index?: number }} a @param {{ index?: number }} b */
+export function byIndex(a, b) {
+  return (a.index ?? 0) - (b.index ?? 0)
+}
 
 /**
  * Whether every term is a substring of a searched field.
@@ -104,26 +111,39 @@ export function windowed(path, range, query, countFrom = undefined) {
 }
 
 /** @param {Record<string, unknown>} query */
-export function split({ reverse, limit, ...where }) {
+export function split({ reverse, limit, total, ...where }) {
   const filtered = Object.values(where).some((value) => value !== undefined)
-  return { reverse, limit, where: filtered ? where : null }
+  return { reverse, limit, total, where: filtered ? where : null }
 }
 
 /**
  * @param {import('hyperdb')} view
  * @param {{ path: string, range: Record<string, unknown>, rest: Record<string, unknown>, countFrom?: string, sort?: (a: object, b: object) => number }} plan
+ * @returns {Promise<{ data: Record<string, unknown>[], total: number | null, size: number }>}
  */
 export async function readList(view, { path, range, rest, countFrom = path, sort }) {
+  // A committed snapshot can share a whole-table count. Transactions may overlay their own edits.
+  const count = rest.total && range.limit !== undefined
+  const snapshot = count && !hasBounds(range) && !view.updated() ? view.engineSnapshot : null
+  const saved = TOTALS.get(snapshot)?.get(countFrom)
+  if (count && saved === undefined) {
+    const { limit, reverse, ...bounds } = range
+    if (path !== countFrom) sort = byIndex
+    path = countFrom
+    range = bounds
+    rest = { ...rest, limit, reverse }
+  }
   const { reverse, limit, where } = split(rest)
   const rows = await view.find(path, range).toArray()
   const matched = filter(rows, where)
   if (sort && matched.length > 1) matched.sort(sort)
   if (reverse) matched.reverse()
   const data = limit === undefined ? matched : matched.slice(0, limit)
-  let total = matched.length
-  if (range.limit !== undefined && total >= range.limit) {
-    const { limit, reverse, ...bounds } = range
-    total = where?.total ? (await view.find(countFrom, bounds).toArray()).length : null
+  const total =
+    range.limit !== undefined && matched.length >= range.limit ? (saved ?? null) : matched.length
+  if (snapshot && saved === undefined) {
+    if (!TOTALS.has(snapshot)) TOTALS.set(snapshot, new Map())
+    TOTALS.get(snapshot).set(path, total)
   }
   return { data: data.map(clone), total, size: data.length }
 }
@@ -186,13 +206,9 @@ export function filter(rows, query) {
   if (!reverse && limit === undefined) return keeps ? rows.filter(keeps) : rows
   const max = Number.isInteger(limit) && limit >= 0 ? limit : Infinity
   const out = []
-  const step = reverse ? -1 : 1
-  for (
-    let i = reverse ? rows.length - 1 : 0;
-    i >= 0 && i < rows.length && out.length < max;
-    i += step
-  ) {
-    if (!keeps || keeps(rows[i])) out.push(rows[i])
+  for (let i = 0; i < rows.length && out.length < max; i++) {
+    const row = rows[reverse ? rows.length - 1 - i : i]
+    if (!keeps || keeps(row)) out.push(row)
   }
   return max === Infinity && limit !== undefined ? out.slice(0, limit) : out
 }

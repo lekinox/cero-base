@@ -75,16 +75,40 @@ test(`reads and changes with ${COUNT} rows`, async (t) => {
   })
   const middle = Math.floor(COUNT / 2)
   const id = idOf(middle)
+  await cero.set(me.settings, { theme: 'light' })
+  await measure('single record', async () => {
+    const { data } = await cero.get(me.settings)
+    if (data.theme !== 'light') throw new Error('wrong setting')
+  })
+  const latest = async () => {
+    const result = await cero.get(me.messages, { reverse: true, limit: 20, total: true })
+    if (result.total !== COUNT || result.data[0].id !== idOf(COUNT - 1)) {
+      throw new Error('wrong page')
+    }
+  }
+  await measure('latest 20 messages with total', latest)
+  const search = { search: 'Message ' + Math.floor(middle / 10), fields: ['text'] }
+  for (const filter of [search, { text: 'message ' + middle }]) {
+    const query = { ...filter, reverse: true, limit: 5 }
+    const expected = await cero.get(me.messages, query)
+    const read = async () => {
+      const result = await cero.get(me.messages, query)
+      if (result.total !== expected.total || result.data[0]?.id !== expected.data[0].id) {
+        throw new Error('wrong match')
+      }
+    }
+    if (filter.search) await measure('unwatched search', read)
+    const filtered = cero.watch(me.messages, filter)
+    const { value } = await filtered[Symbol.asyncIterator]().next()
+    t.alike(value.data.slice(-5).reverse(), expected.data)
+    await measure(filter.search ? 'watched search' : 'watched equality', read)
+    filtered.destroy()
+  }
   const stream = cero.watch(me.messages, { changes: true })
   const it = stream[Symbol.asyncIterator]()
   const initial = (await it.next()).value
   t.is(initial.changes.length, COUNT)
-  await measure('latest 20 messages with total while watched', async () => {
-    const result = await cero.get(me.messages, { reverse: true, limit: 20, total: true })
-    if (result.total !== COUNT || result.data[0].id !== idOf(COUNT - 1)) {
-      throw new Error('wrong watched page')
-    }
-  })
+  await measure('latest 20 messages with total while watched', latest)
   await measure('write through watch delivery', async (i) => {
     const text = 'edited ' + i
     await cero.set(me.messages, { id, text })
@@ -102,5 +126,11 @@ test(`reads and changes with ${COUNT} rows`, async (t) => {
     const { changes } = snapshots.show({ data })
     if (changes.length !== 1 || changes[0].next.id !== id) throw new Error('wrong diff')
   })
+  if (COUNT > 1) {
+    await measure('compare snapshots after two distant edits', (i) => {
+      for (const at of [0, COUNT - 1]) data[at] = { ...data[at], text: 'updated ' + i }
+      if (snapshots.show({ data }).changes.length !== 2) throw new Error('wrong diff')
+    })
+  }
   snapshots.destroy()
 })

@@ -28,7 +28,7 @@ import { buildRefs, prepareRow, resolveRef } from '../lib/refs.js'
 import * as queries from '../lib/query.js'
 import { subscribe, admission, can, checkFields, inTurn } from '../lib/utils.js'
 import { wrap, unwrap } from './envelope.js'
-import { byIndex, diffRows, follow, liveList, snapshots } from './rows.js'
+import { diffRows, follow, liveList, snapshots } from './rows.js'
 import { EpochAutobee, Keyring, loadEpochs, plainId } from './encryption.js'
 import { CeroError } from '../lib/errors.js'
 import { Identity } from '../identity/index.js'
@@ -171,7 +171,7 @@ export class Database extends ReadyResource {
     this._refMap = buildRefs(this.ns, this.refs)
     /** @private @type {Map<string, { op: string, name: string, touch: string, push?: string }>} */
     this._opInfo = new Map()
-    /** @private @type {Map<string, { rows: (view: object) => Promise<{ rows: Row[], version: number }>, watchers: number }>}  The whole collections live lists keep, by collection path. */
+    /** @private @type {Map<string | symbol, { rows: ReturnType<typeof liveList>, watchers: number }>} */
     this._lists = new Map()
     for (const ref of this._refMap.values()) {
       const action = ref.kind === ACTION
@@ -643,14 +643,7 @@ export class Database extends ReadyResource {
   async get(name, query) {
     this.guard()
     while (this._rebuilding) await this._rebuilding
-    const scan = this._lists.size ? this._scan(name, query, true) : null
-    const kept = scan && this._lists.get(scan.col)
-    if (!kept) return this._read(this.view, name, query)
-    const { rows } = await kept.rows(this.view)
-    const result = page(queries.filter(rows, scan.where), scan)
-    if (scan.skipCount && result.size === scan.limit) result.total = null
-    result.data = result.data.map(queries.clone)
-    return result
+    return this._read(this.view, name, query, this._lists)
   }
 
   /**
@@ -778,11 +771,17 @@ export class Database extends ReadyResource {
   }
 
   /** @private */
-  async _read(view, name, query) {
+  async _read(view, name, query, lists) {
     const ref = this.ref(name)
-    if (ref.kind === SINGLE) return { data: queries.clone(await view.findOne(ref.col, {})) }
+    if (ref.kind === SINGLE) return { data: queries.clone(await view.get(ref.col, {})) }
     if (queries.byId(query)) return queries.readById(view, ref.col, query, query.limit)
-    return queries.readList(view, this._plan(name, query))
+    const plan = this._plan(name, query)
+    const scan = lists?.size && scanOf(plan, true)
+    const exact = scan && lists.get(listKey(scan))
+    const kept = exact || (scan && lists.get(scan.col))
+    if (!kept) return queries.readList(view, plan)
+    const { rows } = await kept.rows(view)
+    return page(exact ? rows : queries.filter(rows, scan.where), scan, queries.clone)
   }
 
   /**
@@ -795,25 +794,24 @@ export class Database extends ReadyResource {
    */
   watch(name, query) {
     this.guard()
-    const scan = this._scan(name, query)
+    query = queries.clone(query)
+    const ref = this.ref(name)
+    const scan = ref.kind === COLLECTION && !queries.byId(query) && scanOf(this._plan(name, query))
     if (!scan) {
       return subscribe({ get: () => this.get(name, query), watch: (fn) => this.onUpdate(name, fn) })
     }
-    const kept = scan.where
-      ? null
-      : this._lists.get(scan.col) || { rows: liveList(scan.col, null), watchers: 0 }
-    const rowsOf = kept ? kept.rows : liveList(scan.col, scan.where)
+    const key = listKey(scan)
+    const kept = this._lists.get(key) || { rows: liveList(scan.col, scan.where), watchers: 0 }
     const publish = snapshots()
     let seen = 0
     let last = ''
     const read = async () => {
       this.guard()
       while (this._rebuilding) await this._rebuilding
-      const { rows, version } = await rowsOf(this.view)
+      const { rows, version } = await kept.rows(this.view)
       if (version === seen) return null
       seen = version
-      const result = page(rows, scan)
-      result.data = publish(result.data)
+      const result = page(rows, scan, publish)
       if (scan.limit === undefined) return result
       const text = JSON.stringify(result)
       if (text === last) return null
@@ -822,33 +820,12 @@ export class Database extends ReadyResource {
     }
     return follow((mark) => {
       const off = this.onUpdate(name, mark)
-      if (kept && kept.watchers++ === 0) this._lists.set(scan.col, kept)
+      if (kept.watchers++ === 0) this._lists.set(key, kept)
       return () => {
         off()
-        if (kept && --kept.watchers === 0) this._lists.delete(scan.col)
+        if (--kept.watchers === 0) this._lists.delete(key)
       }
     }, read)
-  }
-
-  /**
-   * What a query that reads a whole collection asks of its rows. Null for a query an index or a bound already
-   * answers with a short read.
-   *
-   * @private
-   * @param {string} name
-   * @param {string | Query} [query]
-   * @param {boolean} [reading]  A get can also take an ordered page from a list already held.
-   */
-  _scan(name, query, reading = false) {
-    const ref = this.ref(name)
-    if (ref.kind !== COLLECTION || queries.byId(query)) return null
-    const plan = this._plan(name, query)
-    if (reading && plan.countFrom === ref.col) {
-      const { reverse, limit } = plan.range
-      return { col: ref.col, where: plan.rest, reverse, limit, skipCount: !query.total }
-    }
-    if (!plan.sort || queries.hasBounds(plan.range)) return null
-    return { col: ref.col, ...queries.split(plan.rest) }
   }
 
   /**
@@ -861,7 +838,7 @@ export class Database extends ReadyResource {
   changes(name, query = {}) {
     this.guard()
     const { col } = this.ref(name)
-    const where = { ...query }
+    const where = queries.clone(query)
     let matches
     let at = null
     return follow(
@@ -1579,7 +1556,7 @@ export class Database extends ReadyResource {
       if (rest.limit !== undefined) return queries.windowed(col + '-index', range, rest, col)
       rest.reverse = rest.reverse === true
     }
-    return { path: col, range, rest, sort: byIndex }
+    return { path: col, range, rest, sort: queries.byIndex }
   }
 
   /** @private */
@@ -1650,11 +1627,8 @@ export class Database extends ReadyResource {
 
 function addHook(hooks, op, hook) {
   if (typeof hook !== 'function') throw CeroError.INVALID('hook fn must be a function')
-  let registered = hooks.get(op)
-  if (!registered) {
-    registered = []
-    hooks.set(op, registered)
-  }
+  if (!hooks.has(op)) hooks.set(op, [])
+  const registered = hooks.get(op)
   registered.push(hook)
   return () => {
     const index = registered.indexOf(hook)
@@ -1662,14 +1636,37 @@ function addHook(hooks, op, hook) {
   }
 }
 
-/**
- * @param {Row[]} rows  The rows a query keeps, in reading order. Not changed.
- * @param {{ reverse?: boolean, limit?: number }} window
- * @returns {{ data: Row[], total: number, size: number }}
- */
-function page(rows, { reverse, limit }) {
+// A get can also take an indexed page from a whole collection already watched.
+function scanOf({ path, sort, range, rest, countFrom }, reading = false) {
+  const ordered = reading && countFrom
+  if (!ordered && (!sort || queries.hasBounds(range))) return null
+  const page = queries.split(ordered ? { ...rest, ...range } : rest)
+  return { col: countFrom ?? path, ...page, skipCount: ordered && !page.total }
+}
+
+// Only share filters whose values have an unambiguous encoding.
+function listKey({ col, where }) {
+  if (!where) return col
+  const key = [col]
+  for (const name of Object.keys(where).sort()) {
+    const value = where[name]
+    const fields = name === 'fields' && Array.isArray(value) && value.every(isString)
+    const scalar =
+      isString(value) || value === null || typeof value === 'boolean' || Number.isFinite(value)
+    if (!fields && !scalar) return Symbol()
+    key.push(name, fields ? [...value] : value)
+  }
+  return JSON.stringify(key)
+}
+
+function isString(value) {
+  return typeof value === 'string'
+}
+
+function page(rows, { reverse, limit, skipCount }, publish) {
   const data = reverse ? queries.filter(rows, { reverse, limit }) : rows.slice(0, limit)
-  return { data, total: rows.length, size: data.length }
+  const total = skipCount && data.length === limit ? null : rows.length
+  return { data: publish(data), total, size: data.length }
 }
 
 function leaving(ops, id) {
