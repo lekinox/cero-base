@@ -8,15 +8,15 @@ import * as worker from './worker.js'
  * @param {T} operators
  * @returns {T}
  */
-function crossing(operators) {
-  const routed = {}
+function route(operators) {
+  const routes = {}
   for (const [name, run] of Object.entries(operators)) {
-    routed[name] = (target, ...args) => {
+    routes[name] = (target, ...args) => {
       const client = (target?.ctx ?? target)?.[CLIENT]
       return client ? client.ask(name, target, ...args) : run(target, ...args)
     }
   }
-  return routed
+  return routes
 }
 
-export const routed = crossing(worker)
+export const ROUTES = route(worker)

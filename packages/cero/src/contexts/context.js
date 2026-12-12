@@ -18,7 +18,7 @@ class Context extends ReadyResource {
     this.onerror = onerror
     this.suspended = false
     this._resources = {}
-    this._given = new Set()
+    this._owned = new Set()
     this.trace = (what, fields) => ontrace({ what, context: this.id, ...fields })
     this._hold(resources)
   }
@@ -70,7 +70,7 @@ class Context extends ReadyResource {
       await this._ready?.()
     } catch (err) {
       const begun = this._held.filter((held) => opened.includes(held) || held.opened)
-      const failed = await settle('close', [...begun, ...this._given].toReversed())
+      const failed = await settle('close', [...begun, ...this._owned].toReversed())
       failed.forEach(this.onerror)
       throw err
     }
@@ -108,13 +108,13 @@ class Context extends ReadyResource {
   own(resource) {
     const part = { close: () => resource.destroy?.(), holders: !this._arriving }
     if (this.closing) part.close()
-    else this._given.add(part)
-    resource.once?.('close', () => this._given.delete(part))
+    else this._owned.add(part)
+    resource.once?.('close', () => this._owned.delete(part))
     return resource
   }
 
   _disown() {
-    for (const part of [...this._given]) if (part.holders) part.close()
+    for (const part of [...this._owned]) if (part.holders) part.close()
   }
 
   get signal() {
@@ -128,11 +128,11 @@ class Context extends ReadyResource {
 
   _stopWith(part) {
     if (typeof part === 'function') part = { close: part }
-    if (part && part !== this && typeof part.close === 'function') this._given.add(part)
+    if (part && part !== this && typeof part.close === 'function') this._owned.add(part)
   }
 
   async _reach(moment) {
-    const parts = [...this._held, ...this._given]
+    const parts = [...this._held, ...this._owned]
     const [failed, ...more] = await settle(moment, moment === 'resume' ? parts : parts.toReversed())
     more.forEach(this.onerror)
     if (failed) throw failed

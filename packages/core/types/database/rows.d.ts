@@ -71,4 +71,4 @@ export declare function liveList(col: string, where: Record<string, unknown> | n
  * Keep unchanged rows stable within a watch, without sharing mutable rows between readers.
  * @returns {(rows: Row[]) => Row[]}
  */
-export declare function watchRows(): (rows: Row[]) => Row[];
+export declare function snapshots(): (rows: Row[]) => Row[];

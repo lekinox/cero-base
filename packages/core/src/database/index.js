@@ -28,7 +28,7 @@ import { buildRefs, prepareRow, resolveRef } from '../lib/refs.js'
 import * as queries from '../lib/query.js'
 import { subscribe, admission, can, checkFields, inTurn } from '../lib/utils.js'
 import { wrap, unwrap } from './envelope.js'
-import { byIndex, diffRows, follow, liveList, watchRows } from './rows.js'
+import { byIndex, diffRows, follow, liveList, snapshots } from './rows.js'
 import { EpochAutobee, Keyring, loadEpochs, plainId } from './encryption.js'
 import { CeroError } from '../lib/errors.js'
 import { Identity } from '../identity/index.js'
@@ -426,7 +426,7 @@ export class Database extends ReadyResource {
     this.guard()
     const ref = this.ref(name)
     if (ref.kind === SINGLE) throw CeroError.INVALID(`${name} is a single: write it with set`)
-    return { data: await this._merge(name, queries.owned(row), { merge: false }) }
+    return { data: await this._merge(name, queries.clone(row), { merge: false }) }
   }
 
   /**
@@ -438,8 +438,8 @@ export class Database extends ReadyResource {
    * @returns {Promise<SingleResult | null>}
    */
   async set(name, row, opts) {
-    const input = queries.owned(row)
-    const merged = await this._serial(() => this._merge(name, input, opts))
+    const input = queries.clone(row)
+    const merged = await this._enqueue(() => this._merge(name, input, opts))
     return merged ? { data: merged } : null
   }
 
@@ -504,7 +504,7 @@ export class Database extends ReadyResource {
       } finally {
         batch.spent = true
       }
-      if (batch.txQueue.length) await this._serial(() => this.write(batch.txQueue))
+      if (batch.txQueue.length) await this._enqueue(() => this.write(batch.txQueue))
       return result
     } catch (err) {
       if (this.closing || this.closed) throw CeroError.CLOSED('Database')
@@ -513,7 +513,7 @@ export class Database extends ReadyResource {
   }
 
   /** @private */
-  _serial(write) {
+  _enqueue(write) {
     if (this.txQueue) return write()
     this._txChain = inTurn(this._txChain, write)
     return this._txChain
@@ -528,7 +528,7 @@ export class Database extends ReadyResource {
    */
   async write(ops) {
     if (this.behind !== null && !leaving(ops, this.identity.id)) throw CeroError.BEHIND(this.behind)
-    ops = queries.owned(ops)
+    ops = queries.clone(ops)
     if (this.txQueue) {
       if (this.spent) throw CeroError.INVALID('a write through tx after its fn returned')
       for (const op of ops) this.txQueue.push(op)
@@ -648,7 +648,7 @@ export class Database extends ReadyResource {
     const { rows } = await kept.rows(this.view)
     const result = page(queries.filter(rows, scan.where), scan)
     if (scan.skipCount && result.size === scan.limit) result.total = null
-    result.data = result.data.map(queries.owned)
+    result.data = result.data.map(queries.clone)
     return result
   }
 
@@ -800,7 +800,7 @@ export class Database extends ReadyResource {
   /** @private */
   async _read(view, name, query) {
     const ref = this.ref(name)
-    if (ref.kind === SINGLE) return { data: queries.owned(await view.findOne(ref.col, {})) }
+    if (ref.kind === SINGLE) return { data: queries.clone(await view.findOne(ref.col, {})) }
     if (queries.byId(query)) return queries.readById(view, ref.col, query, query.limit)
     return queries.readList(view, this._plan(name, query))
   }
@@ -823,7 +823,7 @@ export class Database extends ReadyResource {
       ? null
       : this._lists.get(scan.col) || { rows: liveList(scan.col, null), watchers: 0 }
     const rowsOf = kept ? kept.rows : liveList(scan.col, scan.where)
-    const publish = watchRows()
+    const publish = snapshots()
     let seen = 0
     let last = ''
     const read = async () => {
@@ -868,7 +868,7 @@ export class Database extends ReadyResource {
       return { col: ref.col, where: plan.rest, reverse, limit, skipCount: !query.total }
     }
     if (!plan.sort || queries.hasBounds(plan.range)) return null
-    return { col: ref.col, ...queries.splitQuery(plan.rest) }
+    return { col: ref.col, ...queries.split(plan.rest) }
   }
 
   /**
@@ -896,7 +896,7 @@ export class Database extends ReadyResource {
         try {
           const changes = await diffRows(snapshot, col, reset ? null : at.head, matches, false)
           at = head && { head, view }
-          return reset || changes.length ? { changes: queries.owned(changes), reset } : null
+          return reset || changes.length ? { changes: queries.clone(changes), reset } : null
         } finally {
           await snapshot.close().catch(() => {})
         }
@@ -928,7 +928,7 @@ export class Database extends ReadyResource {
       const changes = told ?? (await diffRows(snapshot, col, null, null, false))
       if (changes.length) await local.setUserData(pointKey, null)
       return {
-        changes: queries.owned(changes),
+        changes: queries.clone(changes),
         reset: told === null,
         settle: async () => {
           if (this.bee?.local === local) await local.setUserData(pointKey, c.encode(point, head))

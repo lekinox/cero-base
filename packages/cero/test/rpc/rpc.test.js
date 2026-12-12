@@ -314,9 +314,9 @@ test('a watch: one the UI drops ends in the worker, one whose context closes end
   const { server, me } = await served(t, { maxIdleOpen: 0 })
   const dropped = watch(me.messages)
   await said(dropped)
-  const given = server.me._given.size
+  const owned = server.me._owned.size
   dropped.destroy()
-  await waitFor(() => server.streams.size === 0 && server.me._given.size === given - 1)
+  await waitFor(() => server.streams.size === 0 && server.me._owned.size === owned - 1)
   t.pass('the worker follows it no more')
 
   const room = await open(me.team, { name: 'Builders' })

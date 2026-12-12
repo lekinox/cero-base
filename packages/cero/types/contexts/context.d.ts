@@ -6,7 +6,7 @@ declare class Context extends ReadyResource {
     onerror: () => void;
     suspended: boolean;
     _resources: {};
-    _given: Set<any>;
+    _owned: Set<any>;
     trace: (what: any, fields: any) => void;
     _asked: any;
     _turning: any;

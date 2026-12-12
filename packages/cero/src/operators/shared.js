@@ -1,7 +1,7 @@
-import { routed } from './routed.js'
+import { ROUTES } from './routed.js'
 
-export const { get, watch, put, set, del, call, tx, supports, before, after } = routed
-export const { open, close, suspend, resume, activate, nearby } = routed
-export const { invite, accept, deny, revoke, cancel, leave, rotate, phrase, receive } = routed
-export const { send, inbox, dial } = routed
+export const { get, watch, put, set, del, call, tx, supports, before, after } = ROUTES
+export const { open, close, suspend, resume, activate, nearby } = ROUTES
+export const { invite, accept, deny, revoke, cancel, leave, rotate, phrase, receive } = ROUTES
+export const { send, inbox, dial } = ROUTES
 export { end, share, unshare, mute } from './calls.js'

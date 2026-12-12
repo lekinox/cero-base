@@ -104,7 +104,7 @@ export function windowed(path, range, query, countFrom = undefined) {
 }
 
 /** @param {Record<string, unknown>} query */
-export function splitQuery({ reverse, limit, ...where }) {
+export function split({ reverse, limit, ...where }) {
   const filtered = Object.values(where).some((value) => value !== undefined)
   return { reverse, limit, where: filtered ? where : null }
 }
@@ -114,7 +114,7 @@ export function splitQuery({ reverse, limit, ...where }) {
  * @param {{ path: string, range: Record<string, unknown>, rest: Record<string, unknown>, countFrom?: string, sort?: (a: object, b: object) => number }} plan
  */
 export async function readList(view, { path, range, rest, countFrom = path, sort }) {
-  const { reverse, limit, where } = splitQuery(rest)
+  const { reverse, limit, where } = split(rest)
   const rows = await view.find(path, range).toArray()
   const matched = filter(rows, where)
   if (sort && matched.length > 1) matched.sort(sort)
@@ -125,7 +125,7 @@ export async function readList(view, { path, range, rest, countFrom = path, sort
     const { limit, reverse, ...bounds } = range
     total = where?.total ? (await view.find(countFrom, bounds).toArray()).length : null
   }
-  return { data: data.map(owned), total, size: data.length }
+  return { data: data.map(clone), total, size: data.length }
 }
 
 /**
@@ -134,14 +134,14 @@ export async function readList(view, { path, range, rest, countFrom = path, sort
  * @param {T} value
  * @returns {T}
  */
-export function owned(value) {
+export function clone(value) {
   if (value === null || typeof value !== 'object') return value
   if (value instanceof Uint8Array) return b4a.from(value)
-  if (Array.isArray(value)) return value.map(owned)
+  if (Array.isArray(value)) return value.map(clone)
   if (Object.getPrototypeOf(value) !== Object.prototype) return value
   const copy = { ...value }
   for (const key in copy) {
-    if (typeof copy[key] === 'object') copy[key] = owned(copy[key])
+    if (typeof copy[key] === 'object') copy[key] = clone(copy[key])
   }
   return copy
 }
@@ -162,7 +162,7 @@ export function byId(query) {
  */
 export async function readById(view, col, query, limit) {
   const single = typeof query === 'string'
-  const row = owned(await view.get(col, { id: single ? query : query.id }))
+  const row = clone(await view.get(col, { id: single ? query : query.id }))
   if (single) return { data: row ?? null }
   const keeps = matcher(query)
   const matched = row && keeps(row) ? [row] : []

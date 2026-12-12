@@ -479,7 +479,7 @@ export declare class Database extends ReadyResource {
      */
     tx<T>(callback: (tx: Database) => Promise<T> | T): Promise<T>;
     /** @private */
-    private _serial;
+    private _enqueue;
     /**
      * Encode and append dispatch ops. Buffers into the active `tx` queue if one
      * is open.

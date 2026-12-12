@@ -1,4 +1,4 @@
-import { routed } from './routed.js'
+import { ROUTES } from './routed.js'
 
 export * from './shared.js'
-export const { link, restore } = routed
+export const { link, restore } = ROUTES

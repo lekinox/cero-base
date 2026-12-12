@@ -24,7 +24,7 @@ export declare function windowed(path: any, range: any, query: any, countFrom?: 
     countFrom: any;
 };
 /** @param {Record<string, unknown>} query */
-export declare function splitQuery({ reverse, limit, ...where }: Record<string, unknown>): {
+export declare function split({ reverse, limit, ...where }: Record<string, unknown>): {
     reverse: unknown;
     limit: unknown;
     where: {
@@ -52,7 +52,7 @@ export declare function readList(view: import('hyperdb'), { path, range, rest, c
  * @param {T} value
  * @returns {T}
  */
-export declare function owned<T>(value: T): T;
+export declare function clone<T>(value: T): T;
 /** @param {string | Record<string, unknown>} [query] @returns {boolean} */
 export declare function byId(query?: string | Record<string, unknown>): boolean;
 /**

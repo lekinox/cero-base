@@ -253,7 +253,7 @@ test('pulse refreshes only the room that changed', async (t) => {
   await until(() => seen.filter((id) => id === first.id).length >= 2)
   t.absent(seen.includes(second.id))
   const { data } = await get(me.handles, first.id)
-  following.rows.push({ reset: true, changes: [{ prev: null, next: data }] })
+  following._changes.push({ reset: true, changes: [{ prev: null, next: data }] })
   await until(() => !following.tracks.has(second.id))
   t.ok(following.tracks.has(first.id), 'a reset keeps only the rooms in the rebuilt view')
 })

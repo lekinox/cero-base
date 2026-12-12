@@ -39,7 +39,7 @@ class Pulse extends ReadyResource {
     this.wait = wait
     this.tracks = new Map()
     this.byKey = new Map()
-    this.rows = null
+    this._changes = null
     this.client = new Client(server, { dht: me.device.network.dht })
     this.early = new Set()
     this.syncing = new Set()
@@ -69,14 +69,14 @@ class Pulse extends ReadyResource {
   }
 
   _hear(ctx) {
-    const onapply = ({ writerKey, length }) => this.applied(ctx, writerKey, length)
-    ctx.database.on('apply', onapply)
-    return () => ctx.database.off('apply', onapply)
+    const onApply = ({ writerKey, length }) => this.applied(ctx, writerKey, length)
+    ctx.database.on('apply', onApply)
+    return () => ctx.database.off('apply', onApply)
   }
 
   async _close() {
     this.me.device.pulse = null
-    this.rows?.destroy()
+    this._changes?.destroy()
     for (const off of this.heard) off()
     this.client.close().catch(() => {})
     await Promise.all([...this.tracks.values()].map((track) => this._end(track)))
@@ -99,8 +99,8 @@ class Pulse extends ReadyResource {
     const { me } = this
     await me.opening
     if (this.closing || me.closing) return
-    this.rows = me.database.changes(me.handles.name, { state: 'in' })
-    for await (const { changes, reset } of this.rows) {
+    this._changes = me.database.changes(me.handles.name, { state: 'in' })
+    for await (const { changes, reset } of this._changes) {
       // A rebuilt view starts from scratch and cannot say which old rooms disappeared.
       if (reset && this.tracks.size) {
         const present = new Set(changes.map(({ next }) => next.id))
