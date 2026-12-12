@@ -8,6 +8,7 @@ import { CeroError } from '@cero-base/core'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import { get, set, del } from '../operators/crud.js'
 import { open } from '../operators/open.js'
+import { sameBytes } from './keys.js'
 import { close } from '../operators/close.js'
 import { activate } from '../operators/activate.js'
 import {
@@ -151,7 +152,7 @@ class Pulse extends ReadyResource {
   }
 
   _rotate(track, row) {
-    if (same(track.epochs, row.epochs ?? null)) return
+    if (sameBytes(track.epochs, row.epochs)) return
     const old = track.keyPair.publicKey
     this.byKey.delete(hex(track))
     Object.assign(track, keysOf(row))
@@ -380,10 +381,6 @@ function keysOf({ epochs = null, encryptionKey }) {
 
 function keyPairOf(secret) {
   return crypto.keyPair(crypto.hash([NS, secret]))
-}
-
-function same(a, b) {
-  return a && b ? b4a.equals(a, b) : (a ?? null) === (b ?? null)
 }
 
 function decode(key) {

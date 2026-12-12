@@ -3,16 +3,13 @@ import hid from 'hypercore-id-encoding'
 import { CeroError } from '@cero-base/core/errors'
 import { admission, inTurn } from '@cero-base/core/utils'
 import { ACTION_REVOKE, SYNC_WAIT, SYNCS_AT_ONCE } from './constants.js'
-import { keysIn } from './keys.js'
+import { keysIn, hasKey, sameBytes } from './keys.js'
 import { within } from './wait.js'
 import { Tasks } from './tasks.js'
-import { supports } from './members.js'
+import { supportsAction } from './members.js'
 import { get, set } from '../operators/crud.js'
 
-const has = (keys, key) => keys.some((other) => b4a.equals(other, key))
-const among = (keys, others) => keys.every((key) => has(others, key))
-const empty = b4a.alloc(0)
-const same = (a, b) => b4a.equals(a ?? empty, b ?? empty)
+const among = (keys, others) => keys.every((key) => hasKey(others, key))
 
 const syncs = new WeakMap()
 
@@ -29,7 +26,7 @@ async function readDevices(me) {
     database.get(devices.name)
   ])
   const standing = data.flatMap((row) => row.key ?? [])
-  if (!has(standing, me.identity.device.publicKey)) return null
+  if (!hasKey(standing, me.identity.device.publicKey)) return null
   return { removed, standing, mark: b4a.concat([...removed, ...standing]) }
 }
 
@@ -69,7 +66,8 @@ class Sync {
     const lists = await readDevices(me)
     if (!lists?.removed.length) return
     const { removed, standing } = lists
-    if (!(await supports(database, ACTION_REVOKE))) return this._keep(ctx, { told: lists.mark })
+    const revokes = await supportsAction(database, ACTION_REVOKE)
+    if (!revokes) return this._keep(ctx, { told: lists.mark })
     const none = { removed: [], standing: [] }
     const told = (await database.getMember(me.identity.id))?.keys ?? none
     const known = among(removed, told.removed) && among(standing, told.standing)
@@ -81,7 +79,7 @@ class Sync {
       await database.call(ACTION_REVOKE, said)
     }
     const { data: kept } = await get(me.local['handle-keypairs'], ctx.id)
-    if (same(kept?.told, lists.mark)) return
+    if (sameBytes(kept?.told, lists.mark)) return
     const quiet = (err) => ctx.closing || ctx.onerror(err)
     this._marks.set(ctx, this._mark(ctx, lists).catch(quiet))
   }
@@ -120,7 +118,7 @@ class Sync {
     const now = { removed: b4a.concat(lists.removed), standing: b4a.concat(lists.standing), stamp }
     const { data: told } = await get(me.local.told)
     const fields = ['removed', 'standing', 'stamp']
-    if (told && fields.every((name) => same(told[name], now[name]))) return true
+    if (told && fields.every((name) => sameBytes(told[name], now[name]))) return true
     const fresh = told && !among(lists.removed, keysIn(told.removed))
     const ids = await this._untold(lists, stamp, fresh)
     let next = 0
@@ -148,7 +146,8 @@ class Sync {
   async _untold({ removed, mark }, stamp, fresh) {
     const { me } = this
     const { data: kept } = await get(me.local['handle-keypairs'])
-    const told = (row) => (!removed.length || same(row.told, mark)) && same(row.stamp, stamp)
+    const told = (row) =>
+      (!removed.length || sameBytes(row.told, mark)) && sameBytes(row.stamp, stamp)
     const untold = kept.filter((row) => !told(row))
     if (!fresh) return untold.map((row) => row.id)
     const held = new Set(kept.map((row) => row.id))
@@ -171,7 +170,7 @@ class Sync {
       const heard = wrote ? [marked, ctx.database.waitHeld()] : [marked]
       await within(Promise.all(heard), SYNC_WAIT).catch(() => {})
       const { data: kept } = await get(me.local['handle-keypairs'], id)
-      told = !removed.length || same(kept.told, mark)
+      told = !removed.length || sameBytes(kept.told, mark)
       return told
     } finally {
       await ctx.close({ idle: had || !told })

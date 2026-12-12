@@ -106,7 +106,7 @@ export class Rotation {
    * @returns {Promise<void>} Once every rotation asked of this device so far has ended: one asked
    * after is sealed to the devices as they stand by then.
    */
-  async settled() {
+  async waitSettled() {
     await this._queue?.catch(() => {})
   }
 

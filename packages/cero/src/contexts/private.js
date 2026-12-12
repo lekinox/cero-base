@@ -9,7 +9,7 @@ import { Device, refs } from '../lib/device.js'
 import { ME, TASKS_TABLE, SUSPEND_HANDOFF, SWAP_NEXT } from '../lib/constants.js'
 import { handoff } from '../lib/handoff.js'
 import { Tasks } from '../lib/tasks.js'
-import { join, resume } from '../operators/join.js'
+import { join, resumeJoins } from '../operators/join.js'
 import { sweep } from '../operators/asks.js'
 import { extensionsOf } from '../extensions/index.js'
 import { get, set, del } from '../operators/crud.js'
@@ -103,7 +103,7 @@ class PrivateContext extends Context {
     this._stopWith(this.database.onUpdate('devices', onDevices))
     const onHandles = () => {
       this.topics.store.follow().catch(report)
-      resume(this).catch(report)
+      resumeJoins(this).catch(report)
     }
     this._stopWith(this.database.onUpdate('handles', onHandles))
     onHandles()
