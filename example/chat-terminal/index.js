@@ -60,7 +60,7 @@ async function main() {
     bootstrap,
     phrase: opts.phrase,
     invite: opts.link,
-    onrequest: (id) => console.log(`# device request ${id}: /approve it on your other machine`)
+    onpairing: (id) => console.log(`# device request ${id}: /approve it on your other machine`)
   })
   // a recovered or linked identity keeps its name unless one is given
   if (fresh || opts.name) await cero.set(me.profile, { name })

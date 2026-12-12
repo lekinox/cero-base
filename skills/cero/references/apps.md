@@ -96,7 +96,7 @@ const room = await cero.open(me.room, { name: 'team' })
 cero.watch(room.notes).on('data', ({ data }) => render(data)) // render: your UI's
 ```
 
-`cero.connect(ipc, spec)` is the same function. On a worker whose store is new it takes what `cero(dir, spec, opts)` takes for a new device: `phrase` recovers that identity, `invite` with `onrequest` links to it, neither creates one, and the worker opens nothing until then. The client carries the worker root's refs: your schema's, the builtins, and `me.local.<ref>` for local refs, which stay on this device and never sync. Every verb but `before`, `after` and `tx` crosses: the worker runs the same operator on the same context, so it returns and refuses as it does there, and it runs nothing else the UI names.
+`cero.connect(ipc, spec)` is the same function. On a worker whose store is new it takes what `cero(dir, spec, opts)` takes for a new device: `phrase` recovers that identity, `invite` with `onpairing` links to it, neither creates one, and the worker opens nothing until then. The client carries the worker root's refs: your schema's, the builtins, and `me.local.<ref>` for local refs, which stay on this device and never sync. Every verb but `before`, `after` and `tx` crosses: the worker runs the same operator on the same context, so it returns and refuses as it does there, and it runs nothing else the UI names.
 
 `connect(ipc, spec, { push: firebase(messaging()) })` subscribes the device to pushes for its handles and acts on each push, with the platform's messaging service: see [Push while the app is dead](network.md#push-while-the-app-is-dead).
 
@@ -210,8 +210,8 @@ import { spec } from './spec/index.js'
 export const restore = cero.restore
 export const link = cero.link
 
-export async function connect(ipc, { name, phrase, invite, onrequest } = {}) {
-  const me = await cero(ipc, spec, { phrase, invite, onrequest })
+export async function connect(ipc, { name, phrase, invite, onpairing } = {}) {
+  const me = await cero(ipc, spec, { phrase, invite, onpairing })
   if (name) await cero.set(me.profile, { name })
   return me
 }

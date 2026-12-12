@@ -1,91 +1,71 @@
+import { profileSync, handleSync } from './sync.js';
+import { pulse } from './pulse.js';
+import { calls } from './calls.js';
 import { t, schema } from '../lib/spec.js';
-import * as operators from '../lib/operators.js';
-export * from './profile-sync.js';
-export * from './handle-sync.js';
-export * from './pulse.js';
-export { calls } from './calls.js';
-export { t, schema };
-export * from '../lib/operators.js';
-export declare const cero: {
-    put(ref: operators.Ref, row: operators.Row): Promise<operators.SingleResult>;
-    set(ref: operators.Ref, row: operators.Row, opts?: {
-        upsert?: boolean;
-    }): Promise<operators.SingleResult | null>;
-    del(ref: operators.Ref, id?: string): Promise<void>;
-    call(ref: operators.Ref, d?: operators.Row): Promise<void>;
-    before(ref: operators.Ref, fn: (ctx: operators.HookContext) => unknown, opts?: {
-        signal?: AbortSignal;
-    }): () => void;
-    after(ref: operators.Ref, fn: (ctx: operators.HookContext) => unknown, opts?: {
-        signal?: AbortSignal;
-    }): () => void;
-    get(ref: operators.Ref, q?: string | Record<string, unknown>): Promise<operators.SingleResult | operators.ListResult>;
-    supports(ref: operators.Ref, field?: string): Promise<boolean>;
-    watch(ref: operators.Ref, query?: string | (Record<string, unknown> & {
-        changes?: boolean;
-    }), opts?: {
-        signal?: AbortSignal;
-    }): import('streamx').Readable;
-    open(ref: operators.Ref, arg?: string | {
-        invite?: string;
-        id?: string;
-        name?: string;
-    } | undefined): Promise<operators.Context>;
-    invite(ctx: operators.Context, opts?: import("@cero-base/core").InviteOpts & {
-        from?: operators.Context;
-    }): Promise<string>;
-    revoke(ctx: operators.Context, code: string): Promise<boolean>;
-    rotate(ctx: operators.Context): Promise<{
-        epoch: number;
-    }>;
-    tx<T>(ctx: operators.Context, fn: (tx: operators.Context) => Promise<T>): Promise<T>;
-    accept(ctx: operators.Context, request: {
-        id: string;
-    }, { role }?: {
-        role?: string;
-    }): Promise<void>;
-    deny(ctx: operators.Context, request: {
-        id: string;
-    }, reason?: string): Promise<void>;
-    removed(ctx: operators.Context, id: string): Promise<'removed' | 'left' | null>;
-    leave(ctx: operators.Context): Promise<void>;
-    close(ctx: operators.Context | operators.Line): Promise<void>;
-    dial(room: operators.Context, opts?: {
-        to?: string[];
-        stream?: MediaStream;
-    }): Promise<operators.Line>;
-    share(target: operators.Line | operators.Ref, stream: MediaStream): Promise<void>;
-    unshare(target: operators.Line | operators.Ref): Promise<void>;
-    end(line: operators.Line): Promise<void>;
-    mute(lane: operators.Ref): Promise<void>;
-    unmute(lane: operators.Ref): Promise<void>;
-    cancel(me: operators.Context, code: string): Promise<boolean>;
-    suspend(me: operators.Context): Promise<void>;
-    resume(me: operators.Context): Promise<void>;
-    activate(ctx: operators.Context): Promise<void>;
-    deactivate(ctx: operators.Context): Promise<void>;
-    receive(me: operators.Context, payload: Uint8Array): Promise<{
-        id: string;
-        type: string;
-        name: string | null;
-        newer: boolean;
-        ref: string | null;
-        row: object | null;
-    } | null>;
-    send(me: operators.Context, address: string, data: unknown, opts?: {
-        keep?: boolean;
-    }): Promise<void>;
-    inbox(me: operators.Context, secret: Uint8Array, fn: (data: unknown, mail: {
-        id: string;
-        from: string;
-        device: string;
-    }) => unknown, opts?: {
-        keep?: boolean;
-    }): () => Promise<void>;
-    phrase(me: operators.Context): Promise<string>;
-    nearby(ctx: operators.Context, on: boolean, opts?: {
-        topic?: string;
-    }): Promise<void>;
+export type Extension = {
+    name?: string;
+    /**
+     * Refs to add, or `t.extend` on a builtin, nested by handle type like the app schema; a function gets the app's handle types and returns them.
+     */
+    schema?: Record<string, object> | ((types: string[]) => Record<string, object>);
+    /**
+     * Runs before you open; a returned function runs on close.
+     */
+    setup?: (me: import('../lib/types.js').Context) => void | (() => void) | Promise<void | (() => void)>;
+    /**
+     * Runs for each handle as it opens here; a returned function runs as it closes.
+     */
+    open?: (ctx: import('../lib/types.js').Context) => void | (() => void);
+};
+/**
+ * @typedef {object} Extension
+ * @property {string} [name]
+ * @property {Record<string, object> | ((types: string[]) => Record<string, object>)} [schema]  Refs to add, or `t.extend` on a builtin, nested by handle type like the app schema; a function gets the app's handle types and returns them.
+ * @property {(me: import('../lib/types.js').Context) => void | (() => void) | Promise<void | (() => void)>} [setup]  Runs before you open; a returned function runs on close.
+ * @property {(ctx: import('../lib/types.js').Context) => void | (() => void)} [open]  Runs for each handle as it opens here; a returned function runs as it closes.
+ */
+declare const bundled: Extension[];
+/**
+ * The list given, else the list the spec carries, else the bundled two. A bare function is `{ setup }`.
+ *
+ * @param {import('../lib/spec.js').Spec | null} spec
+ * @param {Array<Extension | Extension['setup']>} [given]
+ * @returns {Extension[]}
+ */
+declare function extensionsOf(spec: import('../lib/spec.js').Spec | null, given?: Array<Extension | Extension['setup']>): Extension[];
+declare const cero: {
+    get: typeof import("../operators/crud.js").get;
+    watch: typeof import("../operators/crud.js").watch;
+    put: typeof import("../operators/crud.js").put;
+    set: typeof import("../operators/crud.js").set;
+    del: typeof import("../operators/crud.js").del;
+    call: typeof import("../operators/crud.js").call;
+    dial: typeof import("../operators/calls.js").dial;
+    tx: typeof import("../operators/tx.js").tx;
+    supports: typeof import("../operators/supports.js").supports;
+    before: typeof import("../operators/hooks.js").before;
+    after: typeof import("../operators/hooks.js").after;
+    open: typeof import("../operators/open.js").open;
+    close: typeof import("../operators/close.js").close;
+    suspend: typeof import("../operators/suspend.js").suspend;
+    resume: typeof import("../operators/resume.js").resume;
+    activate: typeof import("../operators/activate.js").activate;
+    nearby: typeof import("../operators/nearby.js").nearby;
+    invite: typeof import("../operators/invite.js").invite;
+    accept: typeof import("../operators/accept.js").accept;
+    deny: typeof import("../operators/deny.js").deny;
+    revoke: typeof import("../operators/revoke.js").revoke;
+    cancel: typeof import("../operators/cancel.js").cancel;
+    leave: typeof import("../operators/leave.js").leave;
+    rotate: typeof import("../operators/rotate.js").rotate;
+    phrase: typeof import("../operators/phrase.js").phrase;
+    receive: typeof import("../operators/receive.js").receive;
+    send: typeof import("../operators/mail.js").send;
+    inbox: typeof import("../operators/mail.js").inbox;
+    end: typeof import("../operators/calls.js").end;
+    share: typeof import("../operators/calls.js").share;
+    unshare: typeof import("../operators/calls.js").unshare;
+    mute: typeof import("../operators/calls.js").mute;
     t: {
         string: import("@cero-base/core").Prim;
         uint: import("@cero-base/core").Prim;
@@ -116,30 +96,5 @@ export declare const cero: {
     };
     schema: typeof schema;
 };
-export type Extension = {
-    name?: string;
-    /**
-     * Refs to add, or `t.extend` on a builtin, nested by handle type like the app schema; a function gets the app's handle types and returns them.
-     */
-    schema?: Record<string, object> | ((types: string[]) => Record<string, object>);
-    /**
-     * Runs before the root opens; a returned function runs on close.
-     */
-    setup?: (me: import('../handle/index.js').Context) => void | (() => void) | Promise<void | (() => void)>;
-};
-/**
- * @typedef {object} Extension
- * @property {string} [name]
- * @property {Record<string, object> | ((types: string[]) => Record<string, object>)} [schema]  Refs to add, or `t.extend` on a builtin, nested by handle type like the app schema; a function gets the app's handle types and returns them.
- * @property {(me: import('../handle/index.js').Context) => void | (() => void) | Promise<void | (() => void)>} [setup]  Runs before the root opens; a returned function runs on close.
- */
-/** The two every app gets unless its build names a list. */
-export declare const bundled: Extension[];
-/**
- * The override, else the list the spec carries, else the bundled two. A bare function is `{ setup }`.
- *
- * @param {import('../lib/spec.js').Spec | null} spec
- * @param {Array<Extension | Extension['setup']>} [override]
- * @returns {Extension[]}
- */
-export declare function extensionsOf(spec: import('../lib/spec.js').Spec | null, override?: Array<Extension | Extension['setup']>): Extension[];
+export { get, watch, put, set, del, call, dial, end, share, unshare, mute, tx, supports, before, after, open, close, suspend, resume, activate, nearby, invite, accept, deny, revoke, cancel, leave, rotate, phrase, receive, send, inbox } from '../operators/index.js';
+export { bundled, extensionsOf, profileSync, handleSync, pulse, calls, t, schema, cero };

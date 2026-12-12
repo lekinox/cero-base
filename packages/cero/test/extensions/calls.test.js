@@ -10,13 +10,25 @@ import b4a from 'b4a'
 import { cero, schema, t } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
 import { calls } from '../../src/extensions/index.js'
-import { durations } from '../../src/extensions/calls.js'
+import { Context } from '../../src/contexts/context.js'
+import { Line } from '../../src/calls/line.js'
+import { CALL_DURATIONS } from '../../src/lib/constants.js'
 import { serve } from '../../src/rpc/server.js'
-import { connect } from '../../src/rpc/client.js'
-import { makeTestnet, waitUntil } from '../helpers/index.js'
+import * as ui from '../../src/rpc/client.js'
+import { makeTestnet, waitFor } from '../utils.js'
 import { webrtc } from '../fixtures/webrtc.js'
 
 test.configure({ timeout: 90000 })
+
+const waitUntil = (fn, timeout = 30000) => waitFor(fn, { timeout })
+
+// the verbs for what is held: the worker's for a context or a line of its own, the UI's for the rest
+const on = (target) => {
+  const held = target.ctx ?? target
+  return held instanceof Context || held instanceof Line ? cero : ui
+}
+// the UI's client behind what it holds, to ask the worker what the verbs never would
+const clientOf = (held) => held[Object.getOwnPropertySymbols(held)[0]]
 
 const here = dirname(fileURLToPath(import.meta.url))
 const buildRoot = join(here, '..', 'fixtures', '.build-calls')
@@ -65,7 +77,7 @@ async function ward(t, n = 2, { role = 'member', ...opts } = {}) {
       continue
     }
     const room = await cero.open(me.room, await cero.invite(people[0].room, { role }))
-    await waitUntil(() => room.store.writable || role === 'reader')
+    await waitUntil(() => room.database.writable || role === 'reader')
     await waitUntil(async () => (await cero.get(people[0].room.members, me.id)).data)
     people.push({ me, room, errors })
   }
@@ -82,14 +94,14 @@ function quiet(t, people) {
 
 async function peersOf(line, n) {
   return waitUntil(async () => {
-    const { data } = await cero.get(line.peers)
+    const { data } = await on(line).get(line.peers)
     return data.length === n && data
   })
 }
 
 async function connected(line) {
   return waitUntil(async () => {
-    const { data } = await cero.get(line.peers)
+    const { data } = await on(line).get(line.peers)
     return data.length && data.every((peer) => peer.connected) && data
   })
 }
@@ -100,7 +112,7 @@ async function going(room) {
 }
 
 async function rung(me) {
-  return (await cero.get(me.local.rings)).data
+  return (await on(me).get(me.local.rings)).data
 }
 
 async function ringing(me) {
@@ -128,16 +140,16 @@ function hex(key) {
 }
 
 function shorten(t, values) {
-  const was = { ...durations }
-  Object.assign(durations, values)
-  t.teardown(() => Object.assign(durations, was))
+  const was = { ...CALL_DURATIONS }
+  Object.assign(CALL_DURATIONS, values)
+  t.teardown(() => Object.assign(CALL_DURATIONS, was))
 }
 
 // a room's writes, counted as they are made
 function count(room) {
   const ops = []
-  const { call } = room.store
-  room.store.call = function (op, data) {
+  const { call } = room.database
+  room.database.call = function (op, data) {
     ops.push(op)
     return call.call(this, op, data)
   }
@@ -173,10 +185,10 @@ async function served(t, testnet, built = spec, closes = false) {
     bootstrap: testnet.bootstrap,
     extensions: built === spec ? extensions : []
   })
-  const client = await connect(b, built)
+  const client = await ui.connect(b, built)
   t.teardown(
     async () => {
-      await client.close().catch(() => {})
+      await ui.close(client).catch(() => {})
       await server.close().catch(() => {})
     },
     { order: 5 }
@@ -304,7 +316,7 @@ test('dial: the same room gives the same line, two rooms two lines, a closed one
   t.is((await going(other)).length, 1)
   await cero.close(one)
   await cero.close(two)
-  await waitUntil(() => me._calls.lines.size === 0)
+  await waitUntil(() => me.device.calls.lines.size === 0)
   t.pass('closed lines are let go')
 })
 
@@ -318,7 +330,7 @@ test('join: one that names a start folded into another joins the call going, one
   })
   // what a device saw start, and joined, before a start made at once took its place
   await cero.call(b.room.callJoin, { call: 'folded' })
-  const device = hid.encode(b.room.store.writerKey)
+  const device = hid.encode(b.room.database.writerKey)
   t.is((await cero.get(b.room.participants, device)).data.call, first.id, 'on the call going')
   await peersOf(one, 1)
 
@@ -351,7 +363,7 @@ test('deny: a decline of a ring that folded into a call that never rang its memb
   t.alike((await cero.get(b.room.calls, call.id)).data.denied, {}, 'nothing is turned down')
   await t.exception(
     () => cero.call(b.room.callDeny, { call: call.id, reason: '' }),
-    /REFUSED: INVALID: the call does not ring this member/,
+    /REFUSED: INVALID: the call does not ring them/,
     'a decline of the call itself by a member it never rang is refused'
   )
   await cero.close(one)
@@ -420,7 +432,7 @@ test('close: six devices, two members on two each, each line lists the other fiv
     const me = await device(t, testnet, { phrase, onerror: (err) => errors.push(err) })
     await waitUntil(async () => (await cero.get(me.room, theirs.id)).data?.encryptionKey)
     const room = await cero.open(me.room, { id: theirs.id })
-    await waitUntil(() => room.store.writable)
+    await waitUntil(() => room.database.writable)
     people.push({ me, room, errors })
   }
   const lines = []
@@ -511,8 +523,8 @@ test('close: a close followed at once by a dial leaves the device on the call', 
   await peersOf(two, 1)
 
   // a leave that takes its time: the dial after it waits for it
-  const { call } = a.room.store
-  a.room.store.call = async function (op, data) {
+  const { call } = a.room.database
+  a.room.database.call = async function (op, data) {
     if (op === 'callLeave') await new Promise((resolve) => setTimeout(resolve, 200))
     return call.call(this, op, data)
   }
@@ -559,12 +571,12 @@ test('end: two ends at once report nothing', async (t) => {
   await peersOf(one, 1)
   await peersOf(two, 1)
   // apart, each ends the call it sees
-  await a.me.network.suspend()
-  await b.me.network.suspend()
+  await a.me.device.network.suspend()
+  await b.me.device.network.suspend()
   await cero.end(one)
   await cero.end(two)
-  await a.me.network.resume()
-  await b.me.network.resume()
+  await a.me.device.network.resume()
+  await b.me.device.network.resume()
   // a write after the end: seeing the other's, a device applied the other's end
   await cero.put(a.room.messages, { text: 'a' })
   await cero.put(b.room.messages, { text: 'b' })
@@ -591,15 +603,15 @@ test('end: only a device on the call ends it', async (t) => {
 test('end: an end ends the call its device is on, though its view named another', async (t) => {
   const { people } = await ward(t)
   const [a, b] = people
-  await a.me.network.suspend()
-  await b.me.network.suspend()
+  await a.me.device.network.suspend()
+  await b.me.device.network.suspend()
   // each starts its own; the later start lands as a join of the first
-  b.room.store.bee._now = () => Date.now() + 60000
+  b.room.database.bee._now = () => Date.now() + 60000
   const one = await cero.dial(a.room)
   const two = await cero.dial(b.room)
   await cero.end(two)
-  await a.me.network.resume()
-  await b.me.network.resume()
+  await a.me.device.network.resume()
+  await b.me.device.network.resume()
   await waitUntil(() => one.signal.aborted)
   for (const { room } of people) {
     await waitUntil(async () => (await going(room)).length === 0)
@@ -613,7 +625,7 @@ test("dial: the caller's other device joining is no answer", async (t) => {
   const phone = await device(t, testnet, { phrase: await cero.phrase(a.me) })
   await waitUntil(async () => (await cero.get(phone.room, a.room.id)).data?.encryptionKey)
   const mine = await cero.open(phone.room, { id: a.room.id })
-  await waitUntil(() => mine.store.writable)
+  await waitUntil(() => mine.database.writable)
 
   const one = await cero.dial(a.room)
   await cero.dial(mine)
@@ -714,7 +726,7 @@ test('ghost: a dial onto a call with only ghosts on it ends that call and starts
   await cero.suspend(a.me)
   await waitUntil(async () => {
     const { data } = await cero.get(b.room.participants, row.id)
-    return Date.now() - data.at > durations.ghost
+    return Date.now() - data.at > CALL_DURATIONS.ghost
   })
 
   const two = await cero.dial(b.room)
@@ -738,13 +750,13 @@ test('calls: a device with a clock 10 minutes fast joins and leaves a live call,
   const two = await cero.dial(b.room)
   await peersOf(one, 1)
 
-  c.room.store.bee._now = () => Date.now() + 10 * 60 * 1000
+  c.room.database.bee._now = () => Date.now() + 10 * 60 * 1000
   const three = await cero.dial(c.room)
   await peersOf(one, 2)
   await peersOf(two, 2)
   t.is((await going(a.room)).length, 1, 'it joined the call going')
   // later still: the rows of the others look older than the ghost time at its leave
-  c.room.store.bee._now = () => Date.now() + 12 * 60 * 1000
+  c.room.database.bee._now = () => Date.now() + 12 * 60 * 1000
   await cero.close(three)
   await peersOf(one, 1)
   await peersOf(two, 1)
@@ -759,14 +771,14 @@ test('calls: an answer that lands after the caller left gets a refusal and rings
   const [a, b] = people
   const one = await cero.dial(a.room, { to: [b.me.id] })
   await ringing(b.me)
-  await a.me.network.suspend()
-  await b.me.network.suspend()
+  await a.me.device.network.suspend()
+  await b.me.device.network.suspend()
   await cero.close(one)
   // it answers the call it sees, and its answer lands after the leave
-  b.room.store.bee._now = () => Date.now() + 60000
+  b.room.database.bee._now = () => Date.now() + 60000
   const two = await cero.dial(b.room)
-  await a.me.network.resume()
-  await b.me.network.resume()
+  await a.me.device.network.resume()
+  await b.me.device.network.resume()
   await waitUntil(() => two.signal.aborted)
   t.ok(
     b.errors.some((err) => err.code === 'REFUSED' && /the call ended/.test(err.message)),
@@ -789,7 +801,7 @@ test('rings: a call rings only the members to names, on their devices', async (t
     { id: ring.id, type: ring.type, name: ring.name, by: ring.by, at: ring.at },
     { id: b.room.id, type: 'room', name: row.name, by: a.me.id, at: call.createdAt }
   )
-  t.ok(ring.until > Date.now() && ring.until <= Date.now() + durations.ring)
+  t.ok(ring.until > Date.now() && ring.until <= Date.now() + CALL_DURATIONS.ring)
   await waitUntil(async () => (await going(c.room)).length === 1)
   t.alike(await rung(c.me), [], 'the other member is not rung')
   t.alike(await rung(a.me), [], 'nor the caller')
@@ -801,7 +813,7 @@ test('rings: a ring goes once another device of the member answers', async (t) =
   const phone = await device(t, testnet, { phrase: await cero.phrase(b.me) })
   await waitUntil(async () => (await cero.get(phone.room, b.room.id)).data?.encryptionKey)
   const mine = await cero.open(phone.room, { id: b.room.id })
-  await waitUntil(() => mine.store.writable)
+  await waitUntil(() => mine.database.writable)
 
   await cero.dial(a.room)
   await waitUntil(async () => (await rung(b.me)).length === 1 && (await rung(phone)).length === 1)
@@ -833,7 +845,7 @@ test('rings: a ring goes when the call ends, when its ringer leaves, and at its 
   await cero.close(three)
   await waitUntil(async () => (await going(a.room)).length === 0)
 
-  durations.ring = 2000
+  CALL_DURATIONS.ring = 2000
   const four = await cero.dial(a.room, { to: [b.me.id] })
   await ringing(b.me)
   await waitUntil(async () => (await rung(b.me)).length === 0)
@@ -843,7 +855,7 @@ test('rings: a ring goes when the call ends, when its ringer leaves, and at its 
 test('rings: a callee whose clock is a minute ahead still rings, for the ring time on its clock', async (t) => {
   const { people } = await ward(t)
   const [a, b] = people
-  b.me._calls.now = () => Date.now() + 60000
+  b.me.device.calls.now = () => Date.now() + 60000
   await cero.dial(a.room, { to: [b.me.id] })
   const ring = await ringing(b.me)
   t.ok(ring.until > Date.now() + 60000, 'it ends on its own clock')
@@ -851,14 +863,14 @@ test('rings: a callee whose clock is a minute ahead still rings, for the ring ti
 
 test('rings: a device that first sees a ring older than the fresh time does not ring', async (t) => {
   shorten(t, { fresh: 1000 })
-  const { people } = await ward(t, 2, { keepOpen: 0 })
+  const { people } = await ward(t, 2, { maxIdleOpen: 0 })
   const [a, b] = people
   await cero.close(b.room)
   const line = await cero.dial(a.room, { to: [b.me.id] })
   const [call] = await going(a.room)
-  await waitUntil(() => Date.now() > call.createdAt + durations.fresh)
+  await waitUntil(() => Date.now() > call.createdAt + CALL_DURATIONS.fresh)
   const written = []
-  const { store } = b.me.local
+  const { store } = b.me.local.rings
   const { put } = store
   store.put = function (name, row) {
     if (name === 'rings') written.push(row)
@@ -866,7 +878,7 @@ test('rings: a device that first sees a ring older than the fresh time does not 
   }
   const room = await cero.open(b.me.room, { id: a.room.id })
   await waitUntil(async () => (await cero.get(room.participants)).data.length === 1)
-  await b.me._calls._rings
+  await b.me.device.calls._rings
   t.alike(written, [], 'no ring for it, not even for a moment')
   t.absent(line.closed)
 })
@@ -920,7 +932,7 @@ test('mute: the flags reach the other device and show in changes', async (t) => 
   t.is(muted.prev.audio, true, 'from on')
   t.is(muted.next.video, true, 'the other lane as it was')
   await cero.mute(one.video)
-  await cero.unmute(one.audio)
+  await cero.mute(one.audio, false)
   await waitUntil(async () => {
     const { data } = await cero.get(two.peers)
     return data[0].audio === true && data[0].video === false
@@ -935,10 +947,10 @@ test('readers cannot dial, and a call does not ring them', async (t) => {
   const [host, reader] = people
   await t.exception(() => cero.dial(reader.room), /NOT_WRITABLE|REFUSED/)
   t.is((await going(reader.room)).length, 0)
-  t.is(reader.me._calls.lines.size, 0, 'the failed dial left no line')
+  t.is(reader.me.device.calls.lines.size, 0, 'the failed dial left no line')
   await cero.dial(host.room)
   await waitUntil(async () => (await going(reader.room)).length === 1)
-  await reader.me._calls._rings
+  await reader.me.device.calls._rings
   t.alike(await rung(reader.me), [], 'a reader cannot answer, so nothing rings her')
 })
 
@@ -948,7 +960,7 @@ test('close: an app closing leaves its calls first', async (t) => {
   const one = await cero.dial(a.room)
   await cero.dial(b.room)
   await peersOf(one, 1)
-  const { store } = b.room
+  const { database: store } = b.room
   const { held } = store
   let asked = false
   store.held = function () {
@@ -1024,8 +1036,8 @@ test('close: a line stays through a seat that flaps', async (t) => {
   const { people } = await ward(t, 1)
   const [{ room }] = people
   const line = await cero.dial(room)
-  room.store.emit('unwritable')
-  room.store.emit('writable')
+  room.database.emit('unwritable')
+  room.database.emit('writable')
   await cero.mute(line.audio)
   t.absent(line.closed, 'only its row going closes it')
 })
@@ -1040,7 +1052,7 @@ test('dial: a device back from a crash joins again on its row, beats a stale one
   const room = await cero.open(a.room, { name: 'ward' })
   const b = await device(t, testnet)
   const theirs = await cero.open(b.room, await cero.invite(room))
-  await waitUntil(() => theirs.store.writable)
+  await waitUntil(() => theirs.database.writable)
   const c = await device(t, testnet)
   await cero.open(c.room, await cero.invite(room))
   await waitUntil(async () => (await cero.get(room.members, c.id)).data)
@@ -1051,14 +1063,15 @@ test('dial: a device back from a crash joins again on its row, beats a stale one
 
   // the app dies with its line open: no leave reaches the log
   const crash = async () => {
-    a._calls.hangup = async () => {
-      for (const opening of a._calls.lines.values()) await (await opening)._drop()
+    a.device.calls._hangup = async (id) => {
+      await (await a.device.calls.lines.get(id))?._drop()
+      return null
     }
     await a.close()
     a = await cero(dir, spec, opts)
     const back = await cero.open(a.room, { id: room.id })
     const ops = count(back)
-    const { data: row } = await cero.get(back.participants, hid.encode(back.store.writerKey))
+    const { data: row } = await cero.get(back.participants, hid.encode(back.database.writerKey))
     return { back, ops, row }
   }
 
@@ -1075,10 +1088,10 @@ test('dial: a device back from a crash joins again on its row, beats a stale one
 
   ;({ back, ops } = await crash())
   // its row looks old on its clock: it beats at once, long before its next beat is due
-  a._calls.now = () => Date.now() + 6 * 60 * 1000
+  a.device.calls.now = () => Date.now() + 6 * 60 * 1000
   line = await cero.dial(back)
   await waitUntil(() => ops.length > 1)
-  a._calls.now = () => Date.now()
+  a.device.calls.now = () => Date.now()
   t.alike(ops.slice(0, 2), ['callJoin', 'callBeat'], 'a stale row beats at once')
 
   const [first] = await going(back)
@@ -1103,7 +1116,7 @@ test('lines: local.lines names the rooms this device holds a seat in, through a 
   const room = await cero.open(a.room, { name: 'ward' })
   const b = await device(t, testnet)
   const theirs = await cero.open(b.room, await cero.invite(room))
-  await waitUntil(() => theirs.store.writable)
+  await waitUntil(() => theirs.database.writable)
   await waitUntil(async () => (await cero.get(room.members, b.id)).data)
   const listed = async () => {
     const { data } = await cero.get(a.local.lines)
@@ -1113,8 +1126,9 @@ test('lines: local.lines names the rooms this device holds a seat in, through a 
   const here = [{ id: room.id, type: room.type, name: 'ward' }]
   // the app dies with its line open: no leave reaches the log
   const crash = async () => {
-    a._calls.hangup = async () => {
-      for (const opening of a._calls.lines.values()) await (await opening)._drop()
+    a.device.calls._hangup = async (id) => {
+      await (await a.device.calls.lines.get(id))?._drop()
+      return null
     }
     await a.close()
     a = await cero(dir, spec, opts)
@@ -1150,18 +1164,18 @@ test('lines: local.lines names the rooms this device holds a seat in, through a 
   await cero.end(two)
   await count(0)
   t.pass('a call that ended while it was away is unlisted, though the app opened no room')
-  await waitUntil(() => a._calls._kept.size === 0)
+  await waitUntil(() => a.device.calls._kept.size === 0)
   t.pass('and the room held open for it is let go')
 
   // a quit leaves its calls: unlisted with the leave, though the app closes before the row is followed
   await cero.dial(await cero.open(a.room, { id: room.id }))
   await count(1)
-  a._calls._mark = async () => {}
+  a.device.calls._mark = async () => {}
   await a.close()
   a = await cero(dir, spec, opts)
   t.alike(await listed(), [], 'a quit on a call leaves nothing listed')
 
-  const service = a._calls
+  const service = a.device.calls
   await a.close()
   // a read under way as the app closes finds its store closed
   service._queue(() => Promise.reject(new Error('Hyperdb is closed')))
@@ -1183,14 +1197,15 @@ test('rings: a redial after a crash rings again', async (t) => {
   const room = await cero.open(a.room, { name: 'ward' })
   const b = await device(t, testnet)
   const theirs = await cero.open(b.room, await cero.invite(room))
-  await waitUntil(() => theirs.store.writable)
+  await waitUntil(() => theirs.database.writable)
   await waitUntil(async () => (await cero.get(room.members, b.id)).data)
 
   await cero.dial(room, { to: [b.id] })
   const first = await ringing(b)
   await waitUntil(async () => (await rung(b)).length === 0)
-  a._calls.hangup = async () => {
-    for (const opening of a._calls.lines.values()) await (await opening)._drop()
+  a.device.calls._hangup = async (id) => {
+    await (await a.device.calls.lines.get(id))?._drop()
+    return null
   }
   await a.close()
   a = await cero(dir, spec, opts)
@@ -1202,7 +1217,7 @@ test('rings: a redial after a crash rings again', async (t) => {
 
 test('dial: a line holds its room open until it closes', async (t) => {
   const testnet = await makeTestnet(t)
-  const me = await device(t, testnet, { keepOpen: 0 })
+  const me = await device(t, testnet, { maxIdleOpen: 0 })
   const room = await cero.open(me.room, { name: 'ward' })
   const line = await cero.dial(room)
   await cero.close(room)
@@ -1333,7 +1348,7 @@ test('transport: every dial of a room is on one key pair, which waits for the li
   first._call.close = function () {
     return held.then(() => close.call(this)).then(() => order.push('let go'))
   }
-  const hangups = me._calls._hangups
+  const hangups = me.device.calls._hangups
   hangups.get = function (id) {
     release()
     return Map.prototype.get.call(this, id)
@@ -1359,9 +1374,9 @@ test('beat: one at a time, none while the app is suspended', async (t) => {
   let beats = 0
   let open = null
   const held = new Promise((resolve) => (open = resolve))
-  const { call } = room.store
+  const { call } = room.database
   // the beats are counted, never written: a write would wait on the suspended storage
-  room.store.call = async function (op, data) {
+  room.database.call = async function (op, data) {
     if (op !== 'callBeat') return call.call(this, op, data)
     beats++
     most = Math.max(most, ++inflight)
@@ -1376,7 +1391,7 @@ test('beat: one at a time, none while the app is suspended', async (t) => {
   // the app comes back with its row stale: still no second beat while one is in flight
   me.emit('status')
   const since = Date.now()
-  await waitUntil(() => Date.now() - since > 10 * durations.beat)
+  await waitUntil(() => Date.now() - since > 10 * CALL_DURATIONS.beat)
   t.is(beats, 1, 'none while one is in flight')
   open()
   await waitUntil(() => beats >= 3)
@@ -1385,7 +1400,7 @@ test('beat: one at a time, none while the app is suspended', async (t) => {
   await cero.suspend(me)
   const before = beats
   const paused = Date.now()
-  await waitUntil(() => Date.now() - paused > 10 * durations.beat)
+  await waitUntil(() => Date.now() - paused > 10 * CALL_DURATIONS.beat)
   t.is(beats, before, 'none while suspended')
   await cero.resume(me)
   await waitUntil(() => beats > before)
@@ -1398,10 +1413,10 @@ test('beat: the app back from the background beats at once', async (t) => {
   const ops = count(room)
   await cero.suspend(me)
   // long enough asleep for its row to be stale
-  me._calls.now = () => Date.now() + 10 * 60 * 1000
+  me.device.calls.now = () => Date.now() + 10 * 60 * 1000
   await cero.resume(me)
   await waitUntil(() => ops.includes('callBeat'))
-  me._calls.now = () => Date.now()
+  me.device.calls.now = () => Date.now()
   t.pass('it beat on resume, not at its next beat')
 })
 
@@ -1410,12 +1425,15 @@ test('dial: refused without the calls() extension', async (t) => {
   const me = await cero(await t.tmp(), plain, { bootstrap: testnet.bootstrap, extensions: [] })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
   const room = await cero.open(me.room, { name: 'ward' })
-  await t.exception(() => cero.dial(room), /INVALID: dial needs the calls\(\) extension/)
+  await t.exception(() => cero.dial(room), /INVALID: dial needs the calls extension/)
   await t.exception(() => cero.dial(me), /INVALID/)
+})
 
+test('rpc: dial is refused without the calls() extension', async (t) => {
+  const testnet = await makeTestnet(t)
   const { client } = await served(t, testnet, plain)
-  const theirs = await cero.open(client.room, { name: 'ward' })
-  const err = await cero.dial(theirs).catch((err) => err)
+  const theirs = await ui.open(client.room, { name: 'ward' })
+  const err = await ui.dial(theirs).catch((err) => err)
   t.is(err.code, 'INVALID', 'the same over RPC')
 })
 
@@ -1429,16 +1447,20 @@ test('calls: every handle type has them, or the types named', async (t) => {
     await cero.close(line)
   }
 
-  const only = await device(t, testnet, { built: limited, list: wardOnly })
+  const errors = []
+  const onerror = (err) => errors.push(err)
+  const only = await device(t, testnet, { built: limited, list: wardOnly, onerror })
   const wards = await cero.open(only.ward, { name: 'ward' })
   await cero.dial(wards)
   t.absent(only.team.calls, 'the type not named has none')
   const team = await cero.open(only.team, { name: 'team' })
   await t.exception(() => cero.dial(team), /INVALID/)
+  await only.device.calls._rings
+  t.alike(errors, [], 'and one of it is not followed for a call')
 
   await t.exception(
     () => built('unknown', [calls({ types: ['nope'] })], named),
-    /INVALID: calls: 'nope' is not a handle type/
+    /INVALID: calls: no type nope/
   )
 })
 
@@ -1446,20 +1468,20 @@ test('rpc: every verb runs in the worker as in process', async (t) => {
   const testnet = await makeTestnet(t)
   const { client, server } = await served(t, testnet)
   const b = await device(t, testnet)
-  const room = await cero.open(client.room, { name: 'ward' })
-  const theirs = await cero.open(b.room, await cero.invite(room))
-  await waitUntil(() => theirs.store.writable)
-  await waitUntil(async () => (await cero.get(room.members, b.id)).data)
+  const room = await ui.open(client.room, { name: 'ward' })
+  const theirs = await cero.open(b.room, await ui.invite(room))
+  await waitUntil(() => theirs.database.writable)
+  await waitUntil(async () => (await ui.get(room.members, b.id)).data)
 
   const ringer = await cero.dial(theirs, { to: [client.id] })
   const ring = await ringing(client)
-  await cero.deny(room, ring, 'busy')
+  await ui.deny(room, ring, 'busy')
   await waitUntil(() => ringer.signal.aborted)
   t.is((await cero.get(theirs.calls)).data[0].denied[client.id], 'busy', 'deny crosses')
 
   const camera = webrtc().camera()
-  const line = await cero.dial(room, { to: [b.id], stream: camera })
-  t.is((await cero.dial(room)).id, line.id, 'the same line for the same room')
+  const line = await ui.dial(room, { to: [b.id], stream: camera })
+  t.is(await ui.dial(room), line, 'the same line for the same room')
   t.is(line._stream, camera, 'the stream stays in the UI')
   await ringing(b)
   const two = await cero.dial(theirs)
@@ -1477,45 +1499,46 @@ test('rpc: every verb runs in the worker as in process', async (t) => {
     sharing: false,
     level: 0
   })
-  await cero.share(line.screen, camera)
-  t.is(
-    (await cero.get(line.screen)).data,
-    false,
-    'a share where no WebRTC runs shows nothing shared'
-  )
-  await cero.unshare(line)
-  t.alike((await cero.get(line.peers)).data, [seen], 'with no WebRTC in the UI, share does nothing')
+  await ui.share(line.screen, camera)
+  t.is((await ui.get(line.screen)).data, false, 'a share where no WebRTC runs shows nothing shared')
+  await ui.unshare(line)
+  t.alike((await ui.get(line.peers)).data, [seen], 'with no WebRTC in the UI, share does nothing')
 
   const changed = []
   const watching = (async () => {
-    for await (const { changes } of cero.watch(line.peers, { changes: true })) {
+    for await (const { changes } of ui.watch(line.peers, { changes: true })) {
       changed.push(...changes)
     }
   })()
   await cero.mute(two.audio)
   await waitUntil(() => changed.some(({ next }) => next?.audio === false))
-  await cero.mute(line.video)
+  await ui.mute(line.video)
   await waitUntil(async () => (await cero.get(two.peers)).data[0]?.video === false)
-  await cero.unmute(line.video)
+  await ui.mute(line.video, false)
   await waitUntil(async () => (await cero.get(two.peers)).data[0]?.video === true)
   t.pass('mute and unmute cross both ways')
-  await t.exception(() => cero.mute(line.screen), /INVALID/)
+  await t.exception(() => ui.mute(line.screen), /INVALID/)
 
-  await cero.close(line)
+  const asked = (verb, ...args) => clientOf(line).verb(line, verb, args)
+  await t.exception(() => asked('get', 'member', false), /UNKNOWN/, 'a line shows only its own')
+  await ui.close(line)
   await waitUntil(() => line.signal.aborted)
   await watching
   await peersOf(two, 0)
   t.pass('close leaves, and the watch finishes')
+  t.absent(server.contexts.has(line.id), 'dialed twice, the worker held it once')
 
-  const again = await cero.dial(room)
+  const again = await ui.dial(room)
   await peersOf(two, 1)
-  await cero.end(again)
+  await ui.end(again)
   await waitUntil(() => again.signal.aborted && two.signal.aborted)
-  t.is(server.handles.get(again.id), undefined, 'the worker lets the line go')
-  await t.exception(() => cero.end(again), /CLOSED/)
-  await t.exception(() => cero.mute(again.audio), /CLOSED/)
+  await waitUntil(() => !server.contexts.has(again.id))
+  t.pass('the worker lets the line go')
+  await t.exception(() => ui.end(again), /CLOSED/)
+  await t.exception(() => ui.mute(again.audio), /CLOSED/)
+  const signal = [null, false, two._device, 1, {}]
   await t.exception(
-    () => room._verb('signal', two._device, 1, {}),
+    () => clientOf(room).verb(room, 'signal', signal),
     /INVALID/,
     'a signal takes a line'
   )
@@ -1525,21 +1548,21 @@ test('rpc: a UI that reloads or goes away leaves its call', async (t) => {
   const testnet = await makeTestnet(t)
   const { client } = await served(t, testnet, spec, true)
   const b = await device(t, testnet)
-  const room = await cero.open(client.room, { name: 'ward' })
-  const theirs = await cero.open(b.room, await cero.invite(room))
-  await waitUntil(() => theirs.store.writable)
+  const room = await ui.open(client.room, { name: 'ward' })
+  const theirs = await cero.open(b.room, await ui.invite(room))
+  await waitUntil(() => theirs.database.writable)
 
-  await cero.dial(room)
+  await ui.dial(room)
   const two = await cero.dial(theirs)
   await peersOf(two, 1)
-  await client.rpc.init({})
+  await clientOf(client).rpc.init({})
   await peersOf(two, 0)
   t.pass('a reloaded page leaves the call its old page held')
 
-  const reopened = await cero.open(client.room, { id: room.id })
-  await cero.dial(reopened)
+  const reopened = await ui.open(client.room, { id: room.id })
+  await ui.dial(reopened)
   await peersOf(two, 1)
-  await client.close()
+  await ui.close(client)
   await peersOf(two, 0)
   t.pass('and so does a page that goes away')
   t.absent(two.closed)

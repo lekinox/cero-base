@@ -7,12 +7,12 @@
  * @returns {{ handleId: string, network: { connections: number, peers: number, dht: object | null }, bee: { local: number, stats: Record<string, number> | null }, cores: Array<{ length: number, byteLength: number, peers: number }>, at: number }}
  */
 export function stats(handle, at = 0) {
-  const net = handle.network
-  const bee = handle.store?.bee
+  const net = (handle.entry?.me ?? handle).device?.network
+  const bee = handle.database?.bee
 
   const cores = []
   try {
-    const map = handle.store?.store?.cores
+    const map = handle.database?.store?.cores
     if (map) {
       // corestore tracks its open cores, not sessions: the counters sit on their state
       for (const core of map) {

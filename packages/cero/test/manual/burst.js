@@ -5,11 +5,11 @@
 import test from 'brittle'
 import process from 'process'
 import { cero } from '../../src/index.js'
-import { put, open, close, watch } from '../../src/lib/operators.js'
+import { put, open, close, watch } from '../../src/operators/index.js'
 import { bundled, pulse } from '../../src/extensions/index.js'
-import { spec } from '../fixtures/spec/index.js'
-import { spec as pulsing } from '../fixtures/spec/pulse/index.js'
-import { makeTestnet, makePulse, waitUntil } from '../helpers/index.js'
+import { spec } from '../ported/fixtures/spec/index.js'
+import { spec as pulsing } from '../ported/fixtures/spec/pulse/index.js'
+import { makeTestnet, makePulse, waitUntil } from '../ported/helpers/index.js'
 
 const SCENARIOS = {
   // a few rooms written by apps that just started: no burst brings the device's other rooms on the network
@@ -119,12 +119,18 @@ for (const name of picked) {
           }
         }
       })
-      hub.on('handle', () => (peak = Math.max(peak, hub.children.size)))
+      hub.shared.each('team', () => {
+        peak = Math.max(peak, hub.shared.contexts.length)
+        return () => {}
+      })
       for (const room of rooms) await close(room)
     } else {
       for (const room of rooms) follow(room)
       // no room is on the network for having just been used
-      await waitUntil(() => rooms.every((room) => room.store._discovery.state !== 'pinned'), 120000)
+      await waitUntil(
+        () => rooms.every((room) => room.database._discovery.state !== 'pinned'),
+        120000
+      )
     }
 
     const online = (peer) =>
@@ -187,13 +193,13 @@ for (const name of picked) {
 
     await waitUntil(() => got.size >= sent.size, within, 100).catch(() => {})
     const delays = [...got].map(([text, at]) => Math.max(0, at - sent.get(text).at))
-    const took = hub.network.replicator.stats.connects.server.opened
+    const took = hub.device.network.replicator.stats.connects.server.opened
     t.comment(`${got.size} of ${sent.size} writes reached the device: ${summary(delays)}`)
-    t.comment(`connections the device took in: ${took}, now ${hub.network.connections.size}`)
+    t.comment(`connections the device took in: ${took}, now ${hub.device.network.connections.size}`)
     t.is(got.size, sent.size, `every write arrived within ${within} ms`)
   })
 }
 
 function known(handle) {
-  return handle.store.known.length > 0
+  return handle.database.known.length > 0
 }

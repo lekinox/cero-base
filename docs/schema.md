@@ -190,8 +190,8 @@ The build throws `INVALID` on a name Cero takes, and says which one to rename:
 - A ref whose writes would take one of Cero's: an action named `accept`, or a collection named
   `member`, whose `add-member` Cero already has.
 - A name the root, a handle, the local store or the client in a UI carries, such as `id`, `name`,
-  `type`, `store`, `parent`, `children`, `device`, `identity`, `network`, `spec`, `signal`,
-  `root`, `close`, `on` or the operators `put`, `set`, `get`, `del`, `watch` and `call`, and any
+  `type`, `kind`, `ctx`, `store`, `database`, `shared`, `sync`, `parent`, `children`, `device`,
+  `identity`, `network`, `spec`, `signal`, `root`, `close`, `on` or the operators `put`, `set`, `get`, `del`, `watch` and `call`, and any
   name that starts with `_`.
 - A handle type whose name is not a letter followed by letters, digits or `_`: `chatRoom` builds,
   `chat-room` does not.

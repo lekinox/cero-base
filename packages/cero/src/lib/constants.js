@@ -1,3 +1,5 @@
+import b4a from 'b4a'
+
 export const NS = 'cero'
 export const COUNTERS = 'counters'
 export const EPOCHS = 'epochs'
@@ -6,18 +8,56 @@ export const REFUSALS = 'refusals'
 export const SPENT = 'spent'
 export const ASKS = 'owed'
 export const PASSES = 'seats'
+export const PASS_LOOKS = 16
 
-// RocksDB's default memtable is 64 MB a column family: a device that writes little holds days of writes in memory
-export const WRITE_BUFFER = 4 * 1024 * 1024
+export const ME = 'me'
+export const TASKS_TABLE = 'pending-tasks'
+export const TOPICS_TABLE = 'topics'
 
-// Writer-admission / pairing timeout (ms).
-export const TIMEOUT = 30000
+export const ACTION_REVOKE = 'revoke'
+export const ACTION_ADD_FILE = 'add-file'
 
-// How many handles nobody holds stay open for a reopen.
-export const KEEP_OPEN = 16
+export const MAIL_PROOF = b4a.from('cero/mail')
+export const DEVICE_PROOF = b4a.from('cero/device')
+export const NEARBY_PROTOCOL = 'cero/info'
+export const PULSE_NAMESPACE = 'cero/bump'
 
-// How many passes left by one member a device looks at, at once.
-export const LOOKS = 16
+export const SWAP_NEXT = 'main.next'
+export const SWAP_OLD = 'main.old'
+export const SUSPEND_HANDOFF = 2000
+export const JOIN_WAIT = 30000
+export const JOIN_ENDS = { DENIED: 'denied', EXPIRED: 'expired' }
+export const waits = { carry: 30000, close: 10000, file: 30000 }
+export const FILE_UNSERVED = '\n'
+export const ENDED_KEPT = 2 * 24 * 60 * 60 * 1000
+export const SYNC_WAIT = 2000
+export const SYNCS_AT_ONCE = 4
 
-// How long a device going to the background waits for a peer to take its last write (ms).
-export const HANDOFF = 2000
+export const PULSE_SYNCS_AT_ONCE = 4
+export const PULSE_LANDING_WAIT = 10000
+export const PULSE_SAVE_PACE = 1000
+export const PULSE_TELL_PACE = 100
+export const PULSE_DIRECT = 5000
+export const PULSE_UNSURE = 30000
+export const PULSE_REPLAYED = 32
+
+export const CALL_LANES = ['audio', 'video']
+export const CALL_FLAGS = [...CALL_LANES, 'screen']
+export const CALL_DURATIONS = {
+  beat: 300000,
+  ghost: 660000,
+  ring: 45000,
+  fresh: 120000,
+  quit: 1500
+}
+
+export const CLIENT = Symbol('cero.client')
+
+export const RPC_VERBS = [
+  ...['get', 'put', 'set', 'del', 'call', 'supports'],
+  ...['open', 'close', 'suspend', 'resume', 'activate', 'nearby'],
+  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave', 'rotate'],
+  ...['phrase', 'send', 'receive'],
+  ...['dial', 'end', 'lane', 'signal', 'level']
+]
+export const HANDLE_ENDED = ['left', 'removed', 'denied', 'expired', 'cancelled']

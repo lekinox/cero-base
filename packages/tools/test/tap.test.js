@@ -90,7 +90,7 @@ test('tap: non-disruption — the consumer is NOT a swarm connection', async (t)
   await put(me.messages, { text: 'x' })
   await session.get('messages')
 
-  t.is(me.network.connections.size, 0, 'out-of-band pipe never became a swarm peer')
+  t.is(me.device.network.connections.size, 0, 'out-of-band pipe never became a swarm peer')
 })
 
 test('tap: zero footprint when not registered', async (t) => {
@@ -102,5 +102,5 @@ test('tap: zero footprint when not registered', async (t) => {
     (await get(me.messages)).data.find((r) => r.id === data.id),
     'get works'
   )
-  t.is(me.store.listenerCount('apply'), 0, 'no apply listener registered')
+  t.is(me.database.listenerCount('apply'), 0, 'no apply listener registered')
 })

@@ -6,6 +6,10 @@
  * `owed`, `since` and `epoch`.
  *
  * @param {string | Uint8Array} [key]  The service's public key, as it prints it. The build needs none.
+ * @param {{ wait?: number }} [opts]
  * @returns {import('./index.js').Extension}
  */
-export declare function pulse(key?: string | Uint8Array): import('./index.js').Extension;
+declare function pulse(key?: string | Uint8Array, opts?: {
+    wait?: number;
+}): import('./index.js').Extension;
+export { pulse };

@@ -1,0 +1,75 @@
+import { CeroError } from '@cero-base/core/errors'
+import { Tasks } from '../lib/tasks.js'
+import { ENDED_KEPT } from '../lib/constants.js'
+import { get, set, del } from './crud.js'
+
+/**
+ * @typedef {import('../lib/types.js').Context} Context
+ */
+
+const leaving = Tasks.tasked(async function leave(ctx) {
+  const { me } = ctx.entry
+  if (ctx === me) return removeDevice(ctx)
+  const { data: listed } = await get(me.handles, ctx.id)
+  const old = listed?.state === 'leaving' && listed.updatedAt < Date.now() - ENDED_KEPT
+  await removeYou(ctx)
+  if (!old && !(await alone(ctx))) await ctx.database.held()
+  await del(me.handles, ctx.id)
+  if (old) await del(me.local['handle-keypairs'], ctx.id)
+  await ctx.close({ all: true })
+})
+
+async function alone(ctx) {
+  const you = ctx.identity.id
+  const seated = (await get(ctx.devices)).data.some((device) => device.memberId !== you)
+  const promised = (await get(ctx.requests)).data.some((request) => request.promised)
+  const offered = (invite) => invite.keys && !(invite.expires && invite.expires <= Date.now())
+  return !seated && !promised && !(await get(ctx.invites)).data.some(offered)
+}
+
+async function removeDevice(me) {
+  const { data: devices } = await get(me.devices)
+  const mine = devices.find((device) => device.id === me.device.id)
+  if (mine && devices.length === 1) throw CeroError.INVALID('last device')
+  if (mine) await del(me.devices, mine.id)
+  return me.database.held()
+}
+
+const removing = new WeakMap()
+
+function removeYou(ctx) {
+  const remove = async () => {
+    const you = ctx.identity.id
+    const { handles } = ctx.entry.me
+    const began = (await get(handles, ctx.id)).data?.state === 'leaving'
+    if (!began) await set(handles, { id: ctx.id, state: 'leaving' })
+    if (!(await ctx.database.removed(you))) await del(ctx.members, you)
+  }
+  const running = removing.get(ctx) ?? remove().finally(() => removing.delete(ctx))
+  removing.set(ctx, running)
+  return running
+}
+
+/**
+ * Quit a handle for good: its row reads `leaving`, then `left` once the handle holds it, and it closes.
+ * On `me`, this device leaves you: it is out of your devices and its data is deleted; your last device cannot.
+ *
+ * @param {Context} ctx
+ * @returns {Promise<void>}
+ */
+export async function leave(ctx) {
+  const { me } = ctx.entry
+  if (ctx === me) {
+    await leaving(ctx)
+    await ctx.close({ all: true })
+    return me.device.remove()
+  }
+  const you = ctx.identity.id
+  const { data: members } = await get(ctx.members)
+  const others = members.filter((member) => member.id !== you)
+  const owner = members.some((member) => member.id === you && member.role === 'owner')
+  const owned = others.some((member) => member.role === 'owner')
+  if (owner && others.length && !owned) throw CeroError.INVALID('the last owner cannot leave')
+  await leaving.start(ctx)
+  await removeYou(ctx)
+}
