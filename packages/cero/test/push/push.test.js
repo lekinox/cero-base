@@ -129,6 +129,29 @@ test('a push about a shared context you are in reads with the row it brings; a f
   await close(alice)
 })
 
+test('held here and never handed to the app, a shared context still leaves who may write as this device last had it', async (t) => {
+  const { alice, bob, room, theirs, opts } = await joined(t, { maxIdleOpen: 0 })
+  const { me: carol, ctx: hers } = await member(t, room, opts)
+  await waitFor(async () => (await get(hers.status)).data.writable)
+  await put(hers.messages, { text: 'from carol' })
+  const payload = await pushOf(hers, room)
+  await waitFor(async () => (await receive(bob, payload))?.row?.text === 'from carol')
+  const { id } = theirs
+  await close(theirs)
+  t.ok(await receive(bob, payload), 'closed here, her push still reads')
+
+  await set(room.members, { id: carol.identity.id, role: 'reader' })
+  const held = await bob.shared.hold('team', { id })
+  await waitFor(async () => (await get(held.members, carol.identity.id)).data.role === 'reader')
+  await held.close({ idle: false })
+  t.is(
+    await receive(bob, payload),
+    null,
+    'set to reader while it was only held, hers reads as nothing'
+  )
+  await Promise.all([bob, carol, alice].map(close))
+})
+
 test('a push is read only from who may write: not from a member set to reader, nor from one taken out, as this device last had it', async (t) => {
   const { alice, bob, room, theirs, opts } = await joined(t)
   const { me: carol, ctx: hers } = await member(t, room, opts)

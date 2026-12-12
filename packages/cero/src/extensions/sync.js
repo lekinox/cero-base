@@ -13,16 +13,17 @@ const AVATAR = { avatar: t.string }
 function profileSync({ fields = AVATAR } = {}) {
   const keys = ['name', ...Object.keys(fields)]
   const turns = new WeakMap()
-  const copy = async (ctx) => {
+  const copy = async (ctx, given) => {
     const { me } = ctx.entry
-    const { data: profile } = await get(me.profile)
+    const profile = given ?? (await get(me.profile)).data
     return profile ? mirror(me.profile, ctx.members, me.identity.id, profile, fields) : false
   }
-  const write = (ctx) => {
-    const turn = inTurn(turns.get(ctx), () => copy(ctx))
+  const write = (ctx, profile) => {
+    const turn = inTurn(turns.get(ctx), () => copy(ctx, profile))
     turns.set(ctx, turn)
     return turn
   }
+  const tell = (ctx, profile) => write(ctx, profile).catch((err) => ctx.closing || ctx.onerror(err))
   const stamp = async (me) => {
     const { data: profile } = await get(me.profile)
     return profile ? keys.map((key) => idOf(profile[key])) : null
@@ -32,10 +33,11 @@ function profileSync({ fields = AVATAR } = {}) {
     schema: { profile: t.single({ name: t.string, ...fields }), members: t.extend(fields) },
     mirror: { stamp, write },
     setup(me) {
-      return follow(me, me.profile, () => me.sync())
+      const tellAll = (profile) => me.shared.contexts.map((ctx) => tell(ctx, profile))
+      return follow(me, me.profile, (profile) => Promise.all([me.sync(), ...tellAll(profile)]))
     },
     open(ctx) {
-      return follow(ctx, ctx.entry.me.profile, () => write(ctx))
+      tell(ctx)
     }
   }
 }

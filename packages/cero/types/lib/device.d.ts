@@ -67,6 +67,7 @@ declare class Device extends ReadyResource {
         client: any;
         early: Set<any>;
         syncing: Set<any>;
+        queue: Set<any>;
         unsure: Set<any>;
         replays: Set<any>;
         lengths: Map<any, any>;
@@ -94,6 +95,7 @@ declare class Device extends ReadyResource {
         _noticed(publicKey: any, bumped: any): void;
         _admit(track: any): boolean;
         _pump(): void;
+        _pick(): any;
         _sync(track: any): Promise<void>;
         _landing(track: any): Promise<void>;
         _keep(track: any): void;

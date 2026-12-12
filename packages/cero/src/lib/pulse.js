@@ -43,6 +43,7 @@ class Pulse extends ReadyResource {
     this.client = new Client(server, { dht: me.device.network.dht })
     this.early = new Set()
     this.syncing = new Set()
+    this.queue = new Set()
     this.unsure = new Set()
     this.replays = new Set()
     this.lengths = new Map()
@@ -62,7 +63,7 @@ class Pulse extends ReadyResource {
     client.on('connect', () => this._connected())
     client.on('announce', ({ publicKey, bumped }) => this._noticed(publicKey, bumped))
     client.connect()
-    this.rows = watch(me.handles, { changes: true })
+    this.rows = watch(me.handles)
     this._list().catch(this._report)
     const types = Object.keys(me.shared.spec.handles ?? {})
     this.heard = types.map((type) => me.shared.each(type, (ctx) => this._hear(ctx)))
@@ -96,10 +97,11 @@ class Pulse extends ReadyResource {
   }
 
   async _list() {
-    for await (const { changes } of this.rows) {
-      for (const { prev, next } of changes) {
-        await (next ? this._add(next) : this._drop(prev.id)).catch(this._report)
-      }
+    for await (const { data: rows } of this.rows) {
+      const ids = new Set(rows.map((row) => row.id))
+      const gone = [...this.tracks.keys()].filter((id) => !ids.has(id))
+      for (const id of gone) await this._drop(id).catch(this._report)
+      for (const row of rows) await this._add(row).catch(this._report)
     }
   }
 
@@ -113,6 +115,7 @@ class Pulse extends ReadyResource {
     const kept = { heard: data?.heard ?? 0, told: data?.told ?? 0, owed: !!data?.owed }
     const epoch = data?.epoch ?? keys.secrets.length - 1
     const state = { landed: null, timer: null, stale: false, saved: Promise.resolve() }
+    state.shown = kept.heard
     const told = { prior: kept.told, seen: since, on: 0, sent: 0, check: 0 }
     const window = { pace: null, again: false, last: 0 }
     const track = {
@@ -142,6 +145,7 @@ class Pulse extends ReadyResource {
     if (!this.tracks.delete(id)) return
     this.byKey.delete(hex(track))
     this.lengths.delete(id)
+    this.queue.delete(track)
     this.replays.delete(track)
     this.unsure.delete(id)
     if (this._live) this.client.unsubscribe(track.keyPair.publicKey)
@@ -257,6 +261,7 @@ class Pulse extends ReadyResource {
     }
     if (bumped <= track.since) return
     track.due = Math.max(track.due, bumped)
+    this.queue.add(track)
     if (bumped < this.began && !this._admit(track)) return
     this._pump()
   }
@@ -283,14 +288,19 @@ class Pulse extends ReadyResource {
 
   _pump() {
     while (this.syncing.size < PULSE_SYNCS_AT_ONCE && !this.closing) {
-      let next = null
-      for (const track of this.tracks.values()) {
-        const due = !this.syncing.has(track) && track.due > track.since
-        if (due && (!next || track.due > next.due)) next = track
-      }
+      const next = this._pick()
       if (!next) return
       this._sync(next)
     }
+  }
+
+  _pick() {
+    let next = null
+    for (const track of this.queue) {
+      if (track.due <= track.since) this.queue.delete(track)
+      else if (!this.syncing.has(track) && (!next || track.due > next.due)) next = track
+    }
+    return next
   }
 
   async _sync(track) {
@@ -338,7 +348,11 @@ class Pulse extends ReadyResource {
     track.stale = false
     const { id, heard, told, owed, since, epoch } = track
     const row = { id, heard, told, owed, since, epoch }
-    track.saved = track.saved.then(() => set(this.me.local.pulses, row)).catch(this._report)
+    const moved = heard > track.shown
+    track.shown = heard
+    const tell = () => moved && this.me.emit('pulse', id, heard)
+    const saving = track.saved.then(() => set(this.me.local.pulses, row))
+    track.saved = saving.then(tell).catch(this._report)
   }
 
   async _end(track) {

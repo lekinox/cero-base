@@ -56,7 +56,11 @@ function hook(phase, ref, fn, { signal } = {}) {
   }
   const { kind } = store.refs[name]
   const writes = { action: [name], single: ['set', 'del'] }[kind] ?? ['put', 'set', 'del']
-  const run = (op) => fn(op, ctx.over({ ...op, refs: store.refs }))
+  const run = (op) =>
+    fn(
+      op,
+      contextOf(op, () => ctx.over({ ...op, refs: store.refs }))
+    )
   const mine = (op) => (kind === 'action' || op.name === name ? run(op) : undefined)
   const offs = writes.map((each) => store[phase](each, mine))
   const stop = () => offs.forEach((off) => off())
@@ -65,6 +69,16 @@ function hook(phase, ref, fn, { signal } = {}) {
     stop()
     unheard?.()
   }
+}
+
+const contexts = new WeakMap()
+
+function contextOf(op, make) {
+  if (contexts.has(op)) return contexts.get(op)
+  let made = null
+  const context = new Proxy({}, { get: (target, key) => (made ??= make())[key] })
+  contexts.set(op, context)
+  return context
 }
 
 export { before, after }

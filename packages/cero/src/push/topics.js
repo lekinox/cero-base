@@ -9,6 +9,7 @@ import { subscribe, can, inTurn, WRITE } from '@cero-base/core/utils'
 import { touched } from '../lib/changes.js'
 import { TOPICS_TABLE } from '../lib/constants.js'
 
+const heardBy = (me) => (err) => void (me.closing || me.onerror(err))
 const topical = (row) => !!row?.encryptionKey && ['in', 'joining'].includes(row.state ?? 'in')
 const topicOf = ({ key }) => b4a.toHex(crypto.discoveryKey(key))
 const shown = (row) => row && { id: row.id, handle: row.handle, type: row.type, name: row.name }
@@ -58,15 +59,15 @@ class Topics {
   }
 
   track(ctx) {
-    const heard = (err) => void (this.me.closing || this.me.onerror(err))
-    const follow = () => this.follow(ctx).catch(heard)
+    const follow = () => this.follow(ctx).catch(heardBy(this.me))
     const offs = [ctx.members, ctx.devices].map(({ name }) => touched(ctx.database, name, follow))
     follow()
-    return () => offs.forEach((off) => off()) ?? this._seal(ctx).catch(heard)
+    return () => offs.forEach((off) => off())
   }
 
-  _seal(ctx) {
-    return (this._turn = inTurn(this._turn, () => this._writers(ctx, true)))
+  seal(ctx) {
+    this._turn = inTurn(this._turn, () => this._writers(ctx, true))
+    return this._turn.catch(heardBy(this.me))
   }
 
   async _list() {

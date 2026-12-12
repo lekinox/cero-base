@@ -68,6 +68,7 @@ class SharedContext extends Context {
 
   _ready() {
     this.id ??= hid.encode(this.database.key)
+    this._stopWith(() => this.entry.me.topics.store.seal(this))
     this._stopWith(this.pair.takeInvites())
   }
 
@@ -146,17 +147,10 @@ function trackRemoved(ctx) {
   return () => offs.forEach((off) => off())
 }
 
-function left(me, id) {
-  return new Promise((resolve, reject) => {
-    const check = async () => {
-      if ((await get(me.handles, id)).data?.state === 'leaving') return
-      off()
-      resolve()
-    }
-    const off = touched(me.database, 'handles', () => check().catch(reject))
-    me.signal.addEventListener('abort', () => reject(CeroError.CLOSED('shared context')))
-    check().catch(reject)
-  })
+async function left(me, id) {
+  const gone = async () => (await get(me.handles, id)).data?.state !== 'leaving'
+  await until([me.database], gone, me.signal)
+  if (me.signal.aborted) throw CeroError.CLOSED('shared context')
 }
 
 function answering(ctx) {

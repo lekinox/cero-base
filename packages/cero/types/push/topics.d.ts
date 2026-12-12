@@ -29,8 +29,8 @@ declare class Topics {
         row: any;
     }>;
     follow(ctx?: any): any;
-    track(ctx: any): () => void | Promise<any>;
-    _seal(ctx: any): Promise<void>;
+    track(ctx: any): () => void;
+    seal(ctx: any): any;
     _list(): Promise<void>;
     _row(listed: any, have: any): Promise<void>;
     _write(op: any, row: any): Promise<void>;

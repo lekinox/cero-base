@@ -165,6 +165,53 @@ test('send: what is not an address says so', async (t) => {
   t.exception(() => send(me, 'not an address', 'hi'), /INVALID: 'not an address' is not an address/)
 })
 
+test('a watch read slowly hands over fewer items than there were writes, the newest last, and no change is lost', async (t) => {
+  const { ctx } = await device(t, await makeTestnet(t), 'alice')
+  const stream = watch(ctx.messages, { changes: true })
+  const reader = stream[Symbol.asyncIterator]()
+  const first = (await reader.next()).value
+  t.alike([first.data.length, first.reset], [0, true], 'the list as it stands first')
+
+  const written = Array.from({ length: 40 }, (_, i) => 'text ' + i)
+  for (const text of written) await put(ctx.messages, { text })
+  await waitFor(async () => (await get(ctx.messages)).data.length === 40)
+  const items = []
+  while (items.at(-1)?.data.length !== 40) items.push((await reader.next()).value)
+  t.ok(items.length < 40, 'it was not reading: ' + items.length + ' items for 40 writes')
+  const texts = items.flatMap((item) => item.changes.map(({ next }) => next.text))
+  t.alike(texts.sort(), written.sort(), 'and every change is in one of them, once')
+  stream.destroy()
+})
+
+test('hooks: one write builds the context its hooks share, and only once one reads it', async (t) => {
+  const testnet = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
+  const over = me.over
+  let built = 0
+  me.over = (database) => {
+    if ('row' in database) built++
+    return over.call(me, database)
+  }
+  const off = before(me.messages, (hook) => hook.row.text !== 'no')
+  await put(me.messages, { text: 'one' })
+  off()
+  t.is(built, 0, 'a hook that never reads its context builds none')
+
+  const given = new Map()
+  const read = (hook, ctx) => {
+    given.set(hook, [...(given.get(hook) ?? []), ctx])
+    return ctx.messages.name === 'messages'
+  }
+  before(me.messages, read)
+  before(me.messages, read)
+  await put(me.messages, { text: 'two' })
+  const shared = [...given.values()].every((all) => all.every((ctx) => ctx === all[0]))
+  t.ok(shared, 'the hooks of one write get one context')
+  t.is(built, given.size, 'built once for each write its hooks read')
+  delete me.over
+  await close(me)
+})
+
 test('a signal ends a watch and takes a hook off', async (t) => {
   const { ctx } = await device(t, await makeTestnet(t), 'alice')
   const stop = new AbortController()
