@@ -52,6 +52,8 @@ declare class SharedContexts {
     each(type: any, fn: any): () => void;
     _began(context: any): () => void;
     get contexts(): SharedContext[];
+    /** @param {string} id @returns {SharedContext | null} */
+    byId(id: string): SharedContext | null;
     serve(): Promise<void>;
     enter(type: any, { invite, timeout, ...opts }: {
         [x: string]: any;
@@ -62,7 +64,7 @@ declare class SharedContexts {
     _seated(type: any, id: any): Promise<boolean>;
     open(type: any, opts?: {}): Promise<any>;
     cancel(invite: any): Promise<boolean>;
-    arrive(context: any): void;
+    arrive(context: any): any;
     read(type: any, keys: any): Reader;
     markRemoved(context: any, out: any): Promise<void>;
     hold(type: any, opts?: {}): Promise<any>;

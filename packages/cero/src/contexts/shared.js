@@ -4,7 +4,6 @@ import hid from 'hypercore-id-encoding'
 import { Identity, Invite, CeroError } from '@cero-base/core'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import { Device } from '../lib/device.js'
-import { touched } from '../lib/changes.js'
 import { get, put, set, del } from '../operators/crud.js'
 import { create } from '../operators/create.js'
 import { join } from '../operators/join.js'
@@ -34,23 +33,22 @@ class SharedContext extends Context {
   }
 
   async _make() {
-    const { type } = this
-    const { me, spec } = this._options
-    let { writer, encryptionKey } = this._options
+    const { type, id } = this
+    let { me, spec, writer, encryptionKey } = this._options
     let key = null
     let epochs = null
 
-    if (this.id) {
-      const { data: row } = await get(me.handles, this.id)
-      if (!row?.encryptionKey) throw CeroError.UNKNOWN('shared context', this.id)
+    if (id) {
+      const { data: row } = await get(me.handles, id)
+      if (!row?.encryptionKey) throw CeroError.UNKNOWN('shared context', id)
       if (row.type !== type) throw CeroError.INVALID('not a ' + type)
       this.name = row.name ?? null
       this._joining = row.state === 'joining'
       ;({ key, encryptionKey } = row)
       if (row.epochs) epochs = c.decode(epochEntries, row.epochs)
       const keys = me.local['handle-keypairs']
-      const fresh = { ...Identity.randomKeyPair(), id: this.id }
-      const kept = (await get(keys, this.id)).data ?? (await put(keys, fresh)).data
+      const kept =
+        (await get(keys, id)).data ?? (await put(keys, { ...Identity.randomKeyPair(), id })).data
       writer = Device.keyPair(kept.secretKey)
     }
 
@@ -143,7 +141,7 @@ async function refused(ctx) {
 
 function trackRemoved(ctx) {
   const check = () => markRemoved(ctx).catch((err) => ctx.closing || ctx.onerror(err))
-  const offs = ['members', REFUSALS].map((name) => touched(ctx.database, name, check))
+  const offs = ['members', REFUSALS].map((name) => ctx.database.onUpdate(name, check))
   return () => offs.forEach((off) => off())
 }
 
@@ -180,7 +178,7 @@ function carry(ctx) {
   const onepoch = () => save().catch(quiet)
   const databases = [ctx.database, me.database]
   databases.forEach((database) => database.on('epoch', onepoch))
-  const unlearn = touched(me.database, 'handles', () => learn().catch(quiet))
+  const unlearn = me.database.onUpdate('handles', () => learn().catch(quiet))
   return () => databases.forEach((database) => database.off('epoch', onepoch)) || unlearn()
 }
 
@@ -229,6 +227,12 @@ class SharedContexts {
     return [...this._contexts.values()].filter((context) => context instanceof SharedContext)
   }
 
+  /** @param {string} id @returns {SharedContext | null} */
+  byId(id) {
+    const ctx = this._contexts.get(id)
+    return ctx instanceof SharedContext ? ctx : null
+  }
+
   async serve() {
     const { me } = this
     const serve = async ({ id, type }) => {
@@ -264,10 +268,8 @@ class SharedContexts {
 
   async _join(type, invite, timeout) {
     const { tasks } = this.me.device
-    const joining = join(this.me, invite, type)
-    joining.catch(() => {})
     try {
-      await within(joining, timeout, 'join')
+      await within(join(this.me, invite, type), timeout, 'join')
     } catch (err) {
       tasks.unheard(tasks.operations.join, ([given]) => given === invite)
       throw err
@@ -289,9 +291,7 @@ class SharedContexts {
   }
 
   async open(type, opts = {}) {
-    const context = await this.hold(type, opts)
-    context._arrive()
-    return context
+    return this.arrive(await this.hold(type, opts))
   }
 
   cancel(invite) {
@@ -300,6 +300,7 @@ class SharedContexts {
 
   arrive(context) {
     context._arrive()
+    return context
   }
 
   read(type, keys) {
@@ -347,7 +348,7 @@ class SharedContexts {
   }
 
   async shut(id) {
-    const open = [...this._live.keys()].filter((context) => context.id === id)
+    const open = this.live.filter((context) => context.id === id)
     await Promise.all(open.map((context) => context.close({ all: true })))
   }
 

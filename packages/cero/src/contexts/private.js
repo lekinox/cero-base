@@ -8,7 +8,6 @@ import { epochEntries } from '@cero-base/core/database/encryption'
 import { Device, refs } from '../lib/device.js'
 import { ME, TASKS_TABLE, SUSPEND_HANDOFF, SWAP_NEXT } from '../lib/constants.js'
 import { handoff } from '../lib/handoff.js'
-import { touched } from '../lib/changes.js'
 import { Tasks } from '../lib/tasks.js'
 import { join, resume } from '../operators/join.js'
 import { sweep } from '../operators/asks.js'
@@ -99,14 +98,14 @@ class PrivateContext extends Context {
   async _ready() {
     this.device.id = hid.encode(this.database.writerKey)
     await this.shared.serve()
-    const sync = () => this.sync().catch((err) => this.closing || this.onerror(err))
-    this._stopWith(touched(this.database, 'devices', sync))
-    const follow = () =>
-      this.topics.store.follow().catch((err) => this.closing || this.onerror(err))
-    this._stopWith(touched(this.database, 'handles', follow))
+    const report = (err) => this.closing || this.onerror(err)
+    const sync = () => this.sync().catch(report)
+    this._stopWith(this.database.onUpdate('devices', sync))
+    const follow = () => this.topics.store.follow().catch(report)
+    this._stopWith(this.database.onUpdate('handles', follow))
     follow()
-    const carry = () => resume(this).catch((err) => this.closing || this.onerror(err))
-    this._stopWith(touched(this.database, 'handles', carry))
+    const carry = () => resume(this).catch(report)
+    this._stopWith(this.database.onUpdate('handles', carry))
     carry()
     if (!this._setup) return
     const { name, isMobile, pairingTimeout: timeout } = this.device.options

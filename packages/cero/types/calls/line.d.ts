@@ -48,7 +48,7 @@ declare class Line extends Lanes {
     _key: any;
     _call: Call;
     _media: Media;
-    _offs: (() => any)[];
+    _offs: any[];
     constructor(calls: any, shared: any, device: any, stream: any, keyPair: any);
     _start(stream: any, keyPair: any): void;
     _wired(webrtc: any, stream: any): Media;

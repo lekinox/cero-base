@@ -4,7 +4,6 @@ import hid from 'hypercore-id-encoding'
 import Protomux from 'protomux'
 import { Identity } from '@cero-base/core'
 import { subscribe } from '@cero-base/core/utils'
-import { touched } from './changes.js'
 import { DEVICE_PROOF, NEARBY_PROTOCOL } from './constants.js'
 
 class Nearby {
@@ -20,7 +19,7 @@ class Nearby {
     me.device.on('link', (conn) => this._attach(conn) ?? tell())
     for (const conn of me.device.links) this._attach(conn)
     if (me.device.links.size) tell()
-    touched(me.database, 'profile', tell)
+    me.database.onUpdate('profile', tell)
   }
 
   async get() {

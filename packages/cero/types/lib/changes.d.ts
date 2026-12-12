@@ -14,5 +14,4 @@ declare function changedPart(held: any, rows: any): {
     drop: number;
     rows: any;
 };
-declare function touched(database: any, name: any, fn: any): () => any;
-export { Snapshots, changedPart, touched };
+export { Snapshots, changedPart };
