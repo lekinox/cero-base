@@ -61,7 +61,7 @@ for (const backend of backends) {
 
   test(`[${backend}] backend reports correct value`, async (t) => {
     const { storage } = await make(t, backend)
-    t.is(storage.backend, backend)
+    t.is(storage._backend, backend)
   })
 
   test(`[${backend}] store exposes a Corestore`, async (t) => {

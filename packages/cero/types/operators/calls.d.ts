@@ -53,9 +53,9 @@ declare function unshare(given: Line | Ref): Promise<void>;
  * @returns {Promise<void>}
  */
 declare function mute(lane: Ref, flag?: boolean): Promise<void>;
-declare const bridge: {
+declare const BRIDGE: {
     lane(line: any, name: any, on: any): Promise<void>;
     signal(line: any, id: any, port: any, data: any): any;
     level(line: any, loud: any): any;
 };
-export { dial, end, share, unshare, mute, bridge };
+export { dial, end, share, unshare, mute, BRIDGE };

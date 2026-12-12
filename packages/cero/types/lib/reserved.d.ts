@@ -1,1 +1,1 @@
-export declare const reserved: string[];
+export declare const RESERVED: string[];

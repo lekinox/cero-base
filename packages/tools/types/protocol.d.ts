@@ -7,7 +7,7 @@ export declare class Framed {
     stream: import("streamx").Duplex<import("streamx").DuplexEvents>;
     onMessage: (msg: unknown) => void;
     max: number;
-    buf: Uint8Array<ArrayBufferLike>;
+    _buf: Uint8Array<ArrayBufferLike>;
     /**
      * @param {import('streamx').Duplex} stream
      * @param {(msg: unknown) => void} onMessage

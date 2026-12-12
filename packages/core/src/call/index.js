@@ -30,7 +30,7 @@ class Link {
     /** @type {Map<number, Bridge>} By the other side's alias. */
     this.bridges = new Map()
     /** @type {Set<number>} This side's aliases in use. */
-    this.aliases = new Set()
+    this._aliases = new Set()
     /** @type {Set<string>} The ids of the bridges, in hex. */
     this.ids = new Set()
     this.last = ALIASES - 1
@@ -52,8 +52,8 @@ class Link {
   alias() {
     for (let i = 1; i <= ALIASES; i++) {
       const alias = (this.last + i) % ALIASES
-      if (this.aliases.has(alias)) continue
-      this.aliases.add(alias)
+      if (this._aliases.has(alias)) continue
+      this._aliases.add(alias)
       this.last = alias
       return alias
     }
@@ -61,10 +61,10 @@ class Link {
   }
 
   release(bridge) {
-    this.aliases.delete(bridge.alias)
+    this._aliases.delete(bridge.alias)
     this.ids.delete(bridge._key)
     this.bridges.delete(bridge.remote)
-    if (this.aliases.size === 0) {
+    if (this._aliases.size === 0) {
       this.stream.rawStream.off('message', this._onmessage)
       links.delete(this.stream)
     }
@@ -119,15 +119,15 @@ export class Bridge extends EventEmitter {
     this.remote = -1
     this.opened = false
     /** The other end routes this side's datagrams: media flows. */
-    this.routed = false
+    this._routed = false
     this.closed = false
     /** The local port media last came from; 0 before any. */
     this.sender = 0
     /** @type {import('udx-native/lib/socket.js')} */
-    this.socket = udx.createSocket()
-    this.socket.bind(0, HOST)
+    this._socket = udx.createSocket()
+    this._socket.bind(0, HOST)
     /** @type {number} The port to send media to. */
-    this.port = this.socket.address().port
+    this.port = this._socket.address().port
     /** @private */
     this._key = key
     /** @private */
@@ -147,14 +147,14 @@ export class Bridge extends EventEmitter {
     /** @private */
     this._onclose = () => this.close()
     link.ids.add(key)
-    this.socket.on('message', (datagram, { host, port }) => {
+    this._socket.on('message', (datagram, { host, port }) => {
       if (host !== HOST) return
       if (port !== this.sender) {
         this.sender = port
-        for (const queued of this._in) this.socket.trySend(queued, port, HOST)
+        for (const queued of this._in) this._socket.trySend(queued, port, HOST)
         this._in = []
       }
-      if (this.routed) this._forward(datagram)
+      if (this._routed) this._forward(datagram)
       else keep(this._out, datagram, DATAGRAMS)
     })
     stream.once('close', this._onclose)
@@ -187,7 +187,7 @@ export class Bridge extends EventEmitter {
   /** @returns {Promise<void>} Resolves once the socket is closed. */
   close() {
     if (this._closing) return this._closing
-    this._closing = this.socket.close().catch(safetyCatch)
+    this._closing = this._socket.close().catch(safetyCatch)
     this.closed = true
     this.stream.off('close', this._onclose)
     this._mux.unpair({ protocol: PROTOCOL, id: this.id })
@@ -227,7 +227,7 @@ export class Bridge extends EventEmitter {
         {
           encoding: c.none,
           onmessage: () => {
-            this.routed = true
+            this._routed = true
             for (const datagram of this._out) this._forward(datagram)
             this._out = []
           }
@@ -242,7 +242,7 @@ export class Bridge extends EventEmitter {
 
   /** @private */
   _inbound(datagram) {
-    if (this.sender) this.socket.trySend(datagram, this.sender, HOST)
+    if (this.sender) this._socket.trySend(datagram, this.sender, HOST)
     else keep(this._in, datagram, DATAGRAMS)
   }
 

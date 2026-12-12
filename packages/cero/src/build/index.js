@@ -13,7 +13,7 @@ import { CeroError } from '@cero-base/core/errors'
 
 import { NS } from '../lib/constants.js'
 import { extensionsOf } from '../extensions/index.js'
-import { reserved } from '../lib/reserved.js'
+import { RESERVED } from '../lib/reserved.js'
 import { t } from '../lib/spec.js'
 import * as internal from './internal.js'
 
@@ -48,7 +48,7 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
     for (const [k, v] of Object.entries(entries)) {
       if (v && v.kind === 'extend') {
         if (v.later) throw CeroError.INVALID(`'${k}' extends a builtin: ${LATER_HINT}`)
-        const type = internal.defs.main[k]?.type
+        const type = internal.DEFS.main[k]?.type
         if (!type) throw CeroError.INVALID(`'${k}' is not an extendable builtin`)
         if ('memberId' in v.fields) throw CeroError.INVALID(written('memberId', k))
         // app schema wins on field conflicts, extensions only add new fields
@@ -169,7 +169,7 @@ function compile(root, ns, scope = 'main', top = false) {
   for (const [name, node] of Object.entries(root)) {
     if (!node.kind || node.kind === 'extend') continue
     if (ctx.taken.refs.has(name)) throw CeroError.INVALID(`'${name}' is a builtin ref, rename it`)
-    if (name.startsWith('_') || reserved.includes(name)) {
+    if (name.startsWith('_') || RESERVED.includes(name)) {
       throw CeroError.INVALID(`'${name}' is taken by the handle or the client, rename it`)
     }
     if (node.kind === 'handle') {
@@ -191,7 +191,7 @@ function compile(root, ns, scope = 'main', top = false) {
 
 // a field a builtin gains through t.extend is declared like its own
 function extendBuiltins(refs, extend) {
-  for (const [name, { type }] of Object.entries(internal.defs.main)) {
+  for (const [name, { type }] of Object.entries(internal.DEFS.main)) {
     if (extend[type]) internal.declare(refs[name], extend[type])
   }
 }
@@ -218,9 +218,9 @@ function register(name, node, ctx) {
   if (!collection && kind !== 'single' && kind !== 'action') return
   const fields = internal.fields(node.fields)
   if (collection) {
-    const field = internal.base.find((f) => f.name in node.fields)
+    const field = internal.BASE.find((f) => f.name in node.fields)
     if (field) throw CeroError.INVALID(written(field.name, name))
-    fields.unshift(...internal.base)
+    fields.unshift(...internal.BASE)
   } else if (kind === 'single' && 'memberId' in node.fields) {
     throw CeroError.INVALID(written('memberId', name))
   }
@@ -369,7 +369,7 @@ function declared({ things, meta }, extend, types) {
     if (ref.kind === 'handle') out.push({ label: `'${name}'`, since: ref.since, mark: false })
   }
   for (const [type, fields] of Object.entries(extend)) {
-    const ref = Object.keys(internal.defs.main).find((k) => internal.defs.main[k].type === type)
+    const ref = Object.keys(internal.DEFS.main).find((k) => internal.DEFS.main[k].type === type)
     for (const [f, m] of Object.entries(fields)) {
       const mark = m.later === true
       out.push({

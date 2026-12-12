@@ -7,7 +7,7 @@ import { PrivateContext } from '../contexts/private.js'
 import * as operators from '../operators/index.js'
 import { peek } from '../operators/peek.js'
 import { Lanes } from '../calls/lanes.js'
-import { bridge } from '../operators/calls.js'
+import { BRIDGE } from '../operators/calls.js'
 import { TASKS_TABLE, RPC_VERBS } from '../lib/constants.js'
 import { changedPart } from '../lib/changes.js'
 
@@ -23,7 +23,7 @@ import { changedPart } from '../lib/changes.js'
  * @property {boolean} [isMobile]
  * @property {(err: Error) => void} [onerror]
  */
-const RUN = { ...operators, ...bridge }
+const RUN = { ...operators, ...BRIDGE }
 
 class Server extends RPCServer {
   constructor(ipc, spec, { storage, onerror = console.error, ...options } = {}) {
@@ -33,7 +33,7 @@ class Server extends RPCServer {
     this.options = options
     this.onerror = onerror
     this.me = null
-    this.starting = null
+    this._starting = null
     this.contexts = new Map()
     this.held = new Map()
     this.streams = new Set()
@@ -65,23 +65,23 @@ class Server extends RPCServer {
 
   async _close() {
     this.stop.abort()
-    await this.starting?.catch(() => {})
+    await this._starting?.catch(() => {})
     await this._becoming?.catch(() => {})
     await this.me?.close()
     await super._close()
   }
 
   _start(how) {
-    const onerror = (err) => this._report(err)
-    const options = { ...this.options, ...how, onerror, signal: this.stop.signal }
+    const onError = (err) => this._report(err)
+    const options = { ...this.options, ...how, onerror: onError, signal: this.stop.signal }
     const launched = PrivateContext.launch(this.storage, this.spec, options)
     const starting = launched.then((me) => this._adopt(me))
-    starting.catch(() => this.starting === starting && (this.starting = null))
-    return (this.starting = starting)
+    starting.catch(() => this._starting === starting && (this._starting = null))
+    return (this._starting = starting)
   }
 
   async _as({ phrase, invite, onpairing } = {}) {
-    const held = this.starting
+    const held = this._starting
     const how = { phrase, invite, onpairing, ...(invite && { replyTimeout: 0 }) }
     await (held ?? this._start(how))
     if (held && phrase != null) this._becoming = operators.restore(this.me, phrase)
@@ -191,12 +191,14 @@ class Server extends RPCServer {
 
   _link(stream) {
     this._follow(stream, this.streams)
-    const onpairing = (request) => stream.write({ request })
+    const onPairing = (request) => stream.write({ request })
     const linked = (identity) => {
       stream.write({ request: '', ...identity })
       stream.end()
     }
-    const linking = this._asked(() => this._as({ invite: stream.data.invite, onpairing }))
+    const linking = this._asked(() =>
+      this._as({ invite: stream.data.invite, onpairing: onPairing })
+    )
     linking.then(linked, (err) => fail(stream, err))
   }
 

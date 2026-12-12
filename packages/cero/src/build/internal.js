@@ -5,7 +5,7 @@ import * as schemas from './schemas.js'
 // internal refs by scope; kind defaults to collection
 export const { contract } = schemas
 
-export const defs = {
+export const DEFS = {
   main: {
     members: { type: 'member' },
     devices: { type: 'device' },
@@ -32,7 +32,7 @@ export const defs = {
 }
 
 // the fields Cero writes on every collection row, ahead of the app's
-export const base = [
+export const BASE = [
   { name: 'id', type: 'string', required: true },
   { name: 'memberId', type: 'string', required: false },
   { name: 'index', type: 'uint', required: false },
@@ -116,7 +116,7 @@ export function types(scope, extend = {}) {
  */
 export function refs(ns, scope) {
   return Object.fromEntries(
-    Object.entries(defs[scope]).map(([name, def]) => [
+    Object.entries(DEFS[scope]).map(([name, def]) => [
       name,
       {
         kind: def.kind || 'collection',
@@ -153,7 +153,7 @@ export function declare(ref, fields) {
  */
 // frozen once an app ships: collections number by position, so a new one goes after the app's
 export function collections(ns, scope) {
-  const out = Object.entries(defs[scope]).map(([name, def]) => ({
+  const out = Object.entries(DEFS[scope]).map(([name, def]) => ({
     name,
     schema: `@${ns}/${def.type}`,
     key: def.kind === 'single' ? [] : ['id']
@@ -187,7 +187,7 @@ export function added(ns) {
  * @returns {Array<{ name: string, collection: string, key: string[] }>}
  */
 export function indexes(ns, scope) {
-  return Object.entries(defs[scope]).flatMap(([name, def]) =>
+  return Object.entries(DEFS[scope]).flatMap(([name, def]) =>
     Object.entries(def.indexes || {}).map(([idx, key]) => ({
       name: `${name}-${idx}`,
       collection: `@${ns}/${name}`,
@@ -205,7 +205,7 @@ export function dispatches(ns) {
   return [
     { name: 'add-writer', requestType: `@${ns}/writer` },
     { name: 'del-writer', requestType: `@${ns}/writer` },
-    ...Object.values(defs.main).flatMap(({ type }) => [
+    ...Object.values(DEFS.main).flatMap(({ type }) => [
       { name: `add-${type}`, requestType: `@${ns}/${type}` },
       { name: `set-${type}`, requestType: `@${ns}/${type}` },
       { name: `del-${type}`, requestType: `@${ns}/del-by-id` }

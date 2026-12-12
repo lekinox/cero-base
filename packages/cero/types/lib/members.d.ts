@@ -1,6 +1,6 @@
 import { Pairing } from '@cero-base/core';
 declare class Members extends Pairing {
-    context: any;
+    _context: any;
     _looks: Map<any, any>;
     _watching: Set<any>;
     _turn: number;
@@ -25,5 +25,5 @@ declare class Members extends Pairing {
     _drop(row: any): Promise<void>;
 }
 declare function promised(ctx: any, id: any): Promise<any>;
-declare function supportsAction(database: any, action: any): Promise<boolean>;
-export { Members, promised, supportsAction };
+declare function supports(database: any, action: any): Promise<boolean>;
+export { Members, promised, supports };

@@ -53,8 +53,8 @@ export class Storage extends ReadyResource {
 
     this.dir = dir
     this.spec = spec
-    this.backend = backend
-    this.storageKey = storageKey || null
+    this._backend = backend
+    this._storageKey = storageKey || null
     this.ns = spec.meta?.ns || 'cero'
     this.refs = spec.meta?.refs || {}
     /** @private @type {Map<string, Ref>} */
@@ -89,15 +89,15 @@ export class Storage extends ReadyResource {
       this.store = new Corestore(this.root, { manifestVersion: 2 })
       await this.store.ready()
     }
-    if (this.backend === ROCKS) {
+    if (this._backend === ROCKS) {
       if (!this.root) {
         throw CeroError.INVALID('rocks backend requires a root storage, not store-only')
       }
       this.db = HyperDB.rocks(this.root.rocks.columnFamily(this._cf), this.spec.database)
     } else {
       const session = this.store.session()
-      const core = session.get({ name: 'local', encryption: this.storageKey })
-      const bee = new Hyperbee2(session, { core, encryption: this.storageKey, autoUpdate: true })
+      const core = session.get({ name: 'local', encryption: this._storageKey })
+      const bee = new Hyperbee2(session, { core, encryption: this._storageKey, autoUpdate: true })
       this.db = HyperDB.bee(bee, this.spec.database, { autoUpdate: true })
     }
     await this.db.ready()

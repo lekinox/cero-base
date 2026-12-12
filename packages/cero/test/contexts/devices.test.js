@@ -22,7 +22,7 @@ async function seated(t, launch = {}) {
   return { laptop, phone, room, mine }
 }
 
-const toldIn = async (database, id) =>
+const keysOf = async (database, id) =>
   (await database.getMember(id))?.keys ?? { removed: [], standing: [] }
 const texts = async (ctx) => (await get(ctx.messages)).data.map((row) => row.text).sort()
 
@@ -110,7 +110,7 @@ test('each one open is told once, with the device out and the one that stands, a
 
   await del(phone.devices, laptop.device.id)
   for (const room of rooms) {
-    const told = await toldIn(room.database, phone.identity.id)
+    const told = await keysOf(room.database, phone.identity.id)
     t.alike(told.removed, [out], 'the key taken out')
     t.alike(told.standing, [phone.identity.device.publicKey], 'and the one that stands')
   }
@@ -145,7 +145,7 @@ test('a removal that arrives from another device of yours tells the ones open he
   const room = await open(laptop.team, { name: 'lab' })
 
   await del(phone.devices, tablet.device.id)
-  await waitFor(async () => (await toldIn(room.database, laptop.identity.id)).standing.length === 2)
+  await waitFor(async () => (await keysOf(room.database, laptop.identity.id)).standing.length === 2)
   t.pass('told by the device that has it open, with both that stand')
   await Promise.all([tablet, laptop, phone].map(close))
 })
@@ -196,7 +196,7 @@ test('one made after you took a device out holds that from the start, and is not
   await del(phone.devices, laptop.device.id)
 
   const room = await open(phone.team, { name: 'after' })
-  const told = await toldIn(room.database, phone.identity.id)
+  const told = await keysOf(room.database, phone.identity.id)
   t.alike(told.removed, [laptop.identity.device.publicKey], 'it holds who is out')
   // counted by the write itself: an extension may write to the room meanwhile
   const { call } = Database.prototype
@@ -226,7 +226,7 @@ test('one made after you took a device out, of a type that cannot hold that yet,
 
   const made = await open(phone.team, { name: 'after' })
   t.alike(
-    await toldIn(made.database, phone.identity.id),
+    await keysOf(made.database, phone.identity.id),
     { removed: [], standing: [] },
     'with nothing told'
   )
@@ -271,7 +271,7 @@ test('in one you only read, a device of yours with no seat there tells it with a
   t.absent(mine.database.writable, 'a reader, with no seat')
 
   await del(phone.devices, laptop.device.id)
-  const told = async () => (await toldIn(room.database, phone.identity.id)).removed
+  const told = async () => (await keysOf(room.database, phone.identity.id)).removed
   await waitFor(async () => (await told()).length === 1)
   t.alike(await told(), [laptop.identity.device.publicKey], 'she reads who he took out')
   await Promise.all([laptop, phone, alice].map(close))
@@ -291,7 +291,7 @@ test('taken out while one with others in it is closed: the pass keeps it open un
   await waitFor(async () => (await get(phone.local['handle-keypairs'], room.id)).data.told)
   t.pass('marked, so she had it before it was let go')
   t.is(
-    (await toldIn(room.database, phone.identity.id)).removed.length,
+    (await keysOf(room.database, phone.identity.id)).removed.length,
     1,
     'and she reads who he took out'
   )

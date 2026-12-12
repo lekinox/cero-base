@@ -72,7 +72,7 @@ function mute(lane, flag = true) {
   return toggle(lane, !flag)
 }
 
-const bridge = {
+const BRIDGE = {
   lane(line, name, on) {
     return lined(line).lane(name, on)
   },
@@ -100,4 +100,4 @@ function present(given, stream) {
   return line.share(screen ? 'screen' : 'camera', stream)
 }
 
-export { dial, end, share, unshare, mute, bridge }
+export { dial, end, share, unshare, mute, BRIDGE }

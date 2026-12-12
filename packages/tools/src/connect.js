@@ -30,7 +30,7 @@ export class Session {
     this.stream = stream
     this.token = token || null
     /** @type {Map<number, { resolve: (value: unknown) => void, reject: (err: Error) => void }>} */
-    this.pending = new Map()
+    this._pending = new Map()
     /** @type {Map<number, import('streamx').Readable>} */
     this.streams = new Map()
     this.seq = 0
@@ -103,10 +103,10 @@ export class Session {
   // fail in-flight requests and end live streams
   /** @private */
   _onclose() {
-    for (const { reject } of this.pending.values()) {
+    for (const { reject } of this._pending.values()) {
       reject(new TapError('connection closed', 'CLOSED'))
     }
-    this.pending.clear()
+    this._pending.clear()
     for (const r of this.streams.values()) r.push(null)
     this.streams.clear()
   }
@@ -124,9 +124,9 @@ export class Session {
       }
       return
     }
-    const p = this.pending.get(msg.id)
+    const p = this._pending.get(msg.id)
     if (!p) return
-    this.pending.delete(msg.id)
+    this._pending.delete(msg.id)
     if (msg.ok === false) p.reject(new TapError(msg.error, msg.code))
     else p.resolve(msg.data)
   }
@@ -145,7 +145,7 @@ export class Session {
   _request(method, fields) {
     return new Promise((resolve, reject) => {
       const id = this._newId()
-      this.pending.set(id, { resolve, reject })
+      this._pending.set(id, { resolve, reject })
       this._send({ id, method, ...fields })
     })
   }

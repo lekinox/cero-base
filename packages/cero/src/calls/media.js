@@ -17,7 +17,7 @@ export const LOUDEST = STEPS.length
  * offer, and from a drop. A lost offer or answer heals at the first. How often this device's
  * microphone is read, and how long its level stays at 1 after its last loud reading.
  */
-export const durations = { deadline: 5000, grace: 2000, sample: 100, hold: 500 }
+export const DURATIONS = { deadline: 5000, grace: 2000, sample: 100, hold: 500 }
 
 /**
  * @typedef {object} Bindings  The WebRTC a line's media runs on: `react-native-webrtc`, or a window's own.
@@ -66,10 +66,10 @@ export class Media {
   constructor(webrtc, { send, onchange, onerror, onlevel }) {
     this.webrtc = webrtc
     /** @type {MediaStream | null} The camera and microphone. */
-    this.camera = null
+    this._camera = null
     /** @type {MediaStream | null} */
     this.screen = null
-    this.muted = { audio: false, video: false }
+    this._muted = { audio: false, video: false }
     this.closed = false
     /** @private */
     this._send = send
@@ -150,10 +150,10 @@ export class Media {
 
   /** @param {MediaStream | null} stream  The camera and microphone, or none. */
   share(stream) {
-    this.camera = stream
+    this._camera = stream
     // a mute holds on the new tracks; one the app turned off is never turned on here, only by an unmute
     for (const lane of ['audio', 'video']) {
-      if (this.muted[lane]) for (const track of tracks(stream, lane)) track.enabled = false
+      if (this._muted[lane]) for (const track of tracks(stream, lane)) track.enabled = false
     }
     for (const conn of this._conns.values()) this._attach(conn, [0, 1])
     this._listen()
@@ -170,8 +170,8 @@ export class Media {
    * @param {boolean} on
    */
   lane(lane, on) {
-    this.muted[lane] = !on
-    for (const track of tracks(this.camera, lane)) track.enabled = on
+    this._muted[lane] = !on
+    for (const track of tracks(this._camera, lane)) track.enabled = on
     for (const conn of this._conns.values()) this._attach(conn, [LANES.indexOf(lane)])
     this._listen()
   }
@@ -207,7 +207,7 @@ export class Media {
       conn.lanes = KINDS.map((kind) => pc.addTransceiver(kind, { direction: 'sendrecv' }))
       this._attach(conn, [0, 1, 2])
       this._turn(conn, () => this._describe(conn, () => pc.createOffer()))
-      this._due(conn, durations.deadline)
+      this._due(conn, DURATIONS.deadline)
     }
     this._onchange()
     return conn
@@ -259,7 +259,7 @@ export class Media {
   _track(lane) {
     if (!this._row?.[lane]) return null
     if (lane === 'screen') return tracks(this.screen, 'video')[0] ?? null
-    return this.muted[lane] ? null : (tracks(this.camera, lane)[0] ?? null)
+    return this._muted[lane] ? null : (tracks(this._camera, lane)[0] ?? null)
   }
 
   // not connected by then, the side that offers starts over, and the other rebuilds on its offer
@@ -281,7 +281,7 @@ export class Media {
     }
     if (state === 'connected') clearTimeout(conn.timer)
     if (state === 'disconnected' && conn.offerer && !conn.closed) {
-      this._due(conn, durations.grace)
+      this._due(conn, DURATIONS.grace)
     }
     if (conn.pc.connectionState === 'connected' && !conn.streams) {
       const [audio, video, screen] = conn.lanes.map((transceiver) => transceiver.receiver.track)
@@ -307,7 +307,7 @@ export class Media {
       if (from) await this._hear(from)
       this._sampling = null
       this._listen()
-    }, durations.sample)
+    }, DURATIONS.sample)
   }
 
   // this device's microphone as one connection sends it: its audio sender, else the connection
@@ -341,7 +341,7 @@ export class Media {
     if (heard) this._loud = this._round
     // up at once, down a step a reading, and 1 through the hold before 0
     let level = Math.max(heard, this._level - 1)
-    if (!level && this._round - this._loud < Math.ceil(durations.hold / durations.sample)) level = 1
+    if (!level && this._round - this._loud < Math.ceil(DURATIONS.hold / DURATIONS.sample)) level = 1
     this._say(level)
   }
 

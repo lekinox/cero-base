@@ -1,11 +1,11 @@
 import ReadyResource from 'ready-resource';
 declare class Tasks extends ReadyResource {
-    table: any;
+    _table: any;
     operations: {};
     resolve: any;
     release: () => void;
     onerror: any;
-    running: Map<any, any>;
+    _running: Map<any, any>;
     _paused: any;
     _saving: Set<any>;
     static operations: {};
