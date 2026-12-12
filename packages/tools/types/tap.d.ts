@@ -38,7 +38,7 @@ export type StatsSample = {
  * serves a read-only inspection.
  *
  * @param {{ port?: number, host?: string, token?: string | false, bufferSize?: number, sampleInterval?: number, redact?: ((ref: string, row: Record<string, unknown>) => Record<string, unknown>) | { fields?: string[], match?: (key: string, value: unknown, path: string) => boolean, deny?: RegExp | false }, transport?: { accept(handler: (stream: object) => void): void } }} [opts]
- * @returns {{ setup(me: object): () => void }}
+ * @returns {{ setup(me: object): () => void, open(ctx: object): () => void }}
  */
 export declare function devtools(opts?: {
     port?: number;
@@ -56,4 +56,5 @@ export declare function devtools(opts?: {
     };
 }): {
     setup(me: object): () => void;
+    open(ctx: object): () => void;
 };

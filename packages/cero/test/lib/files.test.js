@@ -1,0 +1,200 @@
+import test from 'brittle'
+import b4a from 'b4a'
+import { cero } from '../../src/index.js'
+import {
+  put,
+  get,
+  set,
+  del,
+  open,
+  close,
+  invite,
+  watch,
+  rotate
+} from '../../src/operators/index.js'
+import { makeTestnet, spec, waitFor, joined } from '../utils.js'
+import { Files } from '../../src/lib/files.js'
+import { fetch } from '../../../core/test/helpers/index.js'
+
+// what its url on this device gives
+async function bytes(url) {
+  const res = await fetch(url)
+  return res.status === 200 ? b4a.from(await res.arrayBuffer()) : null
+}
+
+test('files: put keeps the bytes and gives back the file, with a url served on this device; get and watch read it', async (t) => {
+  const testnet = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
+  const seen = []
+  const stream = watch(me.files)
+  stream.on('data', ({ data }) => seen.push(data))
+
+  const data = b4a.from('a tiny png')
+  const { data: file } = await put(me.files, { data, type: 'image/png', name: 'pic.png' })
+  t.alike([file.name, file.type, file.size], ['pic.png', 'image/png', data.byteLength])
+  t.alike(await bytes(file.url), data, 'its url gives the bytes')
+
+  const { data: row } = await get(me.files, file.id)
+  t.alike([row.id, row.name, row.url], [file.id, 'pic.png', file.url], 'its row is the file')
+  t.is((await get(me.files)).data[0].url, file.url, 'and a list reads each with its url')
+  await waitFor(() => seen.at(-1)?.[0]?.url === file.url)
+  t.pass('a watch too')
+
+  await del(me.files, file.id)
+  t.is((await get(me.files, file.id)).data, null, 'taken out, it is listed no more')
+  stream.destroy()
+  t.ok(me.device.served.size, 'this device serves what it holds the key of')
+  await close(me)
+  t.is(me.device.served.size, 0, 'and nothing once its context closed')
+})
+
+test('files: someone else in a shared context reads a file put there, by its url on their own device', async (t) => {
+  const { alice, bob, room, theirs } = await joined(t)
+  const data = b4a.from('shared bytes')
+  const { data: file } = await put(room.files, { data, type: 'text/plain' })
+
+  const his = await waitFor(async () => (await get(theirs.files, file.id)).data)
+  t.not(his.url, file.url, 'his own device serves it')
+  await waitFor(async () => b4a.equals((await bytes(his.url)) ?? b4a.alloc(0), data))
+  t.pass('and gives him the bytes')
+  await close(bob)
+  await close(alice)
+})
+
+test('files: a type that is no printable text is INVALID, and a reader adds none', async (t) => {
+  const testnet = await makeTestnet(t)
+  const opts = { bootstrap: testnet.bootstrap }
+  const alice = await cero(await t.tmp(), spec, opts)
+  const bob = await cero(await t.tmp(), spec, opts)
+  const room = await open(alice.team, { name: 'Builders' })
+  const theirs = await open(bob.team, { invite: await invite(room, { role: 'reader' }) })
+  const data = b4a.from('x')
+
+  await t.exception(put(room.files, { data, type: 'text/é' }), /INVALID/)
+  t.is((await get(room.files)).data.length, 0, 'nothing was listed')
+  await t.exception(put(theirs.files, { data, type: 'text/plain' }))
+  await close(bob)
+  await close(alice)
+})
+
+test('files: a field that is a file reads as the file, from get and from watch', async (t) => {
+  const testnet = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
+  const data = b4a.from('me.png')
+  const { data: file } = await put(me.files, { data, type: 'image/png' })
+
+  await set(me.settings, { theme: 'dark', picture: file.id })
+  const { picture } = (await get(me.settings)).data
+  t.alike(
+    [picture.id, picture.type, picture.size, picture.url],
+    [file.id, 'image/png', 6, file.url]
+  )
+  await waitFor(async () => b4a.equals((await bytes(picture.url)) ?? b4a.alloc(0), data))
+  t.pass('and its url gives the bytes')
+
+  const stream = watch(me.settings)
+  const first = await new Promise((resolve) => stream.once('data', resolve))
+  t.is(first.data.picture.url, file.url, 'a watch reads it so too')
+  stream.destroy()
+  await set(me.settings, { picture: null })
+  t.is((await get(me.settings)).data.picture, null, 'a field with no file reads as none')
+  await close(me)
+})
+
+test('files: a file someone named in a row is served to the others who read that row', async (t) => {
+  const { alice, bob, room, theirs } = await joined(t)
+  const data = b4a.from('cover.png')
+  const { data: file } = await put(room.files, { data, type: 'image/png' })
+  const { data: note } = await put(room.notes, { text: 'look', cover: file.id })
+
+  const his = await waitFor(async () => (await get(theirs.notes, note.id)).data)
+  t.is(his.cover.id, file.id, 'he reads the field as the file')
+  await waitFor(async () => b4a.equals((await bytes(his.cover.url)) ?? b4a.alloc(0), data))
+  t.pass('and his device serves it, though he never read the list of files')
+  await close(bob)
+  await close(alice)
+})
+
+test('files: after a rotation a new file is kept under the new key, and the others read it and the ones from before', async (t) => {
+  const { alice, bob, room, theirs } = await joined(t)
+  const read = async (id) => {
+    const { data: row } = await get(theirs.files, id)
+    return row ? bytes(row.url) : null
+  }
+  const arrived = (id, data) =>
+    waitFor(async () => b4a.equals((await read(id)) ?? b4a.alloc(0), data))
+  const [before, after] = [b4a.from('before the rotation'), b4a.from('after it')]
+
+  const { data: old } = await put(room.files, { data: before, type: 'text/plain' })
+  await arrived(old.id, before)
+  await rotate(room)
+  await waitFor(() => theirs.database.keyring.seq === 1)
+  const { data: fresh } = await put(room.files, { data: after, type: 'text/plain' })
+  t.ok(
+    (await get(room.files, fresh.id)).data.stamp,
+    'a file after the rotation names the key it is kept under'
+  )
+
+  await arrived(fresh.id, after)
+  t.pass('someone else reads the new one')
+  const base = theirs.database.encryptionKey
+  const keys = [...bob.device.served.values()]
+  t.ok(
+    keys.some((key) => !b4a.equals(key, base)),
+    'under a key of its own, not the one from before'
+  )
+  await arrived(old.id, before)
+  t.pass('and still the one from before')
+  await close(bob)
+  await close(alice)
+})
+
+test('files: a watch that starts over after a prune forgets the rows it still waited to serve', (t) => {
+  const device = { pruned: 0, served: new Set() }
+  const files = new Files({ entry: { me: { device } }, database: { key: b4a.alloc(32) } })
+  const looked = []
+  files._resolve = (row, unserved) => {
+    looked.push(row)
+    unserved?.add(row)
+    return row
+  }
+  const read = files.resolving({ store: files })
+  read({ data: [{ id: 'gone' }] })
+  device.pruned++
+  read({ data: [] })
+  looked.length = 0
+  read({ data: [] })
+  t.alike(looked, [], 'one no longer there is looked at no more')
+})
+
+test('files: a read looks a file row up only until its file is served; a table with no file field is handed on', async (t) => {
+  const { alice, bob, room, theirs } = await joined(t)
+  const { data: file } = await put(room.files, { data: b4a.from('cover.png'), type: 'image/png' })
+  const { data: note } = await put(room.notes, { text: 'look', cover: file.id })
+  const his = await waitFor(async () => (await get(theirs.notes, note.id)).data)
+  await waitFor(async () => (await bytes(his.cover.url)) !== null)
+
+  const { database } = theirs
+  const read = database.get
+  const names = []
+  database.get = (name, query) => {
+    names.push(name)
+    return read.call(database, name, query)
+  }
+  await get(theirs.notes, note.id)
+  await get(theirs.notes)
+  database.get = read
+  t.ok(names.includes('notes'), 'the rows were read')
+  t.absent(names.includes('files'), 'and no file row, its file served already')
+
+  const item = { data: [{ id: 'm', text: 'hi' }] }
+  const { store } = theirs.files
+  t.is(
+    store.filed(theirs.messages, item),
+    item,
+    'a get of a table with no file field copies nothing'
+  )
+  t.is(store.resolving(theirs.messages)(item), item, 'nor does a watch of it')
+  await close(bob)
+  await close(alice)
+})

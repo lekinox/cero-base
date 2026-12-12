@@ -90,7 +90,7 @@ export class TapServer {
     const me = this.me
     const data = [
       { id: me.id, type: 'root' },
-      ...[...(me.children || [])].map((c) => ({ id: c.id, type: c.type || null }))
+      ...(me.shared?.contexts ?? []).map((c) => ({ id: c.id, type: c.type || null }))
     ]
     this._send({ id: req.id, ok: true, data })
   }
@@ -165,8 +165,8 @@ export class TapServer {
     const handle =
       req.handleId === me.id || !req.handleId
         ? me
-        : [...(me.children || [])].find((c) => c.id === req.handleId)
-    const info = handle?.spec?.meta?.refs?.[req.ref]
+        : (me.shared?.contexts ?? []).find((c) => c.id === req.handleId)
+    const info = handle?.database?.meta?.refs?.[req.ref]
     if (!handle || !info) throw new CodeError('UNKNOWN', `unknown ref '${req.ref}'`)
     return handle[req.ref]
   }

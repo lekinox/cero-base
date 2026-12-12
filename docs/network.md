@@ -190,7 +190,7 @@ with `subscribe(topic)`, `unsubscribe(topic)` and `on('push', fn)`.
 ```js
 // room: any room you have open
 await cero.activate(room) // the room on screen: ranked first
-await cero.deactivate(room) // ranked last: on the swarm only while a slot is spare
+await cero.activate(room, false) // ranked last: on the swarm only while a slot is spare
 ```
 
 Handles are ranked by their last update, from anyone, and opening one counts: the latest 8 search

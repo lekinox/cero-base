@@ -40,7 +40,7 @@ names by id, or every other member who may write without it. With a call going, 
 members too. The same room gives the same line until it closes; two rooms give two lines, so a
 device can be on two calls, and one call at a time is your app's rule to keep, if it wants one.
 `stream` is your camera and microphone, as your platform gives it: Cero never opens a camera, and
-never turns on a track you turned off; only `cero.unmute` turns a lane on. A kind the stream has
+never turns on a track you turned off; only `cero.mute(lane, false)` turns a lane on. A kind the stream has
 no track of turned on starts muted: the others see it so from the first moment. A
 reader cannot dial: `NOT_WRITABLE`. A room still at a version of your app from before calls has
 none yet: `UNSUPPORTED`, until an owner's or an admin's device on the new build opens it. `to` that is not a list of ids, or a `stream` that is no
@@ -88,7 +88,7 @@ everyone on the call.
 
 ```js
 await cero.mute(line.audio) // or line.video
-await cero.unmute(line.audio)
+await cero.mute(line.audio, false) // back on
 
 const screen = await navigator.mediaDevices.getDisplayMedia({ video: true })
 await cero.share(line.screen, screen) // beside the camera
@@ -132,7 +132,7 @@ further. Two ends at once end it once, and report nothing.
 A line keeps its room open until it closes. Closing the app with `cero.close(me)` leaves its calls
 first. A member who leaves the room, is removed from it or is made a reader, and a device removed
 from it, are off the call as the change lands, on every device.
-`cero.end`, `cero.mute`, `cero.unmute`, `cero.share` and `cero.unshare` on a closed line are
+`cero.end`, `cero.mute`, `cero.share` and `cero.unshare` on a closed line are
 `CLOSED`.
 
 ## Ring

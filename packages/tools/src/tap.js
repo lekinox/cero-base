@@ -24,10 +24,14 @@ import { loopback } from './transport.js'
  * serves a read-only inspection.
  *
  * @param {{ port?: number, host?: string, token?: string | false, bufferSize?: number, sampleInterval?: number, redact?: ((ref: string, row: Record<string, unknown>) => Record<string, unknown>) | { fields?: string[], match?: (key: string, value: unknown, path: string) => boolean, deny?: RegExp | false }, transport?: { accept(handler: (stream: object) => void): void } }} [opts]
- * @returns {{ setup(me: object): () => void }}
+ * @returns {{ setup(me: object): () => void, open(ctx: object): () => void }}
  */
 export function devtools(opts = {}) {
+  let follow = () => {}
   return {
+    open(ctx) {
+      return follow(ctx)
+    },
     setup(me) {
       const events = new Ring(opts.bufferSize ?? 1000)
       const sampler = new Sampler(me, opts.sampleInterval ?? 1000)
@@ -39,17 +43,15 @@ export function devtools(opts = {}) {
       const offs = []
       const servers = new Set()
 
-      const follow = (handle) => {
+      follow = (ctx) => {
         const push = (e) => events.push(redactor ? { ...e, row: redactor(e.name, e.row) } : e)
-        handle.store.on('apply', push)
-        const off = () => handle.store.off('apply', push)
+        ctx.database.on('apply', push)
+        const off = () => ctx.database.off('apply', push)
         offs.push(off)
-        if (handle !== me) handle.once('close', off)
+        return off
       }
 
       follow(me)
-      for (const child of me.children) follow(child)
-      me.on('handle', (child) => follow(child), { signal: me.signal })
 
       transport.accept((stream) => {
         const server = serve(stream, me, { events, stats: sampler, redact: redactor, token })

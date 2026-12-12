@@ -24,8 +24,8 @@ async function build(me, from, count) {
 
 // what the device holds open: cores some session still uses, and rooms
 function held(me) {
-  const cores = [...me.store.store.cores.map.values()].filter((core) => !core.gc).length
-  return { cores, rooms: me.children.size }
+  const cores = [...me.database.store.cores.map.values()].filter((core) => !core.gc).length
+  return { cores, rooms: me.shared.contexts.length }
 }
 
 async function launch(dir, opts) {
@@ -70,7 +70,7 @@ async function launch(dir, opts) {
 const [mode, dir, ...rest] = process.argv.slice(2)
 const testnet = await createTestnet(3)
 // a closed room is closed: none is kept open for a reopen
-const opts = { bootstrap: testnet.bootstrap, keepOpen: 0 }
+const opts = { bootstrap: testnet.bootstrap, maxIdleOpen: 0 }
 
 let me = null
 let result = null

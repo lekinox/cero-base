@@ -8,7 +8,7 @@ holds for every write.
 
 ## Write an extension
 
-An extension is `{ schema, setup }`, both optional. Its schema is folded into the build, and its
+An extension is `{ schema, setup, open }`, each optional. Its schema is folded into the build, and its
 setup runs with the root wherever `cero()` opens the data, on every device. A schema that is a
 function, `(types) => schema`, gets the names of the app's handle types, to add to each of them.
 
@@ -34,6 +34,23 @@ reopened, before it opens. The rules every hook follows are in
 `setup(me)` runs before the root opens, so its hooks see every write. An operator called inside
 it waits for the open, so `setup` may read and write, on a fresh identity too. `setup` may be
 async, a function it returns runs on close, and a throw makes `cero()` reject.
+
+`open(handle)` is the same for one handle: it runs each time a handle opens on this device,
+created, joined or loaded, before it opens, so a watch it starts misses nothing. A function it
+returns runs when that handle closes. It is not awaited.
+
+```js
+// typing.js
+import { cero } from '@cero-base/cero/extensions'
+
+export const typing = {
+  open(room) {
+    const stream = cero.watch(room.messages)
+    stream.on('data', ({ data }) => console.log(room.id, data.length))
+    return () => stream.destroy()
+  }
+}
+```
 
 ## Name them in the build
 
@@ -67,10 +84,10 @@ it is `null`.
 
 ## The two that ship
 
-| Extension       | Does                                                                                                                                                                                                                                                 |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `profileSync()` | Declares `profile: t.single({ name, avatar })` and copies it onto your row in `members` of every handle you are in, on open and on every change; a change reaches the handles closed on this device in the background, the most recently used first. |
-| `handleSync()`  | Copies a handle's own `profile` onto its row in your `handles` list, so a handle list shows names without opening the handles.                                                                                                                       |
+| Extension       | Does                                                                                                                                                                                                                   |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `profileSync()` | Declares `profile: t.single({ name, avatar })` and copies it onto your row in `members` of every handle you are in, on open and on every change; a change reaches the handles closed on this device in the background. |
+| `handleSync()`  | Copies a handle's own `profile` onto its row in your `handles` list, so a handle list shows names without opening the handles.                                                                                         |
 
 Both run when the build names no extensions, and neither writes when the row already matches.
 Drop one by naming a list without it, or both with `[]`.

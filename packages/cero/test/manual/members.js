@@ -23,7 +23,7 @@ const WRITERS = 5
 const now = () => Number(process.hrtime.bigint()) / 1e6
 const rss = () => process.memoryUsage().rss
 // the cores some session still uses
-const cores = (me) => [...me.store.store.cores.map.values()].filter((core) => !core.gc).length
+const cores = (me) => [...me.database.store.cores.map.values()].filter((core) => !core.gc).length
 
 // what a join leaves once its keys were read: the member, her device's seat and, at a rank that
 // writes, the device as a writer. Written by the room's own apply, a batch riding on a note the admin
@@ -63,7 +63,7 @@ async function admit(db, view, host, members) {
 
 async function build(me, seats, from, count, id) {
   const room = id ? await cero.open(me.team, { id }) : await cero.open(me.team, { name: 'members' })
-  const batches = admitting(room.store)
+  const batches = admitting(room.database)
   let member = null
   for (let done = 0; done < count; done += BATCH) {
     const ts = Date.now()
@@ -98,7 +98,7 @@ async function open(dir, opts, id, member) {
   const room = await cero.open(me.team, { id })
   const result = { open: now() - start }
   // the room's writers read into the device's topics row: a read before it ends waits for it
-  await me._indexing
+  await me.topics.store.follow()
   result.settled = now() - start
   result.rss = rss() - before
   result.cores = cores(me)
@@ -143,9 +143,9 @@ async function sync(dir, opts, invite) {
   await message(room, (text) => text === 'latest')
   const result = { sync: now() - start, rss: rss() - before, cores: cores(me) }
   // the next write is timed once the join has settled here: its request goes once the admin saw the keys read
-  const own = hid.encode(room.store.writerKey)
+  const own = hid.encode(room.database.writerKey)
   for await (const { data } of cero.watch(room.requests)) if (!data.some((r) => r.id === own)) break
-  await me._indexing
+  await me.topics.store.follow()
   result.settled = now() - start
   const { total } = await cero.get(room.members, { limit: 1, total: true })
   console.log(JSON.stringify({ ...result, members: total }))
@@ -173,7 +173,7 @@ if (mode === 'build') {
   ;({ me, ...result } = await sync(dir, opts, rest[1]))
 }
 // the pass over the changed rows has finished: the next launch has none to read
-await me._indexing
+await me.topics.store.follow()
 await me.close()
 await testnet?.destroy()
 console.log(JSON.stringify(result))
