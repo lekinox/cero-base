@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.11.0 (2026-12-12)
+
+### Refactoring
+
+- names by the code-style conventions (#142)
+- contexts, operators and tasks (#139)
+
+### Performance
+
+- batch Hyperjoin refreshes and streamline Core and Cero watches (#141)
+- speed up filtered reads and watch updates in Core and Cero (#140)
+
 ## 3.10.0 (2026-12-11)
 
 ### Bug Fixes
