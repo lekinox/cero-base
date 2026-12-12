@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.11.1 (2026-12-12)
+
+### Performance
+
+- reuse search results, watched filters and page totals in Core and Cero (#143)
+
 ## 3.11.0 (2026-12-12)
 
 ### Refactoring
