@@ -166,3 +166,35 @@ test('files: a watch that starts over after a prune forgets the rows it still wa
   read({ data: [] })
   t.alike(looked, [], 'one no longer there is looked at no more')
 })
+
+test('files: a read looks a file row up only until its file is served; a table with no file field is handed on', async (t) => {
+  const { alice, bob, room, theirs } = await joined(t)
+  const { data: file } = await put(room.files, { data: b4a.from('cover.png'), type: 'image/png' })
+  const { data: note } = await put(room.notes, { text: 'look', cover: file.id })
+  const his = await waitFor(async () => (await get(theirs.notes, note.id)).data)
+  await waitFor(async () => (await bytes(his.cover.url)) !== null)
+
+  const { database } = theirs
+  const read = database.get
+  const names = []
+  database.get = (name, query) => {
+    names.push(name)
+    return read.call(database, name, query)
+  }
+  await get(theirs.notes, note.id)
+  await get(theirs.notes)
+  database.get = read
+  t.ok(names.includes('notes'), 'the rows were read')
+  t.absent(names.includes('files'), 'and no file row, its file served already')
+
+  const item = { data: [{ id: 'm', text: 'hi' }] }
+  const { store } = theirs.files
+  t.is(
+    store.filed(theirs.messages, item),
+    item,
+    'a get of a table with no file field copies nothing'
+  )
+  t.is(store.resolving(theirs.messages)(item), item, 'nor does a watch of it')
+  await close(bob)
+  await close(alice)
+})

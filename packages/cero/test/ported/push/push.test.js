@@ -314,7 +314,7 @@ test('topics: a pass still waiting when the root closes does nothing and reports
   await queued
   t.alike(errors, [])
   await t.execution(
-    me.topics.store._seal({ opened: false }),
+    me.topics.store.seal({ opened: false }),
     'nor does the seal of a handle that never opened'
   )
 })

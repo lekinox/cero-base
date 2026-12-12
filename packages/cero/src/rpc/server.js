@@ -175,7 +175,10 @@ class Server extends RPCServer {
         const rows = Array.isArray(item.data) ? item.data : null
         const { start, drop, rows: data } = rows ? changedPart(held, rows) : { rows: item.data }
         held = rows ?? []
-        stream.write({ data: c.encode(c.any, { ...item, data }), total: 0, size: 0, start, drop })
+        const frame = { data: c.encode(c.any, { ...item, data }), total: 0, size: 0, start, drop }
+        if (stream.write(frame) !== false) return
+        live.pause()
+        stream.once('drain', () => live.resume())
       })
       live.once('close', () => stream.destroy())
       stream.on('close', () => live.destroy())

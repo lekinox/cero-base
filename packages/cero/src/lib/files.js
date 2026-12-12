@@ -33,7 +33,7 @@ class Files {
   }
 
   filed(ref, found) {
-    if (!found?.data) return found
+    if (!found?.data || !ref.store.refs?.[ref.name]?.files?.length) return found
     const one = (row) => this._filed(ref, row)
     return { ...found, data: Array.isArray(found.data) ? found.data.map(one) : one(found.data) }
   }
@@ -43,7 +43,7 @@ class Files {
     if (!fields?.length) return row
     const out = { ...row }
     for (const field of fields) {
-      this.get(this.ctx.files.name, out[field]).catch(() => {})
+      if (!this._serves(out[field])) this.get(this.ctx.files.name, out[field]).catch(() => {})
       out[field] = this.file(out[field])
     }
     return out
@@ -56,6 +56,7 @@ class Files {
   resolving(ref) {
     const { device } = this.ctx.entry.me
     const mine = ref.store === this
+    if (!mine && !ref.store.refs?.[ref.name]?.files?.length) return (found) => found
     const one = (row, unserved) => (mine ? this._resolve(row, unserved) : this._filed(ref, row))
     const unserved = new Set()
     let [held, out, pruned] = [[], [], device.pruned]
@@ -63,8 +64,8 @@ class Files {
       const list = Array.isArray(found?.data)
       if (!list) return found?.data ? { ...found, data: one(found.data) } : found
       if (pruned !== device.pruned) {
-        ;[held, out, pruned] = [[], [], device.pruned]
-        unserved.clear()
+        pruned = device.pruned
+        for (const row of held) unserved.add(row)
       }
       const part = changedPart(held, found.data)
       for (const row of held.slice(part.start, part.start + part.drop)) unserved.delete(row)
@@ -143,6 +144,13 @@ class Files {
     const { blobId, type } = decodeId(id)
     const url = this.ctx.entry.me.device.files.getLink(id)
     return { id, type, size: blobId.byteLength, url }
+  }
+
+  _serves(id) {
+    const { coreKey, blobId, type } = decodeId(id)
+    const { served } = this.ctx.entry.me.device
+    const entry = fileOf(coreKey, blobId, servedType(type) === type ? type : FILE_UNSERVED)
+    return served.has(b4a.toHex(coreKey)) || served.has(entry)
   }
 
   _resolve(row, unserved) {

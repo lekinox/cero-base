@@ -1,12 +1,11 @@
 import c from 'compact-encoding'
-import { Readable } from 'streamx'
 import { RPCClient } from '@cero-base/core/rpc'
 import { CeroError } from '@cero-base/core/errors'
 import { isOptions, inTurn } from '@cero-base/core/utils'
 import { Media, bindings } from '../calls/media.js'
 import { Lanes, media, muted } from '../calls/lanes.js'
 import * as operators from '../operators/index.js'
-import { withChanges } from '../lib/changes.js'
+import { Snapshots } from '../lib/changes.js'
 import { t, schema } from '../lib/spec.js'
 import { RPC_VERBS, CLIENT } from '../lib/constants.js'
 
@@ -248,16 +247,18 @@ const HERE = {
     if (!store) return remote(ctx, name, local, query)
     const source = store.watch(name)
     if (!query?.changes) return ctx.own(source)
-    const stream = new Readable({ predestroy: () => source.destroy() })
-    source.on('data', withChanges(stream))
+    const stream = new Snapshots({ changes: true, predestroy: () => source.destroy() })
+    source.on('data', (item) => stream.add(item))
     return ctx.own(stream)
   }
 }
 
 function remote(ctx, name, local = false, query) {
-  const asked = query === undefined ? null : c.encode(c.any, query)
+  const { changes, ...rows } = typeof query === 'object' ? { ...query } : {}
+  const plain = typeof query === 'object' && query ? rows : query
+  const asked = plain === undefined ? null : c.encode(c.any, plain)
   const wire = ctx[CLIENT].rpc.watch({ handle: ctx.id, ref: name, local, query: asked })
-  const stream = new Readable({ predestroy: () => wire.destroy() })
+  const stream = new Snapshots({ changes, predestroy: () => wire.destroy() })
   let list = []
   wire.on('data', ({ data, start, drop }) => {
     const item = c.decode(c.any, data)
@@ -265,7 +266,7 @@ function remote(ctx, name, local = false, query) {
       list = [...list.slice(0, start), ...item.data, ...list.slice(start + drop)]
       item.data = list.slice()
     }
-    stream.push(item)
+    stream.add(item)
   })
   wire.on('error', (err) => stream.destroy(err.code === 'CHANNEL_CLOSED' ? null : err))
   wire.on('close', () => stream.destroy())

@@ -32,12 +32,7 @@ async function device(t, testnet, service, { dir, ...opts } = {}) {
   })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
   const pulses = []
-  // what the 'pulse' event told: a row whose heard moved
-  cero.watch(me.local.pulses, { changes: true }).on('data', ({ changes, reset }) => {
-    for (const { prev, next } of reset ? [] : changes) {
-      if (next?.heard > (prev?.heard ?? 0)) pulses.push({ id: next.id, heard: next.heard })
-    }
-  })
+  me.on('pulse', (id, heard) => pulses.push({ id, heard }))
   // every handle opened, by a wake or the app
   const loads = []
   const load = me.shared.open.bind(me.shared)

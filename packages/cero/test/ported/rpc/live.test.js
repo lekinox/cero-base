@@ -287,3 +287,24 @@ test('live list: a file no key serves yet is tried again at the next snapshot, a
     'and the list holds each file once'
   )
 })
+
+test('live list: after a context closes, a write to a watched list of files crosses as the row it added', async (t) => {
+  const { me, client } = await openPair(t)
+  for (const name of ['a', 'b', 'c']) await put(client.files, text(name))
+  const seen = frames(client)
+  let files = null
+  const stream = watch(client.files)
+  t.teardown(() => stream.destroy())
+  stream.on('data', ({ data }) => (files = data))
+  await waitUntil(() => files?.length === 3)
+  const kept = files[0]
+  seen.open = true
+  const pruned = me.device.pruned
+  const team = await open(me.team, { name: 'team' })
+  await team.close({ all: true })
+  t.ok(me.device.pruned > pruned, 'a context closed')
+  await put(client.files, text('d'))
+  await waitUntil(() => files.length === 4)
+  t.alike(seen.list, [[3, 0, 1]], 'the new file alone crossed')
+  t.is(files[0], kept, 'a file that did not change is the same object for the app')
+})

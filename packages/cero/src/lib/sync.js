@@ -9,9 +9,11 @@ import { supports } from './members.js'
 import { get, set } from '../operators/crud.js'
 
 const has = (keys, key) => keys.some((other) => b4a.equals(other, key))
-const same = (a, b) => b4a.equals(a ?? b4a.alloc(0), b)
-const keysIn = (bytes = b4a.alloc(0)) =>
-  Array.from({ length: bytes.byteLength / 32 }, (_, i) => bytes.subarray(i * 32, i * 32 + 32))
+const same = (a, b) => b4a.equals(a ?? b4a.alloc(0), b ?? b4a.alloc(0))
+const keysIn = (bytes) =>
+  Array.from({ length: (bytes?.byteLength ?? 0) / 32 }, (_, i) =>
+    bytes.subarray(i * 32, i * 32 + 32)
+  )
 
 const syncs = new WeakMap()
 
@@ -154,6 +156,7 @@ class Sync {
     const { me } = this
     const { data: listed } = await get(me.handles, id)
     if (!listed?.encryptionKey) return true
+    const had = me.shared.contexts.some((ctx) => ctx.id === id)
     const ctx = await me.shared.hold(listed.type, { id, served: SYNC_WAIT })
     let told = false
     try {
@@ -167,7 +170,7 @@ class Sync {
       told = !removed.length || same(kept.told, mark)
       return told
     } finally {
-      await ctx.close({ idle: !told })
+      await ctx.close({ idle: had || !told })
     }
   }
 }

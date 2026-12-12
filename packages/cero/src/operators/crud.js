@@ -1,7 +1,6 @@
-import { Readable } from 'streamx'
 import { onAbort } from '@cero-base/core/utils'
 import { CeroError } from '@cero-base/core/errors'
-import { withChanges } from '../lib/changes.js'
+import { Snapshots } from '../lib/changes.js'
 import { HANDLE_ENDED } from '../lib/constants.js'
 
 /**
@@ -41,7 +40,8 @@ function watch(ref, query, { signal } = {}) {
   const byId = typeof query === 'string'
   const { changes, ...rows } = byId ? {} : { ...query }
   let source = null
-  const stream = new Readable({
+  const stream = new Snapshots({
+    changes,
     destroy(done) {
       source?.destroy()
       done(null)
@@ -50,9 +50,8 @@ function watch(ref, query, { signal } = {}) {
   const start = () => {
     if (stream.destroying) return
     source = ref.store.watch(...reading(ref, byId ? query : rows))
-    const push = changes ? withChanges(stream) : (item) => stream.push(item)
     const filing = ref.ctx?.files?.store.resolving?.(ref) ?? ((item) => item)
-    source.on('data', (item) => push(filing(item)))
+    source.on('data', (item) => stream.add(filing(item)))
     source.on('error', (err) => stream.destroy(err))
     source.on('close', () => stream.destroy())
   }

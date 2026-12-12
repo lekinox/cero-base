@@ -1,9 +1,34 @@
-function withChanges(stream) {
+import { Readable } from 'streamx'
+
+class Snapshots extends Readable {
+  constructor({ changes = false, ...opts } = {}) {
+    super(opts)
+    this.show = changes ? withChanges() : (item) => item
+    this.newest = null
+    this.wanted = false
+  }
+
+  _read(done) {
+    this.wanted = true
+    this.add(this.newest)
+    done(null)
+  }
+
+  add(item) {
+    this.newest = item
+    if (!this.wanted || !item || this.destroying) return
+    this.newest = null
+    this.wanted = this.push(this.show(item)) !== false
+  }
+}
+
+function withChanges() {
   let last = null
   return (item) => {
     const rows = [item.data].flat().filter((row) => row != null)
-    stream.push({ ...item, changes: changed(last ?? [], rows), reset: last === null })
+    const shown = { ...item, changes: changed(last ?? [], rows), reset: last === null }
     last = rows
+    return shown
   }
 }
 
@@ -34,4 +59,4 @@ function touched(database, name, fn) {
   return () => database.off('update', on)
 }
 
-export { withChanges, changedPart, touched }
+export { Snapshots, changedPart, touched }

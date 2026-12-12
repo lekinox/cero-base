@@ -35,6 +35,7 @@ declare class Files {
         size: number;
         url: any;
     };
+    _serves(id: any): any;
     _resolve(row: any, unserved: any): any;
 }
 export { Files };
