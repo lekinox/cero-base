@@ -2,6 +2,7 @@ import { profileSync, handleSync } from './sync.js';
 import { pulse } from './pulse.js';
 import { calls } from './calls.js';
 import { t, schema } from '../lib/spec.js';
+import * as operators from '../operators/shared.js';
 export type Extension = {
     name?: string;
     /**
@@ -40,7 +41,6 @@ declare const cero: {
     set: typeof import("../operators/crud.js").set;
     del: typeof import("../operators/crud.js").del;
     call: typeof import("../operators/crud.js").call;
-    dial: typeof import("../operators/calls.js").dial;
     tx: typeof import("../operators/tx.js").tx;
     supports: typeof import("../operators/supports.js").supports;
     before: typeof import("../operators/hooks.js").before;
@@ -62,10 +62,11 @@ declare const cero: {
     receive: typeof import("../operators/receive.js").receive;
     send: typeof import("../operators/mail.js").send;
     inbox: typeof import("../operators/mail.js").inbox;
-    end: typeof import("../operators/calls.js").end;
-    share: typeof import("../operators/calls.js").share;
-    unshare: typeof import("../operators/calls.js").unshare;
-    mute: typeof import("../operators/calls.js").mute;
+    dial: typeof import("../operators/calls.js").dial;
+    end: typeof operators.end;
+    share: typeof operators.share;
+    unshare: typeof operators.unshare;
+    mute: typeof operators.mute;
     t: {
         string: import("@cero-base/core").Prim;
         uint: import("@cero-base/core").Prim;
@@ -96,5 +97,5 @@ declare const cero: {
     };
     schema: typeof schema;
 };
-export { get, watch, put, set, del, call, dial, end, share, unshare, mute, tx, supports, before, after, open, close, suspend, resume, activate, nearby, invite, accept, deny, revoke, cancel, leave, rotate, phrase, receive, send, inbox } from '../operators/index.js';
+export * from '../operators/shared.js';
 export { bundled, extensionsOf, profileSync, handleSync, pulse, calls, t, schema, cero };

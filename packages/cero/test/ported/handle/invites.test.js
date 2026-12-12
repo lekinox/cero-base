@@ -753,11 +753,11 @@ test('seat: the one who made it leaves before she comes: the leaving waits for h
   const { a, b, general, plans } = await sharing(t)
   await b.me.close()
   await cero.invite(plans, { to: b.identity.id, from: general })
-  const held = plans.database.held.bind(plans.database)
+  const held = plans.database.waitHeld.bind(plans.database)
   const waiting = new Promise((resolve) => {
-    plans.database.held = () => {
-      resolve()
-      return held()
+    plans.database.waitHeld = (opts) => {
+      if (!opts?.applied) resolve()
+      return held(opts)
     }
   })
   await cero.leave(plans)

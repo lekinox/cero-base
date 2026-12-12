@@ -3,6 +3,9 @@ import { Readable } from 'streamx'
 
 import { ROLE_PERMS, RANK, WRITE, INVITE, ASSIGN, REMOVE } from './constants.js'
 import { CeroError } from './errors.js'
+import { coalesced } from './wait.js'
+
+export { inTurn } from './wait.js'
 
 export { filter, searchHit } from './query.js'
 export { WRITE, INVITE, ASSIGN, REMOVE } from './constants.js'
@@ -79,55 +82,22 @@ export function subscribe({ get, watch }) {
     }
   })
 
-  const emit = (data) => {
-    const snap = JSON.stringify(data)
-    if (snap === last) return
-    last = snap
-    stream.push(data)
-  }
-
-  let running = false
-  let dirty = false
-  const push = async () => {
-    if (stream.destroyed) return
-    if (running) {
-      dirty = true
-      return
-    }
-    running = true
+  const push = coalesced(async () => {
+    if (stream.destroying) return
     try {
-      do {
-        dirty = false
-        const data = await get()
-        if (stream.destroyed) return
-        emit(data)
-      } while (dirty)
-    } catch (e) {
-      stream.destroy(e)
-    } finally {
-      running = false
+      const data = await get()
+      if (stream.destroying) return
+      const snap = JSON.stringify(data)
+      if (snap === last) return
+      last = snap
+      stream.push(data)
+    } catch (err) {
+      stream.destroy(err)
     }
-  }
-
+  })
   stop = watch(push)
   push()
   return stream
-}
-
-/**
- * Run `fn` once `prev` has ended, however it ended: one after the other. `fn` is awaited as it starts, so when
- * it fails at once, as a write on a database that closed while it waited, the promise that rejects is the one the
- * caller already holds. Returned from a `then`, it would be rejected for a turn with nobody holding it, and Bare
- * reports that as uncaught when a stream is destroyed in that turn.
- *
- * @template T
- * @param {Promise<unknown> | null | undefined} prev
- * @param {() => Promise<T> | T} fn
- * @returns {Promise<T>}
- */
-export async function inTurn(prev, fn) {
-  await prev?.catch(() => {})
-  return await fn()
 }
 
 /**

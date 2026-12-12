@@ -164,16 +164,8 @@ export declare class Storage extends ReadyResource {
     watch(name: string, query?: Record<string, unknown>): import('streamx').Readable;
     /** @private */
     private _guard;
-    /**
-     * @param {Ref} ref @param {string} [id] @returns {Promise<Row | null>}
-     * @private
-     */
-    private _read;
-    /**
-     * @param {Ref} ref @param {Row} row @returns {Promise<void>}
-     * @private
-     */
-    private _write;
     /** @private */
-    private _serial;
+    private _read;
+    /** @private */
+    private _enqueue;
 }

@@ -41,7 +41,8 @@ import {
   fetch,
   nextRequest,
   joinsOf,
-  refusedAtClaim
+  refusedAtClaim,
+  statusIn
 } from '../helpers/index.js'
 
 test.configure({ timeout: 45000 })
@@ -1874,7 +1875,7 @@ test('rpc: leave reads leaving, then the row is gone in the UI once the room hol
   await cero.leave(joined)
   t.ok([undefined, 'leaving'].includes((await get(client.team, room.id)).data?.state), 'leaving')
   await waitUntil(async () => !(await get(client.team, room.id)).data)
-  t.is(await room.database.removed(me.identity.id), 'left', 'the room holds her leaving')
+  t.is(await statusIn(room.database, me.identity.id), 'left', 'the room holds her leaving')
 })
 
 test('rpc: a removal by an admin reads removed in the UI, with her id in by', async (t) => {

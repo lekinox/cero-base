@@ -117,7 +117,7 @@ export class Rotation {
    */
   async learn(row) {
     const { keyring } = this.db
-    const known = this.held(row)
+    const known = this.getSecret(row)
     if (row.aside && !known && !this._met.has(row.stamp)) {
       hold(this._aside, row.stamp, row, ASIDE)
       return
@@ -223,8 +223,8 @@ export class Rotation {
     rows ??= await this._epochs()
     const top = newest(rows)
     return (
-      (top !== null && !this.held(top)) ||
-      rows.some((r) => r.aside && this._met.has(r.stamp) && !this.held(r))
+      (top !== null && !this.getSecret(top)) ||
+      rows.some((r) => r.aside && this._met.has(r.stamp) && !this.getSecret(r))
     )
   }
 
@@ -235,7 +235,7 @@ export class Rotation {
   async hydrate() {
     try {
       for (const row of await this._epochs()) {
-        if (!this.held(row)) await this.learn(row)
+        if (!this.getSecret(row)) await this.learn(row)
       }
     } catch {}
   }
@@ -246,7 +246,7 @@ export class Rotation {
    * @param {{ stamp: number, commit: Uint8Array }} row
    * @returns {Uint8Array | null}
    */
-  held(row) {
+  getSecret(row) {
     const { keyring } = this.db
     const entropy = keyring.entropy(row.stamp)
     const commit = entropy && row.commit ? keyring.commits.get(row.stamp) : null
@@ -264,7 +264,7 @@ export class Rotation {
     let top = null
     if (keyring.entropies.size > 0) {
       for await (const row of view.find(`@${this.db.ns}/epochs`, {}, { reverse: true })) {
-        if (!row.aside && this.held(row)) {
+        if (!row.aside && this.getSecret(row)) {
           top = row
           break
         }
@@ -298,10 +298,8 @@ export class Rotation {
   /** @private */
   async _carry(ops) {
     const { db } = this
-    let done = null
-    this.carrying = new Promise((resolve) => {
-      done = resolve
-    })
+    const { promise, resolve } = Promise.withResolvers()
+    this.carrying = promise
     try {
       await Promise.allSettled(db._writes)
       const devices = await this._staying(ops)
@@ -319,7 +317,7 @@ export class Rotation {
       throw err
     } finally {
       this.carrying = null
-      done()
+      resolve()
     }
   }
 
@@ -332,7 +330,7 @@ export class Rotation {
     const gone = new Set((await Promise.all(seats)).flat())
     if (!me || gone.has(me.id)) return null
     if (gone.size === 0 && ops.every(([op]) => op === 'revoke')) {
-      const { removed } = await db.told(me.memberId)
+      const removed = (await db.getMember(me.memberId))?.keys.removed ?? []
       const untold = ops
         .flatMap(([, data]) => keysOf(data.removed))
         .some((key) => !removed.some((told) => b4a.equals(told, key)))
@@ -503,7 +501,7 @@ export class Rotation {
       return null
     }
 
-    const sealedOut = top !== null && !this.held(top)
+    const sealedOut = top !== null && !this.getSecret(top)
     const owed = await db.view.get(`@${db.ns}/${COUNTERS}`, { name: OWED })
     let unnamed = false
     if (!sealedOut && !owed?.value && top) {

@@ -24,7 +24,10 @@ async function readDevices(me) {
   // During linking the root can still be applying the removals that preceded this device.
   await me.opening
   const { database, devices } = me
-  const [removed, { data }] = await Promise.all([database.removals(), database.get(devices.name)])
+  const [removed, { data }] = await Promise.all([
+    database.getRemovedKeys(),
+    database.get(devices.name)
+  ])
   const standing = data.flatMap((row) => row.key ?? [])
   if (!has(standing, me.identity.device.publicKey)) return null
   return { removed, standing, mark: b4a.concat([...removed, ...standing]) }
@@ -67,7 +70,8 @@ class Sync {
     if (!lists?.removed.length) return
     const { removed, standing } = lists
     if (!(await supports(database, ACTION_REVOKE))) return this._keep(ctx, { told: lists.mark })
-    const told = await database.told(me.identity.id)
+    const none = { removed: [], standing: [] }
+    const told = (await database.getMember(me.identity.id))?.keys ?? none
     const known = among(removed, told.removed) && among(standing, told.standing)
     if (!known || standing.length !== told.standing.length) {
       const { data: seat } = await database.get(ctx.devices.name, hid.encode(database.writerKey))
@@ -93,7 +97,7 @@ class Sync {
     const { database } = ctx
     const { data: seats } = await database.get(ctx.devices.name)
     const lone = seats.length > 0 && seats.every((row) => row.memberId === this.me.identity.id)
-    if (!lone && !(await database.heard(removed, 0))) return
+    if (!lone && !(await database.waitHeld({ applied: true, except: removed }))) return
     await this._keep(ctx, { told: mark })
   }
 
@@ -164,7 +168,7 @@ class Sync {
       for (const { write } of mirrors) wrote = (await write(ctx)) || wrote
       if (mirrors.length) await this._keep(ctx, { stamp })
       const marked = this._marks.get(ctx)
-      const heard = wrote ? [marked, ctx.database.held()] : [marked]
+      const heard = wrote ? [marked, ctx.database.waitHeld()] : [marked]
       await within(Promise.all(heard), SYNC_WAIT).catch(() => {})
       const { data: kept } = await get(me.local['handle-keypairs'], id)
       told = !removed.length || same(kept.told, mark)

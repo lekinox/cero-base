@@ -1,3 +1,4 @@
+export { inTurn } from './wait.js';
 export { filter, searchHit } from './query.js';
 export { WRITE, INVITE, ASSIGN, REMOVE } from './constants.js';
 /** @type {(dbKey: Uint8Array, writer: Uint8Array, appender: Uint8Array) => Uint8Array} */
@@ -34,18 +35,6 @@ export declare function subscribe<T>({ get, watch }: {
     get: () => Promise<T> | T;
     watch: (fn: () => void) => (() => void) | void;
 }): import('streamx').Readable<T>;
-/**
- * Run `fn` once `prev` has ended, however it ended: one after the other. `fn` is awaited as it starts, so when
- * it fails at once, as a write on a database that closed while it waited, the promise that rejects is the one the
- * caller already holds. Returned from a `then`, it would be rejected for a turn with nobody holding it, and Bare
- * reports that as uncaught when a stream is destroyed in that turn.
- *
- * @template T
- * @param {Promise<unknown> | null | undefined} prev
- * @param {() => Promise<T> | T} fn
- * @returns {Promise<T>}
- */
-export declare function inTurn<T>(prev: Promise<unknown> | null | undefined, fn: () => Promise<T> | T): Promise<T>;
 /**
  * Run `cb` when `signal` aborts — or immediately if it already has.
  *

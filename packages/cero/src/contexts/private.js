@@ -99,14 +99,14 @@ class PrivateContext extends Context {
     this.device.id = hid.encode(this.database.writerKey)
     await this.shared.serve()
     const report = (err) => this.closing || this.onerror(err)
-    const sync = () => this.sync().catch(report)
-    this._stopWith(this.database.onUpdate('devices', sync))
-    const follow = () => this.topics.store.follow().catch(report)
-    this._stopWith(this.database.onUpdate('handles', follow))
-    follow()
-    const carry = () => resume(this).catch(report)
-    this._stopWith(this.database.onUpdate('handles', carry))
-    carry()
+    const onDevices = () => this.sync().catch(report)
+    this._stopWith(this.database.onUpdate('devices', onDevices))
+    const onHandles = () => {
+      this.topics.store.follow().catch(report)
+      resume(this).catch(report)
+    }
+    this._stopWith(this.database.onUpdate('handles', onHandles))
+    onHandles()
     if (!this._setup) return
     const { name, isMobile, pairingTimeout: timeout } = this.device.options
     await this.database.bootstrap({ name, isMobile, recovering: this._setup !== 'create', timeout })

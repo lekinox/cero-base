@@ -44,11 +44,13 @@ class Tasks extends ReadyResource {
     task.loud = true
   }
 
-  unheard(op, match) {
+  _matching(op, match) {
     const name = this._name(op)
-    for (const task of this.running.values()) {
-      if (task.row.op === name && match(task.row.args)) task.loud = true
-    }
+    return [...this.running.values()].filter(({ row }) => row.op === name && match(row.args))
+  }
+
+  unheard(op, match) {
+    for (const task of this._matching(op, match)) task.loud = true
   }
 
   async _task(op, ctx, args) {
@@ -73,8 +75,7 @@ class Tasks extends ReadyResource {
   }
 
   async cancel(op, match) {
-    const name = this._name(op)
-    const given = [...this.running.values()].filter(({ row }) => row.op === name && match(row.args))
+    const given = this._matching(op, match)
     for (const task of given) task.stop.abort()
     await Promise.allSettled(given.map((task) => task.done))
     return given.length > 0

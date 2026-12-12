@@ -1,5 +1,4 @@
 import { CeroError } from './errors.js'
-import { inTurn } from './utils.js'
 
 /**
  * Wait for `promise`, at most `ms`.
@@ -9,15 +8,9 @@ import { inTurn } from './utils.js'
  * @returns {Promise<void>}
  */
 export async function capped(promise, ms) {
-  let timer = null
-  const timeout = new Promise((resolve) => {
-    timer = setTimeout(resolve, ms)
-  })
-  try {
-    await Promise.race([promise, timeout])
-  } finally {
-    clearTimeout(timer)
-  }
+  const { promise: timeout, resolve } = Promise.withResolvers()
+  const timer = setTimeout(resolve, ms)
+  await Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
 
 /**
@@ -27,13 +20,49 @@ export async function capped(promise, ms) {
  * @returns {Promise<{ value: T } | null>}  Null once `ms` passed with no answer.
  */
 export function bounded(promise, ms = 2000) {
-  let timer = null
-  const bound = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(null), ms)
-    timer.unref()
-  })
+  const { promise: bound, resolve } = Promise.withResolvers()
+  const timer = setTimeout(() => resolve(null), ms)
+  timer.unref()
   const read = promise.then((value) => ({ value }))
   return Promise.race([read, bound]).finally(() => clearTimeout(timer))
+}
+
+/**
+ * Run `fn` once `prev` has ended, however it ended: one after the other. `fn` is awaited as it starts, so when
+ * it fails at once, as a write on a database that closed while it waited, the promise that rejects is the one the
+ * caller already holds. Returned from a `then`, it would be rejected for a turn with nobody holding it, and Bare
+ * reports that as uncaught when a stream is destroyed in that turn.
+ *
+ * @template T
+ * @param {Promise<unknown> | null | undefined} prev
+ * @param {() => Promise<T> | T} fn
+ * @returns {Promise<T>}
+ */
+export async function inTurn(prev, fn) {
+  await prev?.catch(() => {})
+  return await fn()
+}
+
+/**
+ * Any number of notifications during a read require just one more read.
+ * @param {() => Promise<void>} read
+ */
+export function coalesced(read) {
+  let running = false
+  let pending = false
+  return async () => {
+    pending = true
+    if (running) return
+    running = true
+    try {
+      while (pending) {
+        pending = false
+        await read()
+      }
+    } finally {
+      running = false
+    }
+  }
 }
 
 /**
@@ -73,8 +102,6 @@ export function awaitEvent(
 ) {
   return new Promise((resolve, reject) => {
     let settled = false
-    let busy = false
-    let again = false
     let timer = null
     const done = (err, value) => {
       if (settled) return
@@ -85,25 +112,16 @@ export function awaitEvent(
       if (err) reject(err)
       else resolve(value)
     }
-    const run = async () => {
+    const read = async () => {
       if (settled) return
-      if (coalesce && busy) {
-        again = true
-        return
-      }
-      busy = true
       try {
-        do {
-          again = false
-          const value = await check()
-          if (value !== undefined) return done(null, value)
-        } while (coalesce && again && !settled)
+        const value = await check()
+        if (value !== undefined) done(null, value)
       } catch (err) {
         done(err)
-      } finally {
-        busy = false
       }
     }
+    const run = coalesce ? coalesced(read) : read
     const close = () => done(onClose ? onClose() : CeroError.CLOSED('Database'))
     if (timeout > 0) {
       timer = setTimeout(() => {

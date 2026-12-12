@@ -18,7 +18,7 @@ class Context extends ReadyResource {
     this.onerror = onerror
     this.suspended = false
     this._resources = {}
-    this._given = []
+    this._owned = new Set()
     this.trace = (what, fields) => ontrace({ what, context: this.id, ...fields })
     this._hold(resources)
   }
@@ -70,7 +70,7 @@ class Context extends ReadyResource {
       await this._ready?.()
     } catch (err) {
       const begun = this._held.filter((held) => opened.includes(held) || held.opened)
-      const failed = await settle('close', [...begun, ...this._given].toReversed())
+      const failed = await settle('close', [...begun, ...this._owned].toReversed())
       failed.forEach(this.onerror)
       throw err
     }
@@ -108,13 +108,13 @@ class Context extends ReadyResource {
   own(resource) {
     const part = { close: () => resource.destroy?.(), holders: !this._arriving }
     if (this.closing) part.close()
-    else this._given.push(part)
-    resource.once?.('close', () => this._given.splice(this._given.indexOf(part) >>> 0, 1))
+    else this._owned.add(part)
+    resource.once?.('close', () => this._owned.delete(part))
     return resource
   }
 
   _disown() {
-    for (const part of this._given.filter((part) => part.holders)) part.close()
+    for (const part of [...this._owned]) if (part.holders) part.close()
   }
 
   get signal() {
@@ -128,11 +128,11 @@ class Context extends ReadyResource {
 
   _stopWith(part) {
     if (typeof part === 'function') part = { close: part }
-    if (part && part !== this && typeof part.close === 'function') this._given.push(part)
+    if (part && part !== this && typeof part.close === 'function') this._owned.add(part)
   }
 
   async _reach(moment) {
-    const parts = [...this._held, ...this._given]
+    const parts = [...this._held, ...this._owned]
     const [failed, ...more] = await settle(moment, moment === 'resume' ? parts : parts.toReversed())
     more.forEach(this.onerror)
     if (failed) throw failed
@@ -152,16 +152,16 @@ for (const name of RESOURCES) {
 function status(ctx) {
   const read = async () => {
     const { database, entry } = ctx
-    const { current, seqs } = database.keyring
+    const { writable, epoch, behind, version, owed } = await database.getStatus()
     const data = {
       role: (await get(ctx.members, ctx.identity.id)).data?.role ?? null,
-      writable: database.writable,
-      epoch: (current && seqs.get(current)) || 0,
+      writable,
+      epoch,
       suspended: entry.me.suspended,
-      behind: database.behind || 0,
-      version: await database.dispatcher.version(database.view),
+      behind,
+      version,
       nearby: entry.me.device.bluetooth?.state ?? null,
-      owed: await database.owed()
+      owed
     }
     return { data: ctx === entry.me ? data : { ...data, topic: b4a.toHex(database.discoveryKey) } }
   }

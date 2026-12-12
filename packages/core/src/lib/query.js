@@ -10,6 +10,7 @@ function fold(s) {
 }
 
 const IDS = new Set(['id', 'memberId'])
+const BOUNDS = ['gt', 'gte', 'lt', 'lte']
 
 /**
  * Whether every term is a substring of a searched field.
@@ -60,10 +61,9 @@ export function matcher(query) {
     throw CeroError.INVALID('fields is a list of field names')
   }
   const { gt, gte, lt, lte, fields } = query
-  const eq = Object.keys(query).filter((key) => !QUERY_RESERVED.has(key))
+  const eq = equalFields(query)
   const folded = query.search ? terms(query.search) : null
-  const ranged = gt !== undefined || gte !== undefined || lt !== undefined || lte !== undefined
-  if (!eq.length && !ranged && !folded) return null
+  if (!eq.length && !folded && !hasBounds(query)) return null
 
   return (row) => {
     for (const key of eq) if (!valueEq(row[key], query[key])) return false
@@ -73,6 +73,77 @@ export function matcher(query) {
     if (lte !== undefined && !(row.id <= lte)) return false
     return !folded || hits(row, folded, fields)
   }
+}
+
+export function equalFields(query) {
+  return Object.keys(query).filter((key) => !QUERY_RESERVED.has(key))
+}
+
+export function hasBounds(query) {
+  return BOUNDS.some((key) => query[key] !== undefined)
+}
+
+export function idRange(query, filtered) {
+  const range = {}
+  for (const bound of BOUNDS) {
+    const id = query[bound]
+    if (id === undefined) continue
+    // Beyond the surrogate boundary JS string order can disagree with the byte order of keys.
+    if (filtered && (typeof id !== 'string' || /[\ud800-\uffff]/.test(id))) continue
+    range[bound] = { id }
+  }
+  return range
+}
+
+// Apply the limit in storage only when every row in the range qualifies.
+export function windowed(path, range, query, countFrom = undefined) {
+  const { reverse, limit, ...rest } = query
+  if (reverse === true) range.reverse = true
+  if (limit !== undefined) range.limit = limit
+  return { path, range, rest, countFrom }
+}
+
+/** @param {Record<string, unknown>} query */
+export function split({ reverse, limit, ...where }) {
+  const filtered = Object.values(where).some((value) => value !== undefined)
+  return { reverse, limit, where: filtered ? where : null }
+}
+
+/**
+ * @param {import('hyperdb')} view
+ * @param {{ path: string, range: Record<string, unknown>, rest: Record<string, unknown>, countFrom?: string, sort?: (a: object, b: object) => number }} plan
+ */
+export async function readList(view, { path, range, rest, countFrom = path, sort }) {
+  const { reverse, limit, where } = split(rest)
+  const rows = await view.find(path, range).toArray()
+  const matched = filter(rows, where)
+  if (sort && matched.length > 1) matched.sort(sort)
+  if (reverse) matched.reverse()
+  const data = limit === undefined ? matched : matched.slice(0, limit)
+  let total = matched.length
+  if (range.limit !== undefined && total >= range.limit) {
+    const { limit, reverse, ...bounds } = range
+    total = where?.total ? (await view.find(countFrom, bounds).toArray()).length : null
+  }
+  return { data: data.map(clone), total, size: data.length }
+}
+
+/**
+ * Bytes may point into cached storage blocks, even in a newly decoded row.
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
+export function clone(value) {
+  if (value === null || typeof value !== 'object') return value
+  if (value instanceof Uint8Array) return b4a.from(value)
+  if (Array.isArray(value)) return value.map(clone)
+  if (Object.getPrototypeOf(value) !== Object.prototype) return value
+  const copy = { ...value }
+  for (const key in copy) {
+    if (typeof copy[key] === 'object') copy[key] = clone(copy[key])
+  }
+  return copy
 }
 
 /** @param {string | Record<string, unknown>} [query] @returns {boolean} */
@@ -91,7 +162,7 @@ export function byId(query) {
  */
 export async function readById(view, col, query, limit) {
   const single = typeof query === 'string'
-  const row = await view.get(col, { id: single ? query : query.id })
+  const row = clone(await view.get(col, { id: single ? query : query.id }))
   if (single) return { data: row ?? null }
   const keeps = matcher(query)
   const matched = row && keeps(row) ? [row] : []

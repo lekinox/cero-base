@@ -10,7 +10,6 @@ import {
   ASKS,
   ASSIGN,
   BUILT,
-  COLLECTION,
   COUNTERS,
   EPOCHS,
   INVITE,
@@ -195,15 +194,7 @@ export function makeDispatcher({
   const since = spec.meta?.since
   const encodingVersions = spec.meta?.encoding
 
-  const collections = new Map()
-  const col = (name) => {
-    let path = collections.get(name)
-    if (path === undefined) {
-      path = `@${ns}/${name}`
-      collections.set(name, path)
-    }
-    return path
-  }
+  const col = (name) => `@${ns}/${name}`
   const countersCol = col(COUNTERS)
   const removals = col(REMOVALS)
   const refusals = col(REFUSALS)
@@ -231,21 +222,15 @@ export function makeDispatcher({
   const addMeta = (route, type, name, label = name) => {
     const fields = type ? since?.types[type] : null
     const entries = fields ? Object.entries(fields) : []
-    let maxField = 0
-    for (const [, version] of entries) {
-      if (version > maxField) maxField = version
-    }
     routeMeta.set(route, {
       name,
       thing: label ?? route,
       fields,
-      routeSince: since?.routes[route] ?? 0,
-      maxField,
+      maxField: entries.reduce((max, [, version]) => Math.max(max, version), 0),
       entries
     })
   }
   for (const [name, info] of Object.entries(refs)) {
-    col(name)
     if (info.files?.length) fileFields.set(name, info.files)
     if (info.kind === ACTION) {
       addMeta(`@${ns}/${name}`, !info.live ? info.schema : null, null, name)
@@ -364,11 +349,10 @@ export function makeDispatcher({
   function encode(route, value, stamp) {
     if (route !== upgrade) {
       const routeInfo = routeMeta.get(route)
-      const routeSince = routeInfo ? routeInfo.routeSince : (since?.routes[route] ?? 0)
-      if (routeSince > stamp) {
+      if ((since?.routes[route] ?? 0) > stamp) {
         throw CeroError.UNSUPPORTED(`'${routeInfo?.thing ?? route}'`)
       }
-      if (routeInfo && routeInfo.maxField > stamp) {
+      if (routeInfo?.maxField > stamp) {
         for (const [field, version] of routeInfo.entries) {
           if (version > stamp && value?.[field]) {
             throw CeroError.UNSUPPORTED(`'${field}' in '${routeInfo.thing}'`)
@@ -399,7 +383,7 @@ export function makeDispatcher({
     }
     if (op.name === upgrade) return op
     const routeInfo = routeMeta.get(op.name)
-    const routeSince = routeInfo ? routeInfo.routeSince : (since?.routes[op.name] ?? 0)
+    const routeSince = since?.routes[op.name] ?? 0
     must(!(routeSince > stamp), 'route', `${op.name} is newer than its op`)
     if (!routeInfo || routeInfo.maxField <= stamp) return op
     const row = routeInfo.name ? await storedOf(view, routeInfo.name, op.value.id) : null
@@ -524,6 +508,9 @@ export function makeDispatcher({
     return hooked(registered, meta, ctx, (r) => insert(ctx.view, name, r, stored), { who })
   }
 
+  const addMember = (ctx, id, key, role, ts) =>
+    save(ctx, 'put', 'members', { id, key, role, createdAt: ts, updatedAt: ts })
+
   async function seat(ctx, writer, memberId, ts, deviceKey, proof, verified) {
     const id = keyId(writer)
     const keys = Identity.chain(verified).slice(1)
@@ -557,63 +544,42 @@ export function makeDispatcher({
       'own'
     )
 
-  const load = async (ctx, name, id, single, needed) => {
-    const path = col(name)
-    let stored = null
-    if (needed) stored = single ? ctx.view.findOne(path, {}) : rowOf(ctx.view, path, id)
+  const load = async (ctx, name, id, needed = true) => {
+    const stored = needed ? storedOf(ctx.view, name, id) : null
     const who = await together(requireWrite(ctx), stored)
-    return { path, who, stored, existing: await stored }
+    return { who, stored, existing: await stored }
   }
 
-  const upsert = (name, kind, own) => async (op, ctx) => {
-    const single = kind !== COLLECTION
-    const registered = single ? pick('set', ctx) : null
-    const { path, who, stored, existing } = await load(
-      ctx,
-      name,
-      op.id,
-      single,
-      !single || registered
-    )
+  const setSingle = (name) => async (op, ctx) => {
+    const registered = pick('set', ctx)
+    const { who, existing } = await load(ctx, name, op.id, registered)
     op.memberId = who.memberId
-    if (single) {
-      return hooked(
-        registered,
-        { op: 'set', name, row: op, existing },
-        ctx,
-        (row) => {
-          checkFiles(name, row)
-          return ctx.view.insert(path, row)
-        },
-        { who }
-      )
+    const meta = { op: 'set', name, row: op, existing }
+    const write = (row) => {
+      checkFiles(name, row)
+      return ctx.view.insert(col(name), row)
     }
-    if (own) requireOwn(who, existing)
-    await save(ctx, 'put', name, op, { stored, who })
+    return hooked(registered, meta, ctx, write, { who })
   }
 
-  const update = (name, own) => async (op, ctx) => {
-    const { who, existing } = await load(ctx, name, op.id, false, true)
-    if (!existing) return
+  const writeRow = (name, verb, own) => async (op, ctx) => {
+    const { who, stored, existing } = await load(ctx, name, op.id)
+    if (verb === 'set' && !existing) return
     if (own) requireOwn(who, existing)
-    await save(
-      ctx,
-      'set',
-      name,
-      { ...existing, ...op, memberId: who.memberId },
-      { stored: existing, who }
-    )
+    const row = verb === 'set' ? { ...existing, ...op } : op
+    row.memberId = who.memberId
+    await save(ctx, verb, name, row, { stored, who })
   }
 
-  const remove =
-    (name, own, single = false) =>
-    async (op, ctx) => {
-      const registered = pick('del', ctx)
-      const { path, who, existing } = await load(ctx, name, op.id, single, own || registered)
-      if (own) requireOwn(who, existing)
-      const meta = single ? { op: 'del', name, existing } : { op: 'del', name, id: op.id, existing }
-      return hooked(registered, meta, ctx, () => ctx.view.delete(path, single ? {} : op), { who })
-    }
+  const remove = (name, own) => async (op, ctx) => {
+    const registered = pick('del', ctx)
+    const { who, existing } = await load(ctx, name, op.id, own || registered)
+    if (own) requireOwn(who, existing)
+    const single = isSingle(name)
+    const meta = single ? { op: 'del', name, existing } : { op: 'del', name, id: op.id, existing }
+    const write = () => ctx.view.delete(col(name), single ? {} : op)
+    return hooked(registered, meta, ctx, write, { who })
+  }
 
   const add = (verb, fn) =>
     router.add(`@${ns}/${verb}`, async (op, ctx) => {
@@ -799,15 +765,7 @@ export function makeDispatcher({
       'member'
     )
     const role = known ? known.role : made[0]?.role
-    if (role && !known) {
-      await save(ctx, 'put', 'members', {
-        id: memberId,
-        key: op.writer,
-        role,
-        createdAt: ts,
-        updatedAt: ts
-      })
-    }
+    if (role && !known) await addMember(ctx, memberId, op.writer, role, ts)
     if (genesis || can(role, WRITE)) await seatWriter(ctx, op.writer)
     await seat(ctx, op.writer, memberId, ts, signed.device, linkOf(mine?.proof), op.proof)
   })
@@ -1171,13 +1129,7 @@ export function makeDispatcher({
     must(!(await boundElsewhere(ctx.view, writer, memberId)), 'member')
     let member = (await getMember(ctx.view, memberId)) ?? null
     if (!member && !link && !invite.secret) {
-      member = await save(ctx, 'put', 'members', {
-        id: memberId,
-        key: writer,
-        role,
-        createdAt: ts,
-        updatedAt: ts
-      })
+      member = await addMember(ctx, memberId, writer, role, ts)
     }
     let extra = null
     if (invite.secret) {
@@ -1336,31 +1288,26 @@ export function makeDispatcher({
     await deleteRow(ctx.view, refusals, op.id)
   })
 
-  const putFile = upsert('files', COLLECTION, true)
+  const putFile = writeRow('files', 'put', true)
   add('add-file', (op, ctx) =>
     putFile({ id: op.id, name: op.name ?? null, stamp: op.stamp ?? 0, from: op.from ?? null }, ctx)
   )
-  add('set-file', update('files', true))
+  add('set-file', writeRow('files', 'set', true))
   add('del-file', remove('files', true))
 
   const heldHandle = (write) => async (op, ctx) => {
     const was = await rowOf(ctx.view, col('handles'), op.id)
     if (!op.state) {
       if (was) {
-        Object.assign(op, {
-          reason: was.reason,
-          by: was.by,
-          invite: was.invite,
-          writer: was.writer
-        })
+        for (const field of ['reason', 'by', 'invite', 'writer']) op[field] = was[field]
       }
       op.state = was?.state || 'in'
     }
     must(moves(was, op), 'state')
     return write(op, ctx)
   }
-  add('add-handle', heldHandle(upsert('handles', COLLECTION, false)))
-  add('set-handle', heldHandle(update('handles', false)))
+  add('add-handle', heldHandle(writeRow('handles', 'put', false)))
+  add('set-handle', heldHandle(writeRow('handles', 'set', false)))
   add('del-handle', async (op, ctx) => {
     must(!UNSETTLED.has((await rowOf(ctx.view, col('handles'), op.id))?.state), 'state')
     return remove('handles', false)(op, ctx)
@@ -1376,11 +1323,11 @@ export function makeDispatcher({
         await hooked(registered, { op: name, name, row: op }, ctx, () => {}, { who })
       })
     } else if (info.kind === SINGLE) {
-      add(`set-${name}`, upsert(name, SINGLE, false))
-      add(`del-${name}`, remove(name, false, true))
+      add(`set-${name}`, setSingle(name))
+      add(`del-${name}`, remove(name, false))
     } else {
-      add(`set-${name}`, update(name, info.own))
-      add(`add-${name}`, upsert(name, COLLECTION, info.own))
+      add(`set-${name}`, writeRow(name, 'set', info.own))
+      add(`add-${name}`, writeRow(name, 'put', info.own))
       add(`del-${name}`, remove(name, info.own))
     }
   }

@@ -1,6 +1,23 @@
 import test from 'brittle'
 import { Snapshots } from '../../src/lib/changes.js'
 
+test('changes follow insertions and deletions even when the caller edits its lists', (t) => {
+  const stream = new Snapshots({ changes: true })
+  t.teardown(() => stream.destroy())
+  const [a, b, c] = ['a', 'b', 'c'].map((id) => ({ id }))
+  const first = stream.show({ data: [a, c] })
+  const inserted = stream.show({ data: [a, b, c] })
+  t.alike(inserted.changes, [{ prev: null, next: b }])
+  inserted.data.reverse()
+  const removed = stream.show({ data: [a, b] })
+  t.alike(removed.changes, [{ prev: c, next: null }])
+  const edited = { ...b, text: 'edited' }
+  t.alike(stream.show({ data: [a, edited] }).changes, [{ prev: b, next: edited }])
+  t.alike(first.data, [a, c])
+  t.alike(removed.data, [a, b])
+  t.alike(inserted.data, [c, b, a])
+})
+
 test('changes: reused rows need no serialization, even between two edits', (t) => {
   const stream = new Snapshots({ changes: true })
   t.teardown(() => stream.destroy())

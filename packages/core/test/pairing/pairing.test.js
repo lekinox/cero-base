@@ -2572,12 +2572,17 @@ for (const role of ['member', 'reader']) {
     const [{ db }] = peers
     const owed = []
     const note = (is) => owed.push(is)
-    db.on('update', () => db.owed().then(note, () => {}))
+    db.on('update', () =>
+      db.getStatus().then(
+        ({ owed }) => note(owed),
+        () => {}
+      )
+    )
     await leftOut(host)
     await waitFor(async () => (await texts(db)).includes('under'), { timeout: 30000 })
     t.pass('it reads what was written under the key it was left out of')
     t.ok(owed.includes(true), 'owed while its row stood')
-    await waitFor(async () => (await asks(host.db)).length === 0 && !(await db.owed()))
+    await waitFor(async () => (await asks(host.db)).length === 0 && !(await db.getStatus()).owed)
     t.pass('and its own device closed its row, the keys saved')
     await waitFor(() => host.pairing._keys.size === 0)
     t.pass('nothing is sent once it closed')
@@ -2632,7 +2637,7 @@ test('keys asked for: a secret that fails its commitment is refused and the row 
   await host.mailbox.send(row.reply, c.encode(Response, forged), { keep: false })
   await waitFor(() => reads.length === 2)
   t.absent(db.keyring.entropy(top.stamp), 'not learned')
-  t.is(await db.owed(), true, 'and its row stands')
+  t.is((await db.getStatus()).owed, true, 'and its row stands')
   t.is(pairing._keys.size, 0, 'a device that holds keys sends its own row none')
 
   const answer = pairing._answer.bind(pairing)
@@ -2645,7 +2650,7 @@ test('keys asked for: a secret that fails its commitment is refused and the row 
   await reopened(t, { mailbox: pairing.mailbox, db })
   await reopened(t, host)
   await waitFor(async () => (await texts(db)).includes('under'), { timeout: 30000 })
-  await waitFor(async () => !(await db.owed()))
+  await waitFor(async () => !(await db.getStatus()).owed)
   t.pass('the one that meets it is learned, and closes the row')
 })
 
