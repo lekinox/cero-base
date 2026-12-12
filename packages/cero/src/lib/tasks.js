@@ -17,7 +17,7 @@ class Tasks extends ReadyResource {
 
   constructor({ table, operations = Tasks.operations, resolve, release = () => {}, onerror }) {
     super()
-    this._table = table
+    this.table = table
     this.operations = operations
     this.resolve = resolve
     this.release = release
@@ -28,7 +28,7 @@ class Tasks extends ReadyResource {
   }
 
   async _open() {
-    for (const row of (await get(this._table)).data) this._start(row).loud = true
+    for (const row of (await get(this.table)).data) this._start(row).loud = true
   }
 
   _close() {
@@ -94,8 +94,8 @@ class Tasks extends ReadyResource {
 
   async _save(op, scope, args) {
     const id = b4a.toString(c.encode(c.any, [op, scope, args]), 'hex')
-    const { data } = await get(this._table, id)
-    return data ?? (await put(this._table, { id, op, scope, args })).data
+    const { data } = await get(this.table, id)
+    return data ?? (await put(this.table, { id, op, scope, args })).data
   }
 
   _start(kept, live = null) {
@@ -142,7 +142,7 @@ class Tasks extends ReadyResource {
   async _end(row, ctx, out) {
     if (this.closing) throw CeroError.CLOSED('tasks')
     ctx?.trace('task', { op: row.op, out })
-    await del(this._table, row.id)
+    await del(this.table, row.id)
   }
 }
 

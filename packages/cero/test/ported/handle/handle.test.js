@@ -1615,7 +1615,7 @@ test('files: the bytes of a file no reachable device holds are waited for so lon
   const { data: file } = await put(me.files, { data: b4a.from('a tiny png'), type: 'image/png' })
   const { blobId } = decodeId(file.id)
   const blobs = await me.files.store._writing()
-  await blobs._hyperblobs.core.clear(blobId.blockOffset, blobId.blockOffset + blobId.blockLength)
+  await blobs.hyperblobs.core.clear(blobId.blockOffset, blobId.blockOffset + blobId.blockLength)
   const limit = WAITS.file
   WAITS.file = 50
   t.teardown(() => {

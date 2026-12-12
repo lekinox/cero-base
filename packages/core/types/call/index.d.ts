@@ -23,7 +23,7 @@ export declare class Bridge extends EventEmitter {
     /** The local port media last came from; 0 before any. */
     sender: number;
     /** @type {import('udx-native/lib/socket.js')} */
-    _socket: import('udx-native/lib/socket.js');
+    socket: import('udx-native/lib/socket.js');
     /** @type {number} The port to send media to. */
     port: number;
     /** @private */

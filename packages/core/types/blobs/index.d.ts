@@ -46,7 +46,7 @@ export declare class Blobs extends ReadyResource {
     /** @type {import('hypercore') | null} */
     core: import('hypercore') | null;
     /** @type {import('hyperblobs') | null} */
-    _hyperblobs: import('hyperblobs') | null;
+    hyperblobs: import('hyperblobs') | null;
     /** @param {BlobsOpts} [opts] */
     constructor({ store, network, key, encryptionKey, name }?: BlobsOpts);
     /**

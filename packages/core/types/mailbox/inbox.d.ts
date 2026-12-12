@@ -58,10 +58,10 @@ export declare class Inbox extends ReadyResource {
     /** @private */
     _dk;
     box: import("./index.js").Box;
-    _onMessage: (message: Uint8Array) => unknown;
+    onmessage: (message: Uint8Array) => unknown;
     onerror: (err: Error) => void;
     keep: boolean;
-    _timeout: number;
+    timeout: number;
     /** @private */
     _mail;
     /** @private */

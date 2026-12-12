@@ -958,7 +958,7 @@ test('profileSync: a room closed here opens again when no device online holds th
   const { blobId } = decodeId(file.id)
   // as when another device of hers put the file and went offline
   const blobs = await me.files.store._writing()
-  await blobs._hyperblobs.core.clear(blobId.blockOffset, blobId.blockOffset + blobId.blockLength)
+  await blobs.hyperblobs.core.clear(blobId.blockOffset, blobId.blockOffset + blobId.blockLength)
   const limit = WAITS.file
   WAITS.file = 50
   t.teardown(() => {

@@ -1,6 +1,6 @@
 import ReadyResource from 'ready-resource';
 declare class Tasks extends ReadyResource {
-    _table: any;
+    table: any;
     operations: {};
     resolve: any;
     release: () => void;

@@ -127,10 +127,10 @@ export class Inbox extends ReadyResource {
     /** @private */
     this._dk = crypto.discoveryKey(this.address)
     this.box = box
-    this._onMessage = onmessage
+    this.onmessage = onmessage
     this.onerror = onerror
     this.keep = keep
-    this._timeout = timeout
+    this.timeout = timeout
     /** @private */
     this._mail = new Map()
     /** @private */
@@ -339,7 +339,7 @@ export class Inbox extends ReadyResource {
     const mail = await landing.finally(() => this._landing.delete(landing))
     if (!mail) return
     await new Promise((resolve) => {
-      const timer = setTimeout(resolve, this._timeout)
+      const timer = setTimeout(resolve, this.timeout)
       timer.unref()
       this._handle(mail).finally(() => {
         clearTimeout(timer)
@@ -353,7 +353,7 @@ export class Inbox extends ReadyResource {
     const row = await this.box.get(id)
     if ((row && !b4a.equals(row.address, this.address)) || this.closing) return this._settle(id)
     await this._putRow(id)
-    const { held, message } = await this._unseal(key, { timeout: this._timeout })
+    const { held, message } = await this._unseal(key, { timeout: this.timeout })
     const fetched = !held
     if (!message) {
       if (this.closing) return this._settle(id)
@@ -369,7 +369,7 @@ export class Inbox extends ReadyResource {
   async _resume({ id, fetched, wait }) {
     const { held, message } = await this._unseal(
       b4a.from(id, 'hex'),
-      wait ? { timeout: this._timeout } : { wait: false }
+      wait ? { timeout: this.timeout } : { wait: false }
     )
     if (message) return { id, message, fetched }
     if (this.closing) return this._settle(id)
@@ -418,7 +418,7 @@ export class Inbox extends ReadyResource {
     if (this.closing) return this._settle(id)
     let taken
     try {
-      taken = (await this._onMessage(message)) !== false
+      taken = (await this.onmessage(message)) !== false
     } catch (err) {
       return this.onerror(err)
     }

@@ -66,7 +66,7 @@ export class Media {
   constructor(webrtc, { send, onchange, onerror, onlevel }) {
     this.webrtc = webrtc
     /** @type {MediaStream | null} The camera and microphone. */
-    this._camera = null
+    this.camera = null
     /** @type {MediaStream | null} */
     this.screen = null
     this._muted = { audio: false, video: false }
@@ -150,7 +150,7 @@ export class Media {
 
   /** @param {MediaStream | null} stream  The camera and microphone, or none. */
   share(stream) {
-    this._camera = stream
+    this.camera = stream
     // a mute holds on the new tracks; one the app turned off is never turned on here, only by an unmute
     for (const lane of ['audio', 'video']) {
       if (this._muted[lane]) for (const track of tracks(stream, lane)) track.enabled = false
@@ -171,7 +171,7 @@ export class Media {
    */
   lane(lane, on) {
     this._muted[lane] = !on
-    for (const track of tracks(this._camera, lane)) track.enabled = on
+    for (const track of tracks(this.camera, lane)) track.enabled = on
     for (const conn of this._conns.values()) this._attach(conn, [LANES.indexOf(lane)])
     this._listen()
   }
@@ -259,7 +259,7 @@ export class Media {
   _track(lane) {
     if (!this._row?.[lane]) return null
     if (lane === 'screen') return tracks(this.screen, 'video')[0] ?? null
-    return this._muted[lane] ? null : (tracks(this._camera, lane)[0] ?? null)
+    return this._muted[lane] ? null : (tracks(this.camera, lane)[0] ?? null)
   }
 
   // not connected by then, the side that offers starts over, and the other rebuilds on its offer
