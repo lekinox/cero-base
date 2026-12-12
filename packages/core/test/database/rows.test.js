@@ -3,8 +3,9 @@ import b4a from 'b4a'
 
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
-import { liveList, owned } from '../../src/database/rows.js'
-import { makeStore, waitFor } from '../helpers/index.js'
+import { clone } from '../../src/lib/query.js'
+import { follow, liveList } from '../../src/database/rows.js'
+import { collect, makeStore, once, waitFor } from '../helpers/index.js'
 import { spec } from '../fixtures/spec/index.js'
 
 const byBytes = (a, b) => b4a.compare(b4a.from(a), b4a.from(b))
@@ -66,6 +67,123 @@ test('get: an exact position uses the collection index before filtering and pagi
   t.alike(paths, Array(3).fill('@cero/records-index'))
 })
 
+test('get: a filtered range reads only the interval, then orders and counts its matches', async (t) => {
+  const { db } = await bootstrapped(t)
+  for (const id of ['d', 'a', 'c', 'b', 'e']) {
+    await db.put('records', { id, text: id === 'b' ? 'other' : 'Café' })
+  }
+  const query = { gt: 'a', lte: 'd', search: 'cafe', limit: 1 }
+  const result = await db.get('records', query)
+  t.is(result.total, 2)
+  t.is(result.data[0].id, 'd', 'insertion order survives the bounded read')
+  t.is((await db.get('records', { ...query, reverse: true })).data[0].id, 'c')
+  t.alike(db._plan('records', query).range, { gt: { id: 'a' }, lte: { id: 'd' } })
+  const equality = { gte: 'b', lt: 'e', text: 'Café', limit: 1 }
+  t.alike(db._plan('records', equality).range, { gte: { id: 'b' }, lt: { id: 'e' } })
+  t.is((await db.get('records', equality)).total, 2)
+})
+
+test('get: filtered bounds compare strings even when byte order differs', async (t) => {
+  const { db } = await bootstrapped(t)
+  for (const id of ['a', '😀', '\ue000']) await db.put('messages', { id, text: 'yes' })
+  const query = { gt: '😀', limit: 1 }
+  for (const where of [{ text: 'yes' }, { search: 'yes' }]) {
+    const result = await db.get('messages', { ...where, ...query })
+    t.alike(
+      result.data.map((row) => row.id),
+      ['\ue000']
+    )
+    t.is(result.total, 1)
+  }
+})
+
+test('get: a watched collection already has the rows and total of an ordered page', async (t) => {
+  const { db } = await bootstrapped(t)
+  for (const id of ['c', 'a', 'b']) await db.put('records', { id, text: id })
+  const stream = db.watch('records')
+  t.teardown(() => stream.destroy())
+  await stream[Symbol.asyncIterator]().next()
+  const paths = reads(t, db.view)
+  const query = { reverse: true, limit: 2, total: true }
+  const page = await db.get('records', query)
+  t.is(page.total, 3)
+  t.alike(
+    page.data.map((row) => row.id),
+    ['b', 'a']
+  )
+  page.data[0].text = 'changed by caller'
+  t.is((await db.get('records', query)).data[0].text, 'b')
+  await db.del('records', 'b')
+  t.is((await db.get('records', query)).total, 2)
+  t.alike(await db.get('records', { limit: 0, total: true }), { data: [], total: 2, size: 0 })
+  t.is(
+    (await db.get('records', { limit: 1 })).total,
+    null,
+    'full pages still skip an unasked count'
+  )
+  t.is((await db.get('records', { limit: 5 })).total, 2)
+  t.alike(paths, [])
+})
+
+test('watch: editing a result cannot corrupt another reader or hide a deletion', async (t) => {
+  const { db } = await bootstrapped(t)
+  for (const id of ['a', 'b', 'c']) await db.put('records', { id, text: id })
+  const streams = [db.watch('records'), db.watch('records')]
+  for (const stream of streams) t.teardown(() => stream.destroy())
+  const [first, second] = streams.map((stream) => stream[Symbol.asyncIterator]())
+  const edited = (await first.next()).value.data
+  const kept = (await second.next()).value.data
+  edited[1].text = 'changed'
+  edited[1].id = 'wrong'
+  edited.reverse().pop()
+  const query = { limit: 3, total: true }
+  t.alike(await db.get('records', query), await db._read(db.view, 'records', query))
+  t.is(kept[1].text, 'b')
+  await db.del('records', 'b')
+  const after = (await second.next()).value
+  t.alike(after, await db._read(db.view, 'records'))
+  t.alike(
+    kept.map((row) => row.id),
+    ['a', 'b', 'c'],
+    'the older snapshot stays intact'
+  )
+  t.is(after.data[1], kept[2], 'an unchanged row keeps its identity in this stream')
+})
+
+test('get: byte fields from a watched collection cannot change a cached key', async (t) => {
+  const { db } = await bootstrapped(t)
+  const key = b4a.alloc(32, 7)
+  await db.put('handles', { id: 'room', type: 'room', key })
+  const stream = db.watch('handles')
+  t.teardown(() => stream.destroy())
+  const seen = (await stream[Symbol.asyncIterator]().next()).value.data
+  const { data } = await db.get('handles')
+  data[0].key.fill(3)
+  t.alike(seen[0].key, key)
+  seen[0].key.fill(4)
+  t.alike((await db.get('handles')).data[0].key, key)
+  t.alike((await db.get('handles', 'room')).data.key, key)
+})
+
+test('reads and change feeds cannot write through a byte field into the view', async (t) => {
+  const { db } = await bootstrapped(t)
+  const attachment = b4a.from('original')
+  await db.put('messages', { id: 'a', text: 'yes', attachment })
+  const feed = db.changes('messages')
+  t.teardown(() => feed.destroy())
+  const reads = [
+    async () => (await db.get('messages', 'a')).data,
+    async () => (await db.get('messages', { gte: 'a', search: 'yes' })).data[0],
+    async () => (await db.since('messages', 'first')).changes[0].next,
+    async () => (await feed[Symbol.asyncIterator]().next()).value.changes[0].next
+  ]
+  for (const read of reads) {
+    const row = await read()
+    row.attachment.fill(0)
+    t.alike((await db.get('messages', 'a')).data.attachment, attachment)
+  }
+})
+
 test('changes: the filter is fixed when the subscription starts', async (t) => {
   const { db } = await bootstrapped(t)
   await db.put('records', { id: 'a', text: 'first' })
@@ -123,6 +241,8 @@ test('watch: a list kept from the rows that changed, and a get served from it, r
     ['records', { search: 'a', limit: 2 }],
     ['records', { search: 'a', limit: 2, reverse: true }],
     ['records', { limit: 3 }],
+    ['records', { reverse: true, limit: 3, total: true }],
+    ['records', { gte: '9', lt: 'z', search: 'a', reverse: true, limit: 2 }],
     ['handles', undefined],
     ['handles', { type: 'room', reverse: true }]
   ]
@@ -386,9 +506,84 @@ test("get: rows served from a live list are the caller's to change", async (t) =
   t.is(seen[0][0].text, 'kept')
 
   const nested = { list: [{ a: 1 }], bytes: b4a.from('b') }
-  const copy = owned(nested)
+  const copy = clone(nested)
   copy.list[0].a = 2
   copy.list.push({ a: 3 })
   t.alike(nested.list, [{ a: 1 }], 'lists and rows inside a row are copied too')
-  t.is(copy.bytes, nested.bytes, 'bytes are not')
+  copy.bytes.fill(0)
+  t.alike(nested.bytes, b4a.from('b'), 'byte buffers have independent storage')
+})
+
+test('put and set keep the row and bytes supplied when the write started', async (t) => {
+  const { db } = await bootstrapped(t)
+  for (const verb of ['put', 'set']) {
+    const row = { id: verb, text: 'first', attachment: b4a.from('original') }
+    const writing = db[verb]('messages', row)
+    row.text = 'later'
+    row.attachment.fill(0)
+    const { data } = await writing
+    t.is(data.text, 'first')
+    t.alike(data.attachment, b4a.from('original'))
+    const stored = await db.get('messages', verb)
+    t.is(stored.data.text, 'first')
+    t.alike(stored.data.attachment, b4a.from('original'))
+  }
+})
+
+test('tx keeps the queued operation separate from its returned row', async (t) => {
+  const { db } = await bootstrapped(t)
+  await db.tx(async (tx) => {
+    const row = { id: 'queued', text: 'keep', attachment: b4a.from('original') }
+    const { data } = await tx.put('messages', row)
+    data.text = 'changed'
+    data.attachment.fill(0)
+    t.alike(row.attachment, b4a.from('original'))
+  })
+  const { data } = await db.get('messages', 'queued')
+  t.is(data.text, 'keep')
+  t.alike(data.attachment, b4a.from('original'))
+})
+
+test('write captures the batch before the caller can reuse the rows or the array', async (t) => {
+  const { db } = await bootstrapped(t)
+  const row = { id: 'saved', text: 'initial', attachment: b4a.from('before') }
+  const ops = [['add-messages', row]]
+  const writing = db.write(ops)
+  row.text = 'after'
+  row.attachment.fill(0)
+  ops.length = 0
+  await writing
+  const { data } = await db.get('messages', 'saved')
+  t.is(data.text, 'initial')
+  t.alike(data.attachment, b4a.from('before'))
+})
+
+test('follow keeps touches during a read and stops reading when destroyed', async (t) => {
+  const first = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  let touch
+  let stops = 0
+  let reads = 0
+  const stream = follow(
+    (mark) => {
+      touch = mark
+      return () => stops++
+    },
+    async () => {
+      if (++reads > 1) return reads
+      started.resolve()
+      return first.promise
+    }
+  )
+  const seen = collect(stream, 1)
+  await started.promise
+  touch()
+  touch()
+  first.resolve(null)
+  t.alike(await seen, [2])
+  const closed = once(stream, 'close')
+  stream.destroy()
+  await closed
+  t.is(stops, 1)
+  t.is(reads, 2)
 })

@@ -89,6 +89,14 @@ export type DatabaseOpts = {
     onerror?: (err: Error) => void;
 };
 export type Row = Record<string, unknown>;
+export type Membership = {
+    status: 'member' | 'removed' | 'left';
+    by: string | null;
+    keys: {
+        removed: Uint8Array[];
+        standing: Uint8Array[];
+    };
+};
 export type SingleResult = {
     data: Row | null;
 };
@@ -196,6 +204,7 @@ export type HookFn = (ctx: HookContext) => unknown;
  * `unwritable`, `behind` (the database's version passed this build's contract).
  *
  * @typedef {Record<string, unknown>} Row  A row, fields by name.
+ * @typedef {{ status: 'member' | 'removed' | 'left', by: string | null, keys: { removed: Uint8Array[], standing: Uint8Array[] } }} Membership  How a member stands, read with her row.
  * @typedef {{ data: Row | null }} SingleResult
  * @typedef {{ data: Row[], total: number | null, size: number }} ListResult  `total` is null when a limited read skipped the full count — pass `{ total: true }` to force it.
  * @typedef {{ id?: string, index?: number, gt?: string, gte?: string, lt?: string, lte?: string, reverse?: boolean, limit?: number, search?: string, fields?: string[], total?: boolean }} Query
@@ -302,12 +311,10 @@ export declare class Database extends ReadyResource {
     push: boolean;
     /** @private @type {Map<string, { name: string, kind: string, verb: string, col: string, meta: Record<string, unknown> }>} */
     _refMap;
-    /** @private @type {Map<string, { op: string, name: string, touch: string }>} */
+    /** @private @type {Map<string, { op: string, name: string, touch: string, push?: string }>} */
     _opInfo;
     /** @private @type {Map<string, { rows: (view: object) => Promise<{ rows: Row[], version: number }>, watchers: number }>}  The whole collections live lists keep, by collection path. */
     _lists;
-    /** @private @type {Map<string, string>} */
-    _pushes;
     keyPair: import("../index.js").KeyPair;
     /** @private */
     _onerror;
@@ -480,6 +487,8 @@ export declare class Database extends ReadyResource {
      * @returns {Promise<T>}
      */
     tx<T>(callback: (tx: Database) => Promise<T> | T): Promise<T>;
+    /** @private */
+    private _enqueue;
     /**
      * Encode and append dispatch ops. Buffers into the active `tx` queue if one
      * is open.
@@ -513,57 +522,35 @@ export declare class Database extends ReadyResource {
      */
     private _vget;
     /**
-     * Whether a member is out for good, as this device has seen it: `'removed'` by another member, `'left'` on her
-     * own, or null while she is a member, never was one, or her going has not reached this device. A member let in
-     * again after is a member: null.
+     * A member as this device has seen her: her row, with `status`, `'member'`, `'removed'` by another member or
+     * `'left'` on her own, with `by`, who removed her, and with `keys`, the device keys her devices reported here
+     * as `removed` and `standing`, 32 bytes each. One removed or gone has no row left: `id` alone. Null for one
+     * who never was a member, or whose going has not reached this device.
      *
      * @param {string} memberId
-     * @returns {Promise<'removed' | 'left' | null>}
+     * @returns {Promise<(Row & Membership) | null>}
      */
-    removed(memberId: string): Promise<'removed' | 'left' | null>;
-    /**
-     * What a member's devices told this database of her device keys, 32 bytes each: those removed, and those that
-     * stand.
-     *
-     * @param {string} memberId
-     * @returns {Promise<{ removed: Uint8Array[], standing: Uint8Array[] }>}
-     */
-    told(memberId: string): Promise<{
-        removed: Uint8Array[];
-        standing: Uint8Array[];
-    }>;
+    getMember(memberId: string): Promise<(Row & Membership) | null>;
     /**
      * The keys this database holds as removed, 32 bytes each: a device's own, and a removed member's identity.
      *
      * @returns {Promise<Uint8Array[]>}
      */
-    removals(): Promise<Uint8Array[]>;
+    getRemovedKeys(): Promise<Uint8Array[]>;
     /**
-     * Who removed a member, from the record of her removal: null while none reached this device, and
-     * for one who left on her own.
+     * Resolves true once another device or a mirror holds every block this device wrote. With `applied`, once a
+     * device seated here, other than this one and those whose keys are in `except`, wrote a node this view
+     * applied with every block this device wrote in its causal past: a peer that only holds those blocks may be
+     * a removed device, which passes them on to no one. False when `timeout` ends first; 0 is no limit.
      *
-     * @param {string} memberId
-     * @returns {Promise<{ by: string | null } | null>}
-     */
-    removal(memberId: string): Promise<{
-        by: string | null;
-    } | null>;
-    /**
-     * Resolves once another device or a mirror holds every block this device wrote.
-     *
-     * @returns {Promise<void>}
-     */
-    held(): Promise<void>;
-    /**
-     * Whether a device seated here, other than this one and those whose keys are `removed`, wrote a
-     * node this view applied with every block this device wrote in its causal past, within `timeout`.
-     * A peer that only holds those blocks may be a removed device, which passes them on to no one.
-     *
-     * @param {Uint8Array[]} removed
-     * @param {number} timeout
+     * @param {{ applied?: boolean, except?: Uint8Array[], timeout?: number }} [opts]
      * @returns {Promise<boolean>}
      */
-    heard(removed: Uint8Array[], timeout: number): Promise<boolean>;
+    waitHeld({ applied, except, timeout }?: {
+        applied?: boolean;
+        except?: Uint8Array[];
+        timeout?: number;
+    }): Promise<boolean>;
     /** @private */
     private _heard;
     /** @private */
@@ -584,7 +571,7 @@ export declare class Database extends ReadyResource {
      * @private
      * @param {string} name
      * @param {string | Query} [query]
-     * @returns {{ col: string, where: Record<string, unknown> | null, reverse?: boolean, limit?: number } | null}
+     * @param {boolean} [reading]  A get can also take an ordered page from a list already held.
      */
     private _scan;
     /**
@@ -673,14 +660,24 @@ export declare class Database extends ReadyResource {
         entropy: Uint8Array;
     }>, from?: string): Promise<void>;
     /**
-     * @returns {Promise<boolean>} Whether this device asked for keys it lacks and its ask still stands.
+     * How this database stands on this device: `writable`, `behind`, how many versions this release is behind
+     * what it applied, `version`, `epoch`, the key it writes under, and `owed`, whether this device asked for
+     * keys it lacks and its ask still stands.
+     *
+     * @returns {Promise<{ writable: boolean, behind: number, version: number, epoch: number, owed: boolean }>}
      */
-    owed(): Promise<boolean>;
+    getStatus(): Promise<{
+        writable: boolean;
+        behind: number;
+        version: number;
+        epoch: number;
+        owed: boolean;
+    }>;
     /**
      * @returns {Promise<boolean>} Whether every device this database removed is out of the key this
      * device writes under: no rotation is owed, and this device holds the newest key.
      */
-    rotated(): Promise<boolean>;
+    hasRotated(): Promise<boolean>;
     /**
      * Remove a peer's writer key from the indexer set.
      *
@@ -761,13 +758,9 @@ export declare class Database extends ReadyResource {
     /** @private */
     private _stamp;
     /** @private */
-    private _seatless;
-    /** @private */
     private _dryRun;
     /** @private */
     private _plan;
-    /** @private */
-    private _total;
     /** @private */
     private _member;
     /** @private */

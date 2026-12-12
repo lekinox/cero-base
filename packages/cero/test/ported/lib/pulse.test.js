@@ -728,17 +728,11 @@ test("a 'pulse' listener or an onerror that throws stops nothing", async (t) => 
 test('a wake that races a leave reports nothing and puts back no row', async (t) => {
   const errors = []
   const { a, b, room } = await scene(t, { onerror: (err) => errors.push(err) })
-  // the handles rows pulse reads lag behind the leave
-  const { store } = b.me.handles
-  const read = store.get.bind(store)
-  const rows = (await get(b.me.handles)).data
-  let late = true
-  store.get = async (name, query) => {
-    const res = await read(name, query)
-    // the list pulse watches is the one of the rooms you are in: no other read of your list is touched
-    const listed = name === 'handles' && query?.state === 'in'
-    return listed && late ? { ...res, data: rows } : res
-  }
+  // Hold the removal until the stale subscription has tried to wake the room.
+  const late = Promise.withResolvers()
+  const pulse = b.me.device.pulse
+  const drop = pulse._drop.bind(pulse)
+  pulse._drop = (id) => late.promise.then(() => drop(id))
   const load = b.me.shared.open.bind(b.me.shared)
   let tried = null
   b.me.shared.open = (...args) => (tried = load(...args))
@@ -748,8 +742,7 @@ test('a wake that races a leave reports nothing and puts back no row', async (t)
   await put(room.messages, { text: 'after the leave' })
   await waitUntil(() => !!tried)
   await tried.catch(() => {})
-  late = false
-  b.me.database.emit('update', new Set(['handles']))
+  late.resolve()
   await waitUntil(async () => !(await get(b.me.local.pulses, room.id)).data)
   t.alike(
     errors.map((err) => err.code),
@@ -946,15 +939,8 @@ test('of thousands of rooms a connection brings as due 32 wake, the rest give th
       epochs: null
     })
   }
-  const { store } = b.me.handles
-  const read = store.get.bind(store)
-  store.get = async (name, ...rest) => {
-    const res = await read(name, ...rest)
-    // the list pulse watches is the one of the rooms you are in: no other read of your list is touched
-    if (name !== 'handles' || rest[0]?.state !== 'in') return res
-    return { ...res, data: [...res.data, ...fake] }
-  }
-  b.me.database.emit('update', new Set(['handles']))
+  const changes = fake.map((next) => ({ prev: null, next }))
+  b.me.device.pulse._changes.push({ changes, reset: false })
   const signers = fake.map((f) => crypto.keyPair(crypto.hash([NS, f.encryptionKey])))
   const last = signers[n - 1]
   await waitUntil(() => following(service, last) === 1, 60000)

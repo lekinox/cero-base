@@ -16,7 +16,7 @@ export const create = Tasks.tasked(
       const devices = await readDevices(ctx)
       const since = database.meta.since?.routes[`@${database.ns}/${ACTION_REVOKE}`] ?? 0
       const holds = since <= database.target && devices?.removed.length > 0
-      const told = holds && (await ctx.database.rotated())
+      const told = holds && (await ctx.database.hasRotated())
       const lists = told && {
         removed: b4a.concat(devices.removed),
         standing: b4a.concat(devices.standing)

@@ -16,6 +16,23 @@ export declare function bounded<T>(promise: Promise<T>, ms?: number): Promise<{
     value: T;
 } | null>;
 /**
+ * Run `fn` once `prev` has ended, however it ended: one after the other. `fn` is awaited as it starts, so when
+ * it fails at once, as a write on a database that closed while it waited, the promise that rejects is the one the
+ * caller already holds. Returned from a `then`, it would be rejected for a turn with nobody holding it, and Bare
+ * reports that as uncaught when a stream is destroyed in that turn.
+ *
+ * @template T
+ * @param {Promise<unknown> | null | undefined} prev
+ * @param {() => Promise<T> | T} fn
+ * @returns {Promise<T>}
+ */
+export declare function inTurn<T>(prev: Promise<unknown> | null | undefined, fn: () => Promise<T> | T): Promise<T>;
+/**
+ * Any number of notifications during a read require just one more read.
+ * @param {() => Promise<void>} read
+ */
+export declare function coalesced(read: () => Promise<void>): () => Promise<void>;
+/**
  * Run `fn` after the one queued under `id`, dropping the entry once the last one settles.
  *
  * @template T

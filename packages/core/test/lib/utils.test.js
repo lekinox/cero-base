@@ -1,6 +1,15 @@
 import test from 'brittle'
 
-import { can, filter, WRITE, INVITE, ASSIGN, REMOVE, inTurn } from '../../src/lib/utils.js'
+import {
+  can,
+  filter,
+  WRITE,
+  INVITE,
+  ASSIGN,
+  REMOVE,
+  inTurn,
+  subscribe
+} from '../../src/lib/utils.js'
 
 test('can: the permissions each role has, as the docs list them', (t) => {
   const table = {
@@ -90,4 +99,36 @@ test('inTurn: one after the other, past a failure, each failure to its own calle
   t.is(await second, 2)
   await t.exception(third, /third/)
   t.alike(order, ['first', 'second'])
+})
+
+test('subscribe coalesces changes during a read and ignores updates after close', async (t) => {
+  const first = Promise.withResolvers()
+  const ready = Promise.withResolvers()
+  let reads = 0
+  let notify
+  let stops = 0
+  const stream = subscribe({
+    get: () => (++reads === 1 ? first.promise : 'latest'),
+    watch(fn) {
+      notify = fn
+      return () => stops++
+    }
+  })
+  const values = []
+  stream.on('data', (value) => {
+    values.push(value)
+    if (value === 'latest') ready.resolve()
+  })
+  notify()
+  notify()
+  t.is(reads, 1)
+  first.resolve('first')
+  await ready.promise
+  const closed = new Promise((resolve) => stream.once('close', resolve))
+  stream.destroy()
+  await closed
+  await notify()
+  t.alike(values, ['first', 'latest'])
+  t.is(stops, 1)
+  t.is(reads, 2)
 })

@@ -217,18 +217,6 @@ function epochKey(ctx, epoch) {
   return crypto.keyPair(crypto.hash([NS, entry.entropy]))
 }
 
-// the rows of `me`'s list pulse reads, as `rows` gives them
-function lag(me, rows) {
-  const { store } = me.handles
-  const read = store.get.bind(store)
-  store.get = async (name, ...rest) => {
-    const res = await read(name, ...rest)
-    // the list pulse watches is the one of the rooms you are in: no other read of your list is touched
-    if (name !== 'handles' || rest[0]?.state !== 'in') return res
-    return { ...res, data: await rows(res.data) }
-  }
-}
-
 // what a device holds of a room once no other device can serve it
 async function texts(peer, id) {
   const ctx = await open(peer.me.team, { id })
@@ -244,6 +232,30 @@ test('a room closed here is brought up to date when another device writes in it'
   await pulsed(b, ctx.id, after)
   await a.me.close()
   t.alike(await texts(b, ctx.id), ['hello', 'dinner at 8?'])
+})
+
+test('pulse refreshes only the room that changed', async (t) => {
+  const testnet = await makeTestnet(t)
+  const service = await makePulse(t, testnet)
+  const { me, following } = await device(t, testnet, service)
+  const first = await open(me.team, { name: 'first' })
+  const second = await open(me.team, { name: 'second' })
+  await until(() => following.tracks.size === 2)
+  const seen = []
+  const rotate = following._rotate.bind(following)
+  following._rotate = (track, row) => {
+    seen.push(row.id)
+    return rotate(track, row)
+  }
+  await set(me.handles, { id: first.id, name: 'renamed' })
+  await until(() => seen.includes(first.id))
+  await set(me.handles, { id: first.id, name: 'changed again' })
+  await until(() => seen.filter((id) => id === first.id).length >= 2)
+  t.absent(seen.includes(second.id))
+  const { data } = await get(me.handles, first.id)
+  following._changes.push({ reset: true, changes: [{ prev: null, next: data }] })
+  await until(() => !following.tracks.has(second.id))
+  t.ok(following.tracks.has(first.id), 'a reset keeps only the rooms in the rebuilt view')
 })
 
 test('a write missed while the device was off reaches it when it starts again', async (t) => {
@@ -670,10 +682,10 @@ test('a clock that was ahead does not hold the time told ahead', async (t) => {
 test('a wake that races a leave reports nothing and puts back no row', async (t) => {
   const errors = []
   const { b, ctx } = await scene(t, { onerror: (err) => errors.push(err) })
-  // the handles rows pulse reads lag behind the leave
-  const stale = (await get(b.me.handles)).data
-  let late = true
-  lag(b.me, (rows) => (late ? stale : rows))
+  // Hold the removal until the stale subscription has tried to wake the room.
+  const late = Promise.withResolvers()
+  const drop = b.following._drop.bind(b.following)
+  b.following._drop = (id) => late.promise.then(() => drop(id))
   const load = b.me.shared._opening.bind(b.me.shared)
   let tried = null
   b.me.shared._opening = (...args) => (tried = load(...args))
@@ -684,9 +696,7 @@ test('a wake that races a leave reports nothing and puts back no row', async (t)
   await until(() => !!tried)
   const woken = await tried.catch(() => null)
   if (woken && !woken.closed) await new Promise((resolve) => woken.once('close', resolve))
-  late = false
-  // the next change to the list is read as it is
-  await open(b.me.team, { name: 'next' })
+  late.resolve()
   await until(async () => !(await row(b, ctx)))
   t.alike(
     errors.map((err) => err.code),
@@ -904,7 +914,11 @@ test('a device that joins after a rotation follows the newest key at once', asyn
   const fresh = epochKey(ctx, 1)
   await until(() => following(service, fresh) === 1)
   const joined = await join(b, ctx)
-  await until(() => following(service, fresh) === 2)
+  // Admitting the new device can rotate the key again before both subscriptions arrive.
+  await until(() => {
+    const epoch = ctx.database.keyring.seq
+    return epoch >= 1 && following(service, epochKey(ctx, epoch)) === 2
+  })
   t.is(following(service, signer(ctx)), 0, 'nobody on the old key')
   await put(ctx.messages, { text: 'after the rotation' })
   await until(async () => (await get(joined.messages)).data.length === 1)

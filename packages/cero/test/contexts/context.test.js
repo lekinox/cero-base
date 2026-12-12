@@ -1,4 +1,5 @@
 import test from 'brittle'
+import EventEmitter from 'events'
 import { Context } from '../../src/contexts/context.js'
 import { root, room } from '../mocks/context.js'
 import { waitFor } from '../utils.js'
@@ -46,6 +47,23 @@ test('a context that cannot says so, before anything is done', (t) => {
 
 test('a context takes its fixed resources and no other', (t) => {
   t.exception(() => new Context('me', { bluetooth: {} }), /INVALID: not a resource: bluetooth/)
+})
+
+test('a context closes only the resources still owned, in reverse order', async (t) => {
+  const ctx = new Context('me')
+  await ctx.ready()
+  const closed = []
+  const resources = ['a', 'b', 'c'].map((id) => {
+    const part = new EventEmitter()
+    part.destroy = () => {
+      closed.push(id)
+      part.emit('close')
+    }
+    return ctx.own(part)
+  })
+  resources[1].destroy()
+  await ctx.close()
+  t.alike(closed, ['b', 'c', 'a'])
 })
 
 test('an operator is tested alone, against a fake resource', (t) => {

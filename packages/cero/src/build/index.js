@@ -47,7 +47,7 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
   const fold = (entries, target, fromExt) => {
     for (const [k, v] of Object.entries(entries)) {
       if (v && v.kind === 'extend') {
-        if (v.later) throw CeroError.INVALID(`'${k}' extends a builtin: ${holds}`)
+        if (v.later) throw CeroError.INVALID(`'${k}' extends a builtin: ${LATER_HINT}`)
         const type = internal.defs.main[k]?.type
         if (!type) throw CeroError.INVALID(`'${k}' is not an extendable builtin`)
         if ('memberId' in v.fields) throw CeroError.INVALID(written('memberId', k))
@@ -67,29 +67,34 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
     const schema = typeof ext.schema === 'function' ? ext.schema(types) : ext.schema
     if (schema) fold(schema, defs, true)
   }
-  fold(tasks, defs, true)
+  fold(TASKS, defs, true)
 
-  const main = compile(splitMain(defs), ns, 'main', true)
-  const local = compile(defs.local || {}, ns, 'local')
+  const { local: own, ...root } = defs
   const handles = {}
-  for (const [name, child] of Object.entries(splitHandles(defs))) {
-    handles[name] = compile(child, ns, 'main', false)
+  for (const [name, child] of Object.entries(root)) {
+    if (!isPlainHandle(child)) continue
+    if (child.later) throw CeroError.INVALID(`'${name}' is a handle type: ${LATER_HINT}`)
+    handles[name] = child
+    root[name] = { kind: 'handle', type: name }
   }
-  for (const { meta } of [main, ...Object.values(handles)]) extendBuiltins(meta.refs, extend)
+  const main = compile(root, ns, 'main', true)
+  const local = compile(own || {}, ns, 'local')
+  for (const [name, child] of Object.entries(handles)) handles[name] = compile(child, ns)
+  const compiled = [main, ...Object.values(handles)]
+  for (const { meta } of compiled) extendBuiltins(meta.refs, extend)
 
   // a refused build leaves the spec as it was: it is written beside it and moved in whole
   const next = `${specDir}.next`
   await fs.rm(next, { recursive: true, force: true })
   if (existsSync(specDir)) await fs.cp(specDir, next, { recursive: true })
   try {
-    emitMain(join(next, 'main'), ns, main, { rpc: true, extend })
-    emitLocal(join(next, 'local'), ns, local)
+    emit(join(next, 'main'), main, { rpc: true, extend })
+    emit(join(next, 'local'), local)
     for (const [name, handle] of Object.entries(handles)) {
-      emitMain(join(next, 'handles', name), ns, handle, { rpc: false, extend })
+      emit(join(next, 'handles', name), handle, { extend })
     }
 
     const dirs = ['main', ...Object.keys(handles).map((n) => join('handles', n))]
-    const compiled = [main, ...Object.values(handles)]
     const { version, start, target, dated } = await contract(next, specDir, dirs, compiled, extend)
     // what a write means to Cero: a view applied under older rules applies its log again
     const rules = internal.contract.version
@@ -105,14 +110,6 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
           { ...h.meta, type: n, ...app, ...dated[i + 1] }
         ])
       )
-    }
-
-    // the type marker tells the runtime which handle type to open
-    for (const [name] of Object.entries(handles)) {
-      const ref = meta.refs[name]
-      if (ref) {
-        meta.refs[name] = { kind: 'handle', type: name, schema: `@${ns}/handle`, since: ref.since }
-      }
     }
 
     await fs.writeFile(
@@ -131,7 +128,7 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
 const str = (v) => (typeof v === 'string' ? v : null)
 
 // what this device has still to finish: folded in last, as an extension's table, so no other is renumbered
-const tasks = {
+const TASKS = {
   local: {
     'pending-tasks': t.collection({
       op: t.required(t.string),
@@ -152,29 +149,6 @@ async function load(specifier, specDir) {
   return extensions
 }
 
-function splitMain(defs) {
-  const out = {}
-  for (const [k, v] of Object.entries(defs)) {
-    if (k === 'local') continue
-    if (isPlainHandle(v)) {
-      out[k] = { kind: 'handle', type: k }
-      continue
-    }
-    out[k] = v
-  }
-  return out
-}
-
-function splitHandles(defs) {
-  const out = {}
-  for (const [k, v] of Object.entries(defs)) {
-    if (k === 'local' || !isPlainHandle(v)) continue
-    if (v.later) throw CeroError.INVALID(`'${k}' is a handle type: ${holds}`)
-    out[k] = v
-  }
-  return out
-}
-
 function isPlainHandle(v) {
   return v && typeof v === 'object' && typeof v.kind !== 'string' && !v.prim
 }
@@ -186,13 +160,11 @@ function compile(root, ns, scope = 'main', top = false) {
     dispatches: [],
     indexes: [],
     things: [],
-    meta: { ns, refs: {} },
+    meta: { ns, refs: internal.refs(ns, scope) },
     ns,
     scope,
     taken: internal.reserved(ns, scope, top)
   }
-
-  Object.assign(ctx.meta.refs, internal.refs(ns, scope))
 
   for (const [name, node] of Object.entries(root)) {
     if (!node.kind || node.kind === 'extend') continue
@@ -214,14 +186,7 @@ function compile(root, ns, scope = 'main', top = false) {
 
   if (scope === 'main') Object.assign(ctx.meta.refs, internal.live(ns, top))
 
-  return {
-    types: ctx.types,
-    collections: ctx.collections,
-    dispatches: ctx.dispatches,
-    indexes: ctx.indexes,
-    things: ctx.things,
-    meta: ctx.meta
-  }
+  return ctx
 }
 
 // a field a builtin gains through t.extend is declared like its own
@@ -231,7 +196,7 @@ function extendBuiltins(refs, extend) {
   }
 }
 
-const holds = 't.later holds back a field, a collection, a single or an action'
+const LATER_HINT = 't.later holds back a field, a collection, a single or an action'
 
 const written = (field, name) => `'${field}' in '${name}' is a field Cero writes, rename it`
 
@@ -241,63 +206,50 @@ function register(name, node, ctx) {
   const route = routes.find((r) => ctx.taken.routes.has(r))
   if (route) throw CeroError.INVALID(`'${name}' makes Cero's route '${route}', rename it`)
   if (ctx.taken.types.has(name)) throw CeroError.INVALID(`'${name}' is a builtin type, rename it`)
-  const fields = Object.keys(node.fields)
-  const marked = fields.filter((f) => node.fields[f].later)
+  const names = Object.keys(node.fields)
+  const marked = names.filter((field) => node.fields[field].later)
   const held = node.later ? `'${name}'` : marked.length > 0 && `'${marked[0]}' in '${name}'`
   if (ctx.scope === 'local' && held) {
     throw CeroError.INVALID(`${held} is local: t.later holds back what a database shares`)
   }
-  ctx.things.push({ name, type: fqn, fields, later: node.later === true, marked })
-  if (node.kind === 'action') {
-    ctx.types.push({ name, compact: false, fields: internal.fields(node.fields) })
-    ctx.dispatches.push({ name, requestType: fqn })
-    ctx.meta.refs[name] = { kind: 'action', path: [name], schema: fqn }
-    if (node.push) ctx.meta.refs[name].push = true
-    return
-  }
-  if (node.kind === 'single') {
-    if ('memberId' in node.fields) throw CeroError.INVALID(written('memberId', name))
-    ctx.types.push({ name, compact: false, fields: internal.fields(node.fields) })
-    ctx.collections.push({ name, schema: fqn, key: [] })
-    ctx.dispatches.push({ name: `set-${name}`, requestType: fqn })
-    ctx.dispatches.push({ name: `del-${name}`, requestType: `@${ctx.ns}/del-by-id` })
-    ctx.meta.refs[name] = internal.declare(
-      { kind: 'single', path: [name], schema: fqn },
-      node.fields
-    )
-    if (node.push) ctx.meta.refs[name].push = true
-    return
-  }
-  if (node.kind === 'collection') {
+  ctx.things.push({ name, type: fqn, fields: names, later: node.later === true, marked })
+  const { kind, indexes } = node
+  const collection = kind === 'collection'
+  if (!collection && kind !== 'single' && kind !== 'action') return
+  const fields = internal.fields(node.fields)
+  if (collection) {
     const field = internal.base.find((f) => f.name in node.fields)
     if (field) throw CeroError.INVALID(written(field.name, name))
-    ctx.types.push({
-      name,
-      compact: false,
-      fields: [...internal.base, ...internal.fields(node.fields)]
-    })
-    ctx.collections.push({ name, schema: fqn, key: ['id'] })
-    ctx.dispatches.push({ name: `add-${name}`, requestType: fqn })
-    ctx.dispatches.push({ name: `set-${name}`, requestType: fqn })
-    ctx.dispatches.push({ name: `del-${name}`, requestType: `@${ctx.ns}/del-by-id` })
-    const refEntry = internal.declare(
-      { kind: 'collection', path: [name], schema: fqn },
-      node.fields
-    )
-    if (node.own) refEntry.own = true
-    if (node.push) refEntry.push = true
-    ctx.meta.refs[name] = refEntry
-    if (node.indexes) {
-      for (const [idx, fields] of Object.entries(node.indexes)) {
-        ctx.indexes.push({ name: `${name}-${idx}`, collection: fqn, key: fields })
-      }
-      ctx.meta.refs[name].indexes = node.indexes
-    }
-    // implicit index on the auto-increment `index`, so reverse and limit push down; main scope only
-    if (ctx.scope === 'main' && !node.indexes?.index) {
-      ctx.indexes.push({ name: `${name}-index`, collection: fqn, key: ['index'] })
-      refEntry.orderIndex = true
-    }
+    fields.unshift(...internal.base)
+  } else if (kind === 'single' && 'memberId' in node.fields) {
+    throw CeroError.INVALID(written('memberId', name))
+  }
+  ctx.types.push({ name, compact: false, fields })
+  const ref = { kind, path: [name], schema: fqn }
+  ctx.meta.refs[name] = ref
+  if (kind === 'action') {
+    if (node.push) ref.push = true
+    ctx.dispatches.push({ name, requestType: fqn })
+    return
+  }
+
+  internal.declare(ref, node.fields)
+  if (collection && node.own) ref.own = true
+  if (node.push) ref.push = true
+  ctx.collections.push({ name, schema: fqn, key: collection ? ['id'] : [] })
+  if (collection) ctx.dispatches.push({ name: `add-${name}`, requestType: fqn })
+  ctx.dispatches.push({ name: `set-${name}`, requestType: fqn })
+  ctx.dispatches.push({ name: `del-${name}`, requestType: `@${ctx.ns}/del-by-id` })
+  if (!collection) return
+
+  if (indexes) ref.indexes = indexes
+  for (const [index, key] of Object.entries(indexes || {})) {
+    ctx.indexes.push({ name: `${name}-${index}`, collection: fqn, key })
+  }
+  // The implicit index lets main collections push reverse and limit down to the database.
+  if (ctx.scope === 'main' && !indexes?.index) {
+    ctx.indexes.push({ name: `${name}-index`, collection: fqn, key: ['index'] })
+    ref.orderIndex = true
   }
 }
 
@@ -478,36 +430,35 @@ async function shapeOf(dir) {
   }
 }
 
-function emitMain(dir, ns, { types, collections, dispatches, indexes = [] }, { rpc, extend = {} }) {
+function emit(dir, { ns, scope, types, collections, dispatches, indexes }, { rpc, extend } = {}) {
   const schemaDir = join(dir, 'schema')
   const dbDir = join(dir, 'db')
-  const dispatchDir = join(dir, 'dispatch')
-  const rpcDir = join(dir, 'rpc')
+  const main = scope === 'main'
+  const tables = [...internal.collections(ns, scope), ...collections]
+  const added = main ? internal.added(ns) : []
+  const routes = main ? [...internal.dispatches(ns), ...dispatches, ...internal.appended(ns)] : []
+  const stored = new Set([...tables, ...added].map((table) => table.schema))
+  for (const route of routes) stored.add(route.requestType)
 
   const s = Hyperschema.from(schemaDir)
   const sns = s.namespace(ns)
-  const added = internal.added(ns)
-  const stored = [...internal.collections(ns, 'main'), ...collections, ...added].map(
-    (x) => x.schema
-  )
-  const routes = [...internal.dispatches(ns), ...dispatches, ...internal.appended(ns)]
-  const sent = routes.map((x) => x.requestType)
-  const keep = slots(schemaDir, ns, new Set([...stored, ...sent]))
-  for (const desc of internal.types('main', extend)) sns.register(keep(desc))
+  const keep = slots(schemaDir, ns, stored)
+  for (const desc of internal.types(scope, extend)) sns.register(keep(desc))
   for (const desc of types) sns.register(keep(desc))
   if (rpc) for (const desc of internal.types('rpc')) sns.register(keep(desc))
   Hyperschema.toDisk(s, schemaDir, { esm: true })
 
   const db = HyperdbBuilder.from(schemaDir, dbDir)
   const dns = db.namespace(ns)
-  for (const desc of internal.collections(ns, 'main')) dns.collections.register(desc)
-  for (const desc of collections) dns.collections.register(desc)
+  for (const desc of tables) dns.collections.register(desc)
   for (const desc of indexes) dns.indexes.register(desc)
-  // after the app's: indexes number by position, and the app's keep theirs
-  for (const desc of internal.indexes(ns, 'main')) dns.indexes.register(desc)
+  // Indexes are numbered by position. Keep the app's indexes before later additions.
+  if (main) for (const desc of internal.indexes(ns, scope)) dns.indexes.register(desc)
   for (const desc of added) dns.collections.register(desc)
   HyperdbBuilder.toDisk(db, dbDir, { esm: true })
+  if (!main) return
 
+  const dispatchDir = join(dir, 'dispatch')
   const d = Hyperdispatch.from(schemaDir, dispatchDir)
   const xns = d.namespace(ns)
   const numbered = routeIds(dispatchDir, ns, routes)
@@ -515,6 +466,7 @@ function emitMain(dir, ns, { types, collections, dispatches, indexes = [] }, { r
   Hyperdispatch.toDisk(d, dispatchDir, { esm: true })
 
   if (rpc) {
+    const rpcDir = join(dir, 'rpc')
     const r = HRPCBuilder.from(schemaDir, rpcDir)
     const rns = r.namespace(ns)
     for (const desc of internal.commands(ns)) rns.register(desc)
@@ -522,32 +474,15 @@ function emitMain(dir, ns, { types, collections, dispatches, indexes = [] }, { r
   }
 }
 
-function emitLocal(dir, ns, { types, collections, indexes = [] }) {
-  const schemaDir = join(dir, 'schema')
-  const dbDir = join(dir, 'db')
-
-  const s = Hyperschema.from(schemaDir)
-  const sns = s.namespace(ns)
-  const stored = [...internal.collections(ns, 'local'), ...collections].map((x) => x.schema)
-  const keep = slots(schemaDir, ns, new Set(stored))
-  for (const desc of internal.types('local')) sns.register(keep(desc))
-  for (const desc of types) sns.register(keep(desc))
-  Hyperschema.toDisk(s, schemaDir, { esm: true })
-
-  const db = HyperdbBuilder.from(schemaDir, dbDir)
-  const dns = db.namespace(ns)
-  for (const desc of internal.collections(ns, 'local')) dns.collections.register(desc)
-  for (const desc of collections) dns.collections.register(desc)
-  for (const desc of indexes) dns.indexes.register(desc)
-  HyperdbBuilder.toDisk(db, dbDir, { esm: true })
+function previous(file) {
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf-8')).schema : []
 }
 
 // a route keeps the id the built spec gave it, and one the spec lacks takes the next free: its id
 // is what an op starts with on the wire, and left to hyperdispatch a new route takes its position
 // in the list, which a route registered after it already has
 function routeIds(dispatchDir, ns, routes) {
-  const file = join(dispatchDir, 'dispatch.json')
-  const built = existsSync(file) ? JSON.parse(readFileSync(file, 'utf-8')).schema : []
+  const built = previous(join(dispatchDir, 'dispatch.json'))
   // a built route stays in the spec: with no handler left for it, the first write would fail
   const names = new Set(routes.map((route) => `@${ns}/${route.name}`))
   const gone = built.find((route) => !names.has(route.name))
@@ -565,8 +500,7 @@ function routeIds(dispatchDir, ns, routes) {
 // a row by position, and a type's fields are cero's, then its extensions', then the app's, so one
 // more of cero's would take an extension's slot. A field the spec lacks goes after the ones it has
 function slots(schemaDir, ns, stored) {
-  const file = join(schemaDir, 'schema.json')
-  const built = existsSync(file) ? JSON.parse(readFileSync(file, 'utf-8')).schema : []
+  const built = previous(join(schemaDir, 'schema.json'))
   const had = new Map(
     built
       .filter((x) => x.namespace === ns && x.fields)

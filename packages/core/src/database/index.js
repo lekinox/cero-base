@@ -15,30 +15,20 @@ import {
   COUNTERS,
   NAMESPACE,
   OWED,
-  QUERY_RESERVED,
   RANK,
   REFUSALS,
   REMOVALS,
   SINGLE,
   WRITE
 } from '../lib/constants.js'
-import { genId } from '../lib/ids.js'
 import { keyId } from '../lib/keys.js'
 import { bounded, awaitEvent } from '../lib/wait.js'
 import { tryDecode, struct } from '../lib/encoding.js'
-import { buildRefs, resolveRef } from '../lib/refs.js'
-import { byId, readById, matcher, filter } from '../lib/query.js'
-import {
-  subscribe,
-  admission,
-  can,
-  checkFields,
-  checkRequired,
-  stamp,
-  inTurn
-} from '../lib/utils.js'
+import { buildRefs, prepareRow, resolveRef } from '../lib/refs.js'
+import * as queries from '../lib/query.js'
+import { subscribe, admission, can, checkFields, inTurn } from '../lib/utils.js'
 import { wrap, unwrap } from './envelope.js'
-import { byIndex, diffRows, follow, liveList, owned } from './rows.js'
+import { byIndex, diffRows, follow, liveList, snapshots } from './rows.js'
 import { EpochAutobee, Keyring, loadEpochs, plainId } from './encryption.js'
 import { CeroError } from '../lib/errors.js'
 import { Identity } from '../identity/index.js'
@@ -53,7 +43,6 @@ const NO_HOOKS = []
 const KNOWN = 'cero/known'
 const keys = c.array(c.fixed32)
 const PUSH_RETRY = 5000
-const RANGE = ['gt', 'gte', 'lt', 'lte']
 const point = struct([
   ['key', c.fixed32],
   ['length', c.uint]
@@ -86,6 +75,7 @@ const DRY_HOST = [
  * `unwritable`, `behind` (the database's version passed this build's contract).
  *
  * @typedef {Record<string, unknown>} Row  A row, fields by name.
+ * @typedef {{ status: 'member' | 'removed' | 'left', by: string | null, keys: { removed: Uint8Array[], standing: Uint8Array[] } }} Membership  How a member stands, read with her row.
  * @typedef {{ data: Row | null }} SingleResult
  * @typedef {{ data: Row[], total: number | null, size: number }} ListResult  `total` is null when a limited read skipped the full count — pass `{ total: true }` to force it.
  * @typedef {{ id?: string, index?: number, gt?: string, gte?: string, lt?: string, lte?: string, reverse?: boolean, limit?: number, search?: string, fields?: string[], total?: boolean }} Query
@@ -179,22 +169,18 @@ export class Database extends ReadyResource {
     this.push = opts.push === true
     /** @private @type {Map<string, { name: string, kind: string, verb: string, col: string, meta: Record<string, unknown> }>} */
     this._refMap = buildRefs(this.ns, this.refs)
-    /** @private @type {Map<string, { op: string, name: string, touch: string }>} */
+    /** @private @type {Map<string, { op: string, name: string, touch: string, push?: string }>} */
     this._opInfo = new Map()
     /** @private @type {Map<string, { rows: (view: object) => Promise<{ rows: Row[], version: number }>, watchers: number }>}  The whole collections live lists keep, by collection path. */
     this._lists = new Map()
-    /** @private @type {Map<string, string>} */
-    this._pushes = new Map()
-    for (const [name, ref] of this._refMap) {
-      const touch = ref.kind !== ACTION ? name : '*'
-      if (ref.kind === ACTION) {
-        this._opInfo.set(`@${this.ns}/${name}`, { op: name, name, touch })
-        if (ref.meta.push) this._pushes.set(name, name)
-      } else {
-        for (const op of ['add', 'set', 'del']) {
-          this._opInfo.set(`@${this.ns}/${op}-${ref.verb}`, { op, name: ref.verb, touch })
-          if (ref.meta.push) this._pushes.set(`${op}-${ref.verb}`, name)
-        }
+    for (const ref of this._refMap.values()) {
+      const action = ref.kind === ACTION
+      const name = action ? ref.name : ref.verb
+      const touch = action ? '*' : ref.name
+      const push = ref.meta.push ? ref.name : undefined
+      for (const op of action ? [name] : ['add', 'set', 'del']) {
+        const route = action ? name : `${op}-${name}`
+        this._opInfo.set(`@${this.ns}/${route}`, { op, name, touch, push })
       }
     }
     this.keyPair = opts.keyPair || Identity.randomKeyPair()
@@ -441,7 +427,7 @@ export class Database extends ReadyResource {
     this.guard()
     const ref = this.ref(name)
     if (ref.kind === SINGLE) throw CeroError.INVALID(`${name} is a single: write it with set`)
-    return { data: await this._merge(name, row, { upsert: true, merge: false }) }
+    return { data: await this._merge(name, queries.clone(row), { merge: false }) }
   }
 
   /**
@@ -453,14 +439,8 @@ export class Database extends ReadyResource {
    * @returns {Promise<SingleResult | null>}
    */
   async set(name, row, opts) {
-    let merged
-    if (this.txQueue) {
-      merged = await this._merge(name, row, opts)
-    } else {
-      const turn = inTurn(this._txChain, () => this._merge(name, row, opts))
-      this._txChain = turn
-      merged = await turn
-    }
+    const input = queries.clone(row)
+    const merged = await this._enqueue(() => this._merge(name, input, opts))
     return merged ? { data: merged } : null
   }
 
@@ -525,16 +505,19 @@ export class Database extends ReadyResource {
       } finally {
         batch.spent = true
       }
-      if (batch.txQueue.length) {
-        const turn = inTurn(this._txChain, () => this.write(batch.txQueue))
-        this._txChain = turn
-        await turn
-      }
+      if (batch.txQueue.length) await this._enqueue(() => this.write(batch.txQueue))
       return result
     } catch (err) {
       if (this.closing || this.closed) throw CeroError.CLOSED('Database')
       throw err
     }
+  }
+
+  /** @private */
+  _enqueue(write) {
+    if (this.txQueue) return write()
+    this._txChain = inTurn(this._txChain, write)
+    return this._txChain
   }
 
   /**
@@ -546,6 +529,7 @@ export class Database extends ReadyResource {
    */
   async write(ops) {
     if (this.behind !== null && !leaving(ops, this.identity.id)) throw CeroError.BEHIND(this.behind)
+    ops = queries.clone(ops)
     if (this.txQueue) {
       if (this.spent) throw CeroError.INVALID('a write through tx after its fn returned')
       for (const op of ops) this.txQueue.push(op)
@@ -592,7 +576,7 @@ export class Database extends ReadyResource {
       await this.bee.append(wrapped.length === 1 ? wrapped[0] : wrapped, { optimistic })
       if (this.push) {
         for (const [op] of ops) {
-          const name = this._pushes.get(op)
+          const name = this._opInfo.get(`@${this.ns}/${op}`)?.push
           if (name) {
             this._push(name)
             break
@@ -616,9 +600,7 @@ export class Database extends ReadyResource {
     }
     this._pushing = this._send().finally(() => {
       this._pushing = null
-      if (!this._pushAgain) return
-      this._pushAgain = false
-      this._push(this._pushRef)
+      this._onResume()
     })
   }
 
@@ -661,12 +643,13 @@ export class Database extends ReadyResource {
   async get(name, query) {
     this.guard()
     while (this._rebuilding) await this._rebuilding
-    const scan = this._lists.size ? this._scan(name, query) : null
+    const scan = this._lists.size ? this._scan(name, query, true) : null
     const kept = scan && this._lists.get(scan.col)
     if (!kept) return this._read(this.view, name, query)
     const { rows } = await kept.rows(this.view)
-    const result = page(filter(rows, scan.where), scan)
-    result.data = result.data.map(owned)
+    const result = page(queries.filter(rows, scan.where), scan)
+    if (scan.skipCount && result.size === scan.limit) result.total = null
+    result.data = result.data.map(queries.clone)
     return result
   }
 
@@ -681,31 +664,24 @@ export class Database extends ReadyResource {
   }
 
   /**
-   * Whether a member is out for good, as this device has seen it: `'removed'` by another member, `'left'` on her
-   * own, or null while she is a member, never was one, or her going has not reached this device. A member let in
-   * again after is a member: null.
+   * A member as this device has seen her: her row, with `status`, `'member'`, `'removed'` by another member or
+   * `'left'` on her own, with `by`, who removed her, and with `keys`, the device keys her devices reported here
+   * as `removed` and `standing`, 32 bytes each. One removed or gone has no row left: `id` alone. Null for one
+   * who never was a member, or whose going has not reached this device.
    *
    * @param {string} memberId
-   * @returns {Promise<'removed' | 'left' | null>}
+   * @returns {Promise<(Row & Membership) | null>}
    */
-  async removed(memberId) {
+  async getMember(memberId) {
     this.guard()
-    if ((await this.get('members', memberId)).data) return null
-    if (await this._vget(REMOVALS, memberId)) return 'removed'
-    return (await this._vget(REMOVALS, leftId(memberId))) ? 'left' : null
-  }
-
-  /**
-   * What a member's devices told this database of her device keys, 32 bytes each: those removed, and those that
-   * stand.
-   *
-   * @param {string} memberId
-   * @returns {Promise<{ removed: Uint8Array[], standing: Uint8Array[] }>}
-   */
-  async told(memberId) {
-    this.guard()
-    const row = await this._vget(REMOVALS, toldId(memberId))
-    return { removed: keysOf(row?.removed), standing: keysOf(row?.standing) }
+    const { data: row } = await this.get('members', memberId)
+    const out = row ? null : await this._vget(REMOVALS, memberId)
+    const left = row || out ? null : await this._vget(REMOVALS, leftId(memberId))
+    if (!row && !out && !left) return null
+    const told = await this._vget(REMOVALS, toldId(memberId))
+    const keys = { removed: keysOf(told?.removed), standing: keysOf(told?.standing) }
+    const status = row ? 'member' : out ? 'removed' : 'left'
+    return { ...(row ?? { id: memberId }), status, by: out?.by ?? null, keys }
   }
 
   /**
@@ -713,61 +689,47 @@ export class Database extends ReadyResource {
    *
    * @returns {Promise<Uint8Array[]>}
    */
-  async removals() {
+  async getRemovedKeys() {
     this.guard()
     const rows = await this.view.find(`@${this.ns}/${REMOVALS}`, {}).toArray()
     return rows.filter((row) => !row.id.includes(':')).map((row) => hid.decode(row.id))
   }
 
   /**
-   * Who removed a member, from the record of her removal: null while none reached this device, and
-   * for one who left on her own.
+   * Resolves true once another device or a mirror holds every block this device wrote. With `applied`, once a
+   * device seated here, other than this one and those whose keys are in `except`, wrote a node this view
+   * applied with every block this device wrote in its causal past: a peer that only holds those blocks may be
+   * a removed device, which passes them on to no one. False when `timeout` ends first; 0 is no limit.
    *
-   * @param {string} memberId
-   * @returns {Promise<{ by: string | null } | null>}
-   */
-  async removal(memberId) {
-    if ((await this.removed(memberId)) !== 'removed') return null
-    return { by: (await this._vget(REMOVALS, memberId)).by ?? null }
-  }
-
-  /**
-   * Resolves once another device or a mirror holds every block this device wrote.
-   *
-   * @returns {Promise<void>}
-   */
-  async held() {
-    this.guard()
-    const core = this.bee.local
-    const { length } = core
-    if (core.remoteContiguousLength >= length) return
-    await awaitEvent(core, ['remote-contiguous-length'], () => {
-      if (this.closing || core.closed) throw CeroError.CLOSED('Database')
-      return core.remoteContiguousLength >= length ? null : undefined
-    })
-  }
-
-  /**
-   * Whether a device seated here, other than this one and those whose keys are `removed`, wrote a
-   * node this view applied with every block this device wrote in its causal past, within `timeout`.
-   * A peer that only holds those blocks may be a removed device, which passes them on to no one.
-   *
-   * @param {Uint8Array[]} removed
-   * @param {number} timeout
+   * @param {{ applied?: boolean, except?: Uint8Array[], timeout?: number }} [opts]
    * @returns {Promise<boolean>}
    */
-  async heard(removed, timeout) {
+  async waitHeld({ applied = false, except = [], timeout = 0 } = {}) {
     this.guard()
-    const { length } = this
-    if (length === 0) return true
+    const late = { timeout, coalesce: applied, onTimeout: () => false }
+    const core = this.bee.local
+    const { length } = applied ? this : core
+    if (applied && length === 0) return true
+    if (applied) {
+      return awaitEvent(
+        this,
+        ['update'],
+        async () => {
+          if (this.closing || this.closed) throw CeroError.CLOSED('Database')
+          return (await this._heard(except, length)) ? true : undefined
+        },
+        late
+      )
+    }
+    if (core.remoteContiguousLength >= length) return true
     return awaitEvent(
-      this,
-      ['update'],
-      async () => {
-        if (this.closing || this.closed) throw CeroError.CLOSED('Database')
-        return (await this._heard(removed, length)) ? true : undefined
+      core,
+      ['remote-contiguous-length'],
+      () => {
+        if (this.closing || core.closed) throw CeroError.CLOSED('Database')
+        return core.remoteContiguousLength >= length ? true : undefined
       },
-      { timeout, coalesce: true, onTimeout: () => false }
+      late
     )
   }
 
@@ -818,22 +780,9 @@ export class Database extends ReadyResource {
   /** @private */
   async _read(view, name, query) {
     const ref = this.ref(name)
-    if (ref.kind === SINGLE) return { data: await view.findOne(ref.col, {}) }
-    if (byId(query)) return readById(view, ref.col, query, query.limit)
-    if (!query) {
-      const rows = await view.find(ref.col, {}).toArray()
-      if (rows.length > 1) rows.sort(byIndex)
-      return { data: rows, total: rows.length, size: rows.length }
-    }
-
-    const { path, range, rest, sorted, count = path } = this._plan(name, query)
-    const rows = await view.find(path, range).toArray()
-    const { reverse, limit, ...where } = rest
-    const matched = hasKeys(where) ? filter(rows, where) : rows
-    if (!sorted && matched.length > 1) matched.sort(byIndex)
-    if (reverse) matched.reverse()
-    const data = limit === undefined ? matched : matched.slice(0, limit)
-    return { data, total: await this._total(view, count, range, matched, query), size: data.length }
+    if (ref.kind === SINGLE) return { data: queries.clone(await view.findOne(ref.col, {})) }
+    if (queries.byId(query)) return queries.readById(view, ref.col, query, query.limit)
+    return queries.readList(view, this._plan(name, query))
   }
 
   /**
@@ -854,6 +803,7 @@ export class Database extends ReadyResource {
       ? null
       : this._lists.get(scan.col) || { rows: liveList(scan.col, null), watchers: 0 }
     const rowsOf = kept ? kept.rows : liveList(scan.col, scan.where)
+    const publish = snapshots()
     let seen = 0
     let last = ''
     const read = async () => {
@@ -863,6 +813,7 @@ export class Database extends ReadyResource {
       if (version === seen) return null
       seen = version
       const result = page(rows, scan)
+      result.data = publish(result.data)
       if (scan.limit === undefined) return result
       const text = JSON.stringify(result)
       if (text === last) return null
@@ -886,15 +837,18 @@ export class Database extends ReadyResource {
    * @private
    * @param {string} name
    * @param {string | Query} [query]
-   * @returns {{ col: string, where: Record<string, unknown> | null, reverse?: boolean, limit?: number } | null}
+   * @param {boolean} [reading]  A get can also take an ordered page from a list already held.
    */
-  _scan(name, query) {
+  _scan(name, query, reading = false) {
     const ref = this.ref(name)
-    if (ref.kind !== COLLECTION || byId(query)) return null
-    const plan = query ? this._plan(name, query) : { path: ref.col, sorted: false, rest: {} }
-    if (plan.path !== ref.col || plan.sorted) return null
-    const { reverse, limit, ...where } = plan.rest
-    return { col: ref.col, where: hasKeys(where) ? where : null, reverse, limit }
+    if (ref.kind !== COLLECTION || queries.byId(query)) return null
+    const plan = this._plan(name, query)
+    if (reading && plan.countFrom === ref.col) {
+      const { reverse, limit } = plan.range
+      return { col: ref.col, where: plan.rest, reverse, limit, skipCount: !query.total }
+    }
+    if (!plan.sort || queries.hasBounds(plan.range)) return null
+    return { col: ref.col, ...queries.split(plan.rest) }
   }
 
   /**
@@ -913,7 +867,7 @@ export class Database extends ReadyResource {
     return follow(
       (mark) => this.onUpdate(name, mark),
       async () => {
-        if (matches === undefined) matches = matcher(where)
+        if (matches === undefined) matches = queries.matcher(where)
         const { view } = this
         const snapshot = view.snapshot()
         const head = view.engine.head()
@@ -922,7 +876,7 @@ export class Database extends ReadyResource {
         try {
           const changes = await diffRows(snapshot, col, reset ? null : at.head, matches, false)
           at = head && { head, view }
-          return reset || changes.length ? { changes, reset } : null
+          return reset || changes.length ? { changes: queries.clone(changes), reset } : null
         } finally {
           await snapshot.close().catch(() => {})
         }
@@ -954,7 +908,7 @@ export class Database extends ReadyResource {
       const changes = told ?? (await diffRows(snapshot, col, null, null, false))
       if (changes.length) await local.setUserData(pointKey, null)
       return {
-        changes,
+        changes: queries.clone(changes),
         reset: told === null,
         settle: async () => {
           if (this.bee?.local === local) await local.setUserData(pointKey, c.encode(point, head))
@@ -1094,7 +1048,7 @@ export class Database extends ReadyResource {
       if (entry.entropy?.byteLength !== 32) continue
       const row = rows.find((r) => r.stamp === entry.stamp)
       if (!row) this.rotation.keep(entry, from)
-      if (!row?.commit || this.rotation.held(row)) continue
+      if (!row?.commit || this.rotation.getSecret(row)) continue
       if (!b4a.equals(crypto.hash(entry.entropy), row.commit)) continue
       this.keyring.add(entry.stamp, entry.entropy, entry.epoch)
       added = true
@@ -1105,18 +1059,29 @@ export class Database extends ReadyResource {
   }
 
   /**
-   * @returns {Promise<boolean>} Whether this device asked for keys it lacks and its ask still stands.
+   * How this database stands on this device: `writable`, `behind`, how many versions this release is behind
+   * what it applied, `version`, `epoch`, the key it writes under, and `owed`, whether this device asked for
+   * keys it lacks and its ask still stands.
+   *
+   * @returns {Promise<{ writable: boolean, behind: number, version: number, epoch: number, owed: boolean }>}
    */
-  async owed() {
+  async getStatus() {
     this.guard()
-    return !!(await this._vget(ASKS, this._writerId))
+    const { current, seqs } = this.keyring
+    return {
+      writable: this.writable,
+      behind: this.behind || 0,
+      version: await this.dispatcher.version(this.view),
+      epoch: (current && seqs.get(current)) || 0,
+      owed: !!(await this._vget(ASKS, this._writerId))
+    }
   }
 
   /**
    * @returns {Promise<boolean>} Whether every device this database removed is out of the key this
    * device writes under: no rotation is owed, and this device holds the newest key.
    */
-  async rotated() {
+  async hasRotated() {
     this.guard()
     const owed = await this.view.get(`@${this.ns}/${COUNTERS}`, { name: OWED })
     return !owed?.value && !(await this.rotation.lacks())
@@ -1414,16 +1379,7 @@ export class Database extends ReadyResource {
     const listened = this.listenerCount('apply') > 0
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i]
-      let decoded = decodedOps?.[i]
-      if (!decoded) {
-        try {
-          decoded = this.spec.dispatch.decode(node.value)
-        } catch (err) {
-          if (changed) this._touched.add('*')
-          safetyCatch(err)
-          continue
-        }
-      }
+      const decoded = decodedOps[i]
       let info = this._opInfo.get(decoded.name)
       if (!info) {
         const verb = decoded.name.slice(decoded.name.indexOf('/') + 1)
@@ -1456,10 +1412,7 @@ export class Database extends ReadyResource {
     checkFields(name, ref.meta, row)
     const existing = ref.kind === SINGLE || row?.id ? (await this.get(name, row?.id)).data : null
     if (!upsert && !existing) return null
-    const base = merge ? { ...existing, ...row } : { ...row, id: row.id || genId() }
-    const stored = ref.kind === SINGLE ? base : stamp(base, existing?.createdAt)
-    checkRequired(name, ref.meta, stored)
-    if (ref.kind === COLLECTION && !stored.id) stored.id = genId()
+    const stored = prepareRow(ref, row, existing, merge)
     const adds = !merge || (ref.kind === COLLECTION && upsert && !BESPOKE.has(ref.verb))
     const op = `${adds ? 'add' : 'set'}-${ref.verb}`
     let payload = stored
@@ -1565,12 +1518,6 @@ export class Database extends ReadyResource {
   }
 
   /** @private */
-  async _seatless() {
-    const since = this.meta.since?.routes[`@${this.ns}/ask-key`] ?? 0
-    return since <= (await this._stamp(this.view))
-  }
-
-  /** @private */
   async _dryRun(ops) {
     const tx = this.view.transaction()
     const host = DRY_HOST[this.bee.system.isGenesis() ? 1 : 0]
@@ -1578,9 +1525,9 @@ export class Database extends ReadyResource {
     const wrapped = []
     let stamp = 0
     let knownVersion = this._dbVersion
-    let authClean = true
+    let baseView = this.view
     const onAuthDirty = () => {
-      authClean = false
+      baseView = null
     }
     try {
       for (const [op, payload] of ops) {
@@ -1591,7 +1538,7 @@ export class Database extends ReadyResource {
         await this.dispatcher.dispatch(value, {
           host,
           view: tx,
-          baseView: authClean ? this.view : null,
+          baseView,
           onAuthDirty,
           key,
           writerId: this._writerId,
@@ -1604,63 +1551,35 @@ export class Database extends ReadyResource {
       }
       return { wrapped, changed: tx.updated(), stamp }
     } finally {
-      try {
-        await tx.close()
-      } catch (err) {
-        safetyCatch(err)
-      }
+      await tx.close().catch(safetyCatch)
     }
   }
 
   /** @private */
-  _plan(name, query = {}) {
-    const ref = this.refs[name]
-    const col = `@${this.ns}/${name}`
+  _plan(name, query) {
+    const { col, meta } = this.ref(name)
     const rest = { ...query }
-    const equalKeys = []
-    for (const key in query) {
-      if (Object.hasOwn(query, key) && !QUERY_RESERVED.has(key)) equalKeys.push(key)
+    const fields = queries.equalFields(rest)
+    const filtered = fields.length > 0 || !!rest.search
+    const index = fields.length && matchIndex(meta.indexes, fields)
+    if (index) {
+      const path = col + '-' + index
+      const key = Object.fromEntries(fields.map((field) => [field, rest[field]]))
+      const bounds = { gte: key, lte: key }
+      if (!rest.search && !queries.hasBounds(rest)) return queries.windowed(path, bounds, rest)
+      return { path, range: bounds, rest }
     }
-    const hasRange = RANGE.some((k) => query[k] !== undefined)
-    const indexName = equalKeys.length ? matchIndex(ref?.indexes, equalKeys) : null
-    if (indexName) {
-      const values = {}
-      for (const field of equalKeys) values[field] = query[field]
-      const range = { gte: values, lte: values }
-      if (!query.search && !hasRange) pushWindow(range, rest)
-      return { path: `${col}-${indexName}`, range, rest, sorted: true }
-    }
-    if (ref?.orderIndex && Number.isSafeInteger(rest.index) && rest.index >= 0) {
+    if (meta.orderIndex && Number.isSafeInteger(rest.index) && rest.index >= 0) {
       const key = { index: rest.index }
-      return { path: `${col}-index`, range: { gte: key, lte: key }, rest, sorted: true }
+      return { path: col + '-index', range: { gte: key, lte: key }, rest }
     }
-    if (!equalKeys.length && !query.search) {
-      if (hasRange) {
-        const range = {}
-        for (const bound of RANGE) {
-          if (query[bound] !== undefined) range[bound] = { id: query[bound] }
-        }
-        pushWindow(range, rest)
-        return { path: col, range, rest, sorted: true }
-      }
-      if (ref?.orderIndex) {
-        const range = {}
-        pushWindow(range, rest)
-        if (range.limit !== undefined) {
-          return { path: `${col}-index`, range, rest, sorted: true, count: col }
-        }
-        return { path: col, range: {}, rest: { ...rest, reverse: range.reverse }, sorted: false }
-      }
+    const range = queries.idRange(rest, filtered)
+    if (!filtered && queries.hasBounds(range)) return queries.windowed(col, range, rest)
+    if (!filtered && meta.orderIndex) {
+      if (rest.limit !== undefined) return queries.windowed(col + '-index', range, rest, col)
+      rest.reverse = rest.reverse === true
     }
-    return { path: col, range: {}, rest, sorted: false }
-  }
-
-  /** @private */
-  async _total(view, path, range, matched, query) {
-    if (range.limit === undefined || matched.length < range.limit) return matched.length
-    if (!query?.total) return null
-    const { limit, reverse, ...bounds } = range
-    return (await view.find(path, bounds).toArray()).length
+    return { path: col, range, rest, sort: byIndex }
   }
 
   /** @private */
@@ -1749,17 +1668,8 @@ function addHook(hooks, op, hook) {
  * @returns {{ data: Row[], total: number, size: number }}
  */
 function page(rows, { reverse, limit }) {
-  const data = reverse ? filter(rows, { reverse, limit }) : rows.slice(0, limit)
+  const data = reverse ? queries.filter(rows, { reverse, limit }) : rows.slice(0, limit)
   return { data, total: rows.length, size: data.length }
-}
-
-/**
- * @param {Record<string, unknown>} query
- * @returns {boolean}
- */
-function hasKeys(query) {
-  for (const key in query) if (Object.hasOwn(query, key) && query[key] !== undefined) return true
-  return false
 }
 
 function leaving(ops, id) {
@@ -1794,11 +1704,4 @@ function matchIndex(indexes, equalKeys) {
     }
   }
   return null
-}
-
-function pushWindow(range, rest) {
-  if (rest.reverse === true) range.reverse = true
-  if (rest.limit !== undefined) range.limit = rest.limit
-  delete rest.reverse
-  delete rest.limit
 }

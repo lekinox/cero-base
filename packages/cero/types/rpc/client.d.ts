@@ -1,4 +1,5 @@
 import { RPCClient } from '@cero-base/core/rpc';
+import * as operators from '../operators/index.js';
 import { t, schema } from '../lib/spec.js';
 export type Spec = import('../lib/spec.js').Spec;
 export type Context = import('../lib/types.js').Context;
@@ -99,5 +100,5 @@ declare class Client extends RPCClient {
 declare function connect(ipc: import('streamx').Duplex, spec: Spec, opts?: ClientOpts): Promise<Context>;
 export declare const put: typeof import("../operators/crud.js").put, set: typeof import("../operators/crud.js").set, get: typeof import("../operators/crud.js").get, del: typeof import("../operators/crud.js").del, watch: typeof import("../operators/crud.js").watch, call: typeof import("../operators/crud.js").call, supports: typeof import("../operators/supports.js").supports, open: typeof import("../operators/open.js").open, close: typeof import("../operators/close.js").close, suspend: typeof import("../operators/suspend.js").suspend, resume: typeof import("../operators/resume.js").resume;
 export declare const invite: typeof import("../operators/invite.js").invite, accept: typeof import("../operators/accept.js").accept, deny: typeof import("../operators/deny.js").deny, revoke: typeof import("../operators/revoke.js").revoke, cancel: typeof import("../operators/cancel.js").cancel, leave: typeof import("../operators/leave.js").leave, rotate: typeof import("../operators/rotate.js").rotate, phrase: typeof import("../operators/phrase.js").phrase, activate: typeof import("../operators/activate.js").activate;
-export declare const nearby: typeof import("../operators/nearby.js").nearby, dial: typeof import("../operators/calls.js").dial, end: typeof import("../operators/calls.js").end, mute: typeof import("../operators/calls.js").mute, share: typeof import("../operators/calls.js").share, unshare: typeof import("../operators/calls.js").unshare, restore: typeof import("../operators/restore.js").restore, link: typeof import("../operators/link.js").link;
+export declare const nearby: typeof import("../operators/nearby.js").nearby, dial: typeof import("../operators/calls.js").dial, end: typeof operators.end, mute: typeof operators.mute, share: typeof operators.share, unshare: typeof operators.unshare, restore: typeof import("../operators/restore.js").restore, link: typeof import("../operators/link.js").link;
 export { connect, connect as cero, Client, t, schema };

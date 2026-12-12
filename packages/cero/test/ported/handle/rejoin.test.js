@@ -12,7 +12,8 @@ import {
   waitForConnection,
   waitUntil,
   openHandle,
-  nextRequest
+  nextRequest,
+  statusIn
 } from '../helpers/index.js'
 
 test.configure({ timeout: 45000 })
@@ -240,28 +241,34 @@ test('rejoin: taken out by the owner, a code minted before is still turned away'
 })
 
 // what an app reads to end what the handle gave her elsewhere: an explicit record, never a row not yet here
-test('removed: taken out says removed, leaving says left, a member or a stranger says nothing', async (t) => {
+test('removed: taken out says removed, leaving says left, a member says member and a stranger nothing', async (t) => {
   const testnet = await makeTestnet(t)
   const { a, clinic } = await room(t, testnet)
   const { b } = await leaver(t, testnet, clinic, await cero.invite(clinic))
-  t.is(await clinic.database.removed(b.me.identity.id), null, 'a member')
-  t.is(await clinic.database.removed(Identity.randomBytes(32).toString('hex')), null, 'never one')
-  t.is(await clinic.database.removed(a.me.identity.id), null, 'the owner')
+  t.is(await statusIn(clinic.database, b.me.identity.id), 'member', 'a member')
+  t.is(await statusIn(clinic.database, Identity.randomBytes(32).toString('hex')), null, 'never one')
+  t.is(await statusIn(clinic.database, a.me.identity.id), 'member', 'the owner')
   await del(clinic.members, b.me.identity.id)
-  t.is(await clinic.database.removed(b.me.identity.id), 'removed', 'taken out')
+  t.is(await statusIn(clinic.database, b.me.identity.id), 'removed', 'taken out')
+  const gone = await clinic.database.getMember(b.me.identity.id)
+  t.alike(
+    [gone.id, gone.by],
+    [b.me.identity.id, a.me.identity.id],
+    'her id alone, and who took her out'
+  )
   const c = await left(t, testnet, clinic, await cero.invite(clinic))
-  t.is(await clinic.database.removed(c.me.identity.id), 'left', 'left on her own')
+  t.is(await statusIn(clinic.database, c.me.identity.id), 'left', 'left on her own')
 })
 
 test('removed: someone let in again after is a member', async (t) => {
   const testnet = await makeTestnet(t)
   const { clinic } = await room(t, testnet)
   const b = await left(t, testnet, clinic, await cero.invite(clinic))
-  t.is(await clinic.database.removed(b.me.identity.id), 'left')
+  t.is(await statusIn(clinic.database, b.me.identity.id), 'left')
   const back = await open(b.me.team, await cero.invite(clinic))
   t.teardown(() => back.close().catch(() => {}))
   await waitUntil(async () => (await get(clinic.members, b.me.identity.id)).data)
-  t.is(await clinic.database.removed(b.me.identity.id), null, 'back in')
+  t.is(await statusIn(clinic.database, b.me.identity.id), 'member', 'back in')
 })
 
 test('rejoin: deleting someone who is no member, by any id, revokes no device', async (t) => {

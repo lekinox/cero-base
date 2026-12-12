@@ -5,7 +5,7 @@ import { isOptions, inTurn } from '@cero-base/core/utils'
 import { Media, bindings } from '../calls/media.js'
 import { Lanes, media, muted } from '../calls/lanes.js'
 import * as operators from '../operators/index.js'
-import { Snapshots } from '../lib/changes.js'
+import { Snapshots, replace } from '../lib/changes.js'
 import { t, schema } from '../lib/spec.js'
 import { RPC_VERBS, CLIENT } from '../lib/constants.js'
 
@@ -263,7 +263,7 @@ function remote(ctx, name, local = false, query) {
   wire.on('data', ({ data, start, drop }) => {
     const item = c.decode(c.any, data)
     if (Array.isArray(item.data)) {
-      list = [...list.slice(0, start), ...item.data, ...list.slice(start + drop)]
+      list = replace(list, start, drop, item.data)
       item.data = list.slice()
     }
     stream.add(item)

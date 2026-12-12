@@ -75,7 +75,7 @@ class Calls {
     this._closed = true
     clearTimeout(this._timer)
     const left = await Promise.all([...this.lines.keys()].map((id) => this._hangup(id)))
-    const held = left.filter(Boolean).map((line) => line.held())
+    const held = left.filter(Boolean).map((line) => line.waitHeld())
     if (held.length) await within(held, CALL_DURATIONS.quit)
   }
 

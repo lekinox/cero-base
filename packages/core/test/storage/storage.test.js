@@ -135,6 +135,39 @@ for (const backend of backends) {
     t.alike(data.map((d) => d.id).sort(), ids.slice(10).sort())
   })
 
+  test(`[${backend}] queued merges see earlier writes and deletes in the same store`, async (t) => {
+    const { storage, dir } = await make(t, backend)
+    const { data: first } = await storage.put('drafts', { id: 'a', text: 'old' })
+    await Promise.all([
+      storage.set('drafts', { id: 'a', text: 'new' }),
+      storage.set('drafts', { id: 'a' }),
+      storage.put('drafts', { id: 'b', text: 'drop' }),
+      storage.del('drafts', 'b')
+    ])
+    const { data } = await storage.get('drafts')
+    t.alike(
+      data.map((row) => row.text),
+      ['new']
+    )
+    t.is(data[0].createdAt, first.createdAt)
+    await storage.close()
+    const again = new Storage({ dir, spec, backend })
+    await again.ready()
+    t.teardown(() => again.close())
+    t.alike((await again.get('drafts')).data, data)
+  })
+
+  test(`[${backend}] a queued write owns its input bytes from the time it is called`, async (t) => {
+    const { storage } = await make(t, backend)
+    const entropy = b4a.from('keep')
+    const written = storage.set('settings', { entropy })
+    entropy.fill(0)
+    const { data } = await written
+    t.alike(data.entropy, b4a.from('keep'))
+    data.entropy.fill(1)
+    t.alike((await storage.get('settings')).data.entropy, b4a.from('keep'))
+  })
+
   test(`[${backend}] put on collection: respects given id`, async (t) => {
     const { storage } = await make(t, backend)
     const { data } = await storage.put('drafts', { id: 'fixed-id', text: 'hi' })
@@ -579,6 +612,49 @@ for (const backend of backends) {
       'gt without an equality field'
     )
     t.is((await storage.get('drafts', { lte: 'b' })).total, 2, 'total without an equality field')
+  })
+
+  test(`[${backend}] get: search and equality narrow the read before paging`, async (t) => {
+    const { storage } = await make(t, backend)
+    for (const id of ['a', 'b', 'c', 'd', 'e']) {
+      await storage.put('drafts', { id, text: id === 'b' ? 'other' : 'yes' })
+    }
+    const { db } = storage
+    const find = db.find.bind(db)
+    db.find = (col, range) => {
+      t.alike(range, { gte: { id: 'b' }, lt: { id: 'e' } })
+      return find(col, range)
+    }
+    for (const where of [{ search: 'YES' }, { text: 'yes' }]) {
+      const query = { ...where, gte: 'b', lt: 'e', limit: 1, reverse: true }
+      const { data, total } = await storage.get('drafts', query)
+      t.is(data[0].id, 'd')
+      t.is(total, 2)
+    }
+  })
+
+  test(`[${backend}] editing returned rows and bytes leaves the stored data intact across reopen`, async (t) => {
+    const { storage, dir } = await make(t, backend)
+    const entropy = b4a.from('original')
+    await storage.set('settings', { entropy })
+    for (const id of ['a', 'b', 'c', 'd']) await storage.put('drafts', { id, text: 'kept ' + id })
+    const expected = await storage.get('drafts')
+    const query = Object.freeze({ gte: 'b', lte: 'c', search: 'kept', reverse: true, limit: 1 })
+    const { data, total } = await storage.get('drafts', query)
+    t.is(total, 2)
+    t.is(data[0].id, 'c')
+    data[0].text = 'changed'
+    data.pop()
+    const settings = await storage.get('settings')
+    settings.data.entropy.fill(0)
+    t.alike((await storage.get('settings')).data.entropy, entropy)
+    t.alike(await storage.get('drafts'), expected)
+    await storage.close()
+    const reopened = new Storage({ dir, spec, backend })
+    t.teardown(() => reopened.close())
+    await reopened.ready()
+    t.alike((await reopened.get('settings')).data.entropy, entropy)
+    t.alike(await reopened.get('drafts'), expected)
   })
 }
 

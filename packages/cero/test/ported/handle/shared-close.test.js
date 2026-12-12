@@ -87,7 +87,7 @@ test('a room somebody holds is never closed by the count', async (t) => {
 test('a watch on a room ends with its last holder, and the room stays open for the next one', async (t) => {
   const { me, made } = await rooms(t, 2, 1)
   const [room] = made
-  const owned = room._given.length
+  const owned = room._owned.size
   const also = await open(me.team, { id: room.id })
   const first = watch(room.messages)
   await also.close()
@@ -95,7 +95,7 @@ test('a watch on a room ends with its last holder, and the room stays open for t
   await room.close()
   await waitUntil(() => first.destroyed)
   t.absent(room.closing, 'the room stays open')
-  t.is(room._given.length, owned, 'with no watch left on it')
+  t.is(room._owned.size, owned, 'with no watch left on it')
   await open(me.team, { id: room.id })
   const next = watch(room.messages)
   const { data } = await new Promise((resolve) => next.once('data', resolve))
