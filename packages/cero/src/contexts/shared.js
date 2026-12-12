@@ -78,10 +78,6 @@ class SharedContext extends Context {
     await this.entry.me.sync(this)
   }
 
-  _track() {
-    this._stopWith(this.entry.me.topics.store.track(this))
-  }
-
   async _claim(served) {
     const { database } = this
     const peopled = async () => (await get(this.members, { limit: 1 })).data.length > 0
@@ -92,6 +88,7 @@ class SharedContext extends Context {
   _arrive() {
     if (this._arrived) return
     this._arrived = this._arriving = true
+    this._stopWith(this.entry.me.topics.store.track(this))
     const { extensions } = this.entry.me.device.options
     for (const extension of extensions) this._stopWith(extension.open?.(this))
     this._arriving = false
@@ -342,7 +339,6 @@ class SharedContexts {
     try {
       await context.ready()
       if (opts.id) await context._seat(opts.served)
-      context._track()
     } catch (err) {
       const turned = again && err.code === 'DENIED'
       const beside = turned && (await context._standBeside().catch(() => false))
