@@ -125,13 +125,15 @@ async function join(b, ctx) {
   return joined
 }
 
-// `b` follows the room, holds all `a` wrote in it and heard of it before it closes the room
+// `b` follows the room, holds all `a` wrote in it and heard of it, and `a` applied all `b` wrote, before it closes the room
 async function settle(b, ctx, joined) {
   await until(() => row(b, ctx))
   const after = Date.now()
   await put(ctx.messages, { text: 'hello' })
   await until(async () => (await get(joined.messages)).data.length === 1)
   await pulsed(b, ctx.id, after)
+  const { writerKey, length } = joined.database
+  await until(async () => ((await ctx.database.bee.system.get(writerKey))?.length ?? 0) >= length)
   await close(joined)
 }
 
