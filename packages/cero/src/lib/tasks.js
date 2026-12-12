@@ -24,7 +24,7 @@ class Tasks extends ReadyResource {
     this.onerror = onerror
     this.running = new Map()
     this._paused = null
-    this._saving = Promise.resolve()
+    this._saving = new Set()
   }
 
   async _open() {
@@ -53,10 +53,14 @@ class Tasks extends ReadyResource {
 
   async _task(op, ctx, args) {
     const saving = this._save(this._name(op), ctx.id, c.encode(c.any, args))
-    this._saving = Promise.allSettled([this._saving, saving])
-    const kept = await saving
-    if (this.closing) throw CeroError.CLOSED('tasks')
-    return this._start(kept, ctx)
+    this._saving.add(saving)
+    try {
+      const kept = await saving
+      if (this.closing) throw CeroError.CLOSED('tasks')
+      return this._start(kept, ctx)
+    } finally {
+      this._saving.delete(saving)
+    }
   }
 
   suspend() {
@@ -77,7 +81,7 @@ class Tasks extends ReadyResource {
   }
 
   async flush() {
-    await this._saving
+    await Promise.allSettled(this._saving)
     while (this.running.size) {
       await Promise.allSettled([...this.running.values()].map((task) => task.done))
     }

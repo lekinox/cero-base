@@ -11,7 +11,6 @@ declare class Sync {
     _marks: WeakMap<WeakKey, any>;
     _keeps: WeakMap<WeakKey, any>;
     constructor(me: any);
-    get _mirrors(): any;
     run(ctx: any): Promise<void> | Promise<boolean>;
     _all(): Promise<void>;
     _update(ctx: any): Promise<import("@cero-base/core").SingleResult>;
@@ -30,6 +29,6 @@ declare class Sync {
     _one(id: any, { removed, mark }: {
         mark: any;
         removed: any;
-    }, stamp: any): Promise<boolean>;
+    }, stamp: any, mirrors?: any[]): Promise<boolean>;
 }
 export { Sync, readDevices };

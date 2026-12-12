@@ -6,8 +6,8 @@ import { CeroError } from '@cero-base/core'
 import { verify, decrypt, topic } from '@cero-base/core/push'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import { subscribe, can, inTurn, WRITE } from '@cero-base/core/utils'
-import { touched } from '../lib/changes.js'
 import { TOPICS_TABLE } from '../lib/constants.js'
+import { keysIn } from '../lib/keys.js'
 
 const heardBy = (me) => (err) => void (me.closing || me.onerror(err))
 const topical = (row) => !!row?.encryptionKey && ['in', 'joining'].includes(row.state ?? 'in')
@@ -60,7 +60,7 @@ class Topics {
 
   track(ctx) {
     const follow = () => this.follow(ctx).catch(heardBy(this.me))
-    const offs = [ctx.members, ctx.devices].map(({ name }) => touched(ctx.database, name, follow))
+    const offs = [ctx.members, ctx.devices].map(({ name }) => ctx.database.onUpdate(name, follow))
     follow()
     return () => offs.forEach((off) => off())
   }
@@ -91,12 +91,12 @@ class Topics {
 
   async _row(listed, have) {
     const id = topicOf(listed)
-    const open = this.me.shared.contexts.find((ctx) => ctx.id === listed.id && !ctx.closing)
+    const open = this.me.shared.byId(listed.id)
     if (have === undefined) have = (await this.me.device.storage.get(TOPICS_TABLE, id)).data
     const { id: handle, type, key, name = null, encryptionKey } = listed
     const epochs =
       listed.epochs && c.decode(epochEntries, listed.epochs).length ? listed.epochs : null
-    const writers = open ? await writersOf(open) : (have?.writers ?? null)
+    const writers = open && !open.closing ? await writersOf(open) : (have?.writers ?? null)
     const row = { id, handle, type, key, name, encryptionKey, epochs, writers }
     if (!same(have, row)) await this._write('put', row)
   }
@@ -141,17 +141,12 @@ async function writersOf({ database, members, devices }) {
   }
 }
 
-const keysOf = (bytes) =>
-  Array.from({ length: (bytes?.byteLength ?? 0) / 32 }, (_, i) =>
-    bytes.subarray(i * 32, i * 32 + 32)
-  )
-
 async function read(storage, spec, payload, local) {
   const id = topic(payload)
   const kept = id && (await local.get(TOPICS_TABLE, id)).data
   if (!kept) return null
   const { handle, type, name, key } = kept
-  const about = { id: handle, type, name, key, writers: keysOf(kept.writers) }
+  const about = { id: handle, type, name, key, writers: keysIn(kept.writers) }
   const hit = await verify(storage, payload, [about])
   if (!hit) return null
   const row = await rowOf(storage, spec, hit, kept).catch(() => null)

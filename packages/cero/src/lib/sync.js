@@ -3,17 +3,16 @@ import hid from 'hypercore-id-encoding'
 import { CeroError } from '@cero-base/core/errors'
 import { admission, inTurn } from '@cero-base/core/utils'
 import { ACTION_REVOKE, SYNC_WAIT, SYNCS_AT_ONCE } from './constants.js'
+import { keysIn } from './keys.js'
 import { within } from './wait.js'
 import { Tasks } from './tasks.js'
 import { supports } from './members.js'
 import { get, set } from '../operators/crud.js'
 
 const has = (keys, key) => keys.some((other) => b4a.equals(other, key))
-const same = (a, b) => b4a.equals(a ?? b4a.alloc(0), b ?? b4a.alloc(0))
-const keysIn = (bytes) =>
-  Array.from({ length: (bytes?.byteLength ?? 0) / 32 }, (_, i) =>
-    bytes.subarray(i * 32, i * 32 + 32)
-  )
+const among = (keys, others) => keys.every((key) => has(others, key))
+const empty = b4a.alloc(0)
+const same = (a, b) => b4a.equals(a ?? empty, b ?? empty)
 
 const syncs = new WeakMap()
 
@@ -22,8 +21,11 @@ const syncClosed = Tasks.tasked(function syncDevices(me) {
 })
 
 async function readDevices(me) {
-  const removed = await me.database.removals()
-  const standing = (await get(me.devices)).data.flatMap((row) => row.key ?? [])
+  // During linking the root can still be applying the removals that preceded this device.
+  await me.opening
+  const { database, devices } = me
+  const [removed, { data }] = await Promise.all([database.removals(), database.get(devices.name)])
+  const standing = data.flatMap((row) => row.key ?? [])
   if (!has(standing, me.identity.device.publicKey)) return null
   return { removed, standing, mark: b4a.concat([...removed, ...standing]) }
 }
@@ -37,10 +39,6 @@ class Sync {
     this._turns = new WeakMap()
     this._marks = new WeakMap()
     this._keeps = new WeakMap()
-  }
-
-  get _mirrors() {
-    return this.me.device.options.extensions.flatMap((extension) => extension.mirror ?? [])
   }
 
   run(ctx) {
@@ -70,7 +68,6 @@ class Sync {
     const { removed, standing } = lists
     if (!(await supports(database, ACTION_REVOKE))) return this._keep(ctx, { told: lists.mark })
     const told = await database.told(me.identity.id)
-    const among = (keys, others) => keys.every((key) => has(others, key))
     const known = among(removed, told.removed) && among(standing, told.standing)
     if (!known || standing.length !== told.standing.length) {
       const { data: seat } = await database.get(ctx.devices.name, hid.encode(database.writerKey))
@@ -113,19 +110,22 @@ class Sync {
     const { me } = this
     const lists = await readDevices(me)
     if (!lists) return true
-    const stamps = await Promise.all(this._mirrors.map(({ stamp }) => stamp(me)))
+    const mirrors = me.device.options.extensions.flatMap((extension) => extension.mirror ?? [])
+    const stamps = await Promise.all(mirrors.map(({ stamp }) => stamp(me)))
     const stamp = b4a.from(stamps.length ? JSON.stringify(stamps) : '')
     const now = { removed: b4a.concat(lists.removed), standing: b4a.concat(lists.standing), stamp }
     const { data: told } = await get(me.local.told)
     const fields = ['removed', 'standing', 'stamp']
     if (told && fields.every((name) => same(told[name], now[name]))) return true
-    const fresh = told && lists.removed.some((key) => !has(keysIn(told.removed), key))
+    const fresh = told && !among(lists.removed, keysIn(told.removed))
     const ids = await this._untold(lists, stamp, fresh)
+    let next = 0
     let all = true
     const work = async () => {
-      while (ids.length && !me.closing) {
-        const id = ids.shift()
-        const done = await this._one(id, lists, stamp).catch((err) => this._report(id, err))
+      while (next < ids.length && !me.closing) {
+        const id = ids[next++]
+        const report = (err) => this._report(id, err)
+        const done = await this._one(id, lists, stamp, mirrors).catch(report)
         all &&= done === true
       }
     }
@@ -152,17 +152,17 @@ class Sync {
     return [...untold, ...rest].map((row) => row.id)
   }
 
-  async _one(id, { removed, mark }, stamp) {
+  async _one(id, { removed, mark }, stamp, mirrors = []) {
     const { me } = this
     const { data: listed } = await get(me.handles, id)
     if (!listed?.encryptionKey) return true
-    const had = me.shared.contexts.some((ctx) => ctx.id === id)
+    const had = !!me.shared.byId(id)
     const ctx = await me.shared.hold(listed.type, { id, served: SYNC_WAIT })
     let told = false
     try {
       let wrote = false
-      for (const { write } of this._mirrors) wrote = (await write(ctx)) || wrote
-      if (this._mirrors.length) await this._keep(ctx, { stamp })
+      for (const { write } of mirrors) wrote = (await write(ctx)) || wrote
+      if (mirrors.length) await this._keep(ctx, { stamp })
       const marked = this._marks.get(ctx)
       const heard = wrote ? [marked, ctx.database.held()] : [marked]
       await within(Promise.all(heard), SYNC_WAIT).catch(() => {})

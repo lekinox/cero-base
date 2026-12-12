@@ -5,7 +5,6 @@ import { inTurn } from '@cero-base/core/utils'
 import { Call } from '@cero-base/core/call'
 import { Media, bindings, LOUDEST, durations as sampling } from './media.js'
 import { Lanes } from './lanes.js'
-import { touched } from '../lib/changes.js'
 import { call, get } from '../operators/crud.js'
 import { close } from '../operators/close.js'
 import { CALL_DURATIONS } from '../lib/constants.js'
@@ -60,7 +59,7 @@ class Line extends Lanes {
     }
     me.on('suspend', turned).on('resume', turned)
     const unturned = () => me.off('suspend', turned).off('resume', turned)
-    this._offs = [touched(shared.database, 'participants', () => this._update()), unturned]
+    this._offs = [shared.database.onUpdate('participants', () => this._update()), unturned]
     this._schedule()
     this._update()
   }

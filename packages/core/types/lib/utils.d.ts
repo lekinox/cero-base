@@ -1,3 +1,4 @@
+export { filter, searchHit } from './query.js';
 export { WRITE, INVITE, ASSIGN, REMOVE } from './constants.js';
 /** @type {(dbKey: Uint8Array, writer: Uint8Array, appender: Uint8Array) => Uint8Array} */
 export declare function admission(dbKey: Uint8Array<ArrayBufferLike>, writer: Uint8Array<ArrayBufferLike>, appender: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBufferLike>;
@@ -33,25 +34,6 @@ export declare function subscribe<T>({ get, watch }: {
     get: () => Promise<T> | T;
     watch: (fn: () => void) => (() => void) | void;
 }): import('streamx').Readable<T>;
-/**
- * Whether every term is a substring of a searched field.
- *
- * @param {Record<string, unknown>} row
- * @param {string} term
- * @param {string[]} [fields]
- * @returns {boolean}
- */
-export declare function searchHit(row: Record<string, unknown>, term: string, fields?: string[]): boolean;
-/**
- * The in-memory query grammar over rows: equality on any non-reserved field,
- * id ranges, `search`, then `reverse` and `limit`.
- *
- * @template {Record<string, unknown>} T
- * @param {T[]} rows
- * @param {Record<string, unknown>} [query]
- * @returns {T[]}
- */
-export declare function filter<T extends Record<string, unknown>>(rows: T[], query?: Record<string, unknown>): T[];
 /**
  * Run `fn` once `prev` has ended, however it ended: one after the other. `fn` is awaited as it starts, so when
  * it fails at once, as a write on a database that closed while it waited, the promise that rejects is the one the
