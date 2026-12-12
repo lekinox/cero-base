@@ -5,18 +5,18 @@ declare function follow(me: any, key: any, { wait }?: {
 declare class Pulse extends ReadyResource {
     me: any;
     wait: any;
-    tracks: Map<any, any>;
-    byKey: Map<any, any>;
+    _tracks: Map<any, any>;
+    _byKey: Map<any, any>;
     _changes: any;
     client: any;
-    early: Set<any>;
-    syncing: Set<any>;
-    queue: Set<any>;
-    unsure: Set<any>;
-    replays: Set<any>;
-    lengths: Map<any, any>;
+    _early: Set<any>;
+    _syncing: Set<any>;
+    _queue: Set<any>;
+    _unsure: Set<any>;
+    _replays: Set<any>;
+    _lengths: Map<any, any>;
     connection: number;
-    began: number;
+    _began: number;
     _report: (err: any) => void;
     heard: any[];
     constructor(me: any, server: any, wait: any);

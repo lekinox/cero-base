@@ -11,7 +11,7 @@ import { isOptions } from '@cero-base/core/utils'
 import { FileServer } from '@cero-base/core/blobs/server'
 import { Mail } from './mail.js'
 import { get, put, set, del } from '../operators/crud.js'
-import { ME, SWAP_NEXT, SWAP_OLD, FILE_UNSERVED, waits } from './constants.js'
+import { ME, SWAP_NEXT, SWAP_OLD, FILE_UNSERVED, WAITS } from './constants.js'
 import { overdue } from './wait.js'
 
 const fsp = fs.promises
@@ -41,9 +41,9 @@ class Device extends ReadyResource {
     checkTopic(bluetooth.topic)
     this.dir = dir
     this.spec = spec
-    this.path = path.join(dir, 'main')
+    this._path = path.join(dir, 'main')
     const { storageKey } = this.options
-    this.storage = new Storage({ dir: this.path, backend: 'bee', spec: spec.local, storageKey })
+    this.storage = new Storage({ dir: this._path, backend: 'bee', spec: spec.local, storageKey })
     this.owner = { trace() {} }
     this.local = refs(this.owner, this.storage)
     this.name = this.options.name
@@ -104,7 +104,7 @@ class Device extends ReadyResource {
 
   async remove() {
     await this.close()
-    await rm(this.path)
+    await rm(this._path)
   }
 
   static async lock(dir) {
@@ -197,7 +197,7 @@ class Device extends ReadyResource {
       storage
     }
     for (const [name, part] of Object.entries(steps)) {
-      await overdue(part?.close(), waits.close, 'closing ' + name, this.options.onerror)
+      await overdue(part?.close(), WAITS.close, 'closing ' + name, this.options.onerror)
     }
   }
 

@@ -1551,6 +1551,35 @@ test('claim: same identity on second db claims against its member record', async
   t.ok(b.db.writable, 'b is admitted as a writer after claim')
 })
 
+test('claim: a write made while a concurrent write reorders the claim lands', async (t) => {
+  const testnet = await makeTestnet(t)
+  const a = await makePeer(t, testnet)
+  await a.db.bootstrap({ name: 'a' })
+  const b = await makePeer(t, testnet, {
+    identity: a.identity,
+    topic: a.topic,
+    key: a.db.key,
+    encryptionKey: a.db.encryptionKey
+  })
+  await waitFor(async () => (await b.db.get('members', a.identity.id)).data)
+  await a.network.suspend()
+  await b.network.suspend()
+  await b.db.claim({ own: true })
+  let written = null
+  b.db.bee.once('unwritable', () => {
+    written = b.db.put('messages', { id: 'b', text: 'mine' }).then(
+      () => 'ok',
+      (err) => err.code
+    )
+  })
+  await a.db.put('messages', { id: 'a', text: 'theirs' })
+  await a.network.resume()
+  await b.network.resume()
+  await waitFor(() => written)
+  t.is(await written, 'ok', 'the write waits for the reorder and lands')
+  await waitFor(async () => (await a.db.get('messages', 'b')).data)
+})
+
 test('claim: a close at any step of it rejects CLOSED', async (t) => {
   const testnet = await makeTestnet(t)
   const identity = new Identity()

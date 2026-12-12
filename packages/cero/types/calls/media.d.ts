@@ -5,7 +5,7 @@ export declare const LOUDEST: number;
  * offer, and from a drop. A lost offer or answer heals at the first. How often this device's
  * microphone is read, and how long its level stays at 1 after its last loud reading.
  */
-export declare const durations: {
+export declare const DURATIONS: {
     deadline: number;
     grace: number;
     sample: number;
@@ -95,7 +95,7 @@ export declare class Media {
     camera: MediaStream | null;
     /** @type {MediaStream | null} */
     screen: MediaStream | null;
-    muted: {
+    _muted: {
         audio: boolean;
         video: boolean;
     };

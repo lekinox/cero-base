@@ -10,7 +10,7 @@ import { join } from '../operators/join.js'
 import { cancelAsk } from '../operators/asks.js'
 import { Members, promised } from '../lib/members.js'
 import { Context } from './context.js'
-import { JOIN_WAIT, REFUSALS, waits } from '../lib/constants.js'
+import { JOIN_WAIT, REFUSALS, WAITS } from '../lib/constants.js'
 import { within, until } from '../lib/wait.js'
 
 class SharedContext extends Context {
@@ -95,7 +95,7 @@ class SharedContext extends Context {
 
   async _carry() {
     try {
-      await this.database.claim({ own: true, timeout: waits.carry })
+      await this.database.claim({ own: true, timeout: WAITS.carry })
     } catch (err) {
       if (err.code !== 'TIMEOUT') throw err
       await this.database.claim({ timeout: 0 })

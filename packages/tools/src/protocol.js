@@ -39,7 +39,7 @@ export class Framed {
     this.stream = stream
     this.onMessage = onMessage
     this.max = MAX_FRAME
-    this.buf = b4a.alloc(0)
+    this._buf = b4a.alloc(0)
     stream.on('data', (chunk) => this._ondata(chunk))
   }
 
@@ -62,16 +62,16 @@ export class Framed {
 
   /** @private */
   _ondata(chunk) {
-    this.buf = b4a.concat([this.buf, chunk])
-    while (this.buf.length >= 4) {
-      const len = new DataView(this.buf.buffer, this.buf.byteOffset, 4).getUint32(0, true)
+    this._buf = b4a.concat([this._buf, chunk])
+    while (this._buf.length >= 4) {
+      const len = new DataView(this._buf.buffer, this._buf.byteOffset, 4).getUint32(0, true)
       if (len > this.max) {
         this.stream.destroy() // oversized/garbage prefix — drop the connection
         return
       }
-      if (this.buf.length < 4 + len) break
-      const body = b4a.toString(this.buf.subarray(4, 4 + len))
-      this.buf = this.buf.subarray(4 + len)
+      if (this._buf.length < 4 + len) break
+      const body = b4a.toString(this._buf.subarray(4, 4 + len))
+      this._buf = this._buf.subarray(4 + len)
       let msg
       try {
         msg = fromWire(JSON.parse(body))

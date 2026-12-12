@@ -8,6 +8,7 @@ import { CeroError } from '@cero-base/core'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import { get, set, del } from '../operators/crud.js'
 import { open } from '../operators/open.js'
+import { sameBytes } from './keys.js'
 import { close } from '../operators/close.js'
 import { activate } from '../operators/activate.js'
 import {
@@ -37,18 +38,18 @@ class Pulse extends ReadyResource {
     super()
     this.me = me
     this.wait = wait
-    this.tracks = new Map()
-    this.byKey = new Map()
+    this._tracks = new Map()
+    this._byKey = new Map()
     this._changes = null
     this.client = new Client(server, { dht: me.device.network.dht })
-    this.early = new Set()
-    this.syncing = new Set()
-    this.queue = new Set()
-    this.unsure = new Set()
-    this.replays = new Set()
-    this.lengths = new Map()
+    this._early = new Set()
+    this._syncing = new Set()
+    this._queue = new Set()
+    this._unsure = new Set()
+    this._replays = new Set()
+    this._lengths = new Map()
     this.connection = 0
-    this.began = 0
+    this._began = 0
     this._report = (err) => {
       if (this.closing || me.closing) return
       try {
@@ -79,7 +80,7 @@ class Pulse extends ReadyResource {
     this._changes?.destroy()
     for (const off of this.heard) off()
     this.client.close().catch(() => {})
-    await Promise.all([...this.tracks.values()].map((track) => this._end(track)))
+    await Promise.all([...this._tracks.values()].map((track) => this._end(track)))
   }
 
   suspend() {
@@ -102,9 +103,9 @@ class Pulse extends ReadyResource {
     this._changes = me.database.changes(me.handles.name, { state: 'in' })
     for await (const { changes, reset } of this._changes) {
       // A rebuilt view starts from scratch and cannot say which old rooms disappeared.
-      if (reset && this.tracks.size) {
+      if (reset && this._tracks.size) {
         const present = new Set(changes.map(({ next }) => next.id))
-        const gone = [...this.tracks.keys()].filter((id) => !present.has(id))
+        const gone = [...this._tracks.keys()].filter((id) => !present.has(id))
         for (const id of gone) await this._drop(id).catch(this._report)
       }
       for (const { prev, next } of changes) {
@@ -116,7 +117,7 @@ class Pulse extends ReadyResource {
 
   async _add(row) {
     const { id, type } = row
-    const known = this.tracks.get(id)
+    const known = this._tracks.get(id)
     if (known) return this._rotate(known, row)
     const { data } = await get(this.me.local.pulses, id)
     const keys = keysOf(row)
@@ -127,35 +128,35 @@ class Pulse extends ReadyResource {
     const state = { landed: null, timer: null, stale: false, saved: Promise.resolve() }
     const window = { on: 0, sent: 0, check: 0, pace: null, again: false, last: 0 }
     const track = { id, type, ...keys, epoch, ...kept, ...times, ...state, ...window }
-    this.tracks.set(id, track)
-    this.byKey.set(hex(track), track)
-    const early = this.early.delete(id)
+    this._tracks.set(id, track)
+    this._byKey.set(hex(track), track)
+    const early = this._early.delete(id)
     if (early) track.owed = true
     if (!data || early) this._save(track)
     const age = Date.now() - track.told
-    if (age >= 0 && age < PULSE_UNSURE) this.unsure.add(id)
+    if (age >= 0 && age < PULSE_UNSURE) this._unsure.add(id)
     if (this._live) this._greet(track)
   }
 
   async _drop(id) {
-    const track = this.tracks.get(id)
-    if (!this.tracks.delete(id)) return
-    this.byKey.delete(hex(track))
-    this.lengths.delete(id)
-    this.queue.delete(track)
-    this.replays.delete(track)
-    this.unsure.delete(id)
+    const track = this._tracks.get(id)
+    if (!this._tracks.delete(id)) return
+    this._byKey.delete(hex(track))
+    this._lengths.delete(id)
+    this._queue.delete(track)
+    this._replays.delete(track)
+    this._unsure.delete(id)
     if (this._live) this.client.unsubscribe(track.keyPair.publicKey)
     await this._end(track)
     await del(this.me.local.pulses, id)
   }
 
   _rotate(track, row) {
-    if (same(track.epochs, row.epochs ?? null)) return
+    if (sameBytes(track.epochs, row.epochs)) return
     const old = track.keyPair.publicKey
-    this.byKey.delete(hex(track))
+    this._byKey.delete(hex(track))
     Object.assign(track, keysOf(row))
-    this.byKey.set(hex(track), track)
+    this._byKey.set(hex(track), track)
     if (!this._live || b4a.equals(old, track.keyPair.publicKey)) return
     this.client.unsubscribe(old)
     this._greet(track)
@@ -163,16 +164,16 @@ class Pulse extends ReadyResource {
 
   _connected() {
     const on = ++this.connection
-    this.began = Date.now()
-    this.replays.clear()
+    this._began = Date.now()
+    this._replays.clear()
     this.client.cork()
-    for (const track of this.tracks.values()) this._greet(track)
-    this.unsure.clear()
+    for (const track of this._tracks.values()) this._greet(track)
+    this._unsure.clear()
     this.client.uncork()
     this.client.connection.once('close', () => {
       const since = Date.now() - PULSE_UNSURE
-      for (const track of this.tracks.values()) {
-        if (track.on === on && track.sent > since) this.unsure.add(track.id)
+      for (const track of this._tracks.values()) {
+        if (track.on === on && track.sent > since) this._unsure.add(track.id)
       }
     })
   }
@@ -190,7 +191,7 @@ class Pulse extends ReadyResource {
     if (track.owed) {
       this._tell(track)
       track.check = this.connection
-    } else if (this.unsure.delete(track.id)) {
+    } else if (this._unsure.delete(track.id)) {
       this.client.announce(track.keyPair, { bump: track.told })
     } else if (retired) {
       this._save(track)
@@ -198,11 +199,11 @@ class Pulse extends ReadyResource {
   }
 
   applied(ctx, writerKey, length) {
-    const lengths = this.lengths.get(ctx.id) ?? this.lengths.set(ctx.id, new Map()).get(ctx.id)
+    const lengths = this._lengths.get(ctx.id) ?? this._lengths.set(ctx.id, new Map()).get(ctx.id)
     const writer = b4a.toHex(writerKey)
     if (length <= (lengths.get(writer) ?? 0)) return
     lengths.set(writer, length)
-    const track = this.tracks.get(ctx.id)
+    const track = this._tracks.get(ctx.id)
     const own = ctx.database.writerKey
     if (own && b4a.equals(writerKey, own)) return this._wrote(ctx.id, track)
     if (!track) return
@@ -212,7 +213,7 @@ class Pulse extends ReadyResource {
   }
 
   _wrote(id, track) {
-    if (!track) return this.early.add(id)
+    if (!track) return this._early.add(id)
     track.last = Date.now()
     if (!this._live) return this._owe(track)
     if (track.pace) track.again = true
@@ -223,7 +224,7 @@ class Pulse extends ReadyResource {
     this._tell(track, at)
     track.pace = setTimeout(() => {
       track.pace = null
-      if (!track.again || this.tracks.get(track.id) !== track) return
+      if (!track.again || this._tracks.get(track.id) !== track) return
       track.again = false
       if (this._live) this._paced(track, track.last)
       else this._owe(track)
@@ -242,7 +243,7 @@ class Pulse extends ReadyResource {
   }
 
   _noticed(publicKey, bumped) {
-    const track = this.byKey.get(b4a.toHex(publicKey))
+    const track = this._byKey.get(b4a.toHex(publicKey))
     if (!track) return
     track.seen = Math.max(track.seen, bumped)
     const first = track.check === this.connection
@@ -258,13 +259,13 @@ class Pulse extends ReadyResource {
     }
     if (bumped <= track.since) return
     track.due = Math.max(track.due, bumped)
-    this.queue.add(track)
-    if (bumped < this.began && !this._admit(track)) return
+    this._queue.add(track)
+    if (bumped < this._began && !this._admit(track)) return
     this._pump()
   }
 
   _admit(track) {
-    const { replays } = this
+    const replays = this._replays
     if (replays.has(track)) return true
     if (replays.size < PULSE_REPLAYED) {
       replays.add(track)
@@ -272,7 +273,7 @@ class Pulse extends ReadyResource {
     }
     let oldest = track
     for (const other of replays) {
-      const waiting = other.due > other.since && !this.syncing.has(other)
+      const waiting = other.due > other.since && !this._syncing.has(other)
       if (waiting && other.due < oldest.due) oldest = other
     }
     oldest.since = Math.max(oldest.since, oldest.due)
@@ -284,7 +285,7 @@ class Pulse extends ReadyResource {
   }
 
   _pump() {
-    while (this.syncing.size < PULSE_SYNCS_AT_ONCE && !this.closing) {
+    while (this._syncing.size < PULSE_SYNCS_AT_ONCE && !this.closing) {
       const next = this._pick()
       if (!next) return
       this._sync(next)
@@ -293,30 +294,30 @@ class Pulse extends ReadyResource {
 
   _pick() {
     let next = null
-    for (const track of this.queue) {
-      if (track.due <= track.since) this.queue.delete(track)
-      else if (!this.syncing.has(track) && (!next || track.due > next.due)) next = track
+    for (const track of this._queue) {
+      if (track.due <= track.since) this._queue.delete(track)
+      else if (!this._syncing.has(track) && (!next || track.due > next.due)) next = track
     }
     return next
   }
 
   async _sync(track) {
     const { due } = track
-    this.syncing.add(track)
+    this._syncing.add(track)
     try {
       const ctx = await open(this.me[track.type], { id: track.id })
       try {
         await activate(ctx)
-        if (!this.closing && this.tracks.get(track.id) === track) await this._landing(track)
+        if (!this.closing && this._tracks.get(track.id) === track) await this._landing(track)
       } finally {
         await close(ctx)
       }
     } catch (err) {
-      if (this.tracks.get(track.id) === track && err.code !== 'UNKNOWN') this._report(err)
+      if (this._tracks.get(track.id) === track && err.code !== 'UNKNOWN') this._report(err)
     }
     track.since = Math.max(track.since, due)
-    this.syncing.delete(track)
-    if (this.tracks.get(track.id) === track) this._keep(track)
+    this._syncing.delete(track)
+    if (this._tracks.get(track.id) === track) this._keep(track)
     this._pump()
   }
 
@@ -380,10 +381,6 @@ function keysOf({ epochs = null, encryptionKey }) {
 
 function keyPairOf(secret) {
   return crypto.keyPair(crypto.hash([NS, secret]))
-}
-
-function same(a, b) {
-  return a && b ? b4a.equals(a, b) : (a ?? null) === (b ?? null)
 }
 
 function decode(key) {

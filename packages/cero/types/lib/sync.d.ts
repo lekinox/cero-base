@@ -10,6 +10,10 @@ declare class Sync {
     _turns: WeakMap<WeakKey, any>;
     _marks: WeakMap<WeakKey, any>;
     _keeps: WeakMap<WeakKey, any>;
+    static sweep: {
+        (ctx: any, ...args: any[]): any;
+        start: (ctx: any, ...args: any[]) => any;
+    };
     constructor(me: any);
     run(ctx: any): Promise<void> | Promise<boolean>;
     _all(): Promise<void>;
@@ -19,7 +23,6 @@ declare class Sync {
         mark: any;
         removed: any;
     }): Promise<void>;
-    _syncClosed(): Promise<void>;
     _pass(): Promise<boolean>;
     _report(id: any, err: any): void;
     _untold({ removed, mark }: {

@@ -10,7 +10,7 @@ import { cero, put, set, get, open, schema, t } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
 import { serve } from '../../src/rpc/server.js'
 import * as ui from '../../src/rpc/client.js'
-import { reserved } from '../../src/lib/reserved.js'
+import { RESERVED } from '../../src/lib/reserved.js'
 import { bundled } from '../../src/extensions/index.js'
 import { fields } from '../../src/build/internal.js'
 import { rpc, contract, main } from '../../src/build/schemas.js'
@@ -296,7 +296,7 @@ test('build: the members the build refuses cover every field a handle and a clie
   const pages = [client, await ui.open(client.team), client.local]
   for (const o of [...worker, ...pages]) {
     a.alike(
-      members(o).filter((k) => !reserved.includes(k)),
+      members(o).filter((k) => !RESERVED.includes(k)),
       [],
       `${worker.includes(o) ? 'worker' : 'client'} ${o.constructor.name}`
     )

@@ -5,7 +5,7 @@ const ROW_MAX = 80
 const E = '\x1b['
 const COLOR = !process.env.NO_COLOR && !!(process.stdout && process.stdout.isTTY)
 const paint = (code) => (s) => (COLOR ? `${E}${code}m${s}${E}0m` : String(s))
-const c = {
+const COLORS = {
   bold: paint(1),
   dim: paint(2),
   red: paint(31),
@@ -35,9 +35,9 @@ function shortKey(key) {
  * @returns {string}
  */
 export function formatHandles(tree) {
-  if (!tree || !tree.length) return c.dim('handles: (none)')
-  const lines = tree.map((h) => `  ${c.cyan(h.type || 'root')} ${c.gray(h.id)}`)
-  return `${c.bold(`handles (${tree.length})`)}\n${lines.join('\n')}`
+  if (!tree || !tree.length) return COLORS.dim('handles: (none)')
+  const lines = tree.map((h) => `  ${COLORS.cyan(h.type || 'root')} ${COLORS.gray(h.id)}`)
+  return `${COLORS.bold(`handles (${tree.length})`)}\n${lines.join('\n')}`
 }
 
 /**
@@ -52,10 +52,10 @@ export function formatState(ref, result) {
   const data = result?.data
   if (Array.isArray(data)) {
     const total = result.total ?? data.length
-    const head = data.slice(0, 3).map((r) => '  ' + c.dim(shortRow(r)))
-    return `${c.cyan(ref)} ${c.gray(`(${total})`)}\n${head.join('\n')}`
+    const head = data.slice(0, 3).map((r) => '  ' + COLORS.dim(shortRow(r)))
+    return `${COLORS.cyan(ref)} ${COLORS.gray(`(${total})`)}\n${head.join('\n')}`
   }
-  return `${c.cyan(ref)} ${c.dim(shortRow(data))}`
+  return `${COLORS.cyan(ref)} ${COLORS.dim(shortRow(data))}`
 }
 
 /**
@@ -66,10 +66,10 @@ export function formatState(ref, result) {
  * @returns {string}
  */
 export function formatError(ref, err) {
-  return `${c.red('✗')} ${c.cyan(ref)}  ${c.dim(err.message || String(err))}`
+  return `${COLORS.red('✗')} ${COLORS.cyan(ref)}  ${COLORS.dim(err.message || String(err))}`
 }
 
-const OP_COLOR = { add: c.green, set: c.yellow, del: c.red }
+const OP_COLOR = { add: COLORS.green, set: COLORS.yellow, del: COLORS.red }
 
 /**
  * Render one applied-op event as a single colored line.
@@ -79,9 +79,9 @@ const OP_COLOR = { add: c.green, set: c.yellow, del: c.red }
  */
 export function formatEvent(e) {
   const writer = shortKey(e.writerKey)
-  const tail = writer ? c.gray(` ${writer}`) : ''
-  const op = (OP_COLOR[e.op] || c.cyan)(e.op)
-  return `${c.gray('#' + (e.seq ?? '?'))} ${op} ${c.cyan(e.name)} ${c.dim(shortRow(e.row))}${tail}`
+  const tail = writer ? COLORS.gray(` ${writer}`) : ''
+  const op = (OP_COLOR[e.op] || COLORS.cyan)(e.op)
+  return `${COLORS.gray('#' + (e.seq ?? '?'))} ${op} ${COLORS.cyan(e.name)} ${COLORS.dim(shortRow(e.row))}${tail}`
 }
 
 /**
@@ -95,5 +95,5 @@ export function formatStats(s) {
   const peers = s?.network?.peers ?? 0
   const local = s?.bee?.local ?? 0
   const cores = s?.cores?.length ?? 0
-  return `${c.gray('net')} ${c.cyan(conns + 'c')}/${c.cyan(peers + 'p')}  ${c.gray('bee')} ${c.cyan(local)}  ${c.gray('cores')} ${c.cyan(cores)}`
+  return `${COLORS.gray('net')} ${COLORS.cyan(conns + 'c')}/${COLORS.cyan(peers + 'p')}  ${COLORS.gray('bee')} ${COLORS.cyan(local)}  ${COLORS.gray('cores')} ${COLORS.cyan(cores)}`
 }
