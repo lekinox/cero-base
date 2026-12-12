@@ -8,7 +8,7 @@ import { get, put, del } from '../operators/crud.js'
 class Tasks extends ReadyResource {
   static operations = {}
 
-  static tasked(operator) {
+  static define(operator) {
     Tasks.operations[operator.name] = operator
     const run = (ctx, ...args) => ctx.entry.me.device.tasks.run(operator, ctx, ...args)
     run.start = (ctx, ...args) => ctx.entry.me.device.tasks.start(operator, ctx, ...args)

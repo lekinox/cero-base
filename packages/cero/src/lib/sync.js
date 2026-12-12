@@ -13,10 +13,6 @@ const among = (keys, others) => keys.every((key) => has(others, key))
 
 const syncs = new WeakMap()
 
-const syncClosed = Tasks.tasked(function syncDevices(me) {
-  return syncs.get(me)._syncClosed()
-})
-
 async function readDevices(me) {
   // During linking the root can still be applying the removals that preceded this device.
   await me.opening
@@ -31,6 +27,16 @@ async function readDevices(me) {
 }
 
 class Sync {
+  static sweep = Tasks.define(async function syncDevices(me) {
+    const sync = syncs.get(me)
+    let all = true
+    do {
+      sync._asked = false
+      all = await sync._pass()
+    } while (sync._asked)
+    if (!all) throw CeroError.CLOSED('shared context')
+  })
+
   constructor(me) {
     this.me = me
     syncs.set(me, this)
@@ -54,7 +60,7 @@ class Sync {
     await Promise.all(open.map((ctx) => this.run(ctx)))
     this._asked = true
     try {
-      await syncClosed.start(this.me)
+      await Sync.sweep.start(this.me)
     } catch (err) {
       if (err.code !== 'CLOSED') throw err
     }
@@ -97,15 +103,6 @@ class Sync {
     const lone = seats.length > 0 && seats.every((row) => row.memberId === this.me.identity.id)
     if (!lone && !(await database.waitHeld({ applied: true, except: removed }))) return
     await this._keep(ctx, { told: mark })
-  }
-
-  async _syncClosed() {
-    let all = true
-    do {
-      this._asked = false
-      all = await this._pass()
-    } while (this._asked)
-    if (!all) throw CeroError.CLOSED('shared context')
   }
 
   async _pass() {
