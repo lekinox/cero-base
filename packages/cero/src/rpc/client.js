@@ -277,11 +277,11 @@ function follow(me, messaging, onerror) {
   const stream = HERE.watch(me.topics)
   const run = async () => {
     for await (const { data } of stream) {
-      const wanted = data.map((row) => row.id)
-      for (const topic of wanted.filter((id) => !on.has(id))) {
+      const wanted = new Set(data.map((row) => row.id))
+      for (const topic of [...wanted].filter((id) => !on.has(id))) {
         await messaging.subscribe(topic).then(() => on.add(topic), onerror)
       }
-      for (const topic of [...on].filter((id) => !wanted.includes(id))) {
+      for (const topic of [...on].filter((id) => !wanted.has(id))) {
         await messaging.unsubscribe(topic).then(() => on.delete(topic), onerror)
       }
     }

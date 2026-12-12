@@ -75,9 +75,11 @@ class Topics {
     const { changes, reset, settle } = await this.me.database.since(name, TOPICS_TABLE)
     let rows = null
     if (reset) {
-      const listed = changes.filter(({ next }) => topical(next)).map(({ next }) => topicOf(next))
+      const listed = new Set(
+        changes.filter(({ next }) => topical(next)).map(({ next }) => topicOf(next))
+      )
       rows = new Map((await storage.get(TOPICS_TABLE)).data.map((row) => [row.id, row]))
-      for (const id of rows.keys()) if (!listed.includes(id)) await this._write('del', id)
+      for (const id of rows.keys()) if (!listed.has(id)) await this._write('del', id)
     }
     for (const { prev, next } of changes) {
       if (topical(next)) await this._row(next, rows ? (rows.get(topicOf(next)) ?? null) : undefined)
@@ -129,8 +131,9 @@ function same(row, next) {
 async function writersOf({ database, members, devices }) {
   try {
     const writes = (await database.get(members.name)).data.filter(({ role }) => can(role, WRITE))
+    const writing = new Set(writes.map((member) => member.id))
     const seats = (await database.get(devices.name)).data
-    const seated = seats.filter((seat) => writes.some((member) => member.id === seat.memberId))
+    const seated = seats.filter((seat) => writing.has(seat.memberId))
     return b4a.concat(seated.map((seat) => hid.decode(seat.id)))
   } catch {
     return null

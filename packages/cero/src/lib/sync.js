@@ -77,6 +77,8 @@ class Sync {
       const said = { removed: b4a.concat(removed), standing: b4a.concat(standing), proof }
       await database.call(ACTION_REVOKE, said)
     }
+    const { data: kept } = await get(me.local['handle-keypairs'], ctx.id)
+    if (same(kept?.told, lists.mark)) return
     const quiet = (err) => ctx.closing || ctx.onerror(err)
     this._marks.set(ctx, this._mark(ctx, lists).catch(quiet))
   }

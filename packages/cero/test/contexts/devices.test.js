@@ -103,6 +103,7 @@ test('each one open is told once, with the device out and the one that stands, a
   )
 
   const ids = rooms.map((room) => room.id)
+  await Promise.all(rooms.map((room) => phone._sync._marks.get(room)))
   await close(laptop)
   await close(phone)
   const again = await cero(dir, spec, opts)
@@ -110,6 +111,7 @@ test('each one open is told once, with the device out and the one that stands, a
     const room = await open(again.team, { id })
     await again.sync()
     t.is(room.database.length, once[i], 'and none at the next open')
+    t.absent(again._sync._marks.has(room), 'marked as told, it is not looked at again')
   }
   await close(again)
 })

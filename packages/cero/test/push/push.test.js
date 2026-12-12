@@ -69,6 +69,28 @@ test('a second device of yours lists the topic of a shared context it never open
   await close(phone)
 })
 
+test('who may write to a shared context is read once this device has its seat, never while it joins', async (t) => {
+  const testnet = await makeTestnet(t)
+  const opts = { bootstrap: testnet.bootstrap }
+  const alice = await cero(await t.tmp(), spec, opts)
+  const bob = await cero(await t.tmp(), spec, opts)
+  const room = await open(alice.team, { name: 'clinic' })
+  const topics = bob.topics.store
+  const read = topics._writers
+  const seated = []
+  topics._writers = (ctx, ...rest) => {
+    seated.push(ctx.database.writable)
+    return read.call(topics, ctx, ...rest)
+  }
+  const theirs = await open(bob.team, { invite: await invite(room) })
+  await topics.follow()
+  t.ok(seated.length > 0, 'its writers were read')
+  t.absent(seated.includes(false), 'and not before the seat was taken')
+  t.is((await listed(bob))[0].id, topicOf(theirs))
+  await close(bob)
+  await close(alice)
+})
+
 test('a push about a shared context you are in reads with the row it brings; a forged one, or one about a context not yours, reads as nothing', async (t) => {
   const { alice, bob, room, theirs } = await joined(t)
   await waitFor(async () => (await listed(bob)).length === 1)
