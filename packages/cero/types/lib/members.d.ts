@@ -25,5 +25,5 @@ declare class Members extends Pairing {
     _drop(row: any): Promise<void>;
 }
 declare function promised(ctx: any, id: any): Promise<any>;
-declare function supports(database: any, action: any): Promise<boolean>;
-export { Members, promised, supports };
+declare function supportsAction(database: any, action: any): Promise<boolean>;
+export { Members, promised, supportsAction };

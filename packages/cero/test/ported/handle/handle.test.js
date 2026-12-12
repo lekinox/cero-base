@@ -20,7 +20,7 @@ import { CeroError } from '@cero-base/core/errors'
 
 import { SharedContext } from '../../../src/contexts/shared.js'
 import { waits } from '../../../src/lib/constants.js'
-import { resume } from '../../../src/operators/join.js'
+import { resumeJoins } from '../../../src/operators/join.js'
 import { sweep } from '../../../src/operators/asks.js'
 import { cero, schema, t as T } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
@@ -2718,7 +2718,7 @@ test('handles: a held cancel leaves the writer and the row of a join under anoth
   await me.database.set('handles', standing('room', 'asking', 'second'))
   // the request under the first invite is taken back: its cancel is held at once
   await me.device.storage.put('asks', { ...held, id: 'held', handle: 'room', type: 'team' })
-  await resume(me)
+  await resumeJoins(me)
   await waitUntil(async () => !(await me.device.storage.get('asks', 'held')).data)
   const { data: kept } = await me.device.storage.get('handle-keypairs', 'room')
   t.is(kept?.invite, 'second', 'the writer of the join under the other invite stays')
@@ -2781,7 +2781,7 @@ test('handles: a request taken back is announced once, however often the rows mo
     type: 'team',
     invite: 'first'
   })
-  await Promise.all([resume(me), resume(me), resume(me)])
+  await Promise.all([resumeJoins(me), resumeJoins(me), resumeJoins(me)])
   t.is(announced, 1)
 })
 

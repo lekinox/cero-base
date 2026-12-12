@@ -28,7 +28,7 @@ export const join = Tasks.tasked(function join(ctx, invite, type, ...rest) {
   return mine.get(id) ?? mine.set(id, enter()).get(id)
 })
 
-export async function resume(me) {
+export async function resumeJoins(me) {
   for (const state of ['asking', 'joining']) {
     for (const { id, type, invite, encryptionKey } of (await get(me.handles, { state })).data) {
       const mine = encryptionKey || (await get(me.local.joins, id)).data

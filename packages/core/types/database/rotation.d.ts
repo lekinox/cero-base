@@ -48,7 +48,7 @@ export declare class Rotation {
      * @returns {Promise<void>} Once every rotation asked of this device so far has ended: one asked
      * after is sealed to the devices as they stand by then.
      */
-    settled(): Promise<void>;
+    waitSettled(): Promise<void>;
     /**
      * An applied rotation announcement: open our envelope, learn the secret, persist it.
      *

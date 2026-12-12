@@ -50,12 +50,12 @@ class Members extends Pairing {
     const devices = seats.filter((seat) => seat.memberId === to && seat.key)
     if (!devices.length) throw CeroError.UNKNOWN('member', to)
     await checkFree(ctx, to)
-    if (!(await supports(from.database, ADD))) throw CeroError.UNSUPPORTED(ADD)
+    if (!(await supportsAction(from.database, ADD))) throw CeroError.UNSUPPORTED(ADD)
     const { key, encryptionKey, keyring } = ctx.database
     const fields = { key, encryptionKey, epochs: keyring.all(), data: b4a.from(ctx.type) }
     if (!Pass.fits(devices, fields)) throw CeroError.INVALID('too many keys to seal')
     const invite = await this.invite({ ...opts, keys: devices.map((seat) => seat.key) })
-    await ctx.database.rotation.settled()
+    await ctx.database.rotation.waitSettled()
     const { data: live } = await get(ctx.invites, b4a.toHex(Invite.parse(invite).id))
     if (!live) return invite
     const pass = Pass.seal(devices, { ...fields, epochs: keyring.all(), invite })
@@ -213,7 +213,7 @@ async function checkFree(ctx, id) {
   if (invites.some(runs)) throw CeroError.INVALID(id + ' has an invite already')
 }
 
-async function supports(database, action) {
+async function supportsAction(database, action) {
   const at = Math.min(database.version, await database.dispatcher.version(database.view))
   return (database.meta.since?.routes[`@${database.ns}/${action}`] ?? 0) <= at
 }
@@ -226,4 +226,4 @@ function openPass(identity, pass) {
   }
 }
 
-export { Members, promised, supports }
+export { Members, promised, supportsAction }
