@@ -38,6 +38,11 @@ export declare function split({ reverse, limit, total, ...where }: Record<string
         [x: string]: unknown;
     };
 };
+/** @param {{ col: string, where: Record<string, unknown> | null }} scan */
+export declare function listKey({ col, where }: {
+    col: string;
+    where: Record<string, unknown> | null;
+}): string | symbol;
 /**
  * @param {import('hyperdb')} view
  * @param {{ path: string, range: Record<string, unknown>, rest: Record<string, unknown>, countFrom?: string, sort?: (a: object, b: object) => number }} plan

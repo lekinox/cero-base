@@ -18,7 +18,10 @@ import { HANDLE_ENDED } from '../lib/constants.js'
  * @returns {Promise<SingleResult | ListResult>}
  */
 async function get(ref, query) {
-  await ref.ctx?.opening
+  if (!ref.ctx?.opened && ref.ctx?.opening) {
+    query = structuredClone(query)
+    await ref.ctx.opening
+  }
   const found = await ref.store.get(...reading(ref, query))
   const type = typeof query === 'string' && typeOf(ref)
   if (type && found.data?.type !== type) return { data: null }
@@ -39,8 +42,7 @@ async function get(ref, query) {
  */
 function watch(ref, query, { signal } = {}) {
   const byId = typeof query === 'string'
-  const { changes, ...rows } = byId ? {} : (query ?? {})
-  if (Array.isArray(rows.fields)) rows.fields = rows.fields.slice()
+  const { changes, ...rows } = byId || !query ? {} : structuredClone(query)
   const stream = new Snapshots({ changes })
   const start = () => {
     if (stream.destroying) return

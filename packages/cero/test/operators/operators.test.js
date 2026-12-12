@@ -113,16 +113,29 @@ test('trace: a write says one line, written or failed with its code, and never h
   t.absent(JSON.stringify(lines).includes('a secret'), 'no line holds a row')
 })
 
-test('a watch captures search fields before it attaches to the store', async (t) => {
+test('reads and watches capture the requested search fields', async (t) => {
   const { ctx } = await device(t, await makeTestnet(t), 'alice')
   await put(ctx.messages, { id: 'a', text: 'match' })
   const fields = ['text']
+  const reading = get(ctx.messages, { fields, search: 'match' })
   const stream = watch(ctx.messages, { fields, search: 'match', changes: true })
   t.teardown(() => stream.destroy())
   fields[0] = 'id'
+  t.is((await reading).data[0]?.id, 'a')
   const { value } = await stream[Symbol.asyncIterator]().next()
   t.is(value.data[0]?.id, 'a')
   t.alike(value.changes, [{ prev: null, next: value.data[0] }])
+})
+
+test('a watch keeps the device key supplied before opening its source', async (t) => {
+  const { ctx } = await device(t, await makeTestnet(t), 'alice')
+  const [row] = (await get(ctx.devices)).data
+  const key = b4a.from(row.key)
+  const stream = watch(ctx.devices, { key })
+  t.teardown(() => stream.destroy())
+  key.fill(0)
+  const { value } = await stream[Symbol.asyncIterator]().next()
+  t.alike(value.data, [row])
 })
 
 test('set changes a row, del takes it out, and a watch is told each time', async (t) => {

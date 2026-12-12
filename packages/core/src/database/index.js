@@ -777,7 +777,7 @@ export class Database extends ReadyResource {
     if (queries.byId(query)) return queries.readById(view, ref.col, query, query.limit)
     const plan = this._plan(name, query)
     const scan = lists?.size && scanOf(plan, true)
-    const exact = scan && lists.get(listKey(scan))
+    const exact = scan && lists.get(queries.listKey(scan))
     const kept = exact || (scan && lists.get(scan.col))
     if (!kept) return queries.readList(view, plan)
     const { rows } = await kept.rows(view)
@@ -800,7 +800,7 @@ export class Database extends ReadyResource {
     if (!scan) {
       return subscribe({ get: () => this.get(name, query), watch: (fn) => this.onUpdate(name, fn) })
     }
-    const key = listKey(scan)
+    const key = queries.listKey(scan)
     const kept = this._lists.get(key) || { rows: liveList(scan.col, scan.where), watchers: 0 }
     const publish = snapshots()
     let seen = 0
@@ -1642,25 +1642,6 @@ function scanOf({ path, sort, range, rest, countFrom }, reading = false) {
   if (!ordered && (!sort || queries.hasBounds(range))) return null
   const page = queries.split(ordered ? { ...rest, ...range } : rest)
   return { col: countFrom ?? path, ...page, skipCount: ordered && !page.total }
-}
-
-// Only share filters whose values have an unambiguous encoding.
-function listKey({ col, where }) {
-  if (!where) return col
-  const key = [col]
-  for (const name of Object.keys(where).sort()) {
-    const value = where[name]
-    const fields = name === 'fields' && Array.isArray(value) && value.every(isString)
-    const scalar =
-      isString(value) || value === null || typeof value === 'boolean' || Number.isFinite(value)
-    if (!fields && !scalar) return Symbol()
-    key.push(name, fields ? [...value] : value)
-  }
-  return JSON.stringify(key)
-}
-
-function isString(value) {
-  return typeof value === 'string'
 }
 
 function page(rows, { reverse, limit, skipCount }, publish) {

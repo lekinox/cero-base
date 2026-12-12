@@ -97,6 +97,61 @@ test('get: filtered bounds compare strings even when byte order differs', async 
   }
 })
 
+test('get: repeated searches share one scan and return independent pages until a write', async (t) => {
+  const { db } = await bootstrapped(t)
+  const attachment = b4a.from('saved')
+  for (const id of ['c', 'a', 'b']) await db.put('messages', { id, text: 'Café ' + id, attachment })
+  const paths = reads(t, db.view, '@cero/messages')
+  const query = { search: 'cafe', fields: ['text'], limit: 1 }
+  const fields = ['text']
+  const reading = db.get('messages', { fields, search: 'cafe', limit: 2 })
+  fields[0] = 'id'
+  const first = await reading
+  t.is(first.total, 3)
+  first.data[0].attachment.fill(0)
+  first.data.pop()
+  const last = await db.get('messages', { ...query, reverse: true })
+  t.is(last.data[0].id, 'b')
+  t.is(last.total, 3)
+  last.data[0].text = 'edited'
+  const all = await db.get('messages', { ...query, limit: 3 })
+  t.alike(
+    all.data.map((row) => row.id),
+    ['c', 'a', 'b']
+  )
+  t.alike(all.data[0].attachment, attachment)
+  t.is(all.data[2].text, 'Café b')
+  t.alike(paths, ['@cero/messages'])
+  t.is((await db.get('messages', { ...query, fields })).total, 0)
+  t.is((await db.get('messages', { ...query, gt: 'b' })).total, 1)
+  t.is((await db.get('messages', query)).total, 3)
+  await db.set('messages', { id: 'c', text: 'gone' })
+  t.is((await db.get('messages', query)).data[0].id, 'a')
+  await db.del('messages', 'a')
+  t.is((await db.get('messages', query)).total, 1)
+  await db.put('messages', { id: 'd', text: 'cafe' })
+  t.is((await db.get('messages', query)).total, 2)
+})
+
+test('a search larger than the saved ID list keeps its entire result and order', async (t) => {
+  const { db } = await bootstrapped(t)
+  const ids = Array.from({ length: 65 }, (_, i) => String(i))
+  await db.tx(async (tx) => {
+    for (const id of ids) await tx.put('records', { id, text: 'match' })
+    await tx.put('messages', { id: 'other', text: 'match' })
+  })
+  const query = { search: 'match', fields: ['text'] }
+  const paths = reads(t, db.view)
+  t.is((await db.get('messages', query)).total, 1)
+  t.is((await db.get('records', { ...query, limit: 0 })).total, ids.length)
+  const all = await db.get('records', { ...query, reverse: true })
+  t.alike(
+    all.data.map((row) => row.id),
+    ids.toReversed()
+  )
+  t.is(paths.length, 2, 'large searches do not retain their keys')
+})
+
 test('exact totals follow the view and only count a whole collection once', async (t) => {
   const { db } = await bootstrapped(t)
   for (const id of ['c', 'a', 'b']) await db.put('records', { id, text: id })
@@ -195,11 +250,12 @@ test('a watch keeps its original fields and never supplies a different filter', 
   t.is((await db.get('records', { search: 'other', fields: ['text'] })).total, 1)
 })
 
-test('watch keys keep byte and non-finite filters separate from null', async (t) => {
+test('reads and watches keep byte and non-finite filters separate from null', async (t) => {
   const { db } = await bootstrapped(t)
   const attachment = b4a.from('saved')
   await db.put('messages', { id: 'plain', text: 'plain' })
   await db.put('messages', { id: 'file', text: 'file', attachment })
+  const reading = db.get('messages', { search: 'file', attachment })
   const plain = db.watch('messages', { attachment: null })
   const file = db.watch('messages', { attachment })
   t.teardown(() => {
@@ -207,6 +263,7 @@ test('watch keys keep byte and non-finite filters separate from null', async (t)
     file.destroy()
   })
   attachment.fill(0)
+  t.is((await reading).data[0]?.id, 'file')
   const ids = async (stream) =>
     (await stream[Symbol.asyncIterator]().next()).value.data.map((row) => row.id)
   t.alike(await ids(plain), ['plain'])

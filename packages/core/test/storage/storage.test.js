@@ -349,10 +349,15 @@ for (const backend of backends) {
     t.is((await storage.get('tasks', query)).total, 1)
     t.is((await storage.get('drafts', { ...query, gt: 'b' })).total, 1)
     t.is(await total(), 3)
+    const search = { search: 'b', limit: 1 }
+    t.is((await storage.get('drafts', search)).data[0].id, 'b')
     const tx = storage.db.transaction()
     try {
       await tx.delete('@cero/drafts', { id: 'b' })
       t.is((await readList(tx, windowed('@cero/drafts', {}, query))).total, 2)
+      const plan = { path: '@cero/drafts', range: {}, rest: search }
+      t.alike(await readList(tx, plan), { data: [], total: 0, size: 0 })
+      t.is((await storage.get('drafts', search)).data[0].id, 'b')
       t.is(await total(), 3)
     } finally {
       await tx.close()

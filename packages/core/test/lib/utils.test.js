@@ -70,6 +70,18 @@ test('filter: a search takes ^ and ` off like any accent, with or without other 
   )
 })
 
+test('filter: words can match different fields but a single word cannot cross fields', (t) => {
+  const rows = [
+    { id: 'hidden', name: 'José', note: 'a b' },
+    { id: '2', name: null, note: 'José ab' }
+  ]
+  t.alike(filter(rows, { search: 'ab josé' }), rows)
+  t.alike(filter(rows, { search: 'ab josé', fields: ['note'] }), [rows[1]])
+  t.alike(filter(rows, { search: 'joseab' }), [rows[1]])
+  t.alike(filter(rows, { search: 'hidden' }), [])
+  t.alike(filter(rows, { search: '  ', fields: ['name'] }), rows)
+})
+
 test('filter: a limit stops the walk where slice would, whatever it is given', (t) => {
   const rows = [1, 2, 3, 4].map((n) => ({ id: String(n), n: n % 2 }))
   const ids = (query) => filter(rows, query).map((r) => r.id)

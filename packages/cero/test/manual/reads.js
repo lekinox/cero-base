@@ -87,6 +87,12 @@ test(`reads and changes with ${COUNT} rows`, async (t) => {
     }
   }
   await measure('latest 20 messages with total', latest)
+  await measure('different search each read', async (i) => {
+    const at = position(i)
+    const query = { search: 'Message ' + at, fields: ['text'], limit: 5 }
+    const { data } = await cero.get(me.messages, query)
+    if (data[0]?.id !== idOf(at)) throw new Error('wrong first match')
+  })
   const search = { search: 'Message ' + Math.floor(middle / 10), fields: ['text'] }
   for (const filter of [search, { text: 'message ' + middle }]) {
     const query = { ...filter, reverse: true, limit: 5 }

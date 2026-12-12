@@ -13,6 +13,9 @@ const IDS = new Set(['id', 'memberId'])
 const BOUNDS = ['gt', 'gte', 'lt', 'lte']
 /** @type {WeakMap<object, Map<string, number>>} */
 const TOTALS = new WeakMap()
+// Keep only the IDs of one small search per snapshot. Rows and their buffers stay in storage.
+const MAX_MATCHES = 64
+const MATCHES = new WeakMap()
 
 /** A stable sort preserves key order for ties. @param {{ index?: number }} a @param {{ index?: number }} b */
 export function byIndex(a, b) {
@@ -31,28 +34,21 @@ export function searchHit(row, term, fields) {
   return hits(row, terms(term), fields)
 }
 
-let folding = ''
-let folded = []
-
+let lastSearch
 function terms(term) {
   const text = String(term)
-  if (text !== folding) {
-    folded = text.split(/\s+/).map(fold).filter(Boolean)
-    folding = text
+  if (lastSearch?.text !== text) {
+    lastSearch = { text, words: text.split(/\s+/).map(fold).filter(Boolean) }
   }
-  return folded
+  return lastSearch.words
 }
 
 /** @param {Record<string, unknown>} row @param {string[]} folded @param {string[]} [fields] */
 function hits(row, folded, fields) {
-  const keys = fields && fields.length ? fields : Object.keys(row).filter((k) => !IDS.has(k))
-  if (folded.length === 1) {
-    for (const key of keys) {
-      if (typeof row[key] === 'string' && fold(row[key]).includes(folded[0])) return true
-    }
-    return false
-  }
-  const hay = keys.map((k) => (typeof row[k] === 'string' ? fold(row[k]) : '')).join(' ')
+  const keys = fields?.length ? fields : Object.keys(row).filter((k) => !IDS.has(k))
+  const text = (key) => (typeof row[key] === 'string' ? fold(row[key]) : '')
+  if (folded.length === 1) return keys.some((key) => text(key).includes(folded[0]))
+  const hay = keys.length === 1 ? text(keys[0]) : keys.map(text).join(' ')
   return folded.every((t) => hay.includes(t))
 }
 
@@ -113,7 +109,27 @@ export function windowed(path, range, query, countFrom = undefined) {
 /** @param {Record<string, unknown>} query */
 export function split({ reverse, limit, total, ...where }) {
   const filtered = Object.values(where).some((value) => value !== undefined)
-  return { reverse, limit, total, where: filtered ? where : null }
+  return { reverse, limit, total, where: filtered ? clone(where) : null }
+}
+
+// Only share filters whose values have an unambiguous encoding.
+/** @param {{ col: string, where: Record<string, unknown> | null }} scan */
+export function listKey({ col, where }) {
+  if (!where) return col
+  const key = [col]
+  for (const name of Object.keys(where).sort()) {
+    const value = where[name]
+    const fields = name === 'fields' && Array.isArray(value) && value.every(isString)
+    const scalar =
+      isString(value) || value === null || typeof value === 'boolean' || Number.isFinite(value)
+    if (!fields && !scalar) return Symbol()
+    key.push(name, fields ? [...value] : value)
+  }
+  return JSON.stringify(key)
+}
+
+function isString(value) {
+  return typeof value === 'string'
 }
 
 /**
@@ -122,10 +138,10 @@ export function split({ reverse, limit, total, ...where }) {
  * @returns {Promise<{ data: Record<string, unknown>[], total: number | null, size: number }>}
  */
 export async function readList(view, { path, range, rest, countFrom = path, sort }) {
-  // A committed snapshot can share a whole-table count. Transactions may overlay their own edits.
+  // Pending transaction edits are absent from the shared snapshot.
   const count = rest.total && range.limit !== undefined
-  const snapshot = count && !hasBounds(range) && !view.updated() ? view.engineSnapshot : null
-  const saved = TOTALS.get(snapshot)?.get(countFrom)
+  const snapshot = !hasBounds(range) && !view.updated() ? view.engineSnapshot : null
+  const saved = count ? TOTALS.get(snapshot)?.get(countFrom) : undefined
   if (count && saved === undefined) {
     const { limit, reverse, ...bounds } = range
     if (path !== countFrom) sort = byIndex
@@ -134,14 +150,24 @@ export async function readList(view, { path, range, rest, countFrom = path, sort
     rest = { ...rest, limit, reverse }
   }
   const { reverse, limit, where } = split(rest)
+  const search = snapshot && where?.search ? listKey({ col: path, where }) : null
+  const recent = search && MATCHES.get(snapshot)
+  if (recent && recent.search === search) {
+    const keys = filter(recent.keys, { reverse, limit })
+    const data = await Promise.all(keys.map((key) => view.get(path, key)))
+    return { data: data.map(clone), total: recent.keys.length, size: data.length }
+  }
   const rows = await view.find(path, range).toArray()
   const matched = filter(rows, where)
   if (sort && matched.length > 1) matched.sort(sort)
+  if (typeof search === 'string' && matched.length <= MAX_MATCHES) {
+    MATCHES.set(snapshot, { search, keys: matched.map(({ id }) => ({ id })) })
+  }
   if (reverse) matched.reverse()
   const data = limit === undefined ? matched : matched.slice(0, limit)
   const total =
     range.limit !== undefined && matched.length >= range.limit ? (saved ?? null) : matched.length
-  if (snapshot && saved === undefined) {
+  if (count && snapshot && saved === undefined) {
     if (!TOTALS.has(snapshot)) TOTALS.set(snapshot, new Map())
     TOTALS.get(snapshot).set(path, total)
   }
@@ -182,9 +208,9 @@ export function byId(query) {
  */
 export async function readById(view, col, query, limit) {
   const single = typeof query === 'string'
+  const keeps = single ? null : matcher(clone(query))
   const row = clone(await view.get(col, { id: single ? query : query.id }))
   if (single) return { data: row ?? null }
-  const keeps = matcher(query)
   const matched = row && keeps(row) ? [row] : []
   const data = matched.slice(0, limit)
   return { data, total: matched.length, size: data.length }
