@@ -11,7 +11,7 @@ import { isOptions } from '@cero-base/core/utils'
 import { FileServer } from '@cero-base/core/blobs/server'
 import { Mail } from './mail.js'
 import { get, put, set, del } from '../operators/crud.js'
-import { ME, SWAP_NEXT, SWAP_OLD, FILE_UNSERVED, WAITS } from './constants.js'
+import { ME, SWAP_NEXT, SWAP_OLD, FILE_UNSERVED, WAITS, TASKS_TABLE } from './constants.js'
 import { overdue } from './wait.js'
 
 const fsp = fs.promises
@@ -32,6 +32,8 @@ class Device extends ReadyResource {
     if (!dir) throw CeroError.REQUIRED('dir')
     if (!spec) throw CeroError.REQUIRED('spec')
     if (!spec.local || !spec.database) throw CeroError.INVALID('spec not built')
+    // the table this Cero's build adds last: a spec without it was built by an older one
+    if (!spec.local.meta?.refs?.[TASKS_TABLE]) throw CeroError.INVALID('spec too old: rebuild it')
     super()
     const given = Object.entries(options).filter(([, value]) => value !== undefined)
     this.options = { ...DEFAULTS, ...Object.fromEntries(given) }

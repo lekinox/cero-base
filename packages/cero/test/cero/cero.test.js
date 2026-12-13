@@ -426,11 +426,52 @@ test("mail: Alice sends to the address of Bob's secret, and he receives it, sign
   await close(alice)
 })
 
+test('mail: sent from a handle it goes as you, the same as from you, and a handle receives too', async (t) => {
+  const testnet = await makeTestnet(t)
+  const opts = { bootstrap: testnet.bootstrap }
+  const alice = await cero(await t.tmp(), spec, opts)
+  const bob = await cero(await t.tmp(), spec, opts)
+  const room = await open(alice.team, { name: 'Builders' })
+  const his = await open(bob.team, { name: 'his' })
+
+  const secret = Buffer.alloc(32, 8)
+  const got = []
+  inbox(his, secret, (data, from) => got.push({ text: data.text, ...from }))
+  await send(room, address(secret), { text: 'from a handle' })
+  await send(alice, address(secret), { text: 'from her' })
+  await waitFor(() => got.length === 2)
+  const texts = got.map(({ text }) => text).sort()
+  t.alike(texts, ['from a handle', 'from her'], 'both arrive')
+  t.ok(
+    got.every(({ from }) => from === alice.identity.id),
+    'signed by Alice'
+  )
+  t.is(got[0].device, got[1].device, 'from the same device')
+  await close(bob)
+  await close(alice)
+})
+
 test('without its storage or its database it cannot start, and says which', async (t) => {
   const dir = await t.tmp()
   await t.exception(cero(undefined, spec), /REQUIRED: dir is required/)
   await t.exception(cero(dir), /REQUIRED: spec is required/)
   await t.exception(cero(dir, { tables: [] }), /INVALID: spec not built/)
+})
+
+test('a spec an older Cero built cannot start, and says to rebuild it', async (t) => {
+  const testnet = await makeTestnet(t)
+  const dir = await t.tmp()
+  const { 'pending-tasks': added, ...refs } = spec.local.meta.refs
+  const local = { ...spec.local, meta: { ...spec.local.meta, refs } }
+  const older = { ...spec, local }
+  await t.exception(
+    cero(dir, older, { bootstrap: testnet.bootstrap }),
+    /INVALID: spec too old: rebuild it/
+  )
+
+  const me = await cero(dir, spec, { bootstrap: testnet.bootstrap })
+  t.ok(me.opened, 'built again, the same storage opens')
+  await close(me)
 })
 
 test('a start that fails leaves nothing open: the same storage opens again', async (t) => {

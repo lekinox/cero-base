@@ -14,7 +14,7 @@
  * @returns {Promise<void>}
  */
 function send(ctx, to, value, opts) {
-  return ctx.device.mail.send(ctx.identity, to, value, opts)
+  return ctx.entry.me.device.mail.send(ctx.identity, to, value, opts)
 }
 
 /**
@@ -30,7 +30,7 @@ function send(ctx, to, value, opts) {
  * @returns {() => Promise<void>}  Stops receiving.
  */
 function inbox(ctx, secret, fn, opts) {
-  return ctx.device.mail.inbox(secret, fn, opts)
+  return ctx.entry.me.device.mail.inbox(secret, fn, opts)
 }
 
 export { send, inbox }

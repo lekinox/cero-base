@@ -16,6 +16,7 @@ export { revoke } from './revoke.js';
 export { cancel } from './cancel.js';
 export { leave } from './leave.js';
 export { rotate } from './rotate.js';
+export { removed } from './removed.js';
 export { phrase } from './phrase.js';
 export { receive } from './receive.js';
 export { send, inbox } from './mail.js';

@@ -143,7 +143,9 @@ call rejects with `REFUSED`. Register hooks in an extension's `setup`, on type r
 `me.room.messages`: every handle of the type has them before it opens, so every device runs the same
 rules on every write ([Extensions](extensions.md)). Both return a function that removes the hook
 and take `{ signal }` as a third argument. Hooks fire on the builtins too, such as
-`me.room.members`, where a join is a `put`.
+`me.room.members`, where a join is a `put`, and `me.room.files`, where adding a file is a `put`.
+`status`, `nearby` and `topics` are read on the device and never written: a hook on them throws
+`INVALID`.
 
 | ctx                        | Is                                                                                                                               |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
