@@ -76,7 +76,6 @@ declare const cero: {
     rotate: typeof import("../operators/rotate.js").rotate;
     phrase: typeof import("../operators/phrase.js").phrase;
     receive: typeof import("../operators/receive.js").receive;
-    isRemoved: typeof import("../operators/is-removed.js").isRemoved;
     send: typeof import("../operators/mail.js").send;
     inbox: typeof import("../operators/mail.js").inbox;
     dial: typeof import("../operators/calls.js").dial;

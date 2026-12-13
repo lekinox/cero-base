@@ -135,7 +135,7 @@ async function markRemoved(ctx, out = false) {
 
 async function refused(ctx) {
   const { database } = ctx
-  if ((await get(ctx.members, ctx.identity.id)).data) return null
+  if ((await get(ctx.members, ctx.identity.id)).data?.state === 'joined') return null
   const refusals = `@${database.ns}/${REFUSALS}`
   return database.view.get(refusals, { id: hid.encode(database.writerKey) })
 }
@@ -282,8 +282,8 @@ class SharedContexts {
     try {
       const { data: you } = await get(held.members, this.me.identity.id)
       const { data: seat } = await get(held.devices, hid.encode(held.database.writerKey))
-      if (you && (seat || you.role === 'reader')) return true
-      if (you) throw CeroError.DENIED('removed')
+      if (you?.state === 'joined' && (seat || you.role === 'reader')) return true
+      if (you?.state === 'joined') throw CeroError.DENIED('removed')
       await markRemoved(held)
       return false
     } finally {

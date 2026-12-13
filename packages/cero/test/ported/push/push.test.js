@@ -740,7 +740,7 @@ test('receive: a member seated after the topics row was written is accepted, ref
   t.pass('set back, it reads again')
 
   await del(room.members, c.me.identity.id)
-  await waitUntil(async () => !(await get(mine.members, c.me.identity.id)).data)
+  await waitUntil(async () => (await get(mine.members, c.me.identity.id)).data?.state !== 'joined')
   await waitUntil(async () => (await receive(b.me, payload)) === null)
   t.pass('her removal applied here, her push reads as nothing')
   const own = await pushOf(mine, room)

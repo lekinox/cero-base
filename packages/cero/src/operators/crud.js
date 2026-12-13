@@ -1,4 +1,4 @@
-import { onAbort } from '@cero-base/core/utils'
+import { onAbort, subscribe } from '@cero-base/core/utils'
 import { CeroError } from '@cero-base/core/errors'
 import { Snapshots } from '../lib/changes.js'
 import { HANDLE_ENDED } from '../lib/constants.js'
@@ -22,7 +22,9 @@ async function get(ref, query) {
     query = structuredClone(query)
     await ref.ctx.opening
   }
-  const found = await ref.store.get(...reading(ref, query))
+  const found = byMember(ref, query)
+    ? { data: await member(ref, query) }
+    : await ref.store.get(...reading(ref, query))
   const type = typeof query === 'string' && typeOf(ref)
   if (type && found.data?.type !== type) return { data: null }
   return ref.ctx?.files?.store.fill?.(ref, found) ?? found
@@ -46,7 +48,12 @@ function watch(ref, query, { signal } = {}) {
   const stream = new Snapshots({ changes })
   const start = () => {
     if (stream.destroying) return
-    const source = ref.store.watch(...reading(ref, byId ? query : rows))
+    const source = byMember(ref, query)
+      ? subscribe({
+          get: async () => ({ data: await member(ref, query) }),
+          watch: (fn) => ref.store.onUpdate(ref.name, fn)
+        })
+      : ref.store.watch(...reading(ref, byId ? query : rows))
     stream.follow(source, ref.ctx?.files?.store.resolving?.(ref))
   }
   Promise.resolve(ref.ctx?.opening)
@@ -128,6 +135,18 @@ function reading(ref, query) {
   if (!type && name !== 'handles') return [name, query]
   if (typeof query === 'string') return ['handles', query]
   return ['handles', { state: 'in', ...query, ...(type && { type }) }]
+}
+
+// a member by id says where she stands, `state`, like a handle's row: the table holds only members
+function byMember({ name, store }, query) {
+  return name === 'members' && typeof query === 'string' && typeof store.getMember === 'function'
+}
+
+async function member({ name, store }, id) {
+  const { data: row } = await store.get(name, id)
+  if (row) return { ...row, state: 'joined' }
+  const gone = await store.getMember(id)
+  return gone && { id, state: gone.status, by: gone.by }
 }
 
 function typeOf({ name, store }) {

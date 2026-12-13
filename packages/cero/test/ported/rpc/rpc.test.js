@@ -952,7 +952,9 @@ test('rpc: a removal made from the UI rotates the room key as it resolves, and t
   await put(team.messages, { text: 'post' })
   t.is((await get(team.messages)).data.length, 2, 'writes go on in the new epoch')
 
-  await waitUntil(async () => !(await get(theirs.members, other.id)).data || null)
+  await waitUntil(
+    async () => (await get(theirs.members, other.id)).data?.state !== 'joined' || null
+  )
   const key = me.shared.contexts[0].database.keyring.current
   t.absent(theirs.database.keyring.entropy(key), 'the removed device holds no key for it')
   const { data } = await get(theirs.messages)
@@ -1866,7 +1868,7 @@ async function hostedRoom(t) {
   t.teardown(() => host.close().catch(() => {}), { order: 5 })
   const room = await open(host.team, { name: 'clinic' })
   const joined = await open(client.team, await cero.invite(room))
-  await waitUntil(async () => (await get(room.members, me.identity.id)).data)
+  await waitUntil(async () => (await get(room.members, me.identity.id)).data?.state === 'joined')
   return { me, client, host, room, joined }
 }
 

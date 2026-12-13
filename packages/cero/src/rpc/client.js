@@ -317,6 +317,5 @@ Object.assign(connect, shared, { connect, t, schema })
 
 export const { put, set, get, del, watch, call, supports, open, close, suspend, resume } = shared
 export const { invite, accept, deny, revoke, cancel, leave, rotate, phrase, activate } = shared
-export const { isRemoved } = shared
 export const { nearby, dial, end, mute, share, unshare, restore, link } = shared
 export { connect, connect as cero, Client, t, schema }
