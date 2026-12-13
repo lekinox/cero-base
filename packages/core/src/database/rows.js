@@ -201,7 +201,7 @@ function slot(rows, row) {
  * @param {Row} b
  * @returns {number}  The order of two rows as a read gives them: by index, then by id as the view sorts ids.
  */
-function inOrder(a, b) {
+export function inOrder(a, b) {
   const byOrder = byIndex(a, b)
   if (byOrder !== 0 || a.id === b.id) return byOrder
   return b4a.compare(b4a.from(a.id), b4a.from(b.id))

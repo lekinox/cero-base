@@ -42,37 +42,40 @@ export function page(rows, query) {
 function options(meta, query) {
   if (query == null || typeof query === 'string') return query
   if (!isOptions(query)) throw CeroError.INVALID('expected an id or a query')
-  const { offset = 0, limit, ...rest } = query
-  validate(meta, rest)
+  const { offset = 0, limit, ...where } = query
+  for (const key of Object.keys(where)) {
+    if (where[key] === undefined) delete where[key]
+    else if (Array.isArray(where[key])) where[key] = where[key].slice()
+  }
+  validate(meta, where)
   const valid = (n) => Number.isSafeInteger(n) && n >= 0
   if (!valid(offset) || (limit !== undefined && (!valid(limit) || !valid(offset + limit)))) {
     throw CeroError.INVALID('invalid limit or offset')
   }
-  if (Array.isArray(rest.status)) {
-    if (!rest.status.every(valid)) throw CeroError.INVALID('invalid status list')
-    delete rest.status
-  } else if (limit !== undefined) rest.limit = limit + offset
-  if (meta?.verb === 'handle' && rest.status !== undefined && !HANDLES.has(rest.status)) {
-    throw CeroError.INVALID('handle status')
+  const { status } = where
+  if (status !== undefined) {
+    for (const code of Array.isArray(status) ? status : [status]) {
+      if (!valid(code)) throw CeroError.INVALID('invalid status')
+      if (meta?.verb === 'handle' && !HANDLES.has(code)) throw CeroError.INVALID('handle status')
+    }
   }
-  return rest
+  if (limit !== undefined) where.limit = limit + offset
+  return where
 }
 
 export function reading({ name, store }, query) {
   const type = store.refs[name]?.kind === 'handle' ? name : null
   if (type) name = 'handles'
   const meta = store.refs[name]
-  const statuses = Array.isArray(query?.status) ? new Set(query.status) : null
   let where = options(meta, query)
   if (meta?.verb === 'handle' && typeof query !== 'string') {
-    where = { ...(!statuses && { status: STATUS.IN }), ...where, ...(type && { type }) }
+    where = { status: STATUS.IN, ...where, ...(type && { type }) }
   }
   const { limit = null, offset = 0 } = query ?? {}
   function show({ data, total }) {
     if (!Array.isArray(data)) return { data: type && data?.type !== type ? null : data }
-    if (statuses) data = data.filter((row) => statuses.has(row.status))
-    if (statuses || total === undefined) total = data.length
-    if (offset || statuses) data = data.slice(offset, limit === null ? undefined : offset + limit)
+    if (total === undefined) total = data.length
+    if (offset) data = data.slice(offset)
     return { data, size: data.length, limit, offset, total }
   }
   return { name, query: where, show }

@@ -1378,6 +1378,7 @@ test('line.call follows the call, and a connected page follows media in the UI a
   ]) {
     const [peer] = await linked(line, 1)
     const page = await cero.get(line.peers, query)
+    t.alike(await cero.get(line.peers, { status: [STATUS.CONNECTED], limit: 1 }), page)
     t.is(page.data[0].stream, peer.stream)
     t.is(page.total, 1)
     const changes = []
@@ -1416,15 +1417,22 @@ test('an answered watch reports entry and exit, while ongoing includes ringing',
   const { database } = b.room
   const paths = []
   const view = {
+    updated: () => database.view.updated(),
     find(path, range) {
       paths.push(path)
       return database.view.find(path, range)
     }
   }
-  await database._read(view, 'calls', { status: STATUS.ANSWERED })
-  t.alike(paths, ['@cero/calls-status'], 'selects the call status index')
+  const { ANSWERED, RINGING } = STATUS
+  for (const status of [ANSWERED, [ANSWERED], [ANSWERED, ANSWERED], [ANSWERED, RINGING]]) {
+    await database._read(view, 'calls', { status })
+    t.is(paths.pop(), '@cero/calls-status', 'selects the call status index')
+  }
+  const empty = await database._read(view, 'calls', { status: [] })
+  t.alike(empty, { data: [], size: 0, total: 0 })
+  t.alike(paths, [], 'an empty status list reads no rows')
   const history = []
-  const stream = cero.watch(ref, { status: STATUS.ANSWERED, changes: true })
+  const stream = cero.watch(ref, { status: [ANSWERED], changes: true })
   stream.on('data', (page) => history.push(page))
   await waitUntil(() => history.length)
   t.ok(history[0].reset)
@@ -1437,6 +1445,12 @@ test('an answered watch reports entry and exit, while ongoing includes ringing',
   const other = await cero.calls.dial(b.room)
   await waitUntil(() => history.at(-1).size === 1)
   const answered = history.at(-1).data[0]
+  for (const calls of [ref, b.room.calls]) {
+    const query = { status: ANSWERED, limit: 1 }
+    const page = await cero.get(calls, query)
+    t.alike(await cero.get(calls, { ...query, status: [ANSWERED] }), page)
+    t.is(page.total, null)
+  }
   t.is(history.length, 2, 'ringing alone never triggered the answered watch')
   t.alike(history[1].changes, [{ prev: null, next: answered }])
   t.alike((await cero.get(ref, ongoing)).data, [answered])

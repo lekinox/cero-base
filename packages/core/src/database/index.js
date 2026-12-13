@@ -28,7 +28,7 @@ import { buildRefs, prepareRow, resolveRef } from '../lib/refs.js'
 import * as queries from '../lib/query.js'
 import { subscribe, admission, can, checkFields, inTurn } from '../lib/utils.js'
 import { wrap, unwrap } from './envelope.js'
-import { diffRows, follow, liveList, snapshots } from './rows.js'
+import { diffRows, follow, inOrder, liveList, snapshots } from './rows.js'
 import { EpochAutobee, Keyring, loadEpochs, plainId } from './encryption.js'
 import { CeroError } from '../lib/errors.js'
 import { Identity } from '../identity/index.js'
@@ -1541,12 +1541,24 @@ export class Database extends ReadyResource {
   _plan(name, query) {
     const { col, meta } = this.ref(name)
     const rest = { ...query }
+    // One distinct status uses the same index, tie order and limit as scalar equality.
+    if (Array.isArray(rest.status)) {
+      const codes = [...new Set(rest.status)].sort((a, b) => a - b)
+      if (!codes.length) return { path: col, range: {}, rest }
+      rest.status = codes.length === 1 ? codes[0] : codes
+    }
     const fields = queries.equalFields(rest)
     const filtered = fields.length > 0 || !!rest.search
     const index = fields.length && matchIndex(meta.indexes, fields)
     if (index) {
       const path = col + '-' + index
       const key = Object.fromEntries(fields.map((field) => [field, rest[field]]))
+      if (Array.isArray(rest.status)) {
+        // A status range groups rows by code. Filter gaps and restore row order before paging.
+        const gte = { ...key, status: rest.status[0] }
+        const lte = { ...key, status: rest.status.at(-1) }
+        return { path, range: { gte, lte }, rest, sort: inOrder }
+      }
       const bounds = { gte: key, lte: key }
       if (!rest.search && !queries.hasBounds(rest)) return queries.windowed(path, bounds, rest)
       return { path, range: bounds, rest }

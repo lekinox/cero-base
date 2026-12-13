@@ -234,9 +234,9 @@ const HERE = {
 }
 
 function remote(ctx, name, local = false, query) {
-  const list = query && typeof query === 'object'
+  const list = isOptions(query)
   const { changes, ...rows } = list ? query : {}
-  const plain = list ? rows : query
+  const plain = list ? given(rows) : query
   const asked = plain === undefined ? null : c.encode(c.any, plain)
   const wire = ctx[CLIENT].rpc.watch({ handle: ctx.id, ref: name, local, query: asked })
   let held = []

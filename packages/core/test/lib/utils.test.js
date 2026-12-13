@@ -50,6 +50,16 @@ test('can: a permission it does not know is INVALID, not a guess', (t) => {
   t.is(can('nobody', WRITE), false, 'an unknown role grants nothing')
 })
 
+test('filter: status lists keep row order, never duplicate rows and apply before the limit', (t) => {
+  const rows = [{ id: 'a', status: 0 }, { id: 'b', status: 2 }, { id: 'c', status: 4 }, { id: 'd' }]
+  const status = Object.freeze([4, 0, 4])
+  t.alike(filter(rows, { status: [] }), [])
+  t.alike(filter(rows, { status: [0] }), filter(rows, { status: 0 }))
+  t.alike(filter(rows, { status }), [rows[0], rows[2]])
+  t.alike(filter(rows, { status, reverse: true, limit: 1 }), [rows[2]])
+  t.alike(filter(rows, { status, gt: 'a', lt: 'c' }), [])
+})
+
 test('filter: fields is a list of names, anything else is INVALID', (t) => {
   const rows = [
     { id: 'a', text: 'hello', note: 'x' },

@@ -46,6 +46,18 @@ async function worker(t, opts, storage) {
   return { server, client }
 }
 
+async function session(t) {
+  const { bootstrap } = await makeTestnet(t)
+  const { client, server } = await worker(t, { bootstrap }, await t.tmp())
+  const page = await ui.cero(client, spec)
+  t.teardown(() => cero.close(page))
+  return { server, page }
+}
+
+async function snapshot(ref, query) {
+  for await (const page of cero.watch(ref, query)) return page
+}
+
 test('launching with different credentials cannot replace an existing store', async (t) => {
   const { bootstrap } = await makeTestnet(t)
   const opts = { bootstrap }
@@ -74,10 +86,7 @@ test('launching with different credentials cannot replace an existing store', as
 })
 
 test('room selectors, identity changes and cancellation behave the same across IPC', async (t) => {
-  const { bootstrap } = await makeTestnet(t)
-  const { client, server } = await worker(t, { bootstrap }, await t.tmp())
-  const page = await ui.cero(client, spec)
-  t.teardown(() => ui.cero.close(page))
+  const { server, page } = await session(t)
   for (const me of [server.me, page]) {
     for (const opts of [
       { id: '' },
@@ -226,10 +235,7 @@ test('one numeric status works on indexed handles and application rows, directly
   t.is(new Set(Object.values(STATUS)).size, Object.keys(STATUS).length)
   t.is(STATUS.CONNECTING, 0)
   t.is(STATUS.CONNECTED, 1)
-  const { bootstrap } = await makeTestnet(t)
-  const { client, server } = await worker(t, { bootstrap }, await t.tmp())
-  const page = await ui.cero(client, spec)
-  t.teardown(() => ui.cero.close(page))
+  const { server, page } = await session(t)
   const room = await cero.open(page.team, { name: 'test' })
   const input = Object.freeze({
     id: 'pending',
@@ -256,10 +262,7 @@ test('one numeric status works on indexed handles and application rows, directly
       t.is((await cero.get(ref, { status: [] })).size, 0)
       const result = await cero.get(ref, query)
       t.alike(result.data, [(await cero.get(ref, pending.id)).data])
-      for await (const first of cero.watch(ref, query)) {
-        t.alike(first, result)
-        break
-      }
+      t.alike(await snapshot(ref, query), result)
     }
     for (const ref of [me.tasks, me.local.tasks]) {
       t.is((await cero.get(ref, { status: 0 })).data[0].text, 'work')
@@ -276,6 +279,134 @@ test('one numeric status works on indexed handles and application rows, directly
   t.is((await cero.get(page.team, query)).size, 0)
   t.is(pending.status, STATUS.ASKING, 'the first snapshot is intact')
   t.is((await cero.get(page.team, pending.id)).data.status, STATUS.DENIED)
+})
+
+test('indexed handles preserve tie order for one status and insertion order across statuses', async (t) => {
+  const { server, page } = await session(t)
+  const { ASKING: status, CANCELLED, DENIED } = cero.STATUS
+  const add = (id, status) =>
+    cero.set(page.handles, { id, type: 'team', key: b4a.alloc(32), status })
+  await add('first', CANCELLED)
+  await add('z', status)
+  await add('skip', DENIED)
+  await add('a', status)
+  await add('m', status)
+  for (const me of [server.me, page]) {
+    const ref = me.handles
+    const expected = await cero.get(ref, { status, limit: 1 })
+    t.is(expected.data[0].id, 'a', 'the status index breaks ties by id')
+    t.is(expected.total, null)
+    const query = Object.freeze({ status: Object.freeze([status]), limit: 1 })
+    t.alike(await cero.get(ref, query), expected)
+    t.alike(await snapshot(ref, query), expected)
+    const next = { limit: 1, offset: 1, reverse: true, total: true }
+    t.alike(
+      await cero.get(ref, { status: [status, status], ...next }),
+      await cero.get(ref, { status, ...next })
+    )
+    await t.exception(cero.get(ref, { status: [cero.STATUS.ANSWERED] }), /INVALID/)
+    await t.exception(cero.get(ref, { status: [status, cero.STATUS.ANSWERED] }), /INVALID/)
+    t.alike(await cero.get(ref, { status: undefined }), await cero.get(ref))
+    const codes = Object.freeze([CANCELLED, status, CANCELLED])
+    for (const handles of [me.handles, me.team]) {
+      const all = await cero.get(handles, { status: codes })
+      t.alike(
+        all.data.map((row) => row.id),
+        ['first', 'z', 'a', 'm']
+      )
+      const part = { status: codes, reverse: true, offset: 1, limit: 2 }
+      const result = await cero.get(handles, part)
+      t.alike(
+        result.data.map((row) => row.id),
+        ['a', 'z']
+      )
+      t.is(result.total, 4)
+      t.alike(await snapshot(handles, part), result)
+    }
+  }
+})
+
+test('optional query fields and invalid queries behave alike in get and watch across IPC', async (t) => {
+  const { server, page } = await session(t)
+  await cero.put(page.tasks, { id: 'a', text: 'work', status: 0 })
+  const query = Object.freeze({ status: 0, limit: undefined, text: undefined, fields: undefined })
+  const expected = await cero.get(page.tasks, { status: 0 })
+  for (const ref of [server.me.tasks, page.tasks]) {
+    t.alike(await cero.get(ref, query), expected)
+    t.alike(await snapshot(ref, query), expected)
+    const invalid = [-1, 0.5, '0', null, [0, -1], [0, '4']].map((status) => ({ status }))
+    for (const bad of [false, 0, [], ...invalid]) {
+      await t.exception(cero.get(ref, bad), /INVALID/)
+      await t.exception(snapshot(ref, bad), /INVALID/)
+    }
+  }
+})
+
+test('status filters compose with ranges, search and pagination in local and shared stores', async (t) => {
+  const { server, page } = await session(t)
+  for (const ref of [page.tasks, page.local.tasks]) {
+    for (const [id, status, text] of [
+      ['a', 0, 'yes'],
+      ['b', 1, 'yes'],
+      ['c', 4, 'no'],
+      ['d', 0, 'yes']
+    ]) {
+      await cero.put(ref, { id, status, text })
+    }
+  }
+  const status = Object.freeze([4, 0, 4])
+  const cases = [
+    [{ status: [] }, '', 0],
+    [{ status: [0, 0] }, 'ad', 2],
+    [{ status, limit: 0, total: true }, '', 3],
+    [{ status, reverse: true, offset: 1, limit: 1 }, 'c', 3],
+    [{ status, offset: 5, limit: 2 }, '', 3],
+    [{ status, gt: 'a', lte: 'c' }, 'c', 1],
+    [{ status, search: 'yes', fields: ['text'], reverse: true, limit: 1 }, 'd', 2],
+    [{ status, id: 'b' }, '', 0],
+    [{ status, id: 'd' }, 'd', 1]
+  ]
+  for (const ref of [server.me.tasks, server.me.local.tasks, page.tasks, page.local.tasks]) {
+    for (const [query, ids, total] of cases) {
+      const result = await cero.get(ref, Object.freeze(query))
+      t.is(result.data.map((row) => row.id).join(''), ids)
+      t.is(result.total, total)
+      for await (const first of cero.watch(ref, query)) {
+        t.alike(first, result)
+        t.alike(await cero.get(ref, query), result, 'a live list preserves the same page')
+        break
+      }
+    }
+  }
+})
+
+test('a multi-status watch ignores other statuses and filters before paging', async (t) => {
+  const { server, page } = await session(t)
+  for (const [id, status] of [
+    ['a', 4],
+    ['b', 2],
+    ['c', 0]
+  ]) {
+    await cero.put(page.tasks, { id, status })
+  }
+  const query = Object.freeze({ status: Object.freeze([4, 0, 4]), offset: 1, limit: 1 })
+  const stream = cero.watch(page.tasks, query)
+  const pages = []
+  stream.on('data', (page) => pages.push(page))
+  await waitFor(() => pages.length)
+  t.is(pages[0].data[0].id, 'c')
+  t.is(pages[0].total, 2)
+  await cero.set(server.me.tasks, { id: 'b', status: 1 })
+  await cero.set(server.me.tasks, { id: 'b', status: 4 })
+  await waitFor(() => pages.at(-1)?.total === 3)
+  t.is(pages.length, 2)
+  t.is(pages[1].data[0].id, 'b')
+  t.alike(pages[1], await cero.get(page.tasks, query))
+  await cero.del(server.me.tasks, 'b')
+  await waitFor(() => pages.at(-1).total === 2)
+  t.alike(pages.at(-1), pages[0], 'deleting a match brings the next row back')
+  t.is(pages[1].data[0].id, 'b', 'the previous snapshot is intact')
+  stream.destroy()
 })
 
 test('collection metadata follows the original member and the last editor across replacements', async (t) => {
@@ -332,10 +463,7 @@ test('collection metadata follows the original member and the last editor across
 })
 
 test('a query means the same for a snapshot and a watch, locally, shared and over IPC', async (t) => {
-  const { bootstrap } = await makeTestnet(t)
-  const { client, server } = await worker(t, { bootstrap }, await t.tmp())
-  const page = await ui.cero(client, spec)
-  t.teardown(() => cero.close(page))
+  const { server, page } = await session(t)
   for (const ref of [page.tasks, page.local.tasks]) {
     for (const id of ['a', 'b', 'c', 'd']) {
       await cero.put(ref, { id, text: id, status: Number(id === 'b') })
@@ -352,10 +480,7 @@ test('a query means the same for a snapshot and a watch, locally, shared and ove
       const one = await cero.get(ref, 'c')
       const list = { data: [one.data], size: 1, limit: 1, offset: 1, total: 3 }
       t.alike(await cero.get(ref, query), list)
-      for await (const first of cero.watch(ref, query)) {
-        t.alike(first, list)
-        break
-      }
+      t.alike(await snapshot(ref, query), list)
       t.alike(await cero.get(ref, 'absent'), { data: null })
       t.alike(await cero.set(ref, { id: 'none' }, { upsert: false }), { data: null })
       t.alike(await cero.get(ref, { ...query, offset: 3 }), {
