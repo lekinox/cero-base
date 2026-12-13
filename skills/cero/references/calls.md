@@ -277,9 +277,9 @@ import { app } from 'electron'
 app.commandLine.appendSwitch('allow-loopback-in-peer-connection')
 ```
 
-**React Native**, `react-native-webrtc` 155.0.1, as a patch to the package (with `patch-package`,
-for example). On Android, in `android/src/main/java/com/oney/WebRTCModule/WebRTCModule.java`, give
-the factory options that ignore no adapter:
+**React Native**. The mobile example patches `react-native-webrtc` 155.0.2.
+On Android, allow all adapters in
+`android/src/main/java/com/oney/WebRTCModule/WebRTCModule.java`.
 
 ```diff
 +        PeerConnectionFactory.Options factoryOptions = new PeerConnectionFactory.Options();

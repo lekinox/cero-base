@@ -119,6 +119,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # the desktop example and the backend under it, driven by Playwright
+      # The mobile worker runs under Bare with the same backend as the desktop app.
       - run: npm ci -w packages/core -w packages/cero -w example/chat-backend -w example/chat-desktop -w e2e --include-workspace-root
+      - run: npm test -w chat-mobile
       - run: xvfb-run -a npm run test:e2e

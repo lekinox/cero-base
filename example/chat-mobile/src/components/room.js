@@ -1,6 +1,6 @@
 import { errorMessage } from 'chat-backend/errors'
 import { useState, useEffect, useRef } from 'react'
-import { View, Text, ScrollView, Alert } from 'react-native'
+import { View, Text, ScrollView, Alert, KeyboardAvoidingView } from 'react-native'
 import { mediaDevices } from 'react-native-webrtc'
 import { cero } from 'chat-backend/client'
 import { useCero, useRoom } from '../hooks/use-cero'
@@ -136,12 +136,11 @@ export function Room({ join, onClose }) {
     )
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    <KeyboardAvoidingView behavior='padding' style={{ flex: 1, backgroundColor: colors.bg }}>
       <View
         style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 8,
+          ...styles.row,
+          flexWrap: 'wrap',
           paddingHorizontal: 12,
           paddingVertical: 8,
           paddingTop: 48,
@@ -151,7 +150,7 @@ export function Room({ join, onClose }) {
         }}
       >
         <Button title='←' onPress={back} variant='ghost' />
-        <Text style={styles.text} numberOfLines={1}>
+        <Text style={[styles.text, { flexShrink: 1 }]} numberOfLines={1}>
           {row?.name || 'Unnamed'}
         </Text>
         {status.writable && (
@@ -162,7 +161,6 @@ export function Room({ join, onClose }) {
           onPress={() => setOpen(!open)}
           variant='ghost'
         />
-        <View style={{ flex: 1 }} />
         {status.writable && !call && (
           <Button
             title='Call'
@@ -257,6 +255,6 @@ export function Room({ join, onClose }) {
         <Button title='Send' onPress={send} />
       </View>
       <Toast message={toast.message} />
-    </View>
+    </KeyboardAvoidingView>
   )
 }

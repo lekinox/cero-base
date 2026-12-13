@@ -91,6 +91,10 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
 - The chat examples use `err.rule` to explain invalid recovery phrases and blocked
   last-owner departures without exposing private error details. Desktop chat reads
   member avatars from resolved file references and no longer watches every room file.
+- Mobile chat reads the storage path without dropping a queued `peek` request, fixing
+  a startup hang on Android. It registers new devices with `isMobile: true`. Room actions
+  wrap on narrow screens and the message field stays above the keyboard. Rebuild the
+  native app when the Bare runtime or its native addons change.
 - Use `LOGS.INFO`, `LOGS.WARN`, `LOGS.ERROR` and `LOGS.CRITICAL` with the optional `onlog` callback.
   Set `logs` to a positive count to enable `get(me.logs, query)` and `watch(me.logs, query)`,
   including over IPC. History is bounded, memory-only and disabled by default.
