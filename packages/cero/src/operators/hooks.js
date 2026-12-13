@@ -26,8 +26,15 @@ export function hook(ref, rules, { signal } = {}) {
   if (!phases.length || phases.some((phase) => typeof rules[phase] !== 'function')) {
     throw CeroError.INVALID('expected before or after')
   }
-  const offs = phases.map((phase) => register(phase, ref, rules[phase]))
-  const stop = () => offs.forEach((off) => off())
+  const { ctx, type, name } = ref
+  const meta = type ? ctx.shared.spec.handles[type].meta : ctx.database
+  const info = meta?.refs[name]
+  if (!info || info.live || info.kind === 'handle') {
+    throw CeroError.INVALID('shared rows or actions only')
+  }
+  const hooks = phases.map((phase) => [phase, rules[phase]])
+  const attach = (target) => register(target, name, info.kind, hooks)
+  const stop = type ? ctx.shared.each(type, attach) : attach(ctx)
   const detach = onAbort(signal, stop)
   return () => {
     detach?.()
@@ -35,26 +42,27 @@ export function hook(ref, rules, { signal } = {}) {
   }
 }
 
-function register(phase, ref, fn) {
-  const { ctx, name, store, type } = ref
-  if (type) return ctx.shared.each(type, (shared) => register(phase, shared[name], fn))
-  const { kind } = store.refs[name]
+function register(ctx, name, kind, hooks) {
+  // Files resolve through a wrapper, but every write hook belongs to the database.
+  const { database } = ctx
   const writes = { action: [name], single: ['set', 'del'] }[kind] ?? ['put', 'set', 'del']
-  const run = (op) =>
-    fn(
-      op,
-      contextOf(op, () => ctx.over({ ...op, refs: store.refs }))
-    )
-  const mine = (op) => (kind === 'action' || op.name === name ? run(op) : undefined)
-  const offs = writes.map((each) => store[phase](each, mine))
+  const offs = []
+  for (const [phase, fn] of hooks) {
+    const run = (op) => {
+      if (kind !== 'action' && op.name !== name) return
+      return fn(op, contextOf(op, ctx))
+    }
+    for (const write of writes) offs.push(database[phase](write, run))
+  }
   return () => offs.forEach((off) => off())
 }
 
 const contexts = new WeakMap()
 
-function contextOf(op, make) {
+function contextOf(op, ctx) {
   if (contexts.has(op)) return contexts.get(op)
   let made = null
+  const make = () => ctx.over({ ...op, refs: ctx.database.refs })
   const context = new Proxy({}, { get: (target, key) => (made ??= make())[key] })
   contexts.set(op, context)
   return context

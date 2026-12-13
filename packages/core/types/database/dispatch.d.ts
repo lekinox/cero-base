@@ -13,6 +13,7 @@ export declare const seatChain: (device: any) => any[];
  *
  * @param {object} opts
  * @param {{ dispatch: { Router: Function, encode: (name: string, value: unknown, opts?: { version?: number }) => Uint8Array }, meta?: { refs?: Record<string, { kind?: string, internal?: boolean, own?: boolean, authored?: boolean, verb?: string, fields?: string[], required?: Record<string, string> }>, encoding?: Record<string, number> } }} opts.spec  Generated hyperdispatch spec.
+ * @param {Map<string, object>} opts.routes  Shared by dispatch and the database event handlers.
  * @param {string} opts.ns  Namespace prefix for collection and op names.
  * @param {number} opts.start  The version of a database that holds no version row.
  * @param {() => number} opts.contract  This build's contract: an op whose effective stamp is past it is skipped.
@@ -23,12 +24,12 @@ export declare const seatChain: (device: any) => any[];
  * @param {(row: { epoch: number, stamp: number, wrapped: Uint8Array, commit: Uint8Array }) => Promise<void>} opts.onepoch  Per-peer side of an applied rotation (skipped in dry runs).
  * @param {() => { publicKey: Uint8Array, secretKey: Uint8Array } | null} opts.room  The keypair behind the database's address, which joins that name no invite are sealed to.
  * @param {boolean} [opts.root]  The identity's own database, where a device key past a removed one stands while seated.
- * @param {(phase: 'before' | 'after', op: string) => Function[]} opts.hooks  Registered hooks for an op, run inside its transaction.
+ * @param {Map<string, { before: Function[], after: Function[] }>} opts.hooks  Registered hooks for an op, run inside its transaction.
  * @param {(name: string) => void} opts.touch  Marks a ref written by a hook, once its batch commits, so its watchers tick.
  * @param {(view: object, name: string, query?: string | import('./index.js').Query) => Promise<import('./index.js').SingleResult | import('./index.js').ListResult>} opts.read  Planned read against a given view, for a hook's `ctx.get`.
  * @returns {{ encode: (route: string, value: unknown, stamp: number) => Uint8Array, cut: (route: string, value: Record<string, unknown>, stamp: number) => Record<string, unknown>, dispatch: (value: Buffer, ctx: object) => Promise<void>, role: (view: object, writer: Uint8Array) => Promise<string | null>, stands: (view: object, chain: Uint8Array[], telling?: { removed?: Uint8Array, standing?: Uint8Array }) => Promise<boolean>, version: (view: object) => Promise<number>, built: (view: object) => Promise<Array<number | null> | null>, apply: (nodes: Array<{ value: Buffer, key: Buffer, version: number }>, view: object, host: object) => Promise<{ landed: Array<{ value: Buffer, key: Buffer, version: number }>, changed: boolean }> }}  `apply` takes each op with its author's stamp, runs it at its effective stamp, and resolves to the nodes that landed and whether they changed a row.
  */
-export declare function makeDispatcher({ spec, ns, start, contract, onskip, build, onerror, key, onepoch, room, root, hooks, touch, read }: {
+export declare function makeDispatcher({ spec, routes, ns, start, contract, onskip, build, onerror, key, onepoch, room, root, hooks, touch, read }: {
     spec: {
         dispatch: {
             Router: Function;
@@ -49,6 +50,7 @@ export declare function makeDispatcher({ spec, ns, start, contract, onskip, buil
             encoding?: Record<string, number>;
         };
     };
+    routes: Map<string, object>;
     ns: string;
     start: number;
     contract: () => number;
@@ -67,7 +69,10 @@ export declare function makeDispatcher({ spec, ns, start, contract, onskip, buil
         secretKey: Uint8Array;
     } | null;
     root?: boolean;
-    hooks: (phase: 'before' | 'after', op: string) => Function[];
+    hooks: Map<string, {
+        before: Function[];
+        after: Function[];
+    }>;
     touch: (name: string) => void;
     read: (view: object, name: string, query?: string | import('./index.js').Query) => Promise<import('./index.js').SingleResult | import('./index.js').ListResult>;
 }): {

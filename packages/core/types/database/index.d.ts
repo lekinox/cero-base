@@ -368,9 +368,7 @@ export declare class Database extends ReadyResource {
     /** @private */
     _held;
     /** @private */
-    _before;
-    /** @private */
-    _after;
+    _hooks;
     /** @private */
     _hooking;
     /** @private */
@@ -718,7 +716,7 @@ export declare class Database extends ReadyResource {
     /** @private */
     private _hold;
     /** @private */
-    private _hooks;
+    private _hook;
     /** @param {string} name @param {() => void} listener @returns {() => void} */
     onUpdate(name: string, listener: () => void): () => void;
     /** @private */

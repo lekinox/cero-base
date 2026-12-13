@@ -1,6 +1,5 @@
 import { Call } from '@cero-base/core/call';
 import { Lanes } from './lanes.js';
-declare const ghost: (row: any, now: any) => boolean;
 declare class Line extends Lanes {
     refs: {
         _lanes: {};
@@ -22,15 +21,14 @@ declare class Line extends Lanes {
         video: any;
         screen: any;
     };
-    _beat: number;
     _beating: boolean;
-    _ghost: number;
-    _sleeping: any;
-    _closing: any;
-    _updating: any;
     _key: any;
     _call: Call;
+    _sleeping: any;
     _offs: any[];
+    _ghost: number;
+    _updating: any;
+    _beat: number;
     constructor(calls: any, shared: any, device: any, stream: any, keyPair: any);
     _start(stream: any, keyPair: any): void;
     get(name: any, query: any): Promise<import("@cero-base/core").SingleResult | {
@@ -48,7 +46,8 @@ declare class Line extends Lanes {
     say(level: any): void;
     _flag(lane: any, on: any): Promise<void>;
     _drop(): any;
-    _seat(): Promise<any>;
+    _self(): Promise<import("@cero-base/core").Row[] | import("@cero-base/core").Row>;
+    _seat(): Promise<import("@cero-base/core").Row[] | import("@cero-base/core").Row>;
     _voice(key: any, level: any): void;
     _sound(): void;
     _shut(leave: any): Promise<void>;
@@ -84,4 +83,4 @@ declare class Line extends Lanes {
     _pulse(): Promise<void>;
     _report(err: any): void;
 }
-export { Line, ghost };
+export { Line };

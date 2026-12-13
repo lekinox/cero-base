@@ -140,6 +140,7 @@ function isIdentity(id) {
  *
  * @param {object} opts
  * @param {{ dispatch: { Router: Function, encode: (name: string, value: unknown, opts?: { version?: number }) => Uint8Array }, meta?: { refs?: Record<string, { kind?: string, internal?: boolean, own?: boolean, authored?: boolean, verb?: string, fields?: string[], required?: Record<string, string> }>, encoding?: Record<string, number> } }} opts.spec  Generated hyperdispatch spec.
+ * @param {Map<string, object>} opts.routes  Shared by dispatch and the database event handlers.
  * @param {string} opts.ns  Namespace prefix for collection and op names.
  * @param {number} opts.start  The version of a database that holds no version row.
  * @param {() => number} opts.contract  This build's contract: an op whose effective stamp is past it is skipped.
@@ -150,13 +151,14 @@ function isIdentity(id) {
  * @param {(row: { epoch: number, stamp: number, wrapped: Uint8Array, commit: Uint8Array }) => Promise<void>} opts.onepoch  Per-peer side of an applied rotation (skipped in dry runs).
  * @param {() => { publicKey: Uint8Array, secretKey: Uint8Array } | null} opts.room  The keypair behind the database's address, which joins that name no invite are sealed to.
  * @param {boolean} [opts.root]  The identity's own database, where a device key past a removed one stands while seated.
- * @param {(phase: 'before' | 'after', op: string) => Function[]} opts.hooks  Registered hooks for an op, run inside its transaction.
+ * @param {Map<string, { before: Function[], after: Function[] }>} opts.hooks  Registered hooks for an op, run inside its transaction.
  * @param {(name: string) => void} opts.touch  Marks a ref written by a hook, once its batch commits, so its watchers tick.
  * @param {(view: object, name: string, query?: string | import('./index.js').Query) => Promise<import('./index.js').SingleResult | import('./index.js').ListResult>} opts.read  Planned read against a given view, for a hook's `ctx.get`.
  * @returns {{ encode: (route: string, value: unknown, stamp: number) => Uint8Array, cut: (route: string, value: Record<string, unknown>, stamp: number) => Record<string, unknown>, dispatch: (value: Buffer, ctx: object) => Promise<void>, role: (view: object, writer: Uint8Array) => Promise<string | null>, stands: (view: object, chain: Uint8Array[], telling?: { removed?: Uint8Array, standing?: Uint8Array }) => Promise<boolean>, version: (view: object) => Promise<number>, built: (view: object) => Promise<Array<number | null> | null>, apply: (nodes: Array<{ value: Buffer, key: Buffer, version: number }>, view: object, host: object) => Promise<{ landed: Array<{ value: Buffer, key: Buffer, version: number }>, changed: boolean }> }}  `apply` takes each op with its author's stamp, runs it at its effective stamp, and resolves to the nodes that landed and whether they changed a row.
  */
 export function makeDispatcher({
   spec,
+  routes,
   ns,
   start,
   contract,
@@ -199,40 +201,31 @@ export function makeDispatcher({
     (await allRows(view, devicesCol)).filter((d) => d.memberId === memberId)
   const seatWriter = (ctx, writer) => ctx.host.addWriter(writer, { isIndexer: true })
 
-  const fileFields = new Map([['files', ['id']]])
-  const routeMeta = new Map()
-  const addMeta = (route, type, name, label = name) => {
-    const fields = type ? since?.types[type] : null
+  // Encoding, replay, notifications and pushes use the same route descriptions.
+  const fileIds = ['id', ...(refs.files?.files ?? [])]
+  function columns(type) {
+    const fields = type && since?.types[type]
     const entries = fields ? Object.entries(fields) : []
-    routeMeta.set(route, {
-      name,
-      thing: label ?? route,
-      fields,
-      maxField: entries.reduce((max, [, version]) => Math.max(max, version), 0),
-      entries
-    })
+    const maxField = entries.reduce((max, [, version]) => Math.max(max, version), 0)
+    return { fields, entries, maxField }
   }
-  for (const [name, info] of Object.entries(refs)) {
-    if (info.files?.length) {
-      fileFields.set(name, name === 'files' ? ['id', ...info.files] : info.files)
-    }
-    if (info.kind === ACTION) {
-      addMeta(`@${ns}/${name}`, !info.live ? info.schema : null, null, name)
+  const empty = columns(null)
+  for (const [name, ref] of Object.entries(refs)) {
+    if (ref.live || ref.kind === 'handle') continue
+    const action = ref.kind === ACTION
+    const verb = action ? name : ref.verb || name
+    const push = ref.push ? name : undefined
+    const touch = action ? '*' : name
+    const info = { name: verb, thing: name, touch, push }
+    const fields = columns(ref.schema)
+    if (action) {
+      routes.set(col(name), { ...info, op: name, ...fields })
       continue
     }
-    const verb = info.verb || name
-    const schema = !info.live && info.kind !== 'handle' ? info.schema : null
-    for (const op of ['add', 'set', 'del']) {
-      addMeta(
-        `@${ns}/${op}-${verb}`,
-        op === 'del' ? null : schema,
-        op === 'del' ? null : name,
-        name
-      )
-    }
-  }
-  for (const [route, type] of Object.entries(REQUESTS)) {
-    addMeta(`@${ns}/${route}`, `@${ns}/${type}`, null)
+    const row = { ...info, table: name, ...fields }
+    if (ref.kind !== SINGLE) routes.set(col('add-' + verb), { ...row, op: 'add' })
+    routes.set(col('set-' + verb), { ...row, op: 'set' })
+    routes.set(col('del-' + verb), { ...info, op: 'del', ...empty })
   }
 
   const roleCache = new Map()
@@ -295,7 +288,7 @@ export function makeDispatcher({
   }
 
   function checkFiles(name, row) {
-    const fields = fileFields.get(name)
+    const fields = name === 'files' ? fileIds : refs[name]?.files
     if (!fields) return
     for (const field of fields) {
       if (row[field] == null) continue
@@ -331,13 +324,7 @@ export function makeDispatcher({
     await view.insert(col(name), op)
   }
 
-  const pick = (op, ctx) => {
-    if (ctx.nested) return null
-    const before = hooks('before', op)
-    const after = hooks('after', op)
-    return before.length || after.length ? { before, after } : null
-  }
-
+  const pick = (op, ctx) => (ctx.nested ? null : hooks.get(op))
   const refName = (ref) => (typeof ref === 'string' ? ref : ref?.name)
   const isSingle = (name) => refs[name]?.kind === SINGLE
   const verbOf = (name) => refs[name]?.verb || name
@@ -346,7 +333,7 @@ export function makeDispatcher({
 
   function encode(route, value, stamp) {
     if (route !== upgrade) {
-      const routeInfo = routeMeta.get(route)
+      const routeInfo = routes.get(route)
       if ((since?.routes[route] ?? 0) > stamp) {
         throw CeroError.UNSUPPORTED(`'${routeInfo?.thing ?? route}'`)
       }
@@ -362,7 +349,7 @@ export function makeDispatcher({
   }
 
   function cut(route, value, stamp) {
-    const routeInfo = routeMeta.get(route)
+    const routeInfo = routes.get(route)
     if (!routeInfo || routeInfo.maxField <= stamp) return { ...value }
     const row = {}
     for (const field in value) {
@@ -380,11 +367,11 @@ export function makeDispatcher({
       throw CeroError.REFUSED('route', `${err.message}: a route this build does not know`)
     }
     if (op.name === upgrade) return op
-    const routeInfo = routeMeta.get(op.name)
+    const routeInfo = routes.get(op.name)
     const routeSince = since?.routes[op.name] ?? 0
     must(!(routeSince > stamp), 'route', `${op.name} is newer than its op`)
     if (!routeInfo || routeInfo.maxField <= stamp) return op
-    const row = routeInfo.name ? await storedOf(view, routeInfo.name, op.value.id) : null
+    const row = routeInfo.table ? await storedOf(view, routeInfo.table, op.value.id) : null
     for (const [field, version] of routeInfo.entries) {
       if (version > stamp) op.value[field] = row?.[field] ?? null
     }
@@ -456,7 +443,9 @@ export function makeDispatcher({
     for (const fn of registered) {
       let verdict
       try {
-        verdict = await fn(hookCtx)
+        const result = fn(hookCtx)
+        if (result === undefined) continue
+        verdict = await result
       } catch (err) {
         throw CeroError.REFUSED('hook', err.message)
       }
@@ -580,8 +569,16 @@ export function makeDispatcher({
     return hooked(registered, meta, ctx, write, { who })
   }
 
-  const add = (verb, fn) =>
-    router.add(`@${ns}/${verb}`, async (op, ctx) => {
+  function add(verb, fn) {
+    const route = col(verb)
+    if (!routes.has(route)) {
+      const dash = verb.indexOf('-')
+      const op = dash < 0 ? verb : verb.slice(0, dash)
+      const name = verb.slice(dash + 1)
+      const fields = columns(REQUESTS[verb] && col(REQUESTS[verb]))
+      routes.set(route, { op, name, touch: '*', thing: route, ...fields })
+    }
+    router.add(route, async (op, ctx) => {
       if (AUTH_OPS.has(verb)) {
         ctx.auth = null
         ctx.onAuthDirty?.()
@@ -597,6 +594,7 @@ export function makeDispatcher({
         ctx.later = outerLater
       }
     })
+  }
 
   async function stands(view, [identity, ...keys], telling) {
     const memberId = keyId(identity)

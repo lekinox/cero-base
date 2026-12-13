@@ -22,7 +22,7 @@ import {
   WRITE
 } from '../lib/constants.js'
 import { keyId, keysOf, hasKey } from '../lib/keys.js'
-import { bounded, awaitEvent } from '../lib/wait.js'
+import { bounded, awaitEvent, track } from '../lib/wait.js'
 import { tryDecode, struct } from '../lib/encoding.js'
 import { buildRefs, prepareRow, resolveRef } from '../lib/refs.js'
 import * as queries from '../lib/query.js'
@@ -39,7 +39,6 @@ import { keyPair } from '../mailbox/inbox.js'
 const recovery = []
 Hypercore.setRecoveryPeers(recovery)
 
-const NO_HOOKS = []
 const KNOWN = 'cero/known'
 const keys = c.array(c.fixed32)
 const PUSH_RETRY = 5000
@@ -173,16 +172,6 @@ export class Database extends ReadyResource {
     this._opInfo = new Map()
     /** @private @type {Map<string | symbol, { rows: ReturnType<typeof liveList>, watchers: number }>} */
     this._lists = new Map()
-    for (const ref of this._refMap.values()) {
-      const action = ref.kind === ACTION
-      const name = action ? ref.name : ref.verb
-      const touch = action ? '*' : ref.name
-      const push = ref.meta.push ? ref.name : undefined
-      for (const op of action ? [name] : ['add', 'set', 'del']) {
-        const route = action ? name : `${op}-${name}`
-        this._opInfo.set(`@${this.ns}/${route}`, { op, name, touch, push })
-      }
-    }
     this.keyPair = opts.keyPair || Identity.randomKeyPair()
     if (b4a.equals(this.keyPair.publicKey, this.identity.device.publicKey)) {
       throw CeroError.INVALID('the device keypair is never a writer — mint one')
@@ -222,9 +211,7 @@ export class Database extends ReadyResource {
     this._held = new Map()
 
     /** @private */
-    this._before = new Map()
-    /** @private */
-    this._after = new Map()
+    this._hooks = new Map()
     /** @private */
     this._hooking = 0
     /** @private */
@@ -286,6 +273,7 @@ export class Database extends ReadyResource {
     })
     this.dispatcher = makeDispatcher({
       spec: this.spec,
+      routes: this._opInfo,
       ns: this.ns,
       start: this.start,
       contract: () => this.version,
@@ -296,7 +284,7 @@ export class Database extends ReadyResource {
       onepoch: (row) => this.rotation.learn(row),
       room: () => this._room,
       root: this.root,
-      hooks: (phase, op) => this._hooks(phase, op),
+      hooks: this._hooks,
       touch: (name) => this._touched.add(name),
       read: (view, name, query) => this._read(view, name, query)
     })
@@ -397,7 +385,7 @@ export class Database extends ReadyResource {
    * @returns {() => void} disposer
    */
   before(op, hook) {
-    return addHook(this._before, op, hook)
+    return this._hook('before', op, hook)
   }
 
   /**
@@ -410,7 +398,7 @@ export class Database extends ReadyResource {
    * @returns {() => void} disposer
    */
   after(op, hook) {
-    return addHook(this._after, op, hook)
+    return this._hook('after', op, hook)
   }
 
   /**
@@ -464,7 +452,7 @@ export class Database extends ReadyResource {
    */
   async call(op, data = {}) {
     this.guard()
-    if (this.refs[op]?.kind === ACTION && !this._after.get(op)?.length) {
+    if (this.refs[op]?.kind === ACTION && !this._hooks.get(op)?.after.length) {
       throw CeroError.INVALID(`action '${op}' has no after hook`)
     }
     await this.write([[op, data]])
@@ -545,13 +533,7 @@ export class Database extends ReadyResource {
       await busy
     }
     this.guard()
-    const writing = this._commit(ops)
-    this._writes.add(writing)
-    try {
-      return await writing
-    } finally {
-      this._writes.delete(writing)
-    }
+    return track(this._writes, this._commit(ops))
   }
 
   /** @private */
@@ -1325,19 +1307,26 @@ export class Database extends ReadyResource {
   }
 
   /** @private */
-  _hooks(phase, op) {
-    const hooks = (phase === 'before' ? this._before : this._after).get(op)
-    if (!hooks?.length) return NO_HOOKS
-    return hooks.map((hook) => async (context) => {
+  _hook(phase, op, hook) {
+    if (typeof hook !== 'function') throw CeroError.INVALID('hook fn must be a function')
+    const run = (ctx) => {
       this._hooking++
-      let result
       try {
-        result = hook(context)
+        return hook(ctx)
       } finally {
         this._hooking--
       }
-      return await result
-    })
+    }
+    // A write keeps the hooks it started with, even if a rule unregisters itself.
+    const current = this._hooks.get(op) ?? { before: [], after: [] }
+    this._hooks.set(op, { ...current, [phase]: [...current[phase], run] })
+    return () => {
+      const active = this._hooks.get(op)
+      if (!active?.[phase].includes(run)) return
+      const next = { ...active, [phase]: active[phase].filter((fn) => fn !== run) }
+      if (next.before.length || next.after.length) this._hooks.set(op, next)
+      else this._hooks.delete(op)
+    }
   }
 
   /** @param {string} name @param {() => void} listener @returns {() => void} */
@@ -1353,17 +1342,7 @@ export class Database extends ReadyResource {
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i]
       const decoded = decodedOps[i]
-      let info = this._opInfo.get(decoded.name)
-      if (!info) {
-        const verb = decoded.name.slice(decoded.name.indexOf('/') + 1)
-        const dash = verb.indexOf('-')
-        info = {
-          op: dash < 0 ? verb : verb.slice(0, dash),
-          name: dash < 0 ? verb : verb.slice(dash + 1),
-          touch: '*'
-        }
-        this._opInfo.set(decoded.name, info)
-      }
+      const info = this._opInfo.get(decoded.name)
       if (changed) this._touched.add(info.touch)
       if (listened) {
         this.emit('apply', {
@@ -1639,17 +1618,6 @@ export class Database extends ReadyResource {
       proof: this.identity.sign(admission(this.key, writer, this.writerKey)),
       ts
     }
-  }
-}
-
-function addHook(hooks, op, hook) {
-  if (typeof hook !== 'function') throw CeroError.INVALID('hook fn must be a function')
-  if (!hooks.has(op)) hooks.set(op, [])
-  const registered = hooks.get(op)
-  registered.push(hook)
-  return () => {
-    const index = registered.indexOf(hook)
-    if (index >= 0) registered.splice(index, 1)
   }
 }
 

@@ -7,10 +7,9 @@ import { LOUDEST, DURATIONS as sampling } from './media.js'
 import { Lanes } from './lanes.js'
 import { page } from '../lib/rows.js'
 import { call, get } from '../operators/crud.js'
-import { close } from '../operators/close.js'
+import { close } from '../operators/context.js'
 import { STATUS, CALL_DURATIONS } from '../lib/constants.js'
 
-const ghost = (row, now) => now - row.seenAt >= CALL_DURATIONS.ghost
 const hex = (key) => b4a.toString(hid.decode(key), 'hex')
 const lanes = ({ id, audio, video, screen }) => ({ id, audio, video, screen })
 let dials = 0
@@ -30,12 +29,7 @@ class Line extends Lanes {
     this._soon = null
     this._late = false
     this._mine = null
-    this._beat = null
     this._beating = false
-    this._ghost = null
-    this._sleeping = null
-    this._closing = null
-    this._updating = null
     this._start(stream, keyPair)
   }
 
@@ -69,13 +63,17 @@ class Line extends Lanes {
 
   async get(name, query) {
     if (name === '_ports') return { data: this._feed() }
-    const { mine, others } = await this._rows()
+    if (name === 'peers') {
+      const { others } = await this._rows()
+      return page(
+        others.map((row) => this._entry(row)),
+        query
+      )
+    }
+    const mine = await this._self()
     if (name === 'call') return mine ? get(this._shared.calls, mine.callId) : { data: null }
     if (name === '_lanes') return { data: mine && lanes(mine) }
-    if (name !== 'peers') return { data: mine?.[name] ?? null }
-    const now = this._calls.now()
-    const data = others.filter((row) => !ghost(row, now)).map((row) => this._entry(row))
-    return page(data, query)
+    return { data: mine?.[name] ?? null }
   }
 
   close() {
@@ -112,8 +110,13 @@ class Line extends Lanes {
     return (this._closing ??= this._shut(false))
   }
 
+  async _self() {
+    if (this.closed) return null
+    return (await get(this._shared.participants, this._device)).data
+  }
+
   async _seat() {
-    const { mine } = await this._rows()
+    const mine = await this._self()
     if (!mine) throw CeroError.CLOSED('Line')
     return mine
   }
@@ -156,10 +159,8 @@ class Line extends Lanes {
 
   async _rows() {
     if (this.closed) return { mine: null, others: [] }
-    const { data: rows } = await get(this._shared.participants)
-    const mine = rows.find((row) => row.id === this._device) ?? null
-    const on = (row) => row.id !== this._device && row.callId === mine.callId
-    return { mine, others: mine ? rows.filter(on) : [] }
+    const { mine, live } = await this._calls.seats(this._shared, this._device)
+    return { mine, others: mine ? live.filter((row) => row.callId === mine.callId) : [] }
   }
 
   _entry({ id, memberId, audio, video, screen, key }) {
@@ -207,29 +208,36 @@ class Line extends Lanes {
       if (this.closed) return
       if (!mine) return this._drop()
       const now = this._calls.now()
-      this._hold(others.filter((row) => !ghost(row, now) && row.key))
+      this._hold(others)
       this._mine = lanes(mine)
       this._tell()
       if (now - mine.seenAt >= CALL_DURATIONS.beat) this._pulse()
       clearTimeout(this._ghost)
-      const due = others.filter((row) => !ghost(row, now)).map((row) => row.seenAt - now)
-      const next = Math.min(...due) + CALL_DURATIONS.ghost
-      if (due.length) this._ghost = setTimeout(() => this._update(), next)
+      if (others.length) {
+        const first = Math.min(...others.map((row) => row.seenAt))
+        const delay = first + CALL_DURATIONS.ghost - now
+        this._ghost = setTimeout(() => this._update(), delay)
+      }
     }
     this._updating = inTurn(this._updating, run).catch((err) => this._report(err))
   }
 
   _hold(seats) {
-    const claims = new Map([[hex(this._key), 1]])
-    for (const row of seats) claims.set(hex(row.key), (claims.get(hex(row.key)) ?? 0) + 1)
-    const live = seats.filter((row) => claims.get(hex(row.key)) === 1)
-    this._keys = new Map(live.map((row) => [hex(row.key), row.id]))
+    // A key claimed by two devices, including our own, identifies neither.
+    const claims = new Map([[hex(this._key), null]])
+    for (const row of seats) {
+      if (!row.key) continue
+      const key = hex(row.key)
+      claims.set(key, claims.has(key) ? null : row)
+    }
+    const live = [...claims].filter(([, row]) => row)
+    this._keys = new Map(live.map(([key, row]) => [key, row.id]))
     const on = new Set(this._keys.values())
     for (const id of [...this._met, ...this._signals.keys()].filter((id) => !on.has(id))) {
       this._met.delete(id)
       this._signals.delete(id)
     }
-    this._call.set(live.map((row) => row.key))
+    this._call.set(live.map(([, row]) => row.key))
   }
 
   _schedule() {
@@ -251,4 +259,4 @@ class Line extends Lanes {
   }
 }
 
-export { Line, ghost }
+export { Line }

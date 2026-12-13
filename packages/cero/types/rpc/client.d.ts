@@ -89,20 +89,20 @@ declare const cero: typeof launch & {
     del: typeof rows.del;
     call: typeof rows.call;
     supports: typeof import("../operators/supports.js").supports;
-    open: typeof import("../operators/open.js").open;
-    close: typeof import("../operators/close.js").close;
-    suspend: typeof import("../operators/suspend.js").suspend;
-    resume: typeof import("../operators/resume.js").resume;
-    activate: typeof import("../operators/activate.js").activate;
-    discover: typeof import("../operators/discover.js").discover;
+    open: typeof import("../operators/context.js").open;
+    close: typeof import("../operators/context.js").close;
+    suspend: typeof import("../operators/context.js").suspend;
+    resume: typeof import("../operators/context.js").resume;
+    activate: typeof import("../operators/context.js").activate;
+    discover: typeof import("../operators/context.js").discover;
     invite: typeof import("../operators/invite.js").invite;
-    accept: typeof import("../operators/accept.js").accept;
-    decline: typeof import("../operators/decline.js").decline;
-    revoke: typeof import("../operators/revoke.js").revoke;
-    cancel: typeof import("../operators/cancel.js").cancel;
+    accept: typeof import("../operators/invite.js").accept;
+    decline: typeof import("../operators/invite.js").decline;
+    revoke: typeof import("../operators/invite.js").revoke;
+    cancel: typeof import("../operators/invite.js").cancel;
     leave: typeof import("../operators/leave.js").leave;
-    rotate: typeof import("../operators/rotate.js").rotate;
-    reveal: typeof import("../operators/reveal.js").reveal;
+    rotate: typeof import("../operators/context.js").rotate;
+    reveal: typeof import("../operators/context.js").reveal;
     send: typeof import("../operators/mail.js").send;
     calls: {
         dial: typeof import("../operators/calls.js").dial;
@@ -181,9 +181,9 @@ declare const cero: typeof launch & {
     };
     peek: typeof peek;
 };
-export declare const put: typeof rows.put, set: typeof rows.set, get: typeof rows.get, del: typeof rows.del, watch: typeof rows.watch, call: typeof rows.call, supports: typeof import("../operators/supports.js").supports, open: typeof import("../operators/open.js").open, close: typeof import("../operators/close.js").close, suspend: typeof import("../operators/suspend.js").suspend, resume: typeof import("../operators/resume.js").resume;
-export declare const invite: typeof import("../operators/invite.js").invite, accept: typeof import("../operators/accept.js").accept, decline: typeof import("../operators/decline.js").decline, revoke: typeof import("../operators/revoke.js").revoke, cancel: typeof import("../operators/cancel.js").cancel, leave: typeof import("../operators/leave.js").leave, rotate: typeof import("../operators/rotate.js").rotate, reveal: typeof import("../operators/reveal.js").reveal, activate: typeof import("../operators/activate.js").activate;
-export declare const discover: typeof import("../operators/discover.js").discover, calls: {
+export declare const put: typeof rows.put, set: typeof rows.set, get: typeof rows.get, del: typeof rows.del, watch: typeof rows.watch, call: typeof rows.call, supports: typeof import("../operators/supports.js").supports, open: typeof import("../operators/context.js").open, close: typeof import("../operators/context.js").close, suspend: typeof import("../operators/context.js").suspend, resume: typeof import("../operators/context.js").resume;
+export declare const invite: typeof import("../operators/invite.js").invite, accept: typeof import("../operators/invite.js").accept, decline: typeof import("../operators/invite.js").decline, revoke: typeof import("../operators/invite.js").revoke, cancel: typeof import("../operators/invite.js").cancel, leave: typeof import("../operators/leave.js").leave, rotate: typeof import("../operators/context.js").rotate, reveal: typeof import("../operators/context.js").reveal, activate: typeof import("../operators/context.js").activate;
+export declare const discover: typeof import("../operators/context.js").discover, calls: {
     dial: typeof import("../operators/calls.js").dial;
     decline: typeof import("../operators/calls.js").decline;
     end: typeof import("../operators/calls.js").end;

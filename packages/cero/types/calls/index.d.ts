@@ -25,7 +25,7 @@ declare class Calls {
     _resume(): Promise<void>;
     _mark(ctx: any): Promise<void>;
     _open(ctx: any, to: any, stream: any, last: any, off: any): Promise<Line>;
-    _seats(ctx: any, device: any): Promise<{
+    seats(ctx: any, device: any): Promise<{
         rows: import("@cero-base/core").Row[] | import("@cero-base/core").Row;
         live: any;
         mine: any;

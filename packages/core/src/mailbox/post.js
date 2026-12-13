@@ -65,6 +65,11 @@ export class Post extends ReadyResource {
     }
   }
 
+  async wait() {
+    await this.ready()
+    await this.delivered
+  }
+
   /** The key of the core it travels in, once opened. */
   get key() {
     return this._core?.key ?? null

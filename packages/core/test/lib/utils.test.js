@@ -1,4 +1,5 @@
 import test from 'brittle'
+import { track } from '../../src/lib/wait.js'
 
 import {
   can,
@@ -169,4 +170,24 @@ test('subscribe coalesces changes during a read and ignores updates after close'
   t.alike(values, ['first', 'latest'])
   t.is(stops, 1)
   t.is(reads, 2)
+})
+
+test('tracked writes stay pending independently and release their place even on failure', async (t) => {
+  const pending = new Set()
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const a = track(pending, first.promise)
+  const b = track(pending, second.promise)
+  const closing = Promise.allSettled(pending)
+  t.is(pending.size, 2)
+  second.reject(new Error('storage failed'))
+  await t.exception(b, /storage failed/)
+  t.alike([...pending], [first.promise])
+  first.resolve('stored')
+  t.is(await a, 'stored')
+  t.is(pending.size, 0)
+  t.alike(
+    (await closing).map((result) => result.status),
+    ['fulfilled', 'rejected']
+  )
 })

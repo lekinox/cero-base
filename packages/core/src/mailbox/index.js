@@ -4,7 +4,8 @@ import crypto from 'hypercore-crypto'
 import b4a from 'b4a'
 import Hypercore from 'hypercore'
 
-import { Inbox, keyPair, aged, trackErase } from './inbox.js'
+import { Inbox, keyPair, aged, erase } from './inbox.js'
+import { track } from '../lib/wait.js'
 import { Post } from './post.js'
 import { CeroError } from '../lib/errors.js'
 
@@ -120,22 +121,16 @@ export class Mailbox extends ReadyResource {
    */
   receive(secret, onMessage, { keep = true, timeout } = {}) {
     const address = keyPair(secret).publicKey
+    const atAddress = (resource) =>
+      resource instanceof Inbox && b4a.equals(resource.address, address)
     const after = []
     for (const resource of this._resources) {
-      if (resource instanceof Inbox && resource.closing && b4a.equals(resource.address, address)) {
-        after.push(resource.closing)
-      }
+      if (resource.closing && atAddress(resource)) after.push(resource.closing)
     }
     const siblings = () => {
       const found = []
       for (const resource of this._resources) {
-        if (
-          resource instanceof Inbox &&
-          resource !== inbox &&
-          b4a.equals(resource.address, address)
-        ) {
-          found.push(resource)
-        }
+        if (resource !== inbox && atAddress(resource)) found.push(resource)
       }
       return found
     }
@@ -195,7 +190,10 @@ export class Mailbox extends ReadyResource {
   _deliver({ id, name, address, message, mirrors, keep = true, sealed = false }) {
     const post = new Post({ network: this.network, address, message, mirrors, name, sealed })
     this._track(post)
-    deliver(post, () => this.outbox.del(id))
+    post
+      .wait()
+      .then(() => this.outbox.del(id))
+      .finally(() => post.close())
       .then(() => keep || this._erase(post.key).catch(this.onerror))
       .catch(safetyCatch)
   }
@@ -211,7 +209,10 @@ export class Mailbox extends ReadyResource {
 
   /** @private */
   _erase(key) {
-    return trackErase(this._erasing, this.network.store, key, () => !this.closing)
+    return track(
+      this._erasing,
+      erase(this.network.store, key, () => !this.closing)
+    )
   }
 
   /** @private */
@@ -229,16 +230,6 @@ export class Mailbox extends ReadyResource {
   _track(resource) {
     this._resources.add(resource)
     resource.once('close', () => this._resources.delete(resource))
-  }
-}
-
-async function deliver(post, ondelivered) {
-  try {
-    await post.ready()
-    await post.delivered
-    await ondelivered()
-  } finally {
-    await post.close()
   }
 }
 

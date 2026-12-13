@@ -1984,6 +1984,33 @@ test('multiple before hooks chain in registration order', async (t) => {
   t.alike(calls, ['a', 'b', 'a', 'b'])
 })
 
+test('removing a repeated hook twice preserves the first registration and its order', async (t) => {
+  const { db } = await bootstrapped(t)
+  const calls = []
+  const mark = () => calls.push('first')
+  db.before('put', mark)
+  db.before('put', () => calls.push('second'))
+  const off = db.before('put', mark)
+  off()
+  off()
+  await db.put('messages', { text: 'saved' })
+  t.alike(calls, ['first', 'second', 'first', 'second'])
+})
+
+test('removing hooks during a write leaves both phases of that run intact', async (t) => {
+  const { db } = await bootstrapped(t)
+  const calls = []
+  db.before('put', () => {
+    calls.push('start')
+    before()
+    after()
+  })
+  const before = db.before('put', () => calls.push('before'))
+  const after = db.after('put', () => calls.push('after'))
+  await db.put('messages', { text: 'saved' })
+  t.alike(calls, ['start', 'before', 'after', 'start'], 'only the dry run still has both rules')
+})
+
 test('first before hook to return false short-circuits', async (t) => {
   const { db } = await bootstrapped(t)
   const calls = []

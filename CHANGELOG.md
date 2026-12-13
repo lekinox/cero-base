@@ -60,9 +60,22 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
   reference. Editing file metadata preserves the uploader, id and bytes.
 - Read stored fields directly. Status queries on call history use an index ordered by
   `status` and insertion order. A rename keeps the handle's current lifecycle status.
-  Ringing and local call state share a participant snapshot. Push notifications subscribe
+  Reading a local call control or the current call looks up the device by ID. Listing
+  peers still reads the participants and excludes stale entries. Push notifications subscribe
   to network resume only while a write is waiting. Multiple queued writes send the latest
   block once. Device sync and push verification reject incomplete lists of writer keys.
+- A single named `profile` and an action named `add-profile` can coexist. The action
+  keeps its own fields and apply events even when `t.later` holds back a field on the
+  single. Rebuild your 4.x spec to pick up the new apply rules. Existing field positions
+  and route IDs are preserved when you rebuild. Conflicting writes now report the
+  duplicate route by name in either declaration order.
+- Rooms can store their own `nearby`, `topics` and `logs` collections independently of
+  the live refs on the root.
+- File hooks run on the underlying database and can write related rows in the same
+  transaction. Registering a hook on a local or live ref or on a handle itself throws
+  `INVALID`. Removing a hook twice leaves other registrations of the same function intact.
+- New and resumed inbox messages share the same delivery path. A restart still preserves
+  cores the device already owned and keeps unhandled messages available for retry.
 
 ### Worker and diagnostics
 

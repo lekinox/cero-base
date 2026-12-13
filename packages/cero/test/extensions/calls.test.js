@@ -219,6 +219,28 @@ test('calls: the rows are written only through the calls actions', async (t) => 
   t.alike((await cero.get(room.participants, row.id)).data, row, 'and its row')
 })
 
+test('line: reading local controls and call state looks up only this device', async (t) => {
+  const { people } = await ward(t, 1)
+  const [{ room }] = people
+  const line = await cero.calls.dial(room)
+  await line._updating
+  const db = room.database
+  const { get } = db
+  const reads = []
+  db.get = function (name, query) {
+    if (name === 'participants') reads.push(query)
+    return get.call(this, name, query)
+  }
+  try {
+    t.is((await cero.get(line.audio)).data, true)
+    t.is((await cero.get(line.screen)).data, false)
+    t.ok((await cero.get(line.call)).data.id)
+    t.alike(reads, [line._device, line._device, line._device])
+  } finally {
+    db.get = get
+  }
+})
+
 test('calls: an action that breaks a rule is refused, one a race made moot is not', async (t) => {
   const { people } = await ward(t, 1)
   const [{ me, room, errors }] = people

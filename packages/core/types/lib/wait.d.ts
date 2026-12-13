@@ -1,4 +1,12 @@
 /**
+ * Keep an operation visible to close() until it settles.
+ * @template T
+ * @param {Set<Promise<T>>} pending
+ * @param {Promise<T>} operation
+ * @returns {Promise<T>}
+ */
+export declare function track<T>(pending: Set<Promise<T>>, operation: Promise<T>): Promise<T>;
+/**
  * Wait for `promise`, at most `ms`.
  *
  * @param {Promise<unknown>} promise
