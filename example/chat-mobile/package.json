@@ -6,7 +6,8 @@
   "description": "React Native / Expo chat reference app using cero",
   "main": "index.js",
   "scripts": {
-    "test": "npm run build -w chat-backend && brittle-bare test/*/*.test.js",
+    "pretest": "cd ../.. && npm run pretest && npm run build:mobile",
+    "test": "brittle-bare test/*/*.test.js",
     "start": "EXPO_NO_METRO_WORKSPACE_ROOT=1 expo start -d",
     "ios": "npm run patch && expo run:ios",
     "android": "npm run patch && expo run:android",
