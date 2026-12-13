@@ -42,9 +42,10 @@ export class CeroError extends Error {
    * Argument failed validation.
    *
    * @param {string} msg
+   * @param {string} [rule] The failed check, when the caller can act on it.
    */
-  static INVALID(msg) {
-    return new CeroError('INVALID', msg)
+  static INVALID(msg, rule) {
+    return new CeroError('INVALID', msg, rule ? { rule } : null)
   }
   /**
    * Operation on a closed resource.

@@ -10,5 +10,11 @@ const messages = new Map([
 ])
 
 export function errorMessage(err, fallback = 'Something went wrong. Try again.') {
+  if (err?.code === 'INVALID') {
+    if (err.rule === 'phrase') return 'Enter a valid BIP-39 mnemonic to recover your account.'
+    if (err.rule === 'last-owner') {
+      return 'The last owner cannot leave. Make another member an owner first.'
+    }
+  }
   return messages.get(err?.code) ?? fallback
 }

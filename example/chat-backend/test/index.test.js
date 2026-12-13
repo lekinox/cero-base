@@ -602,6 +602,7 @@ test('handle close() detaches without removing the row (resume on next open)', a
 test('chat displays fixed messages even when errors contain secrets', (t) => {
   const err = {
     message: 'secret phrase',
+    rule: 'secret rule',
     reason: 'secret invite',
     stack: '/secret/path',
     code: 'secret key'
@@ -610,4 +611,9 @@ test('chat displays fixed messages even when errors contain secrets', (t) => {
     t.absent(errorMessage({ ...err, code }).includes('secret'))
   }
   t.is(errorMessage(err, 'Restart chat.'), 'Restart chat.')
+  for (const rule of ['last-owner', 'phrase']) {
+    const message = errorMessage({ ...err, code: 'INVALID', rule })
+    t.absent(message.includes('secret'))
+    t.is(message, errorMessage({ code: 'INVALID', rule }))
+  }
 })
