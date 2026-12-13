@@ -1,21 +1,22 @@
 import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
 import AbortController from 'bare-abort-controller'
-import { Identity, Invite, Pairing, CeroError } from '@cero-base/core'
+import { Invite, Pairing } from '@cero-base/core'
 import { Pass } from '@cero-base/core/pairing'
-import { can, WRITE } from '@cero-base/core/utils'
-import { PASSES, PASS_LOOKS, SPENT } from './constants.js'
+import { keyedTurn } from '@cero-base/core/utils'
+import { STATUS, PASSES, PASS_LOOKS, SPENT } from './constants.js'
+import { inviteFrom, promised } from './passes.js'
 import { until } from './wait.js'
 import { get, put, del } from '../operators/crud.js'
 import { join } from '../operators/join.js'
 
-const ADD = 'add-pass'
 const DEL = 'del-pass'
 
 class Members extends Pairing {
   constructor(ctx, opts) {
     super(opts)
     this.context = ctx
+    this._inviting = new Map()
     this._looks = new Map()
     this._watching = new Set()
     this._turn = 0
@@ -31,49 +32,12 @@ class Members extends Pairing {
   }
 
   async invite(opts) {
-    const invite = await (opts?.from != null ? this._inviteFrom(opts) : super.invite(opts))
+    const invite =
+      opts?.from == null
+        ? await super.invite(opts)
+        : await keyedTurn(this._inviting, opts.to, () => inviteFrom(this.context, opts))
     await this._listing
     return invite
-  }
-
-  async _inviteFrom({ from, ...opts }) {
-    const ctx = this.context
-    const { me } = ctx.entry
-    const { to } = opts
-    if (to == null) throw CeroError.INVALID("'from' needs a 'to'")
-    if (opts.data != null) throw CeroError.INVALID("'from' carries no data")
-    if (typeof from === 'string') return this._inviteById(from, opts)
-    if (!from?.members || from === me) throw CeroError.INVALID("'from' is a shared context")
-    const { data: you } = await get(from.members, me.identity.id)
-    if (!can(you?.role, WRITE)) throw CeroError.DENIED(null, 'you cannot write in from')
-    const seats = (await from.database.get(from.devices.name)).data
-    const devices = seats.filter((seat) => seat.memberId === to && seat.key)
-    if (!devices.length) throw CeroError.UNKNOWN('member', to)
-    await checkFree(ctx, to)
-    if (!(await supports(from.database, ADD))) throw CeroError.UNSUPPORTED(ADD)
-    const { key, encryptionKey, keyring } = ctx.database
-    const fields = { key, encryptionKey, epochs: keyring.all(), data: b4a.from(ctx.type) }
-    if (!Pass.fits(devices, fields)) throw CeroError.INVALID('too many keys to seal')
-    const invite = await this.invite({ ...opts, keys: devices.map((seat) => seat.key) })
-    await ctx.database.rotation.waitSettled()
-    const { data: live } = await get(ctx.invites, b4a.toHex(Invite.parse(invite).id))
-    if (!live) return invite
-    const pass = Pass.seal(devices, { ...fields, epochs: keyring.all(), invite })
-    const id = b4a.toHex(Identity.randomBytes(16))
-    await from.database.call(ADD, { id, to, pass, createdAt: Date.now() })
-    return invite
-  }
-
-  async _inviteById(id, opts) {
-    const { me } = this.context.entry
-    const { data: listed } = await get(me.handles, id)
-    if (!listed) throw CeroError.UNKNOWN('handle', id)
-    const from = await me.shared.hold(listed.type, { id })
-    try {
-      return await this._inviteFrom({ ...opts, from })
-    } finally {
-      await from.close()
-    }
   }
 
   takeInvites() {
@@ -178,7 +142,7 @@ class Members extends Pairing {
     const seated = await promised(reader, me.identity.id)
     await me.shared.markRemoved(reader, live && !seated)
     const { data: listed } = await get(me.handles, id)
-    const within = listed && (listed.state ?? 'in') === 'in' && (seated || !live)
+    const within = listed && listed.status === STATUS.IN && (seated || !live)
     if (!within) return live ? 'live' : 'ended'
     await this._drop(row)
     return 'over'
@@ -187,7 +151,7 @@ class Members extends Pairing {
   async _used(row, pass) {
     const { me } = this.context.entry
     const { data: listed } = await get(me.handles, hid.encode(pass.key))
-    const done = listed?.invite === pass.invite && listed.state !== 'asking'
+    const done = listed?.invite === pass.invite && listed.status !== STATUS.ASKING
     if (!done && !Invite.parse(pass.invite).expired) return false
     await this._drop(row)
     return true
@@ -199,25 +163,6 @@ class Members extends Pairing {
   }
 }
 
-async function promised(ctx, id) {
-  if ((await get(ctx.members, id)).data) return true
-  const identity = hid.decode(id)
-  const { data: requests } = await get(ctx.requests)
-  return requests.some((row) => row.promised && b4a.equals(row.identity, identity))
-}
-
-async function checkFree(ctx, id) {
-  if (await promised(ctx, id)) throw CeroError.INVALID(id + ' is in already')
-  const { data: invites } = await get(ctx.invites)
-  const runs = (invite) => invite.to === id && !(invite.expires && invite.expires <= Date.now())
-  if (invites.some(runs)) throw CeroError.INVALID(id + ' has an invite already')
-}
-
-async function supports(database, action) {
-  const at = Math.min(database.version, await database.dispatcher.version(database.view))
-  return (database.meta.since?.routes[`@${database.ns}/${action}`] ?? 0) <= at
-}
-
 function openPass(identity, pass) {
   try {
     return Pass.open(identity, pass)
@@ -226,4 +171,4 @@ function openPass(identity, pass) {
   }
 }
 
-export { Members, promised, supports }
+export { Members }

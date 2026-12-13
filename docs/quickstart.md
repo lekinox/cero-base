@@ -26,7 +26,7 @@ export const schema = {
 }
 ```
 
-`room` declares a kind of handle: a space you open and share by invite, encrypted with its own key. `messages` is a collection, a table of rows. Cero adds `id`, `memberId`, `index`, `createdAt` and `updatedAt` to every row.
+`room` declares a kind of handle: a space you open and share by invite, encrypted with its own key. `messages` is a collection, a table of rows. Cero adds `id`, `index`, `createdAt`, `createdBy`, `updatedAt` and `updatedBy` to every row.
 
 ## Build it
 

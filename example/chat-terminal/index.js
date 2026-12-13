@@ -83,7 +83,7 @@ async function main() {
   )
 
   // a device of yours asking in: approve it once the id matches the one it shows
-  const requestStream = cero.watch(me.requests, { admitted: false })
+  const requestStream = cero.watch(me.requests, { status: cero.STATUS.ASKING })
   const announced = new Set()
   requestStream.on('data', (event) => {
     for (const r of event.data) {
@@ -108,7 +108,9 @@ async function main() {
       if (seen.has(m.id)) continue
       seen.add(m.id)
       const who =
-        names.get(m.memberId) || (m.memberId === me.id ? name : m.memberId?.slice(0, 8)) || 'peer'
+        names.get(m.createdBy) ||
+        (m.createdBy === me.id ? name : m.createdBy?.slice(0, 8)) ||
+        'peer'
       console.log(`<${printable(who)}> ${printable(m.text)}`)
     }
   })
@@ -142,14 +144,14 @@ async function main() {
     }
     const [command, id] = text.split(/\s+/)
     if (command === '/approve' || command === '/deny') {
-      const { data } = await cero.get(me.requests, { admitted: false })
+      const { data } = await cero.get(me.requests, { status: cero.STATUS.ASKING })
       const request = data.find((r) => r.id === id)
       if (!request) {
         console.error(`! no pending device request ${id}`)
         continue
       }
       if (command === '/approve') await cero.accept(me, request)
-      else await cero.deny(me, request, 'denied')
+      else await cero.decline(me, request, { reason: 'denied' })
       console.log(`# device request ${id} ${command === '/approve' ? 'approved' : 'denied'}`)
       continue
     }

@@ -5,7 +5,7 @@ import { makeMockBluetooth } from 'ble-swarm/mock.js'
 import { Duplex } from 'streamx'
 import { Identity } from '@cero-base/core'
 import { EventEmitter } from 'events'
-import { cero } from '../../src/index.js'
+import { STATUS, cero } from '../../src/index.js'
 import { Nearby } from '../../src/lib/nearby.js'
 import { get, set, open, close, invite, discover, watch } from '../../src/operators/index.js'
 import { makeTestnet, spec, waitFor } from '../utils.js'
@@ -30,6 +30,19 @@ test('a device in range shows whose it is: the person, the device, the name on t
   const peer = await waitFor(async () => (await seen(alice)).find((row) => row.name))
   const device = hid.encode(bob.device.keyPair.publicKey)
   t.alike(peer, { id: bob.id, device, name: 'Bob', isMobile: true }, 'with no network between them')
+
+  t.alike(await get(alice.nearby, bob.id), { data: peer })
+  t.alike(await get(alice.nearby, { isMobile: true, limit: 1 }), {
+    data: [peer],
+    size: 1,
+    limit: 1,
+    offset: 0,
+    total: 1
+  })
+  for await (const page of watch(alice.nearby, { isMobile: false })) {
+    t.alike(page, { data: [], size: 0, limit: null, offset: 0, total: 0 })
+    break
+  }
 
   const rows = []
   const stream = watch(alice.nearby)
@@ -92,10 +105,10 @@ test('your status says the radio, and a watch of it hears the radio change', asy
   stream.on('data', ({ data }) => states.push(data.nearby))
   await waitFor(() => states.length === 1)
   await discover(me, true)
-  await waitFor(() => states.at(-1) === 'on')
+  await waitFor(() => states.at(-1) === STATUS.ON)
   await discover(me, false)
-  await waitFor(() => states.at(-1) === 'off')
-  t.is(states[0], 'off', 'off until it is turned on, then on, then off')
+  await waitFor(() => states.at(-1) === STATUS.OFF)
+  t.is(states[0], STATUS.OFF, 'off until it is turned on, then on, then off')
   stream.destroy()
   await close(me)
 })

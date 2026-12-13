@@ -14,6 +14,7 @@ import { CeroError } from '@cero-base/core/errors'
 import { NS } from '../lib/constants.js'
 import { extensionsOf } from '../extensions/index.js'
 import { RESERVED } from '../lib/reserved.js'
+import { column } from '../lib/rows.js'
 import { t } from '../lib/spec.js'
 import * as internal from './internal.js'
 
@@ -50,7 +51,11 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
         if (v.later) throw CeroError.INVALID(`'${k}' extends a builtin: ${LATER_HINT}`)
         const type = internal.DEFS.main[k]?.type
         if (!type) throw CeroError.INVALID(`'${k}' is not an extendable builtin`)
-        if ('memberId' in v.fields) throw CeroError.INVALID(written('memberId', k))
+        for (const field of Object.keys(v.fields)) {
+          if (field === 'memberId' || column({ verb: type }, field) !== field) {
+            throw CeroError.INVALID(written(field, k))
+          }
+        }
         // app schema wins on field conflicts, extensions only add new fields
         extend[type] = fromExt ? { ...v.fields, ...extend[type] } : { ...extend[type], ...v.fields }
       } else if (fromExt && isPlainHandle(v)) {
@@ -215,12 +220,18 @@ function register(name, node, ctx) {
   ctx.things.push({ name, type: fqn, fields: names, later: node.later === true, marked })
   const { kind, indexes } = node
   const collection = kind === 'collection'
+  const authored = collection && ctx.scope === 'main'
   if (!collection && kind !== 'single' && kind !== 'action') return
   const fields = internal.fields(node.fields)
   if (collection) {
     const field = internal.BASE.find((f) => f.name in node.fields)
     if (field) throw CeroError.INVALID(written(field.name, name))
+    for (const key of ['createdBy', 'updatedBy']) {
+      if (key in node.fields) throw CeroError.INVALID(written(key, name))
+    }
     fields.unshift(...internal.BASE)
+    // Append after app fields so old operations keep the same binary layout.
+    if (authored) fields.push({ name: 'createdBy', type: 'string', required: false })
   } else if (kind === 'single' && 'memberId' in node.fields) {
     throw CeroError.INVALID(written('memberId', name))
   }
@@ -234,6 +245,8 @@ function register(name, node, ctx) {
   }
 
   internal.declare(ref, node.fields)
+  if (collection) ref.authored = authored
+  if (node.view) ref.view = node.view
   if (collection && node.own) ref.own = true
   if (node.push) ref.push = true
   ctx.collections.push({ name, schema: fqn, key: collection ? ['id'] : [] })

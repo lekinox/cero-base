@@ -12,7 +12,7 @@ import { bundled, calls } from '@cero-base/cero/extensions'
 import { webrtc } from '../test/fixtures/webrtc.js'
 
 const schema = {
-  notes: t.collection({ text: t.string, author: t.string }),
+  notes: t.collection({ text: t.string, title: t.string }),
   publish: t.action({ text: t.string }),
   room: { messages: t.collection({ text: t.string }) }
 }
@@ -70,13 +70,15 @@ function rules(me) {
 }
 
 async function notes(check, me) {
-  check.ok(await cero.supports(me.notes, 'author'))
-  const draft = { id: 'draft', author: 'Lee', text: 'Hello' }
-  await cero.put(me.notes, draft)
+  check.ok(await cero.supports(me.notes, 'title'))
+  const draft = { id: 'draft', title: 'Draft', text: 'Hello' }
+  const { data: created } = await cero.put(me.notes, draft)
+  check.is(created.createdBy, me.id)
+  check.is(created.updatedBy, me.id)
   await cero.set(me.notes, { id: 'draft', text: 'Hi' })
-  check.is((await cero.get(me.notes, 'draft')).data.author, 'Lee', 'set keeps other fields')
+  check.is((await cero.get(me.notes, 'draft')).data.title, 'Draft', 'set keeps other fields')
   await cero.put(me.notes, { id: 'draft', text: 'Goodbye' })
-  check.absent((await cero.get(me.notes, 'draft')).data.author, 'put replaces the row')
+  check.absent((await cero.get(me.notes, 'draft')).data.title, 'put replaces the row')
 
   await check.exception(
     cero.transact(me, async (batch) => {
@@ -101,8 +103,8 @@ async function notes(check, me) {
 }
 
 async function mail(check, alice, bob) {
-  await cero.discover(alice, true)
-  await cero.discover(bob, true)
+  await cero.discover(alice)
+  await cero.discover(bob)
   const peer = await until(alice.nearby, (rows) => rows.find((row) => row.id === bob.id))
   check.is(peer.id, bob.id, 'Alice found Bob nearby')
   await cero.discover(alice, false)
@@ -118,7 +120,8 @@ async function mail(check, alice, bob) {
   await cero.resume(bob)
 }
 
-const pending = (ctx) => until(ctx.requests, (rows) => rows.find((row) => !row.admitted))
+const pending = (ctx) =>
+  until(ctx.requests, (rows) => rows.find((row) => row.status === cero.STATUS.ASKING))
 
 async function invitations(check, alice, bob) {
   const first = await cero.open(alice.room, { name: 'Plans' })
@@ -131,7 +134,7 @@ async function invitations(check, alice, bob) {
   const second = await cero.open(alice.room, { name: 'Drafts' })
   const code = await cero.invite(second, { confirm: true })
   const denied = check.exception(cero.open(bob.room, { invite: code }), /DENIED/)
-  await cero.deny(second, await pending(second), 'Private drafts')
+  await cero.decline(second, await pending(second), { reason: 'Private drafts' })
   await denied
 
   const third = await cero.open(alice.room, { name: 'Archive' })
@@ -161,12 +164,19 @@ async function chat(check, alice, bob, rtc) {
 
   const first = await cero.calls.dial(room)
   const ring = await until(bob.local.rings, (rows) => rows.find((row) => row.id === room.id))
-  await cero.calls.decline(theirs, ring, 'Busy')
+  await cero.calls.decline(theirs, ring, { reason: 'Busy' })
   if (!first.closed) await new Promise((resolve) => first.signal.addEventListener('abort', resolve))
 
   const line = await cero.calls.dial(room, { stream: rtc.camera() })
+  const { RINGING, ANSWERED, CONNECTED } = cero.STATUS
+  const { data: current } = await cero.get(line.call)
+  check.is(current.status, RINGING)
+  const live = await cero.get(room.calls, { status: [RINGING, ANSWERED], limit: 1 })
+  check.is(live.data[0].id, current.id)
   const answer = await cero.calls.dial(theirs)
-  await until(answer.peers, ([peer]) => peer?.connected && peer.stream)
+  await until(answer.peers, ([peer]) => peer?.status === cero.STATUS.CONNECTED && peer.stream)
+  const { data: peers } = await cero.get(answer.peers, { status: CONNECTED })
+  check.is(peers[0].memberId, alice.id)
   await cero.calls.mute(line.audio)
   await until(answer.peers, ([peer]) => peer?.audio === false)
   await cero.calls.share(line.screen, rtc.screen())
@@ -190,7 +200,7 @@ async function devices(check, phone, device) {
   const linking = cero.switch(laptop, { invite, onpairing: pairing.resolve })
   const id = await pairing.promise
   const request = await until(phone.requests, (rows) =>
-    rows.find((row) => row.id === id && !row.admitted)
+    rows.find((row) => row.id === id && row.status === cero.STATUS.ASKING)
   )
   await cero.accept(phone, request)
   const linked = await linking

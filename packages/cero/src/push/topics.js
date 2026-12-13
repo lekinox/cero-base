@@ -17,7 +17,7 @@ const shown = (row) => row && { id: row.id, handle: row.handle, type: row.type, 
 class Topics {
   constructor(me) {
     this.me = me
-    this.refs = { topics: { kind: 'collection' } }
+    this.refs = { topics: { kind: 'collection', fields: ['id', 'handle', 'type', 'name'] } }
     this._watching = new Set()
     this._turn = null
     this._queued = null

@@ -49,7 +49,7 @@ const me = await cero('./data', spec)
 const room = await cero.open(me.room, { invite })
 
 cero.watch(room.messages).on('data', ({ data }) => console.log(data))
-// [{ id, memberId, index, createdAt, updatedAt, text: 'hi' }]
+// [{ id, index, createdAt, createdBy, updatedAt, updatedBy, text: 'hi' }]
 ```
 
 That is an encrypted chat between two machines, with nothing to host.

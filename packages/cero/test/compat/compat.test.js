@@ -4,7 +4,7 @@ import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import b4a from 'b4a'
 import { encode, createNotification } from 'blind-push'
-import { cero, t } from '../../src/index.js'
+import { STATUS, cero, t } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
 import * as push from '../../src/push/index.js'
 import { get, put, set, open, close, invite } from '../../src/operators/index.js'
@@ -63,7 +63,16 @@ test(
     const me = await cero(dir, now, opts)
     t.is(me.id, id, 'you')
     t.is((await get(me.profile)).data.name, 'from ' + prior.version, 'your profile')
-    t.is((await get(me.notes)).data.length, 1, 'a table of yours')
+    const {
+      data: [note]
+    } = await get(me.notes)
+    t.is(note.text, 'kept')
+    t.is(note.updatedBy, id)
+    t.ok(note.createdBy === null || note.createdBy === id)
+    const { data: updated } = await set(me.notes, { id: note.id, text: 'updated' })
+    t.is(updated.createdBy, note.createdBy, 'an edit does not backfill a missing creator')
+    t.is(updated.createdAt, note.createdAt)
+    t.is(updated.index, note.index)
     t.alike(
       (await get(me.room)).data.map((row) => row.id),
       [theirs.id],
@@ -97,7 +106,7 @@ test('a shared context the release before left stays gone here', { skip }, async
     'only the one it kept is listed'
   )
   const { data: row } = await get(me.handles, gone.id)
-  t.not(row?.state ?? 'gone', 'in', 'and the one it left is not back in')
+  t.not(row?.status ?? 'gone', STATUS.IN, 'and the one it left is not back in')
   await close(me)
 })
 
@@ -113,10 +122,18 @@ test(
     const me = await cero(await t.tmp(), now, opts)
     const theirs = await old.open(them.room, { name: 'theirs' })
     const mine = await open(me.room, { invite: await old.invite(theirs) })
-    await old.put(theirs.messages, { text: 'from before' })
+    const { data: oldRow } = await old.put(theirs.messages, { text: 'from before' })
     await put(mine.messages, { text: 'from now' })
     await waitFor(async () => (await get(mine.messages)).data.length === 2)
     await waitFor(async () => (await old.get(theirs.messages)).data.length === 2)
+    const { data: beforeEdit } = await get(mine.messages, oldRow.id)
+    t.is(beforeEdit.createdBy, them.id, 'replaying the original signed insert recovers its author')
+    const { data: edited } = await set(mine.messages, { id: oldRow.id, text: 'from both' })
+    t.is(edited.createdBy, them.id)
+    t.is(edited.updatedBy, me.id)
+    await waitFor(
+      async () => (await old.get(theirs.messages, oldRow.id)).data?.text === 'from both'
+    )
     t.is((await get(mine.status)).data.behind, 0, 'this one skips nothing')
     t.is((await old.get(theirs.status)).data.behind, 0, 'the older one neither')
 
@@ -130,6 +147,13 @@ test(
     const upgraded = await cero(theirDir, now, opts)
     const room = await open(upgraded.room, { id: theirs.id })
     t.is((await get(room.messages)).data.length, 2, 'upgraded, its device keeps the shared context')
+    const { data: restored } = await get(room.messages, oldRow.id)
+    t.is(restored.updatedBy, me.id)
+    t.ok(
+      restored.createdBy === null || restored.createdBy === them.id,
+      'never infer a creator from the last editor'
+    )
+    t.is(restored.text, 'from both')
     await put(room.messages, { text: 'after' })
     await waitFor(async () => (await get(mine.messages)).data.length === 3)
     t.pass('and still syncs')
@@ -212,9 +236,9 @@ test(
     const two = await old.dial(theirs)
     const [seen] = await waitFor(async () => {
       const { data } = await get(one.peers)
-      return data.length === 1 && data[0].connected && data
+      return data.length === 1 && data[0].status === STATUS.CONNECTED && data
     })
-    t.is(seen.member, them.id, 'this release sees the one before on line.peers')
+    t.is(seen.memberId, them.id, 'this release sees the one before on line.peers')
     t.is(seen.level, 0, 'and reads 0 for it, as that release says no level')
     // a level the channel of the release before does not know: it ignores it, and reports nothing
     one.say(2)
@@ -224,7 +248,7 @@ test(
     })
     t.is(back.member, me.id, 'and the other way')
     const { data: rows } = await get(mine.participants)
-    t.is(new Set(rows.map((row) => row.call)).size, 1, 'both on one call')
+    t.is(new Set(rows.map((row) => row.callId)).size, 1, 'both on one call')
 
     await put(mine.messages, { text: 'from now' })
     await old.put(theirs.messages, { text: 'from before' })

@@ -39,7 +39,7 @@ async, a function it returns runs on close, and a throw makes `cero()` reject.
 
 `open(handle)` is the same for one handle: it runs each time a handle opens on this device,
 created, joined or loaded, before it opens, so a watch it starts misses nothing. A function it
-returns runs when that handle closes. It is not awaited.
+returns runs when that handle closes. Keep `open` synchronous. Cero does not await its result.
 
 ```js
 // typing.js
@@ -79,10 +79,33 @@ extension module import from `@cero-base/cero/extensions`, never `@cero-base/cer
 that needs something heavy imports it inside the function. A bare function in the list is
 shorthand for `{ setup }`.
 
-A list instead of a path, `build('./spec', schema, { extensions: [seen] })`, folds the schema only:
-pass the same list to `cero('./data', spec, { extensions: [seen] })`, or `cero()` throws `INVALID`. `extensions: []` means none, at build and at open. `spec.extensions`
-is the list `cero()` runs: the module's, `[]`, or with no option the two that ship. After a list,
-it is `null`.
+### Use an inline list
+
+Both forms are supported. The module path above lets the spec import the functions automatically.
+Use an inline list to supply the functions yourself, for example when a test injects a mock.
+
+```js
+// build.js
+import { extensions } from './extensions.js'
+await build('./spec', schema, { extensions })
+```
+
+```js
+// app.js
+import { cero } from '@cero-base/cero'
+import { spec } from './spec/index.js'
+import { extensions } from './extensions.js'
+
+const me = await cero('./data', spec, { extensions })
+```
+
+A nonempty inline list contributes its schema at build time. Its functions live in the app, so
+`spec.extensions` is `null` and omitting the list at startup gives `INVALID`. For a worker,
+pass that list to `serve(ipc, spec, { storage, extensions })`. The UI never registers it.
+
+Omit `extensions` for the two default extensions. Supply `[]` at build time to disable them
+without repeating the empty list at startup. An explicit list replaces the defaults.
+Use `[...bundled, seen]` to keep the defaults and add `seen`.
 
 ## The two that ship
 
@@ -104,7 +127,7 @@ or the ones `calls({ types })` names, see [Calls](calls.md).
 import { sync, t } from '@cero-base/cero/extensions'
 
 export const extensions = [
-  sync('profile', { fields: { avatar: t.string, status: t.string } }),
+  sync('profile', { fields: { avatar: t.string, bio: t.string } }),
   sync('handles')
 ]
 ```

@@ -51,27 +51,51 @@ other started. Devices that dial at the same moment end on one call, whichever o
 or joined it. When the call it joined turns out to have ended first, the join is refused on every
 device: this device's `onerror` gets `REFUSED`, its line closes, and nothing rings.
 
-`line.peers` lists the other devices on the call, one row each:
+## Follow a call
 
-| Field          | Is                                                                                  |
-| -------------- | ----------------------------------------------------------------------------------- |
-| `id`           | the device, as `room.devices` lists it                                              |
-| `member`       | its member id: one member on two devices is two rows                                |
-| `audio`        | `false` while that device's microphone is muted                                     |
-| `video`        | `false` while its camera is muted                                                   |
-| `sharing`      | `true` while that device shares a screen                                            |
-| `stream`       | its camera and microphone, a `MediaStream`, while connected; `null` otherwise       |
-| `screen`       | the screen it shares, a `MediaStream`, while connected; `null` when it shares none  |
-| `connected`    | `true` while its media reaches this device; `false` while it connects or reconnects |
-| `reconnecting` | `true` while it is not reached but was before, since it came on the call            |
-| `level`        | 0 while nothing is heard from it, 1 to 3 by how loud it says it speaks              |
+`line.call` is the current call row. `line.peers` lists the other devices on that call.
+To list ongoing calls in a room before joining, query `room.calls`.
+
+```js
+const { RINGING, ANSWERED, CONNECTED } = cero.STATUS
+const { data: ongoing } = await cero.get(room.calls, { status: [RINGING, ANSWERED] })
+const { data: current } = await cero.get(line.call)
+const { data: connected } = await cero.get(line.peers, { status: CONNECTED })
+```
+
+`{ endedAt: 0 }` also selects ongoing calls. To react only when a call enters the answered list,
+skip the initial snapshot and check which rows entered. When a call ends, its change has `next: null`.
+
+```js
+const answered = cero.watch(room.calls, { status: cero.STATUS.ANSWERED, changes: true })
+for await (const { changes, reset } of answered) {
+  if (reset) continue
+  for (const { prev, next } of changes) {
+    if (!prev && next) showAnswered(next)
+  }
+}
+```
+
+Each row of `line.peers` represents one remote device.
+
+| Field      | Is                                                                                 |
+| ---------- | ---------------------------------------------------------------------------------- |
+| `id`       | the device id in `room.devices`                                                    |
+| `memberId` | the member who owns the device. Two devices give two rows                          |
+| `audio`    | `false` while that device's microphone is muted                                    |
+| `video`    | `false` while its camera is muted                                                  |
+| `sharing`  | `true` while that device shares a screen                                           |
+| `stream`   | its camera and microphone, a `MediaStream`, while connected; `null` otherwise      |
+| `screen`   | the screen it shares, a `MediaStream`, while connected; `null` when it shares none |
+| `status`   | `cero.STATUS.CONNECTING`, `CONNECTED` or `RECONNECTING`                            |
+| `level`    | 0 while nothing is heard from it, 1 to 3 by how loud it says it speaks             |
 
 Show `stream` in a `<video>` with `srcObject`, or an `RTCView` on React Native. A device whose link
-drops stays in `line.peers` with `connected: false` and no media, and comes back on its own: a
-dropped link is no leave. A connection not up 5 seconds after its offer, or 2 seconds after it
+drops stays in `line.peers` with `status: cero.STATUS.RECONNECTING` and no media.
+A connection still down 5 seconds after its offer, or 2 seconds after it
 dropped, is started over by the side that offers. That includes a device whose app is in the background: a suspended app
 holds no connection, and its media is back once it resumes. In a worker with no UI, `stream` and
-`screen` are `null`, and `connected` says whether this device holds a connection to that one.
+`screen` are `null`. In that process `status` reports the transport connection.
 
 Each device reads its own microphone ten times a second, from its WebRTC, and tells the others its
 `level` when it changes: it rises at once, falls a step at a time and holds at 1 for half a second.
@@ -81,7 +105,7 @@ nowhere, says 0.
 
 With `changes: true`, a device joining is a change with `prev: null`, one leaving a change with
 `next: null`, a mute a change of `audio` or `video`, media coming or going a change of `stream`,
-`screen` or `connected`, and a voice rising or falling a change of `level`. A new watch starts with
+`screen` or `status`, and a voice rising or falling a change of `level`. A new watch starts with
 everyone on the call.
 
 ## Mute and share
@@ -146,20 +170,20 @@ for await (const { data } of cero.watch(me.local.rings)) {
     const line = await cero.calls.dial(room, { stream })
     showCall(line)
   } else {
-    await cero.calls.decline(room, ring, 'busy')
+    await cero.calls.decline(room, ring, { reason: 'busy' })
   }
   break
 }
 ```
 
 `me.local.rings` holds one row for each room whose call rings this device:
-`{ id, type, name, by, at, until }`, where `id` is the room's id, `by` the member who rang this
-one, `at` when, and `until` when it stops ringing. A call rings a device while the room is open on
+`{ id, type, name, rungBy, rungAt, expiresAt }`. The id identifies the room. `rungBy` identifies the
+caller and `rungAt` records when they rang. `expiresAt` is the local deadline. A call rings while the room is open on
 it, the call rang its member, the one who rang is on it, and no device of that member has joined or
 turned it down. It rings for 45 seconds from when this device first sees it, on its own clock, and
 not at all when it rang more than 2 minutes before this device first sees it.
 
-`cero.calls.decline(room, ring, reason)` turns the call down for your member: your devices stop ringing, the
+`cero.calls.decline(room, ring, { reason })` turns the call down for your member: your devices stop ringing, the
 call goes on for the others, and its row in `room.calls` shows who turned it down and why. When
 every member it rang turns it down before anyone answers, it ends.
 
@@ -203,22 +227,22 @@ a call that ended while the app was away drops off the list once that room syncs
 Read them with `cero.get` and `cero.watch` for a call log. A write to them from the app is
 `REFUSED`: only the verbs above and the extension's actions change them.
 
-| `room.calls` | Is                                                                      |
-| ------------ | ----------------------------------------------------------------------- |
-| `by`         | the member who started it, at `createdAt`                               |
-| `rung`       | `{ [member]: { by, at } }`: whom it rang, who rang them and when        |
-| `denied`     | `{ [member]: reason }`: who turned it down, and why                     |
-| `ended`      | when it ended, `0` while it goes on                                     |
-| `endedBy`    | who ended it or left last, `null` when it ended over its ghosts         |
-| `answered`   | `true` once another member joined; `false` on an ended call: nobody did |
+| `room.calls` | Is                                                                                                                |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `createdBy`  | the member who started the call at `createdAt`                                                                    |
+| `rung`       | `{ [member]: { by, at } }`: whom it rang, who rang them and when                                                  |
+| `denied`     | `{ [member]: reason }`: who turned it down, and why                                                               |
+| `endedAt`    | when the call ended, or `0` while it is ongoing                                                                   |
+| `endedBy`    | who ended it or left last, `null` when it ended over its ghosts                                                   |
+| `status`     | `RINGING` before another member joins, `ANSWERED` during the call, then `ENDED` if answered or `MISSED` otherwise |
 
 | `room.participants`        | Is                                                                          |
 | -------------------------- | --------------------------------------------------------------------------- |
 | `id`                       | the device                                                                  |
-| `call`                     | the call's id                                                               |
-| `member`                   | the device's member                                                         |
+| `callId`                   | the call id                                                                 |
+| `memberId`                 | the member who owns the device                                              |
 | `audio`, `video`, `screen` | its microphone, camera and shared screen, each on or off                    |
-| `at`                       | when it last joined, beat or changed a flag                                 |
+| `lastSeenAt`               | when it last joined, sent a heartbeat or changed a flag                     |
 | `key`                      | the key the others reach it by on this room's calls, the same on every dial |
 
 ## In a UI

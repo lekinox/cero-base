@@ -195,10 +195,10 @@ test('Local: get with reverse flips order', async (t) => {
 
 // ─── envelope shapes ──────────────────────────────────────────────────────
 
-test('Local: get(empty collection) → { data: [], total: 0, size: 0 }', async (t) => {
+test('Local: get(empty collection) returns an empty page', async (t) => {
   const { local } = await open(t)
   const result = await get(local.drafts)
-  t.alike(Object.keys(result).sort(), ['data', 'size', 'total'])
+  t.alike(result, { data: [], limit: null, offset: 0, size: 0, total: 0 })
   t.alike(result.data, [])
   t.is(result.total, 0)
   t.is(result.size, 0)

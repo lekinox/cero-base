@@ -157,7 +157,7 @@ function isIdentity(id) {
  * spec-defined collection/action ops, returning the router plus an apply loop.
  *
  * @param {object} opts
- * @param {{ dispatch: { Router: Function, encode: (name: string, value: unknown, opts?: { version?: number }) => Uint8Array }, meta?: { refs?: Record<string, { kind?: string, internal?: boolean, own?: boolean, verb?: string, fields?: string[], required?: Record<string, string> }>, encoding?: Record<string, number> } }} opts.spec  Generated hyperdispatch spec.
+ * @param {{ dispatch: { Router: Function, encode: (name: string, value: unknown, opts?: { version?: number }) => Uint8Array }, meta?: { refs?: Record<string, { kind?: string, internal?: boolean, own?: boolean, authored?: boolean, verb?: string, fields?: string[], required?: Record<string, string> }>, encoding?: Record<string, number> } }} opts.spec  Generated hyperdispatch spec.
  * @param {string} opts.ns  Namespace prefix for collection and op names.
  * @param {number} opts.start  The version of a database that holds no version row.
  * @param {() => number} opts.contract  This build's contract: an op whose effective stamp is past it is skipped.
@@ -323,11 +323,18 @@ export function makeDispatcher({
     }
   }
 
-  async function insert(view, name, op, stored) {
+  function attribute(row, existing, who) {
+    row.memberId = who.memberId
+    row.createdBy = existing ? (existing.createdBy ?? null) : who.memberId
+  }
+
+  async function insert(view, name, op, stored, who) {
     checkFiles(name, op)
     if (name !== COUNTERS) {
       const existing = await (stored ?? (op.id != null ? view.get(col(name), op) : null))
-      if (existing?.createdAt) op.createdAt = existing.createdAt
+      if (existing?.createdAt != null) op.createdAt = existing.createdAt
+      // A before hook can replace a row. Only the signed writer may supply its authors.
+      if (!stored && refs[name]?.authored) attribute(op, existing, who)
       op.index = existing?.index ?? (await bump(view, name))
     }
     await view.insert(col(name), op)
@@ -443,7 +450,8 @@ export function makeDispatcher({
         if (!single && !row.id) throw CeroError.INVALID(`set('${name}') needs an id`)
         const was = await storedOf(ctx.view, name, row.id)
         const verb = single || BESPOKE.has(verbOf(name)) ? 'set' : 'add'
-        return write(name, verb, row, stamp({ ...was, ...row }, was?.createdAt, ctx.ts))
+        await write(name, verb, row, stamp({ ...was, ...row }, was?.createdAt, ctx.ts))
+        return { data: await storedOf(ctx.view, name, row.id) }
       },
       del: (ref, id) => {
         const name = refName(ref)
@@ -505,7 +513,7 @@ export function makeDispatcher({
     if (registered) stored ??= rowOf(ctx.view, col(name), row.id)
     const meta = { op, name, id: row.id, row, existing: registered ? await stored : null }
     if (registered?.before.length) stored = undefined
-    return hooked(registered, meta, ctx, (r) => insert(ctx.view, name, r, stored), { who })
+    return hooked(registered, meta, ctx, (r) => insert(ctx.view, name, r, stored, who), { who })
   }
 
   const addMember = (ctx, id, key, role, ts) =>
@@ -567,7 +575,8 @@ export function makeDispatcher({
     if (verb === 'set' && !existing) return
     if (own) requireOwn(who, existing)
     const row = verb === 'set' ? { ...existing, ...op } : op
-    row.memberId = who.memberId
+    if (refs[name].authored) attribute(row, existing, who)
+    else row.memberId = who.memberId
     await save(ctx, verb, name, row, { stored, who })
   }
 

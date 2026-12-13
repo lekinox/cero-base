@@ -40,6 +40,7 @@ declare class Reader extends Context {
         key: any;
     });
 }
+declare function markRemoved(ctx: any, out?: boolean): Promise<void>;
 declare class SharedContexts {
     me: any;
     spec: any;
@@ -66,7 +67,7 @@ declare class SharedContexts {
     cancel(invite: any): Promise<boolean>;
     arrive(context: any): any;
     read(type: any, keys: any): Reader;
-    markRemoved(context: any, out: any): Promise<void>;
+    markRemoved: typeof markRemoved;
     hold(type: any, opts?: {}): Promise<any>;
     _opening(type: any, spec: any, opts: any, again?: boolean): any;
     shut(id: any): Promise<void>;

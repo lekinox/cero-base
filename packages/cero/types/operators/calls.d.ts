@@ -1,9 +1,9 @@
 export type Context = import('../lib/types.js').Context;
-export type Line = import('../calls/line.js').Line & Record<'audio' | 'video' | 'screen' | 'peers', Ref>;
+export type Line = import('../calls/line.js').Line & Record<'audio' | 'video' | 'screen' | 'peers' | 'call', Ref>;
 export type Ref = import('../lib/types.js').Ref;
 /**
  * @typedef {import('../lib/types.js').Context} Context
- * @typedef {import('../calls/line.js').Line & Record<'audio' | 'video' | 'screen' | 'peers', Ref>} Line
+ * @typedef {import('../calls/line.js').Line & Record<'audio' | 'video' | 'screen' | 'peers' | 'call', Ref>} Line
  * @typedef {import('../lib/types.js').Ref} Ref
  */
 /**
@@ -45,13 +45,16 @@ declare function leave(line: Line): Promise<void>;
 /**
  * Decline an incoming call using its row in me.local.rings.
  * @param {Context} ctx
- * @param {{ id: string }} ring
- * @param {string} [reason]
+ * @param {{ id: string, rungAt: number }} ring
+ * @param {{ reason?: string }} [opts]
  * @returns {Promise<void>}
  */
 declare function decline(ctx: Context, ring: {
     id: string;
-}, reason?: string): Promise<void>;
+    rungAt: number;
+}, opts?: {
+    reason?: string;
+}): Promise<void>;
 /**
  * Pause a lane of a line, `line.audio` or `line.video`, or with `flag` false let it go on: every device on
  * the call sees it.

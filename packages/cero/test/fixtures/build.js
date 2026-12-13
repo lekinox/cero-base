@@ -9,9 +9,9 @@ import theirs, { next } from '../ported/fixtures/schema.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
-build(path.join(here, 'spec'), schema)
-build(path.join(here, 'pulse-spec'), schema, { extensions: [...bundled, pulse()] })
-build(path.join(here, 'fields-spec'), schema, { extensions })
+await build(path.join(here, 'spec'), schema)
+await build(path.join(here, 'pulse-spec'), schema, { extensions: [...bundled, pulse()] })
+await build(path.join(here, 'fields-spec'), schema, { extensions })
 
 // the fixture of the tests under ported: the app, its next release beside it, the app with pulse
 const ported = path.join(here, '../ported/fixtures/spec')

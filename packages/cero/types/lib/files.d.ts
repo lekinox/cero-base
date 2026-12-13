@@ -1,9 +1,7 @@
 declare class Files {
     ctx: any;
     refs: {
-        files: {
-            kind: string;
-        };
+        files: any;
     };
     _stores: Map<any, any>;
     _served: Set<any>;

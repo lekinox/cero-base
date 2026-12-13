@@ -1,6 +1,6 @@
 import test from 'brittle'
 import hid from 'hypercore-id-encoding'
-import { cero } from '../../src/index.js'
+import { STATUS, cero } from '../../src/index.js'
 import { put, get, del, open, close, suspend, invite, watch } from '../../src/operators/index.js'
 import { Storage, CeroError } from '@cero-base/core'
 import { SharedContext } from '../../src/contexts/shared.js'
@@ -397,8 +397,10 @@ test('a newer invite takes the place of one still waiting for its answer: the ol
   const mine = await open(bob.team, { invite: await invite(room) })
   t.is(mine.id, room.id, 'in, with the newer one')
   t.is((await older.catch((err) => err)).code, 'CANCELLED', 'the older open ends cancelled')
-  t.is((await get(bob.handles, room.id)).data.state, 'in')
-  await waitFor(async () => (await get(room.requests)).data.every((row) => row.admitted))
+  t.is((await get(bob.handles, room.id)).data.status, STATUS.IN)
+  await waitFor(async () =>
+    (await get(room.requests)).data.every((row) => row.status === STATUS.ADMITTED)
+  )
   t.pass('and the request it left is taken back')
   await close(bob)
   await close(alice)

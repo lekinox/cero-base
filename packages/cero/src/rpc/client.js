@@ -5,7 +5,9 @@ import { isOptions, inTurn, onAbort } from '@cero-base/core/utils'
 import { Media, bindings } from '../calls/media.js'
 import { Lanes, media, muted } from '../calls/lanes.js'
 import * as operators from '../operators/index.js'
+import * as rows from '../operators/crud.js'
 import { Snapshots, replace } from '../lib/changes.js'
+import { page } from '../lib/rows.js'
 import { selector } from '../operators/open.js'
 import { owners } from '../operators/leave.js'
 import { credentials } from '../operators/switch.js'
@@ -169,14 +171,14 @@ class Line extends Lanes {
     return feed
   }
 
-  async get(name) {
-    if (this.closed) return name === 'peers' ? { data: [], total: 0, size: 0 } : { data: null }
+  async get(name, query) {
+    if (this.closed) return name === 'peers' ? page([], query) : { data: null }
     const read = (name) => verbs.get({ ctx: this, name })
+    if (name === 'call') return read(name)
     if (name !== 'peers') return { data: (await read('_lanes')).data?.[name] ?? null }
-    const none = { stream: null, screen: null }
-    const held = (row) => ({ ...row, ...(this._media?.entry(row.id, row.sharing) ?? none) })
-    const found = await read(name)
-    return { ...found, data: found.data.map(held) }
+    const { data } = await read(name)
+    for (const row of data) Object.assign(row, this._media?.entry(row.id, row.sharing, row.status))
+    return page(data, query)
   }
 
   close() {
@@ -235,21 +237,17 @@ const HERE = {
   },
 
   get(target, ...args) {
-    return target.store?.get(target.name) ?? verbs.get(target, ...args)
+    return target.store ? rows.get(target, ...args) : verbs.get(target, ...args)
   },
 
-  watch({ ctx, name, local, store }, query, { signal } = {}) {
-    const stream = store
-      ? ctx.own(localWatch(store.watch(name), query))
-      : remote(ctx, name, local, query)
+  watch(ref, query, { signal } = {}) {
+    const { ctx, name, local, store } = ref
+    if (store && name !== 'call') return rows.watch(ref, query, { signal })
+    const stream = remote(ctx, name, local, query)
     const off = onAbort(signal, () => stream.destroy())
     if (off) stream.once('close', off)
     return stream
   }
-}
-
-function localWatch(source, query) {
-  return query?.changes ? new Snapshots({ changes: true }).follow(source) : source
 }
 
 function remote(ctx, name, local = false, query) {
@@ -318,7 +316,7 @@ const { hook, transact, receive, ...shared } = operators
 const cero = Object.assign(launch, shared, { t })
 
 export const { put, set, get, del, watch, call, supports, open, close, suspend, resume } = shared
-export const { invite, accept, deny, revoke, cancel, leave, rotate, reveal, activate } = shared
-export const { discover, calls, send, erase } = shared
+export const { invite, accept, decline, revoke, cancel, leave, rotate, reveal, activate } = shared
+export const { discover, calls, send, erase, STATUS } = shared
 const change = shared.switch
 export { change as switch, cero, Client, t }

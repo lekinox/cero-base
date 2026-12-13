@@ -13,7 +13,7 @@ const { cero } = sdk
 test('the public verbs are the same on both sides except for local operations', (t) => {
   const common = [
     ...['get', 'set', 'put', 'del', 'watch', 'call', 'supports'],
-    ...['open', 'close', 'invite', 'accept', 'deny', 'revoke', 'cancel', 'leave', 'rotate'],
+    ...['open', 'close', 'invite', 'accept', 'decline', 'revoke', 'cancel', 'leave', 'rotate'],
     ...['reveal', 'switch', 'erase', 'activate', 'discover', 'suspend', 'resume', 'send']
   ]
   const calls = ['decline', 'dial', 'end', 'leave', 'mute', 'share']
@@ -22,7 +22,7 @@ test('the public verbs are the same on both sides except for local operations', 
     [sdk, [...common, ...local]],
     [ui, common]
   ]) {
-    t.alike(Object.keys(api.cero).sort(), [...names, 'calls', 't'].sort())
+    t.alike(Object.keys(api.cero).sort(), [...names, 'calls', 't', 'STATUS'].sort())
     t.alike(Object.keys(api.cero.calls).sort(), calls)
     for (const name of names) t.is(api.cero[name], cero[name], name)
     t.absent(api.connect)
@@ -152,25 +152,42 @@ test('set and put preserve inputs and earlier snapshots across IPC and a restart
     data: b4a.from('cover'),
     type: 'text/plain'
   })
-  const input = Object.freeze({ id: 'one', text: 'first', cover: file.id })
+  const metadata = Object.freeze({ color: 'blue', crop: Object.freeze([4, 5]), pinned: false })
+  const input = Object.freeze({ id: 'one', text: 'first', cover: file.id, metadata })
   await ui.cero.put(room.notes, input)
   const seen = []
   const stream = ui.cero.watch(room.notes, input.id)
   stream.on('data', ({ data }) => seen.push(data))
   await waitFor(() => seen.length)
   const previous = structuredClone(seen[0])
-  const edit = Object.freeze({ id: 'one', text: 'second' })
-  await ui.cero.set(room.notes, edit)
+  const edit = Object.freeze({ ...previous, cover: Object.freeze(previous.cover), text: 'second' })
+  const { data: saved } = await ui.cero.set(room.notes, edit)
+  t.alike(saved, await ui.cero.get(room.notes, input.id).then(({ data }) => data))
+  t.is(saved.cover.id, file.id)
+  t.alike(saved.metadata, metadata, 'the edited row retains nested app data')
+  t.is((await ui.cero.get(room.files)).size, 1, 'the file is not uploaded twice')
+  await t.exception(ui.cero.set(room.notes, { ...edit, cover: { url: file.url } }), /INVALID/)
   await waitFor(() => seen.at(-1)?.text === edit.text)
   t.is(seen.at(-1).cover.id, file.id, 'an edit keeps the file')
   const miss = await ui.cero.set(room.notes, { id: 'absent', text: 'no' }, { upsert: false })
-  t.is(miss, null)
-  await ui.cero.put(room.notes, { id: 'one', text: 'final' })
+  t.alike(miss, { data: null })
+  const { data: changed } = await ui.cero.set(room.notes, {
+    id: input.id,
+    metadata: { ...saved.metadata, pinned: true }
+  })
+  t.alike(changed.metadata, { color: 'blue', crop: [4, 5], pinned: true })
+  t.alike(saved.metadata, metadata, 'earlier snapshots keep their own values')
+  const { data: replaced } = await ui.cero.set(room.notes, {
+    id: input.id,
+    metadata: { pinned: false }
+  })
+  t.alike(replaced.metadata, { pinned: false }, 'set replaces the supplied JSON field')
+  await ui.cero.put(room.notes, { id: 'one', text: 'final', metadata })
   await waitFor(() => seen.at(-1)?.text === 'final')
   t.absent(seen.at(-1).cover, 'a replacement drops the omitted field')
   t.alike(seen[0], previous)
-  t.alike(input, { id: 'one', text: 'first', cover: file.id })
-  t.alike(edit, { id: 'one', text: 'second' })
+  t.alike(input, { id: 'one', text: 'first', cover: file.id, metadata })
+  t.alike(edit, { ...previous, text: 'second' })
   stream.destroy()
   await ui.cero.close(page)
   await server.close()
@@ -179,5 +196,193 @@ test('set and put preserve inputs and earlier snapshots across IPC and a restart
   t.teardown(() => cero.close(me))
   const reopened = await cero.open(me.team, { id: room.id })
   t.alike((await cero.get(reopened.notes)).data, [seen.at(-1)])
+  t.alike((await cero.get(reopened.notes, input.id)).data.metadata, metadata)
   t.is((await cero.get(reopened.files, file.id)).data.id, file.id, 'the file itself still exists')
+})
+
+test('one numeric status works on indexed handles and application rows, directly and over IPC', async (t) => {
+  const { STATUS } = cero
+  t.is(STATUS, ui.cero.STATUS)
+  t.ok(Object.isFrozen(STATUS))
+  t.is(new Set(Object.values(STATUS)).size, Object.keys(STATUS).length)
+  t.is(STATUS.CONNECTING, 0)
+  t.is(STATUS.CONNECTED, 1)
+  const { bootstrap } = await makeTestnet(t)
+  const { client, server } = await worker(t, { bootstrap }, await t.tmp())
+  const page = await ui.cero(client, spec)
+  t.teardown(() => ui.cero.close(page))
+  const room = await cero.open(page.team, { name: 'test' })
+  const input = Object.freeze({
+    id: 'pending',
+    key: b4a.alloc(32),
+    type: 'team',
+    status: STATUS.ASKING
+  })
+  const { data: pending } = await cero.set(page.handles, input)
+  t.is(pending.status, STATUS.ASKING)
+  t.absent('state' in pending)
+  const query = Object.freeze({ status: STATUS.ASKING })
+  const task = Object.freeze({ id: 'one', text: 'work', status: 0 })
+  await cero.put(page.tasks, task)
+  await cero.put(page.local.tasks, task)
+  for (const me of [server.me, page]) {
+    const {
+      data: [current]
+    } = await cero.get(me.team)
+    t.is(current.id, room.id)
+    t.is(current.status, STATUS.IN)
+    for (const ref of [me.handles, me.team]) {
+      const both = await cero.get(ref, { status: [STATUS.IN, STATUS.ASKING, STATUS.IN] })
+      t.alike(both.data.map((item) => item.id).sort(), [current.id, pending.id].sort())
+      t.is((await cero.get(ref, { status: [] })).size, 0)
+      const result = await cero.get(ref, query)
+      t.alike(result.data, [(await cero.get(ref, pending.id)).data])
+      for await (const first of cero.watch(ref, query)) {
+        t.alike(first, result)
+        break
+      }
+    }
+    for (const ref of [me.tasks, me.local.tasks]) {
+      t.is((await cero.get(ref, { status: 0 })).data[0].text, 'work')
+      t.is((await cero.get(ref, { status: 1 })).size, 0)
+      t.is((await cero.get(ref, { status: [0, 1] })).size, 1)
+    }
+    await t.exception(cero.set(me.handles, { id: pending.id, status: STATUS.CONNECTED }), /INVALID/)
+    t.is((await cero.get(me.handles, pending.id)).data.status, STATUS.ASKING)
+  }
+  const raw = (await server.me.database.get('handles', pending.id)).data
+  t.is(raw.state, 'asking', 'the indexed wire value is unchanged')
+  t.absent('status' in raw)
+  await cero.set(page.handles, { id: pending.id, status: STATUS.DENIED })
+  t.is((await cero.get(page.team, query)).size, 0)
+  t.is(pending.status, STATUS.ASKING, 'the first snapshot is intact')
+  t.is((await cero.get(page.team, pending.id)).data.status, STATUS.DENIED)
+})
+
+test('collection metadata follows the original member and the last editor across replacements', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const host = await cero(await t.tmp(), spec, { bootstrap })
+  const guest = await cero(await t.tmp(), spec, { bootstrap })
+  t.teardown(() => Promise.all([host, guest].map((me) => cero.close(me))))
+  const room = await cero.open(host.team, { name: 'Shared' })
+  const other = await cero.open(guest.team, { invite: await cero.invite(room) })
+  const fake = {
+    createdBy: guest.id,
+    updatedBy: guest.id,
+    memberId: guest.id,
+    index: 999,
+    createdAt: 1,
+    updatedAt: 2
+  }
+  const input = Object.freeze({ ...fake, id: 'a', text: 'one', status: 0 })
+  const { data: first } = await cero.put(room.tasks, input)
+  t.is(first.createdBy, host.id)
+  t.is(first.updatedBy, host.id)
+  t.absent('memberId' in first)
+  t.ok(first.createdAt > 2 && first.updatedAt === first.createdAt && first.index !== 999)
+  t.alike(first, (await cero.get(room.tasks, first.id)).data)
+  await waitFor(async () => (await cero.get(other.tasks, first.id)).data)
+  const before = structuredClone(first)
+  const edit = Object.freeze({ ...first, text: 'two', createdBy: guest.id })
+  const { data: second } = await cero.set(other.tasks, edit)
+  const { data: last } = await cero.put(other.tasks, { ...fake, id: first.id, text: 'three' })
+  for (const row of [second, last]) {
+    t.is(row.createdAt, first.createdAt)
+    t.is(row.index, first.index)
+    t.is(row.createdBy, host.id)
+    t.is(row.updatedBy, guest.id)
+    t.ok(row.updatedAt >= first.updatedAt)
+  }
+  t.is(second.status, 0)
+  t.absent(last.status, 'put clears only the omitted app field')
+  await waitFor(async () => (await cero.get(room.tasks, first.id)).data?.text === 'three')
+  const query = { createdBy: host.id, updatedBy: guest.id }
+  t.alike((await cero.get(room.tasks, query)).data, [last])
+  t.is((await cero.get(room.tasks, { updatedBy: host.id })).size, 0)
+  const fields = Object.freeze(['updatedBy'])
+  t.is((await cero.get(room.tasks, { search: guest.id, fields })).size, 1)
+  t.alike(fields, ['updatedBy'])
+  t.alike(first, before)
+  t.is(input.index, 999)
+  t.is(edit.updatedBy, host.id)
+  await cero.del(other.tasks, first.id)
+  const { data: fresh } = await cero.set(other.tasks, { id: first.id, text: 'new' })
+  t.ok(fresh.index > first.index)
+  t.is(fresh.createdBy, guest.id)
+  t.is(fresh.updatedBy, guest.id)
+})
+
+test('a query means the same for a snapshot and a watch, locally, shared and over IPC', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const { client, server } = await worker(t, { bootstrap }, await t.tmp())
+  const page = await ui.cero(client, spec)
+  t.teardown(() => cero.close(page))
+  for (const ref of [page.tasks, page.local.tasks]) {
+    for (const id of ['a', 'b', 'c', 'd']) {
+      await cero.put(ref, { id, text: id, status: Number(id === 'b') })
+    }
+  }
+  const query = Object.freeze({ status: 0, offset: 1, limit: 1, reverse: true, total: true })
+  for (const me of [server.me, page]) {
+    for (const ref of [me.tasks, me.local.tasks]) {
+      const one = await cero.get(ref, 'c')
+      const list = { data: [one.data], size: 1, limit: 1, offset: 1, total: 3 }
+      t.alike(await cero.get(ref, query), list)
+      for await (const first of cero.watch(ref, query)) {
+        t.alike(first, list)
+        break
+      }
+      t.alike(await cero.get(ref, 'absent'), { data: null })
+      t.alike(await cero.set(ref, { id: 'none' }, { upsert: false }), { data: null })
+      t.alike(await cero.get(ref, { ...query, offset: 3 }), {
+        data: [],
+        size: 0,
+        limit: 1,
+        offset: 3,
+        total: 3
+      })
+      t.alike(await cero.get(ref, { limit: 0, total: true }), {
+        data: [],
+        size: 0,
+        limit: 0,
+        offset: 0,
+        total: 4
+      })
+      t.alike(await cero.get(ref, { id: 'c' }), {
+        data: [one.data],
+        size: 1,
+        limit: null,
+        offset: 0,
+        total: 1
+      })
+      await t.exception(cero.get(ref, { offset: -1 }), /INVALID/)
+      await t.exception(cero.get(ref, { limit: 0.5 }), /INVALID/)
+    }
+    await t.exception(cero.get(me.messages, { status: 1 }), /INVALID/)
+    await t.exception(cero.get(me.tasks, { statsu: 1 }), /INVALID/)
+    await t.exception(cero.get(me.tasks, { status: ['0'] }), /INVALID/)
+    const invalid = cero.watch(me.tasks, { statsu: 1 })
+    await t.exception(invalid[Symbol.asyncIterator]().next(), /INVALID/)
+    const { data: local } = await cero.get(me.local.tasks, 'c')
+    t.absent('memberId' in local || 'createdBy' in local || 'updatedBy' in local)
+  }
+  const pages = []
+  const stream = cero.watch(page.tasks, { ...query, changes: true })
+  stream.on('data', (value) => pages.push(value))
+  await waitFor(() => pages.length)
+  const first = structuredClone(pages[0])
+  await cero.set(server.me.tasks, { id: 'c', status: 1 })
+  await waitFor(() => pages.at(-1)?.data[0]?.id === 'a')
+  const { changes, reset, ...next } = pages.at(-1)
+  t.alike(next, await cero.get(page.tasks, query))
+  t.absent(reset)
+  t.alike(
+    changes.map(({ prev, next }) => [prev?.id, next?.id]),
+    [
+      [undefined, 'a'],
+      ['c', undefined]
+    ]
+  )
+  t.alike(pages[0], first, 'changes do not mutate earlier pages')
+  stream.destroy()
 })

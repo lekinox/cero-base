@@ -195,6 +195,7 @@ class Server extends RPCServer {
         live.pause()
         stream.once('drain', () => live.resume())
       })
+      live.once('error', (err) => fail(stream, err))
       live.once('close', () => stream.destroy())
       stream.on('close', () => live.destroy())
     }

@@ -5,13 +5,12 @@ import { inTurn } from '@cero-base/core/utils'
 import { Call } from '@cero-base/core/call'
 import { Media, bindings, LOUDEST, DURATIONS as sampling } from './media.js'
 import { Lanes } from './lanes.js'
+import { page } from '../lib/rows.js'
 import { call, get } from '../operators/crud.js'
 import { close } from '../operators/close.js'
-import { CALL_DURATIONS } from '../lib/constants.js'
+import { STATUS, CALL_DURATIONS } from '../lib/constants.js'
 
-const SINGLE = { kind: 'single' }
-const MANY = { kind: 'collection' }
-const ghost = (row, now) => now - row.at >= CALL_DURATIONS.ghost
+const ghost = (row, now) => now - row.lastSeenAt >= CALL_DURATIONS.ghost
 const hex = (key) => b4a.toString(hid.decode(key), 'hex')
 const lanes = ({ id, audio, video, screen }) => ({ id, audio, video, screen })
 let dials = 0
@@ -19,8 +18,7 @@ let dials = 0
 class Line extends Lanes {
   constructor(calls, shared, device, stream, keyPair) {
     super(`${shared.id}/${device}/${++dials}`)
-    const bridge = { _lanes: SINGLE, _ports: MANY }
-    this.refs = { peers: MANY, audio: SINGLE, video: SINGLE, screen: SINGLE, ...bridge }
+    this.refs = { ...this.refs, _lanes: {}, _ports: {} }
     this._calls = calls
     this._shared = shared
     this._device = device
@@ -60,6 +58,7 @@ class Line extends Lanes {
     me.on('suspend', turned).on('resume', turned)
     const unturned = () => me.off('suspend', turned).off('resume', turned)
     this._offs = [shared.database.onUpdate('participants', () => this._update()), unturned]
+    this._offs.push(shared.database.onUpdate('calls', () => this._changed()))
     this._schedule()
     this._update()
   }
@@ -76,14 +75,15 @@ class Line extends Lanes {
     return media
   }
 
-  async get(name) {
+  async get(name, query) {
     if (name === '_ports') return { data: this._feed() }
     const { mine, others } = await this._rows()
+    if (name === 'call') return mine ? get(this._shared.calls, mine.callId) : { data: null }
     if (name === '_lanes') return { data: mine && lanes(mine) }
     if (name !== 'peers') return { data: mine?.[name] ?? null }
     const now = this._calls.now()
     const data = others.filter((row) => !ghost(row, now)).map((row) => this._entry(row))
-    return { data, total: data.length, size: data.length }
+    return page(data, query)
   }
 
   close() {
@@ -91,11 +91,11 @@ class Line extends Lanes {
   }
 
   async ring(to) {
-    await call(this._shared.callJoin, { call: (await this._seat()).call, to, key: this._key })
+    await call(this._shared.callJoin, { call: (await this._seat()).callId, to, key: this._key })
   }
 
   async finish() {
-    await call(this._shared.callEnd, { call: (await this._seat()).call })
+    await call(this._shared.callEnd, { call: (await this._seat()).callId })
   }
 
   waitHeld() {
@@ -166,16 +166,17 @@ class Line extends Lanes {
     if (this.closed) return { mine: null, others: [] }
     const { data: rows } = await get(this._shared.participants)
     const mine = rows.find((row) => row.id === this._device) ?? null
-    const on = (row) => row.id !== this._device && row.call === mine.call
+    const on = (row) => row.id !== this._device && row.callId === mine.callId
     return { mine, others: mine ? rows.filter(on) : [] }
   }
 
-  _entry({ id, member, audio, video, screen, key }) {
+  _entry({ id, memberId, audio, video, screen, key }) {
     const connected = !!key && this._call.peers.has(hex(key))
-    const media = this._media?.entry(id, screen) ?? { stream: null, screen: null, connected }
-    const reconnecting = !connected && this._met.has(id)
-    const level = audio && media.connected ? (this._levels.get(id) ?? 0) : 0
-    return { id, member, audio, video, sharing: screen, reconnecting, level, ...media }
+    const waiting = this._met.has(id) ? STATUS.RECONNECTING : STATUS.CONNECTING
+    const status = connected ? STATUS.CONNECTED : waiting
+    const media = this._media?.entry(id, screen, status) ?? { stream: null, screen: null, status }
+    const level = audio && media.status === STATUS.CONNECTED ? (this._levels.get(id) ?? 0) : 0
+    return { id, memberId, audio, video, sharing: screen, level, ...media }
   }
 
   _feed() {
@@ -217,9 +218,9 @@ class Line extends Lanes {
       this._hold(others.filter((row) => !ghost(row, now) && row.key))
       this._mine = lanes(mine)
       this._tell()
-      if (now - mine.at >= CALL_DURATIONS.beat) this._pulse()
+      if (now - mine.lastSeenAt >= CALL_DURATIONS.beat) this._pulse()
       clearTimeout(this._ghost)
-      const due = others.filter((row) => !ghost(row, now)).map((row) => row.at - now)
+      const due = others.filter((row) => !ghost(row, now)).map((row) => row.lastSeenAt - now)
       const next = Math.min(...due) + CALL_DURATIONS.ghost
       if (due.length) this._ghost = setTimeout(() => this._update(), next)
     }

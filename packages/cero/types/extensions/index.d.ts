@@ -59,7 +59,7 @@ declare const cero: {
     discover: typeof import("../operators/discover.js").discover;
     invite: typeof import("../operators/invite.js").invite;
     accept: typeof import("../operators/accept.js").accept;
-    deny: typeof import("../operators/deny.js").deny;
+    decline: typeof import("../operators/decline.js").decline;
     revoke: typeof import("../operators/revoke.js").revoke;
     cancel: typeof import("../operators/cancel.js").cancel;
     leave: typeof import("../operators/leave.js").leave;
@@ -75,6 +75,31 @@ declare const cero: {
         mute: typeof import("../operators/calls.js").mute;
         share: typeof import("../operators/calls.js").share;
     };
+    STATUS: Readonly<{
+        CONNECTING: 0;
+        CONNECTED: 1;
+        RECONNECTING: 2;
+        RINGING: 3;
+        ANSWERED: 4;
+        ENDED: 5;
+        MISSED: 6;
+        ASKING: 7;
+        ADMITTED: 8;
+        JOINING: 9;
+        IN: 10;
+        LEAVING: 11;
+        LEFT: 12;
+        REMOVED: 13;
+        DENIED: 14;
+        EXPIRED: 15;
+        CANCELLED: 16;
+        OFF: 17;
+        ON: 18;
+        WAITING: 19;
+        STARTING: 20;
+        UNAUTHORIZED: 21;
+        UNSUPPORTED: 22;
+    }>;
     t: {
         string: import("@cero-base/core").Prim;
         uint: import("@cero-base/core").Prim;

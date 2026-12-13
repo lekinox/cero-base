@@ -1215,3 +1215,21 @@ test('build: the table tasks are kept in is numbered after an extension’s own'
   a.ok(id('drafts') < id('kept'), 'the app’s, then the extension’s')
   a.ok(id('kept') < id('pending-tasks'), 'then the one tasks are kept in')
 })
+
+test('build: system metadata cannot overwrite app fields', async (a) => {
+  for (const field of ['createdBy', 'updatedBy']) {
+    const notes = t.collection({ [field]: t.string })
+    await refused(a, field, { notes }, new RegExp(field))
+  }
+  const fields = {
+    handles: ['status', 'removedBy'],
+    requests: ['status', 'expiresAt'],
+    invites: ['expiresAt']
+  }
+  for (const [name, keys] of Object.entries(fields)) {
+    for (const key of keys) {
+      const schema = { [name]: t.extend({ [key]: t.string }) }
+      await refused(a, name + '-' + key, schema, new RegExp(key))
+    }
+  }
+})

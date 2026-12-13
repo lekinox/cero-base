@@ -1,6 +1,6 @@
 import { CeroError } from '@cero-base/core/errors'
 import { Tasks } from '../lib/tasks.js'
-import { ENDED_KEPT } from '../lib/constants.js'
+import { STATUS, ENDED_KEPT } from '../lib/constants.js'
 import { get, set, del } from './crud.js'
 
 /**
@@ -11,7 +11,7 @@ const leaving = Tasks.define(async function leave(ctx) {
   const { me } = ctx.entry
   if (ctx === me) return removeDevice(ctx)
   const { data: listed } = await get(me.handles, ctx.id)
-  const old = listed?.state === 'leaving' && listed.updatedAt < Date.now() - ENDED_KEPT
+  const old = listed?.status === STATUS.LEAVING && listed.updatedAt < Date.now() - ENDED_KEPT
   await removeYou(ctx)
   if (!old && !(await alone(ctx))) await ctx.database.waitHeld()
   await del(me.handles, ctx.id)
@@ -23,7 +23,7 @@ async function alone(ctx) {
   const you = ctx.identity.id
   const seated = (await get(ctx.devices)).data.some((device) => device.memberId !== you)
   const promised = (await get(ctx.requests)).data.some((request) => request.promised)
-  const offered = (invite) => invite.keys && !(invite.expires && invite.expires <= Date.now())
+  const offered = (invite) => invite.keys && !(invite.expiresAt && invite.expiresAt <= Date.now())
   return !seated && !promised && !(await get(ctx.invites)).data.some(offered)
 }
 
@@ -41,8 +41,8 @@ function removeYou(ctx) {
   const remove = async () => {
     const you = ctx.identity.id
     const { handles } = ctx.entry.me
-    const began = (await get(handles, ctx.id)).data?.state === 'leaving'
-    if (!began) await set(handles, { id: ctx.id, state: 'leaving' })
+    const began = (await get(handles, ctx.id)).data?.status === STATUS.LEAVING
+    if (!began) await set(handles, { id: ctx.id, status: STATUS.LEAVING })
     const { status } = (await ctx.database.getMember(you)) ?? {}
     if (status !== 'removed' && status !== 'left') await del(ctx.members, you)
   }
@@ -64,7 +64,7 @@ export async function erase(ctx, id) {
 }
 
 /**
- * Quit a handle for good: its row reads `leaving`, then `left` once the handle holds it, and it closes.
+ * Quit a handle for good: its status becomes `cero.STATUS.LEAVING` until the leave is recorded.
  *
  * @param {Context} ctx
  * @returns {Promise<void>}

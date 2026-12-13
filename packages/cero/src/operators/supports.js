@@ -1,3 +1,4 @@
+import { column } from '../lib/rows.js'
 import { CeroError } from '@cero-base/core/errors'
 
 /**
@@ -16,6 +17,7 @@ import { CeroError } from '@cero-base/core/errors'
 export async function supports({ name, store, type }, field) {
   if (type || !store?.meta) throw CeroError.INVALID('supports takes an open ref')
   const info = store.meta.refs[name]
+  field = column(info, field)
   const fields = store.meta.since?.types[info.schema] ?? {}
   if (field !== undefined && !(field in fields)) {
     throw CeroError.UNKNOWN('field', `${name}.${field}`)

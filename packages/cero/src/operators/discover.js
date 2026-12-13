@@ -9,10 +9,10 @@
  * Nothing is stored: the app sets it at every start.
  *
  * @param {Context} ctx
- * @param {boolean} on
+ * @param {boolean} [on]
  * @param {{ topic?: string }} [opts]
  * @returns {Promise<void>}
  */
-export async function discover(ctx, on, opts) {
+export async function discover(ctx, on = true, opts) {
   return ctx.entry.me.device.nearby(on, opts)
 }

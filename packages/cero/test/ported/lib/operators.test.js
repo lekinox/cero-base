@@ -147,7 +147,11 @@ test('watch: changes are opt-in', async (t) => {
   watch(ref).on('data', (item) => items.push(item))
   src.push({ data: [{ id: 'a' }] })
   await waitUntil(() => items.length || null)
-  t.alike(items[0], { data: [{ id: 'a' }] }, 'the snapshot alone')
+  t.alike(
+    items[0],
+    { data: [{ id: 'a' }], size: 1, limit: null, offset: 0, total: 1 },
+    'the snapshot alone'
+  )
 })
 
 test('watch: replaying the changes of every item rebuilds its data', async (t) => {
@@ -426,6 +430,26 @@ test('receive: what was sent while nobody listened arrives once it starts', asyn
     t.teardown(receive(b, secret, resolve))
   })
   t.is(got, 'waited')
+})
+
+test('receive: one signal stops a listener and keeps mail for the next listener', async (t) => {
+  const { a, b, secret, address } = await mailPair(t)
+  const controller = new AbortController()
+  const opts = { signal: controller.signal }
+  const seen = []
+  const stop = receive(b, secret, (value) => seen.push(value), opts)
+  await send(a, address, 'first')
+  await waitUntil(() => seen.length)
+  controller.abort()
+  await stop()
+  const off = receive(b, secret, (value) => seen.push(value), opts)
+  await send(a, address, 'second')
+  const got = await new Promise((resolve) => {
+    t.teardown(receive(b, secret, resolve))
+  })
+  await off()
+  t.alike(seen, ['first'])
+  t.is(got, 'second')
 })
 
 test('send and inbox pass keep on to the mailbox', async (t) => {

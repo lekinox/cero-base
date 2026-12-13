@@ -5,9 +5,9 @@ import { ROLE_PERMS, RANK, WRITE, INVITE, ASSIGN, REMOVE } from './constants.js'
 import { CeroError } from './errors.js'
 import { coalesced } from './wait.js'
 
-export { inTurn } from './wait.js'
+export { inTurn, keyedTurn } from './wait.js'
 
-export { filter, searchHit } from './query.js'
+export { filter, searchHit, equalFields } from './query.js'
 export { WRITE, INVITE, ASSIGN, REMOVE } from './constants.js'
 
 const PERMS = new Set([WRITE, INVITE, ASSIGN, REMOVE])
@@ -123,13 +123,14 @@ export function stamp(row, createdAt, ts = Date.now()) {
  * Refuse a field the ref does not declare: the encoder would drop it and the returned row would lie.
  *
  * @param {string} name
- * @param {{ fields?: string[] } | undefined} ref
+ * @param {{ fields?: string[], authored?: boolean } | undefined} ref
  * @param {Record<string, unknown> | null | undefined} row
  */
 export function checkFields(name, ref, row) {
   const declared = ref?.fields
   if (!declared || !row) return
   for (const key of Object.keys(row)) {
+    if (ref.authored && (key === 'createdBy' || key === 'updatedBy')) continue
     if (declared.includes(key) || SYSTEM_FIELDS.has(key)) continue
     throw CeroError.INVALID(
       `unknown field '${key}' on '${name}' — declared: ${declared.join(', ') || '(none)'}`

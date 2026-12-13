@@ -10,7 +10,23 @@ class Lanes {
     this._abort = new AbortController()
     this._owned = new Set()
     this._told = new Set()
-    for (const name of ['peers', ...CALL_FLAGS]) this[name] = { ctx: this, name, store: this }
+    const fields = [
+      'id',
+      'memberId',
+      'audio',
+      'video',
+      'screen',
+      'sharing',
+      'stream',
+      'status',
+      'level'
+    ]
+    this.refs = {}
+    for (const name of ['peers', 'call', ...CALL_FLAGS]) {
+      const kind = name === 'peers' ? 'collection' : 'single'
+      this.refs[name] = name === 'peers' ? { kind, fields } : { kind }
+      this[name] = { ctx: this, name, store: this, kind }
+    }
   }
 
   get signal() {
@@ -24,9 +40,9 @@ class Lanes {
     return stream
   }
 
-  watch(name) {
+  watch(name, query) {
     const watch = (fn) => this._told.add(fn) && (() => this._told.delete(fn))
-    return subscribe({ get: () => this.get(name), watch })
+    return subscribe({ get: () => this.get(name, query), watch })
   }
 
   async lane(lane, on) {

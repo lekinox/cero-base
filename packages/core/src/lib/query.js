@@ -9,7 +9,7 @@ function fold(s) {
   return bare.toLowerCase().replace(/\s/g, '')
 }
 
-const IDS = new Set(['id', 'memberId'])
+const IDS = new Set(['id', 'memberId', 'createdBy', 'updatedBy'])
 const BOUNDS = ['gt', 'gte', 'lt', 'lte']
 /** @type {WeakMap<object, Map<string, number>>} */
 const TOTALS = new WeakMap()

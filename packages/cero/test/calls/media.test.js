@@ -8,7 +8,7 @@ import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
 import { parse } from 'sdp-transform'
 
-import { cero, t } from '../../src/index.js'
+import { STATUS, cero, t } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
 import { calls } from '../../src/extensions/index.js'
 import { serve } from '../../src/rpc/server.js'
@@ -122,7 +122,11 @@ function quiet(t, people) {
 async function linked(line, n) {
   return waitUntil(async () => {
     const { data } = await cero.get(line.peers)
-    return data.length === n && data.every((peer) => peer.connected && peer.stream) && data
+    return (
+      data.length === n &&
+      data.every((peer) => peer.status === STATUS.CONNECTED && peer.stream) &&
+      data
+    )
   })
 }
 
@@ -267,7 +271,10 @@ test('media: a mute takes the track off at once and shows on the other side, on 
     const { data } = await cero.get(two.peers)
     return data[0]?.audio === false && data
   })
-  t.ok(seen.connected && seen.stream, 'a muted device is still connected, with its stream')
+  t.ok(
+    seen.status === STATUS.CONNECTED && seen.stream,
+    'a muted device is still connected, with its stream'
+  )
 
   await cero.calls.mute(one.video)
   t.is(cam.enabled, false)
@@ -287,7 +294,7 @@ test('media: a mute takes the track off at once and shows on the other side, on 
   theirs.state('disconnected')
   const [down] = await waitUntil(async () => {
     const { data } = await cero.get(two.peers)
-    return data[0]?.connected === false && data
+    return data[0]?.status === STATUS.RECONNECTING && data
   })
   t.is(down.stream, null, 'no media while disconnected')
   t.is(down.id, a.device, 'and still on the call')
@@ -497,7 +504,7 @@ test('media: a screen shared shows as screen on the other side; the camera is re
   quiet(t, people)
 })
 
-test('media: a device in the background shows connected: false, and is rebuilt on the new port once back', async (t) => {
+test('media: a device in the background shows RECONNECTING, and is rebuilt on the new port once back', async (t) => {
   const { people } = await ward(t, ['local', 'rpc'])
   const [a, b] = people
   const one = await cero.calls.dial(a.room, { stream: a.rtc.camera() })
@@ -510,17 +517,17 @@ test('media: a device in the background shows connected: false, and is rebuilt o
   await cero.suspend(b.me)
   const [away] = await waitUntil(async () => {
     const { data } = await cero.get(one.peers)
-    return data[0]?.connected === false && data
+    return data[0]?.status === STATUS.RECONNECTING && data
   })
   t.is(away.id, b.device, 'still on the call')
   t.is(away.stream, null, 'with no media')
-  t.is(away.reconnecting, true, 'reached before: it is coming back')
+  t.is(away.status, STATUS.RECONNECTING, 'reached before: it is coming back')
   t.ok(first.closed, 'its connection closed while there is no port for it')
   t.absent(worker(a, one)._signals.has(b.device), 'and what it sent on that port is let go')
 
   await cero.resume(b.me)
   const [back] = await linked(one, 1)
-  t.is(back.reconnecting, false, 'reached again')
+  t.is(back.status, STATUS.CONNECTED, 'reached again')
   await linked(two, 1)
   const after = await portOf(a, one, b)
   t.not(after, before, 'a new port')
@@ -657,8 +664,8 @@ test('media: a device on two calls at once, each on its own key pair', async (t)
   await cero.calls.dial(c.room)
   const [ward1] = await linked(one, 1)
   const [lobby1] = await linked(two, 1)
-  t.is(ward1.member, b.me.id, 'one call')
-  t.is(lobby1.member, c.me.id, 'and the other')
+  t.is(ward1.memberId, b.me.id, 'one call')
+  t.is(lobby1.memberId, c.me.id, 'and the other')
   t.is(open(a.rtc).length, 2, 'a connection on each')
 
   const keys = []
@@ -845,12 +852,12 @@ test('media: a storm of mutes, shares, suspends and redials on three devices set
       people.map(async (p) => {
         const { data } = await cero.get(p.line.peers)
         return data
-          .map(({ id, audio, video, sharing, connected, stream, screen }) => ({
+          .map(({ id, audio, video, sharing, status, stream, screen }) => ({
             id,
             audio,
             video,
             screen: sharing,
-            connected,
+            status,
             media: !!stream && !!screen === sharing
           }))
           .sort((x, y) => (x.id < y.id ? -1 : 1))
@@ -858,7 +865,7 @@ test('media: a storm of mutes, shares, suspends and redials on three devices set
     )
   const want = people.map((p) =>
     people
-      .map((q, i) => ({ id: q.device, ...rows[i], connected: true, media: true }))
+      .map((q, i) => ({ id: q.device, ...rows[i], status: STATUS.CONNECTED, media: true }))
       .filter(({ id }) => id !== p.device)
       .sort((x, y) => (x.id < y.id ? -1 : 1))
   )
@@ -1285,7 +1292,7 @@ test('media: the level of a device whose connection drops, or that mutes, reads 
   await cero.suspend(a.me)
   const [away] = await waitUntil(async () => {
     const { data } = await cero.get(two.peers)
-    return data[0]?.connected === false && data
+    return data[0]?.status === STATUS.RECONNECTING && data
   })
   t.is(away.level, 0, 'its connection down, its level reads 0')
   // a connection gone is heard of apart from its port closing, whichever comes first: a level left from before it
@@ -1342,5 +1349,93 @@ test('media: the app hears of a level another sends at once, of those that follo
   two._voice(key, 1)
   await cero.calls.leave(two)
   t.is(two._soon, null, 'a close leaves no timer')
+  quiet(t, people)
+})
+
+test('line.call follows the call, and a connected page follows media in the UI and in process', async (t) => {
+  const { people } = await ward(t, ['rpc', 'local'])
+  const [a, b] = people
+  const one = await cero.calls.dial(a.room, { stream: a.rtc.camera() })
+  const { data: first } = await cero.get(one.call)
+  t.is(first.status, STATUS.RINGING)
+  t.is(first.createdBy, a.me.id)
+  t.alike(await cero.get(a.room.calls, first.id), { data: first })
+  const calls = []
+  const watching = cero.watch(one.call)
+  watching.on('data', ({ data }) => calls.push(data))
+  await waitUntil(() => calls.length)
+  const two = await cero.calls.dial(b.room, { stream: b.rtc.camera() })
+  await waitUntil(() => calls.at(-1)?.status === STATUS.ANSWERED)
+  t.is(calls[0].status, STATUS.RINGING)
+  t.is(calls.at(-1).createdBy, a.me.id)
+  t.is(calls.at(-1).updatedBy, b.me.id)
+  t.alike((await cero.get(two.call)).data, calls.at(-1))
+  t.is((await cero.get(a.room.calls, { status: STATUS.RINGING })).size, 0)
+  const query = Object.freeze({ status: STATUS.CONNECTED, limit: 1 })
+  for (const [line, person] of [
+    [one, a],
+    [two, b]
+  ]) {
+    const [peer] = await linked(line, 1)
+    const page = await cero.get(line.peers, query)
+    t.is(page.data[0].stream, peer.stream)
+    t.is(page.total, 1)
+    const changes = []
+    const stream = cero.watch(line.peers, { ...query, changes: true })
+    stream.on('data', (value) => changes.push(...value.changes))
+    await waitUntil(() => changes.length)
+    person.rtc.pcs[0].state('disconnected')
+    await waitUntil(() => changes.at(-1).next === null)
+    t.is(changes.at(-1).prev.id, peer.id)
+    t.is((await cero.get(line.peers, query)).size, 0)
+    t.is((await cero.get(line.peers, peer.id)).data.status, STATUS.RECONNECTING)
+    person.rtc.pcs[0].state('connected')
+    await waitUntil(() => changes.at(-1).next?.id === peer.id)
+    t.is(changes.at(-1).prev, null)
+    t.is(changes[0].next.status, STATUS.CONNECTED)
+    stream.destroy()
+  }
+  watching.destroy()
+  await cero.calls.end(one)
+  const past = await cero.get(a.room.calls, { status: STATUS.ENDED, limit: 1 })
+  t.is(past.data[0].id, first.id)
+  t.is(past.total, 1)
+  const next = await cero.calls.dial(a.room)
+  const live = await cero.get(a.room.calls, { status: STATUS.RINGING, limit: 1 })
+  t.alike(live.data, [(await cero.get(next.call)).data], 'filter before applying the limit')
+  t.is(first.status, STATUS.RINGING)
+  await cero.calls.end(next)
+  t.is((await cero.get(a.room.calls, { status: STATUS.MISSED })).size, 1)
+  quiet(t, people)
+})
+
+test('an answered watch reports entry and exit, while ongoing includes ringing', async (t) => {
+  const { people } = await ward(t, ['rpc', 'local'])
+  const [a, b] = people
+  const ref = a.room.calls
+  const history = []
+  const stream = cero.watch(ref, { status: STATUS.ANSWERED, changes: true })
+  stream.on('data', (page) => history.push(page))
+  await waitUntil(() => history.length)
+  t.ok(history[0].reset)
+  const line = await cero.calls.dial(a.room)
+  const { data: call } = await cero.get(line.call)
+  const ongoing = { status: [STATUS.RINGING, STATUS.ANSWERED] }
+  t.alike(await cero.get(ref, ongoing), await cero.get(ref, { endedAt: 0 }))
+  t.alike((await cero.get(ref, ongoing)).data, [call])
+  await waitUntil(async () => (await cero.get(b.room.calls, call.id)).data)
+  const other = await cero.calls.dial(b.room)
+  await waitUntil(() => history.at(-1).size === 1)
+  const answered = history.at(-1).data[0]
+  t.is(history.length, 2, 'ringing alone never triggered the answered watch')
+  t.alike(history[1].changes, [{ prev: null, next: answered }])
+  t.alike((await cero.get(ref, ongoing)).data, [answered])
+  await cero.calls.end(other)
+  await waitUntil(() => history.at(-1).size === 0)
+  t.alike(history.at(-1).changes, [{ prev: answered, next: null }])
+  t.is((await cero.get(ref, ongoing)).size, 0)
+  t.ok((await cero.get(ref, call.id)).data.endedAt > 0)
+  t.is(answered.endedAt, 0)
+  stream.destroy()
   quiet(t, people)
 })

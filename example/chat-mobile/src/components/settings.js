@@ -13,7 +13,7 @@ export function Settings() {
   const me = useCero()
   const { data: profile } = useQuery(me.profile)
   const { data: devices } = useQuery(me.devices)
-  const { data: requests } = useQuery(me.requests, { admitted: false })
+  const { data: requests } = useQuery(me.requests, { status: cero.STATUS.ASKING })
   const toast = useToast()
   const [name, setName] = useState(profile?.name || '')
   const [phrase, setPhrase] = useState(null)
@@ -71,7 +71,11 @@ export function Settings() {
             </Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Button title='Approve' onPress={() => cero.accept(me, r)} />
-              <Button title='Deny' variant='secondary' onPress={() => cero.deny(me, r, 'denied')} />
+              <Button
+                title='Deny'
+                variant='secondary'
+                onPress={() => cero.decline(me, r, { reason: 'denied' })}
+              />
             </View>
           </Card>
         ))}

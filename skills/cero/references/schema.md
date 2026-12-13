@@ -65,7 +65,8 @@ yourself:
 | Field       | Is                                                                   |
 | ----------- | -------------------------------------------------------------------- |
 | `id`        | a string, generated unless you pass one                              |
-| `memberId`  | the member who last wrote the row                                    |
+| `createdBy` | the original member on a shared row, or `null` when unknown          |
+| `updatedBy` | the member who last wrote the shared row                             |
 | `index`     | a number per collection, rising as rows are added; kept on overwrite |
 | `createdAt` | milliseconds, the first write of the row                             |
 | `updatedAt` | milliseconds, its latest write                                       |
@@ -74,15 +75,15 @@ yourself:
 
 ## Pick a field type
 
-| Marker                   | Holds                                             | Unset reads |
-| ------------------------ | ------------------------------------------------- | ----------- |
-| `t.string`               | text                                              | `null`      |
-| `t.uint`, `t.int`        | a whole number, unsigned or signed                | `0`         |
-| `t.bool`                 | `true` or `false`                                 | `false`     |
-| `t.bytes`                | a buffer                                          | `null`      |
-| `t.json`                 | any JSON value                                    | `null`      |
-| `t.fixed32`, `t.fixed64` | a buffer of exactly 32 or 64 bytes                | `null`      |
-| `t.file`                 | a file id, read back as `{ id, type, size, url }` | `null`      |
+| Marker                   | Holds                                                         | Unset reads |
+| ------------------------ | ------------------------------------------------------------- | ----------- |
+| `t.string`               | text                                                          | `null`      |
+| `t.uint`, `t.int`        | a whole number, unsigned or signed                            | `0`         |
+| `t.bool`                 | `true` or `false`                                             | `false`     |
+| `t.bytes`                | a buffer                                                      | `null`      |
+| `t.json`                 | any JSON value                                                | `null`      |
+| `t.fixed32`, `t.fixed64` | a buffer of exactly 32 or 64 bytes                            | `null`      |
+| `t.file`                 | a file id or resolved file, read as `{ id, type, size, url }` | `null`      |
 
 Every field is optional, and falsy values are not stored: a string written as `''` reads back
 `null`. `t.required(t.string)` makes a field required: a write that leaves it unset throws
@@ -177,9 +178,10 @@ it. A `t.file` field is copied with its file, so it resolves in every handle. Se
 
 The build throws `INVALID` on a name Cero takes, and says which one to rename:
 
-- A field of a collection named `id`, `memberId`, `index`, `createdAt` or `updatedAt`: Cero
-  writes these on every row. In a single, and in a field added to a builtin, only `memberId` is
-  taken.
+- A collection field named `id`, `index`, `memberId`, `createdAt`, `createdBy`, `updatedAt` or
+  `updatedBy`. Local collections omit actor fields. Singles and builtin extensions reserve
+  `memberId`. Extensions of `handles` reserve `status` and `removedBy`, `requests` reserves `status`
+  and `expiresAt`, and `invites` reserves `expiresAt`.
 - A ref named like a builtin of its scope: `members`, `devices`, `invites`, `requests`,
   `handles`, `files` and `status` at the root and in a handle type, and `nearby` and `topics`
   at the root. In `local`, the names listed [above](#keep-data-on-this-device).

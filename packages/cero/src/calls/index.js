@@ -57,7 +57,7 @@ class Calls {
 
   async deny(ctx, reason) {
     const { data: rows } = await get(ctx.participants)
-    if (rows.length) await call(ctx.callDeny, { call: rows[0].call, reason })
+    if (rows.length) await call(ctx.callDeny, { call: rows[0].callId, reason })
   }
 
   gone(id, line, hangup) {
@@ -124,8 +124,8 @@ class Calls {
     const { rows, live, mine } = seats
     const rides = off.length > 0 && (await supports(ctx.callStart, 'off'))
     const dark = rides ? { off } : {}
-    if (!live.length) await call(ctx.callStart, { to, over: rows[0]?.call ?? null, key, ...dark })
-    else await call(ctx.callJoin, { call: live[0].call, to, key, ...dark })
+    if (!live.length) await call(ctx.callStart, { to, over: rows[0]?.callId ?? null, key, ...dark })
+    else await call(ctx.callJoin, { call: live[0].callId, to, key, ...dark })
     if (!rides) for (const lane of off) await call(ctx.callLane, { lane, on: false })
     if (mine?.screen) await call(ctx.callLane, { lane: 'screen', on: false })
     const held = await open(this.me[ctx.type], { id: ctx.id })
@@ -157,7 +157,14 @@ class Calls {
     const { data: was } = await get(rings, ctx.id)
     if (until <= now) return was && del(rings, ctx.id)
     const name = (await get(this.me.handles, ctx.id)).data?.name ?? null
-    const ring = { id: ctx.id, type: ctx.type, name, by: rang.by, at: rang.at, until }
+    const ring = {
+      id: ctx.id,
+      type: ctx.type,
+      name,
+      rungBy: rang.by,
+      rungAt: rang.at,
+      expiresAt: until
+    }
     if (was && Object.keys(ring).every((field) => was[field] === ring[field])) return
     await put(rings, ring)
     this._expire()
@@ -166,9 +173,9 @@ class Calls {
   async _rang(ctx) {
     const you = this.me.identity.id
     const { data: rows } = await get(ctx.participants)
-    const { data: going } = rows.length ? await get(ctx.calls, rows[0].call) : { data: null }
+    const { data: going } = rows.length ? await get(ctx.calls, rows[0].callId) : { data: null }
     const rang = going?.rung?.[you]
-    const on = (member) => rows.some((row) => row.member === member)
+    const on = (member) => rows.some((row) => row.memberId === member)
     if (!rang || you in (going.denied ?? {}) || on(you) || !on(rang.by)) return null
     return { ...rang, call: going.id }
   }
@@ -179,8 +186,8 @@ class Calls {
       const { rings } = this.me.local
       const now = this.now()
       const { data } = await get(rings)
-      for (const ring of data.filter((ring) => ring.until <= now)) await del(rings, ring.id)
-      const next = Math.min(...data.map((ring) => ring.until).filter((until) => until > now))
+      for (const ring of data.filter((ring) => ring.expiresAt <= now)) await del(rings, ring.id)
+      const next = Math.min(...data.map((ring) => ring.expiresAt).filter((until) => until > now))
       const due = next !== Infinity && !this._closed
       if (due) this._timer = setTimeout(() => this._expire(), next - now)
     })

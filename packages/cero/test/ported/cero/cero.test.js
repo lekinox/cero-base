@@ -22,6 +22,7 @@ import { epochEntries } from '@cero-base/core/database/encryption'
 import { makeMockBluetooth } from 'ble-swarm/mock.js'
 
 import {
+  STATUS,
   cero,
   put,
   set,
@@ -30,7 +31,7 @@ import {
   open,
   call,
   accept,
-  deny,
+  decline,
   rotate,
   peek
 } from '../../../src/index.js'
@@ -301,7 +302,7 @@ test('invites: a join denied as the root closes rejects with DENIED, and its row
   const { heard, again } = await closedUnder(t, CeroError.DENIED('not now'))
   t.is(heard.code, 'DENIED', 'the waiting open hears the answer')
   t.alike(await joinsOf(again), [], 'the join is over')
-  const { data } = await get(again.team, { state: 'denied' })
+  const { data } = await get(again.team, { status: STATUS.DENIED })
   t.alike(
     data.map((row) => row.reason),
     ['not now'],
@@ -616,7 +617,7 @@ test('invites: a caller waiting on a cancelled join hears CANCELLED, and its row
   const { me } = await ceroOpen(t)
   const invite = nowhere()
   const waiting = me.shared.enter('team', { invite, timeout: 0 }).catch((e) => e)
-  await waitUntil(async () => (await standing(me, invite))?.state === 'asking' || null)
+  await waitUntil(async () => (await standing(me, invite))?.status === STATUS.ASKING || null)
   const row = await standing(me, invite)
   t.is(row.invite, invite, 'the row names the invite it asks with')
   t.absent(row.encryptionKey, 'and holds no key yet')
@@ -624,7 +625,7 @@ test('invites: a caller waiting on a cancelled join hears CANCELLED, and its row
   t.alike((await get(me.topics)).data, [], 'and hears no push')
   await cero.cancel(me, invite)
   t.is((await waiting).code, 'CANCELLED')
-  t.is((await standing(me, invite)).state, 'cancelled')
+  t.is((await standing(me, invite)).status, STATUS.CANCELLED)
   t.is(
     (await open(me.team, { invite }).catch((e) => e)).code,
     'CANCELLED',
@@ -649,13 +650,13 @@ test('invites: a join reads asking until it is answered, joining once the keys a
   }
   const joining = open(joiner.me.team, { invite })
   const request = await nextRequest(room)
-  t.is((await standing(joiner.me, invite)).state, 'asking', 'asking while nobody answered')
+  t.is((await standing(joiner.me, invite)).status, STATUS.ASKING, 'asking while nobody answered')
   await accept(room, request)
   const child = await joining
-  t.is(entering.state, 'joining')
+  t.is(entering.status, STATUS.JOINING)
   t.ok(entering.encryptionKey, 'joining holds the keys')
   const row = await standing(joiner.me, invite)
-  t.is(row.state, 'in')
+  t.is(row.status, STATUS.IN)
   t.is(row.id, child.id)
   t.ok(child.database.writable)
 })
@@ -669,7 +670,7 @@ test('invites: a pending join ends when its invite expires, and says so', async 
   await waitUntil(() => errors.length || null)
   t.is(errors[0].code, 'EXPIRED', 'nobody waits, so onerror hears it')
   t.alike(await joinsOf(me), [])
-  t.is((await standing(me, invite)).state, 'expired', 'and its row reads expired')
+  t.is((await standing(me, invite)).status, STATUS.EXPIRED, 'and its row reads expired')
 })
 
 test('invites: a denial reaches the caller, or onerror once nobody waits', async (t) => {
@@ -684,18 +685,22 @@ test('invites: a denial reaches the caller, or onerror once nobody waits', async
   const asked = await invite()
   const joining = waited.me.shared.enter('team', { invite: asked, timeout: 0 }).catch((e) => e)
   const first = await nextRequest(room)
-  await deny(room, first, 'not now')
+  await decline(room, first, { reason: 'not now' })
   t.is((await joining).code, 'DENIED', 'the caller hears it')
   t.is(errors.length, 0, 'and onerror does not')
   const row = await standing(waited.me, asked)
-  t.alike([row.state, row.reason], ['denied', 'not now'], 'its row reads denied, with the reason')
+  t.alike(
+    [row.status, row.reason],
+    [STATUS.DENIED, 'not now'],
+    'its row reads denied, with the reason'
+  )
 
   // the joiner joins and leaves; the denial waits in the member's outbox for its return
   const away = await ceroOpen(t, { testnet })
   await away.me.shared.enter('team', { invite: await invite(), timeout: 1000 }).catch((e) => e)
   const second = await nextRequest(room, first)
   await away.me.close()
-  await deny(room, second, 'not now')
+  await decline(room, second, { reason: 'not now' })
 
   const back = await reopen(t, away.dir, testnet, { onerror })
   await waitUntil(() => errors.length || null)
@@ -710,16 +715,20 @@ test('invites: a promise withdrawn while the joiner waits for its seat ends its 
   const joiner = await ceroOpen(t, { testnet })
   const promised = () =>
     waitUntil(async () => (await get(room.requests)).data.find((r) => r.promised) || null)
-  const withdraw = async () => deny(room, await promised(), 'not you')
+  const withdraw = async () => decline(room, await promised(), { reason: 'not you' })
 
   const invite = await cero.invite(room)
   const err = await refusedAtClaim(t, joiner.me, joiner.me.team, invite, withdraw)
   t.is(err.code, 'DENIED', 'the caller hears it')
   t.is(err.reason, 'not you')
   t.alike(await joinsOf(joiner.me), [], 'and the join is over')
-  t.is((await get(joiner.me.team, { state: 'in' })).data.length, 0, 'in no room')
+  t.is((await get(joiner.me.team, { status: STATUS.IN })).data.length, 0, 'in no room')
   const row = await standing(joiner.me, invite)
-  t.alike([row.state, row.reason], ['denied', 'not you'], 'its row reads denied, with the reason')
+  t.alike(
+    [row.status, row.reason],
+    [STATUS.DENIED, 'not you'],
+    'its row reads denied, with the reason'
+  )
   t.absent((await get(room.members, joiner.me.id)).data, 'and no member of it')
 })
 
@@ -845,7 +854,7 @@ test('invites: a denial the joiner stopped before forgetting is handed over agai
   // a denied join is forgotten by dropping its join row: the write that drops it is the one cut
   const stopped = stall(joiner.me.device.storage, 'del', (name) => name === 'joins')
   joiner.me.shared.enter('team', { invite, timeout: 0 }).catch(() => {})
-  await deny(room, await nextRequest(room), 'not now')
+  await decline(room, await nextRequest(room), { reason: 'not now' })
   await stopped
   await joiner.me.close()
 
@@ -1724,7 +1733,9 @@ test('devices: a removed device reads nothing the root writes after its removal'
 // ─── link: a device joins by invite, no phrase ────────────────────────────
 
 const asked = (me) =>
-  waitUntil(async () => (await get(me.requests)).data.find((r) => !r.admitted) || null)
+  waitUntil(
+    async () => (await get(me.requests)).data.find((r) => r.status === STATUS.ASKING) || null
+  )
 
 // a new device linked from `from`, accepted there
 async function linkTo(t, from) {
@@ -1769,7 +1780,7 @@ test('switch with an invite: a linked device links another; a denied one hears i
 
   const invite = await cero.invite(a.me)
   const refused = ceroOpen(t, { testnet: a.testnet, invite })
-  await cero.deny(a.me, await asked(a.me), 'not mine')
+  await cero.decline(a.me, await asked(a.me), { reason: 'not mine' })
   await t.exception(refused, /DENIED/)
 })
 
@@ -1946,7 +1957,7 @@ async function accepted(t, a) {
   await t.exception(cero(dir, spec, opts), /TIMEOUT/)
   await cero.accept(a.me, await asked(a.me))
   const { id } = await waitUntil(
-    async () => (await get(a.me.requests)).data.find((r) => r.admitted) || null
+    async () => (await get(a.me.requests)).data.find((r) => r.status === STATUS.ADMITTED) || null
   )
   return { dir, id }
 }
@@ -2162,7 +2173,7 @@ test('status: a room reports its role, writability, epoch and suspension, live',
     behind: 0,
     owed: false,
     version: spec.meta.target,
-    nearby: 'off',
+    nearby: STATUS.OFF,
     topic: b4a.toHex(room.database.discoveryKey)
   }
   t.alike(await status(), expected)
@@ -2524,7 +2535,7 @@ test('switch with an invite: a denied cero.switch rejects DENIED', async (t) => 
   const a = await ceroOpen(t)
   const b = await ceroOpen(t, { testnet: a.testnet })
   const linking = cero.switch(b.me, { invite: await cero.invite(a.me) })
-  await cero.deny(a.me, await asked(a.me), 'not mine')
+  await cero.decline(a.me, await asked(a.me), { reason: 'not mine' })
   await t.exception(linking, /DENIED/)
 })
 
@@ -2557,7 +2568,7 @@ test('switch with an invite: a denied launch opens as a new identity the next ti
     invite: await cero.invite(a.me)
   })
   refused.catch(() => {})
-  await cero.deny(a.me, await asked(a.me), 'not mine')
+  await cero.decline(a.me, await asked(a.me), { reason: 'not mine' })
   await t.exception(refused, /DENIED/)
   const fresh = await cero(dir, spec, { bootstrap: a.testnet.bootstrap })
   t.teardown(() => fresh.close().catch(() => {}), { order: 1 })

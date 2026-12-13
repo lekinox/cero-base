@@ -3,7 +3,7 @@ import b4a from 'b4a'
 import fs from 'fs'
 import path from 'path'
 import FDLock from 'fd-lock'
-import { cero, peek, derive } from '../../src/index.js'
+import { STATUS, cero, peek, derive } from '../../src/index.js'
 import { Device } from '../../src/lib/device.js'
 import {
   put,
@@ -11,7 +11,7 @@ import {
   close,
   invite,
   accept,
-  deny,
+  decline,
   suspend,
   resume,
   open,
@@ -313,9 +313,9 @@ test('a device turned away hears DENIED, and leaves nothing open', async (t) => 
   const dir = await t.tmp()
   const opening = cero(dir, spec, { ...opts, invite: await invite(phone) })
   const request = await waitFor(
-    async () => (await get(phone.requests, { admitted: false })).data[0]
+    async () => (await get(phone.requests, { status: STATUS.ASKING })).data[0]
   )
-  await deny(phone, request, 'not yours')
+  await decline(phone, request, { reason: 'not yours' })
   await t.exception(opening, /DENIED/)
 
   const fresh = await cero(dir, spec, opts)
@@ -539,7 +539,7 @@ test('pairingTimeout: with no device of yours to reach, a phrase says TIMEOUT, a
   let shown = null
   const resumed = cero(dir, spec, { ...opts, onpairing: (id) => (shown = id) })
   const request = await waitFor(
-    async () => (await get(phone.requests, { admitted: false })).data[0]
+    async () => (await get(phone.requests, { status: STATUS.ASKING })).data[0]
   )
   t.is(await waitFor(() => shown), request.id, 'it shows the id your phone lists')
   await accept(phone, request)
@@ -739,7 +739,7 @@ test('switch with an invite: a second link while one waits takes its place, and 
   const laptop = await cero(await t.tmp(), spec, opts)
   const asked = (id) =>
     waitFor(async () => {
-      const { data } = await get(phone.requests, { admitted: false })
+      const { data } = await get(phone.requests, { status: STATUS.ASKING })
       return data.find((row) => !id || row.id === id)
     })
 
@@ -888,7 +888,7 @@ test('another launch of the folder while a link waits leaves the incoming identi
   await waitFor(() => shown)
 
   await t.exception(cero(dir, spec, opts), /lock/, 'in use, the folder opens nowhere else')
-  const asked = async () => (await get(phone.requests, { admitted: false })).data
+  const asked = async () => (await get(phone.requests, { status: STATUS.ASKING })).data
   await accept(phone, await waitFor(async () => (await asked()).find((row) => row.id === shown)))
   const you = await linking
   t.is(you.identity.id, phone.identity.id, 'linked')
@@ -938,7 +938,7 @@ test('link waits for the accept as long as the invite lasts, whatever the pairin
   t.teardown(() => (Pairing.join = join))
   const linking = cero.switch(laptop, { invite: await invite(phone) })
   linking.catch(() => {})
-  const asked = async () => (await get(phone.requests, { admitted: false })).data[0]
+  const asked = async () => (await get(phone.requests, { status: STATUS.ASKING })).data[0]
   await accept(phone, await waitFor(asked))
   const you = await linking
   t.is(you.identity.id, phone.identity.id, 'linked')

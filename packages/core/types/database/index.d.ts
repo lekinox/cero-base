@@ -176,7 +176,7 @@ export type HookContext = {
     }>;
     set: (ref: string | {
         name: string;
-    }, row: Record<string, unknown>) => Promise<void>;
+    }, row: Record<string, unknown>) => Promise<SingleResult>;
     del: (ref: string | {
         name: string;
     }, id?: string) => Promise<void>;
@@ -222,7 +222,7 @@ export type HookFn = (ctx: HookContext) => unknown;
  * @property {boolean} [ranked]                        On removing a member or changing her rank: whether the writer's rank alone allows it. A rule answers `'grant'` to allow what rank refuses, `false` to refuse.
  * @property {(ref: string | { name: string }, query?: string | Record<string, unknown>) => Promise<{ data: unknown }>} get
  * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<{ data: Record<string, unknown> }>} put
- * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<void>} set
+ * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<SingleResult>} set
  * @property {(ref: string | { name: string }, id?: string) => Promise<void>} del
  * @typedef {(ctx: HookContext) => unknown} HookFn
  */

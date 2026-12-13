@@ -3,6 +3,12 @@ import { cero } from '@cero-base/cero/client'
 import { useQuery } from '../hooks/use-query'
 import { Button } from './ui'
 
+const MEDIA = {
+  [cero.STATUS.CONNECTING]: 'connecting',
+  [cero.STATUS.CONNECTED]: 'no media',
+  [cero.STATUS.RECONNECTING]: 'reconnecting'
+}
+
 function Video({ stream, muted = false }) {
   const ref = useRef(null)
   useEffect(() => {
@@ -56,12 +62,12 @@ export function Call({ line, camera, names, onEnd }) {
               <Video stream={peer.stream} />
             ) : (
               <div className='w-64 h-48 bg-card rounded flex items-center justify-center text-xs text-muted'>
-                {peer.connected ? 'no media' : peer.reconnecting ? 'reconnecting' : 'connecting'}
+                {MEDIA[peer.status]}
               </div>
             )}
             {peer.screen && <Video stream={peer.screen} />}
             <span className='text-xs text-muted'>
-              {names[peer.member] || peer.member.slice(0, 8)}
+              {names[peer.memberId] || peer.memberId.slice(0, 8)}
               {peer.audio ? '' : ' · muted'}
               {peer.video ? '' : ' · camera off'}
             </span>

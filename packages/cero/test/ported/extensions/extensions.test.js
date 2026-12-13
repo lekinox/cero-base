@@ -60,13 +60,13 @@ const handleSchema = {
   }
 }
 
-const handleStatusSchema = {
+const handleTopicSchema = {
   room: {
     messages: t.collection({ text: t.string }),
-    profile: t.single({ name: t.string, status: t.string })
+    profile: t.single({ name: t.string, topic: t.string })
   }
 }
-const handleStatus = sync('handles', { fields: { status: t.string } })
+const handleTopic = sync('handles', { fields: { topic: t.string } })
 
 // avatars as files, on the profile and on a room's own profile
 const fileSchema = {
@@ -92,7 +92,7 @@ async function bytesOf(file) {
 const handleWideSchema = {
   room: {
     messages: t.collection({ text: t.string }),
-    profile: t.single({ name: t.string, status: t.string, motto: t.string })
+    profile: t.single({ name: t.string, topic: t.string, motto: t.string })
   }
 }
 
@@ -262,9 +262,11 @@ test('before hook: mutating ctx.row rewrites the stored row', async (t) => {
       c.row.text = c.row.text.toUpperCase()
     }
   })
-  const { data: submitted } = await put(me.notes, { text: 'hi' })
-  t.is(submitted.text, 'hi', 'the call returns the row it submitted')
-  const { data } = await get(me.notes, submitted.id)
+  const input = Object.freeze({ text: 'hi' })
+  const { data: written } = await put(me.notes, input)
+  t.is(input.text, 'hi', 'the submitted row stays intact')
+  const { data } = await get(me.notes, written.id)
+  t.alike(written, data, 'the write returns the row after the hook')
   t.is(data.text, 'HI', 'the hook decides what lands')
 })
 
@@ -1035,19 +1037,19 @@ test('handleSync: a joiner handles row gets named from the handle profile', asyn
 })
 
 test('handleSync: a profile wider than the mirrored set still mirrors', async (t) => {
-  const exts = [handleStatus]
+  const exts = [handleTopic]
   const me = await openCero(t, await buildSpec(t, 'his-wide', handleWideSchema, exts))
 
   const room = await open(me.room, { name: null })
-  await set(room.profile, { name: 'general', status: 'open', motto: 'be kind' })
+  await set(room.profile, { name: 'general', topic: 'open', motto: 'be kind' })
 
   const row = await waitUntil(async () => {
     const { data } = await get(me.room)
     const r = data.find((h) => h.id === room.id)
-    return r?.status === 'open' ? r : null
+    return r?.topic === 'open' ? r : null
   })
   t.is(row.name, 'general', 'name mirrored')
-  t.is(row.status, 'open', 'declared field mirrored')
+  t.is(row.topic, 'open', 'declared field mirrored')
   t.absent(row.motto, 'undeclared field not pushed onto the row')
 })
 
@@ -1160,19 +1162,19 @@ test.skip('handleSync: multiple handles are named independently', async (t) => {
 })
 
 test('handleSync: syncs custom fields', async (t) => {
-  const exts = [handleStatus]
-  const me = await openCero(t, await buildSpec(t, 'his-custom', handleStatusSchema, exts))
+  const exts = [handleTopic]
+  const me = await openCero(t, await buildSpec(t, 'his-custom', handleTopicSchema, exts))
 
   const room = await open(me.room, { name: null })
-  await set(room.profile, { name: 'general', status: 'open' })
+  await set(room.profile, { name: 'general', topic: 'open' })
 
   const row = await waitUntil(async () => {
     const { data } = await get(me.room)
     const r = data.find((h) => h.id === room.id)
-    return r?.status === 'open' ? r : null
+    return r?.topic === 'open' ? r : null
   })
   t.is(row.name, 'general', 'name still synced')
-  t.is(row.status, 'open', 'custom field synced to the handles row')
+  t.is(row.topic, 'open', 'custom field synced to the handles row')
 })
 
 // ─── disposers ──────────────────────────────────────────────────────────────

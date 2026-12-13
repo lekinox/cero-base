@@ -21,7 +21,8 @@
  *
  * @typedef {import('@cero-base/core/database').Row} Row
  * @typedef {import('@cero-base/core/database').SingleResult} SingleResult
- * @typedef {import('@cero-base/core/database').ListResult} ListResult
+ * @typedef {import('@cero-base/core/database').ListResult & { limit: number | null, offset: number }} ListResult
+ * @typedef {Record<string, unknown> & { limit?: number, offset?: number, total?: boolean, reverse?: boolean, status?: number | readonly number[] }} Query
  * @typedef {import('@cero-base/core/database').HookContext} HookContext
  */
 

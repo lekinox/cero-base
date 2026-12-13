@@ -27,7 +27,7 @@ export const schema = {
 }
 ```
 
-`room` is a child handle (its own autobee). Members + invites come from cero's builtins (`room.members`, `room.invites`). `text` is the only user field — the apply layer stamps `memberId` automatically.
+`room` is a child handle (its own autobee). Members + invites come from cero's builtins (`room.members`, `room.invites`). `text` is the only user field. Cero sets `createdBy` to the sender and `updatedBy` to the latest editor.
 
 ## Build the compiled spec
 
