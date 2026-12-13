@@ -239,6 +239,14 @@ had let in that has not taken its seat yet ends the same, unless a member accept
 `confirm` stay. Mint a new
 invite for anyone still expected.
 
+```js
+await cero.removed(room, memberId) // 'removed', 'left', or null for a member
+```
+
+`cero.removed` says whether someone is out for good, as this device has seen it: `'removed'` by
+another member, `'left'` on her own, `null` while she is a member, for one who never was, or before
+her going reached this device. Let in again, she is a member: `null`.
+
 ## Remove and rotate the key
 
 ```js

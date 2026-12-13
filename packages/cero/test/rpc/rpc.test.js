@@ -7,7 +7,7 @@ import * as verbs from '../../src/operators/index.js'
 import { makeTestnet, spec, waitFor } from '../utils.js'
 
 const { connect, put, get, set, del, watch, open, close, invite, phrase, restore, link } = client
-const { accept, leave, suspend, resume } = client
+const { accept, leave, suspend, resume, removed } = client
 const { send } = client.cero
 import { cero, peek, address } from '../../src/index.js'
 
@@ -392,6 +392,37 @@ test('from the UI: someone asks to join and is let in, and what you read is what
   await send(me, address(secret), { hi: 1 })
   await waitFor(() => got.length === 1)
   t.alike(got[0], { hi: 1 }, 'mail sent from the UI arrives')
+  await send(room, address(secret), { hi: 2 })
+  await waitFor(() => got.length === 2)
+  t.alike(got[1], { hi: 2 }, 'and from a handle there')
+  await real.close(bob)
+})
+
+test('from the UI: who is out of a handle, removed or left, and null for a member, a stranger and one let in again', async (t) => {
+  const { me, testnet } = await served(t)
+  const opts = { bootstrap: testnet.bootstrap }
+  const room = await open(me.team, { name: 'Builders' })
+  const bob = await cero(await t.tmp(), spec, opts)
+  const carol = await cero(await t.tmp(), spec, opts)
+  await real.open(bob.team, { invite: await invite(room) })
+  const hers = await real.open(carol.team, { invite: await invite(room) })
+  const [b, c] = [bob.identity.id, carol.identity.id]
+  await waitFor(async () => (await get(room.members)).data.length === 3)
+  t.alike(
+    [await removed(room, b), await removed(room, 'nobody')],
+    [null, null],
+    'a member, a stranger'
+  )
+
+  await del(room.members, b)
+  t.is(await removed(room, b), 'removed', 'one taken out')
+  await real.leave(hers)
+  await waitFor(async () => (await removed(room, c)) === 'left')
+  t.pass('one who left')
+  await real.open(bob.team, { invite: await invite(room) })
+  await waitFor(async () => (await removed(room, b)) === null)
+  t.pass('one let in again')
+  await real.close(carol)
   await real.close(bob)
 })
 

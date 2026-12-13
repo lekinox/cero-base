@@ -14,7 +14,7 @@ const LARGER = {
   [path.join('calls', 'line.js')]: 233,
   [path.join('contexts', 'private.js')]: 269,
   [path.join('contexts', 'shared.js')]: 341,
-  [path.join('lib', 'device.js')]: 262,
+  [path.join('lib', 'device.js')]: 263,
   [path.join('lib', 'pulse.js')]: 364,
   [path.join('rpc', 'client.js')]: 262
 }

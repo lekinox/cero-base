@@ -1,5 +1,7 @@
 import test from 'brittle'
+import fs from 'fs'
 import EventEmitter from 'events'
+import { fileURLToPath } from 'url'
 import { follow } from '../../src/extensions/sync.js'
 import { cero } from '../../src/index.js'
 import {
@@ -306,5 +308,15 @@ test('the extensions entry has what an extension module needs: each verb, flat a
     verbs.filter((name) => entry.cero[name] !== main[name]),
     MAIN,
     'and on cero'
+  )
+})
+
+test('the extensions entry types what a rule and a sync use: a ref, a context, a row, a hook, a line', (t) => {
+  const file = fileURLToPath(new URL('../../types/extensions/index.d.ts', import.meta.url))
+  const text = fs.readFileSync(file, 'utf8')
+  const types = ['Ref', 'Context', 'Row', 'SingleResult', 'ListResult', 'HookContext', 'Line']
+  t.alike(
+    types.filter((name) => !text.includes(`export type ${name} = `)),
+    []
   )
 })

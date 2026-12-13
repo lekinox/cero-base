@@ -3,6 +3,13 @@ import { pulse } from './pulse.js';
 import { calls } from './calls.js';
 import { t, schema } from '../lib/spec.js';
 import * as operators from '../operators/shared.js';
+export type Ref = import('../lib/types.js').Ref;
+export type Context = import('../lib/types.js').Context;
+export type Row = import('../lib/types.js').Row;
+export type SingleResult = import('../lib/types.js').SingleResult;
+export type ListResult = import('../lib/types.js').ListResult;
+export type HookContext = import('../lib/types.js').HookContext;
+export type Line = import('../calls/line.js').Line;
 export type Extension = {
     name?: string;
     /**
@@ -18,6 +25,15 @@ export type Extension = {
      */
     open?: (ctx: import('../lib/types.js').Context) => void | (() => void);
 };
+/**
+ * @typedef {import('../lib/types.js').Ref} Ref
+ * @typedef {import('../lib/types.js').Context} Context
+ * @typedef {import('../lib/types.js').Row} Row
+ * @typedef {import('../lib/types.js').SingleResult} SingleResult
+ * @typedef {import('../lib/types.js').ListResult} ListResult
+ * @typedef {import('../lib/types.js').HookContext} HookContext
+ * @typedef {import('../calls/line.js').Line} Line
+ */
 /**
  * @typedef {object} Extension
  * @property {string} [name]
@@ -60,6 +76,7 @@ declare const cero: {
     rotate: typeof import("../operators/rotate.js").rotate;
     phrase: typeof import("../operators/phrase.js").phrase;
     receive: typeof import("../operators/receive.js").receive;
+    removed: typeof import("../operators/removed.js").removed;
     send: typeof import("../operators/mail.js").send;
     inbox: typeof import("../operators/mail.js").inbox;
     dial: typeof import("../operators/calls.js").dial;

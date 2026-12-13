@@ -17,7 +17,7 @@ import { create } from '../../src/operators/create.js'
 const operators = { ...verbs, peek, address }
 const { put, set, del, call, get, watch, after, suspend, resume, close, open } = operators
 const { invite, accept, deny, revoke, cancel, leave, inbox, send, before } = operators
-const { phrase, nearby } = operators
+const { phrase, nearby, removed } = operators
 import {
   device,
   makeTestnet,
@@ -35,7 +35,7 @@ const data = ['put', 'set', 'del', 'call', 'get', 'watch', 'tx', 'supports', 'be
 const lifecycle = ['open', 'close', 'suspend', 'resume']
 const tasks = ['link', 'restore', 'leave']
 const others = [
-  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'rotate'],
+  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'rotate', 'removed'],
   ...['activate', 'nearby', 'phrase', 'peek'],
   ...['address', 'send', 'inbox', 'receive']
 ]
@@ -47,7 +47,7 @@ const built = [
   ...lines,
   ...['put', 'set', 'del', 'call', 'get', 'watch'],
   ...['open', 'close', 'suspend', 'resume'],
-  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave'],
+  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave', 'removed'],
   ...['rotate', 'activate', 'nearby', 'phrase', 'link', 'restore', 'peek'],
   ...['address', 'send', 'inbox', 'receive'],
   ...['tx', 'before', 'after', 'supports']
@@ -168,7 +168,7 @@ test('inbox: fn gets what was sealed for the address, with who sent it; anything
       return { close: () => (closed = true) }
     }
   }
-  const me = new Context('me', { device: { mail: new Mail(mailbox) }, identity })
+  const me = new Context('me', { entry: { me: { device: { mail: new Mail(mailbox) } } }, identity })
 
   const got = []
   const stop = inbox(me, secret, (data, from) => got.push({ data, from }))
@@ -186,7 +186,7 @@ test('send: what is not an address says so', async (t) => {
   const mail = new Mail({})
   const identity = new Identity()
   await identity.ready()
-  const me = new Context('me', { device: { mail }, identity })
+  const me = new Context('me', { entry: { me: { device: { mail } } }, identity })
   t.exception(() => send(me, 'not an address', 'hi'), /INVALID: 'not an address' is not an address/)
 })
 
@@ -384,6 +384,47 @@ test('a hook as the guides write it: one argument, with the reads and writes of 
   await put(team.messages, { text: 'hi' })
   const { data } = await get(team.notes, me.identity.id)
   t.is(data?.text, 'hi 1', 'the row it wrote, under who wrote the message, counting that message')
+  await close(me)
+})
+
+test('hooks: a rule on files sees a file added, as a put, and taken out; a before refuses one', async (t) => {
+  const testnet = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
+  const seen = new Set()
+  after(me.files, ({ op, name, id }) => {
+    seen.add(`${op} ${name} ${id}`)
+  })
+  const { data: file } = await put(me.files, { data: b4a.from('a'), type: 'text/plain' })
+  await del(me.files, file.id)
+  await waitFor(() => seen.size === 2)
+  t.alike([...seen], ['put files ' + file.id, 'del files ' + file.id])
+
+  before(me.files, () => false)
+  await t.exception(put(me.files, { data: b4a.from('b'), type: 'text/plain' }), /REFUSED/)
+  t.is((await get(me.files)).data.length, 0, 'nothing was added')
+  await close(me)
+})
+
+test('hooks: a rule on the files of a type reaches every shared context of it, which opens and writes', async (t) => {
+  const testnet = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
+  before(me.team.files, ({ op, row }) => op === 'del' || row.name !== 'no')
+  const team = await open(me.team, { name: 'one' })
+  const file = (name) => put(team.files, { data: b4a.from(name), type: 'text/plain', name })
+  await t.exception(file('no'), /REFUSED/)
+  t.is((await file('yes')).data.name, 'yes')
+  await close(me)
+})
+
+test('hooks: status, nearby and topics are never written, so a rule on them is INVALID', async (t) => {
+  const testnet = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
+  for (const ref of [me.status, me.nearby, me.topics, me.team.status]) {
+    t.exception(() => before(ref, () => false), /INVALID/, 'before on ' + ref.name)
+    t.exception(() => after(ref, () => {}), /INVALID/, 'after on ' + ref.name)
+  }
+  const team = await open(me.team, { name: 'one' })
+  t.ok((await get(team.status)).data, 'and a handle of the type opens')
   await close(me)
 })
 
@@ -742,6 +783,30 @@ test('taken out by an owner, your list says removed and it closes; a fresh invit
   await close(alice)
 })
 
+test('removed: one an admin took out reads removed, one who left reads left; a member, a stranger and one let in again read null', async (t) => {
+  const { alice, bob, room, opts } = await joined(t)
+  const { me: carol, ctx: hers } = await member(t, room, opts)
+  t.is(await removed(room, bob.identity.id), null, 'a member')
+  t.is(await removed(room, 'nobody'), null, 'one who never was')
+
+  await set(room.members, { id: carol.identity.id, role: 'admin' })
+  await waitFor(async () => (await get(hers.members, carol.identity.id)).data.role === 'admin')
+  await del(hers.members, bob.identity.id)
+  t.is(await removed(hers, bob.identity.id), 'removed', 'taken out by an admin')
+  await waitFor(async () => (await removed(room, bob.identity.id)) === 'removed')
+  t.pass('and so on the device of another, once it reached it')
+  await leave(hers)
+  await waitFor(async () => (await removed(room, carol.identity.id)) === 'left')
+  t.pass('gone on her own')
+
+  await open(bob.team, { invite: await invite(room) })
+  await waitFor(async () => (await removed(room, bob.identity.id)) === null)
+  t.pass('let in again, a member')
+  await close(carol)
+  await close(bob)
+  await close(alice)
+})
+
 test('rejoin: a join turned away does not hold up the next one', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
@@ -976,7 +1041,7 @@ function sealed(identity, secret, value) {
   let bytes = null
   const mailbox = { send: (to, sent) => (bytes = sent) }
   const mail = new Mail(mailbox)
-  send(new Context('me', { device: { mail }, identity }), address(secret), value)
+  send(new Context('me', { entry: { me: { device: { mail } } }, identity }), address(secret), value)
   return bytes
 }
 
@@ -985,7 +1050,8 @@ async function unsealed(secret, bytes) {
   let read = null
   let message = null
   const mailbox = { receive: (key, onmessage) => (read = onmessage) && { close() {} } }
-  inbox(new Context('me', { device: { mail: new Mail(mailbox) } }), secret, (value, from) => {
+  const me = new Context('me', { entry: { me: { device: { mail: new Mail(mailbox) } } } })
+  inbox(me, secret, (value, from) => {
     message = { value, ...from }
   })
   return (await read(bytes)) === false ? null : message

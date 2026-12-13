@@ -1044,6 +1044,7 @@ export class Database extends ReadyResource {
    */
   async getStatus() {
     this.guard()
+    while (this._rebuilding) await this._rebuilding
     const { current, seqs } = this.keyring
     return {
       writable: this.writable,
@@ -1141,7 +1142,7 @@ export class Database extends ReadyResource {
       fastForward: land ? undefined : false,
       wakeup: this.network?.wakeup || undefined,
       open: (b) => HyperDB.bee2(b, this.spec.database, { autoUpdate: true }),
-      warmup: (view) => this.dispatcher.version(view),
+      warmup: (view) => this._landable(view),
       isTrusted: this._isTrusted.bind(this),
       mostRecentTrusted: this._mostRecentTrusted.bind(this),
       apply: this._apply.bind(this),
@@ -1407,6 +1408,13 @@ export class Database extends ReadyResource {
     const built = await this.dispatcher.built(view)
     const own = [this.spec.database.versions.db, this.rules, this.version, this._skipped ?? 0]
     return built !== null && built.some((n, i) => n !== own[i])
+  }
+
+  // a view another build applied would be applied again from the log, and its head would stay ahead of that one
+  /** @private */
+  async _landable(view) {
+    if (await this._foreign(view)) throw CeroError.REFUSED('build', 'a view another build applied')
+    return this.dispatcher.version(view)
   }
 
   /** @private */

@@ -1,3 +1,4 @@
+import { CeroError } from '@cero-base/core/errors'
 import { onAbort } from '@cero-base/core/utils'
 
 /**
@@ -47,22 +48,26 @@ function after(ref, fn, opts) {
   return hook('after', ref, fn, opts)
 }
 
+// a rule runs on the database, also for files, which reads through the device
 function hook(phase, ref, fn, { signal } = {}) {
-  const { ctx, name, store, type } = ref
+  const { ctx, name, type } = ref
+  const refs = type ? ctx.device.spec.handles[type].meta.refs : ctx.database.refs
+  if (refs[name].live) throw CeroError.INVALID('no rule runs on ' + name)
   if (type) {
     const off = ctx.shared.each(type, (shared) => hook(phase, shared[name], fn))
     onAbort(signal, off)
     return off
   }
-  const { kind } = store.refs[name]
+  const { database } = ctx
+  const { kind } = refs[name]
   const writes = { action: [name], single: ['set', 'del'] }[kind] ?? ['put', 'set', 'del']
   const run = (op) =>
     fn(
       op,
-      contextOf(op, () => ctx.over({ ...op, refs: store.refs }))
+      contextOf(op, () => ctx.over({ ...op, refs }))
     )
   const mine = (op) => (kind === 'action' || op.name === name ? run(op) : undefined)
-  const offs = writes.map((each) => store[phase](each, mine))
+  const offs = writes.map((each) => database[phase](each, mine))
   const stop = () => offs.forEach((off) => off())
   const unheard = onAbort(signal, stop)
   return () => {
