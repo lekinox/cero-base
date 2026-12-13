@@ -6,6 +6,7 @@ import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
 import { struct } from '../lib/encoding.js'
+import { hasKey } from '../lib/keys.js'
 import { Identity } from '../identity/index.js'
 
 const { AutobeeEncryption } = autobeeEncryption
@@ -266,6 +267,21 @@ export class EpochAutobee extends Autobee {
     this._epochParked = false
     /** @private */
     this._epochWake = null
+  }
+
+  /**
+   * Blind Peering requests all local cores, even before the room has a trusted head.
+   * @param {{ wait?: boolean, local?: boolean, all?: boolean, recursive?: boolean, timeout?: number }} [opts]
+   * @returns {Promise<{ key: Uint8Array, writers: Uint8Array[], views: Uint8Array[] }>}
+   */
+  async cores(opts = {}) {
+    const cores = await super.cores(opts)
+    if (!opts.all || !opts.local) return cores
+    if (!hasKey(cores.writers, this.key)) cores.writers.push(this.key)
+    for (const { key } of this.views()) {
+      if (!hasKey(cores.views, key)) cores.views.push(key)
+    }
+    return cores
   }
 
   /** @returns {number} the key id new blocks are written with */

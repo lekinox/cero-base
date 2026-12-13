@@ -385,12 +385,31 @@ test('channel: leaving a topic removes its swarm discovery — no announce leak'
   t.is(a.replicator.sessions.size, 0, 'left — the session is gone, topic unannounced')
 })
 
-test('peering(): built once, refused on a closed network', async (t) => {
+test('peering(): a client first needed while suspended waits for resume', async (t) => {
   const testnet = await makeTestnet(t)
   const a = await makeNet(t, testnet)
-  t.is(a.peering(), a.peering(), 'one client per network')
+  await a.suspend()
+  const client = a.peering()
+  t.ok(client.suspended, 'mail cannot start a connection while the network sleeps')
+  await a.resume()
+  t.is(a.peering(), client, 'one client per network')
+  t.absent(client.suspended, 'resume reaches the client')
   await a.close()
+  t.ok(client.closed, 'the client closed with the network')
   t.exception(() => a.peering(), /closed/i, 'no client on a dead swarm')
+})
+
+test('leaving releases the store even if discovery fails to close', async (t) => {
+  const testnet = await makeTestnet(t)
+  const net = await makeNet(t, testnet)
+  const topic = net.join(randomTopic())
+  const { store, session } = topic.entry
+  session.destroy = async () => {
+    await session.close()
+    throw new Error('discovery failed')
+  }
+  await topic.destroy()
+  t.ok(store.closed, 'the topic released its store')
 })
 
 test('attach: a core is required', async (t) => {
