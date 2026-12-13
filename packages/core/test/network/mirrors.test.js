@@ -1,4 +1,5 @@
 import test from 'brittle'
+import b4a from 'b4a'
 
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
@@ -95,6 +96,28 @@ test('mirrors: a joiner boots from the mirror even when the writer reached it on
     return (await b.db.get('messages', row.id)).data
   })
   t.is(synced.text, 'late mirror', 'B booted the room from the mirror alone')
+})
+
+test('mirrors: an Autobee and its views use the same two mirrors without reordering the list', async (t) => {
+  const testnet = await makeTestnet(t)
+  const mirrors = await Promise.all([1, 2, 3].map(() => makeMirror(t, testnet)))
+  const before = mirrors.map((key) => b4a.toHex(key))
+  const { network, db } = await peer(t, testnet, { mirrors })
+  await db.bootstrap({ name: 'a' })
+  await db.put('messages', { text: 'kept' })
+  await waitForMirrored(db)
+
+  const peering = network.peering()
+  const picked = network.mirrorsFor(db.key).map((key) => b4a.toHex(key))
+  t.is(peering.stats.addAutobee, 2, 'both mirrors track the Autobee')
+  t.alike([...peering.blindPeers.keys()].sort(), picked.sort(), 'the views use no other mirror')
+  t.alike(
+    network.mirrors.map((key) => b4a.toHex(key)),
+    before,
+    'configuration stays in order'
+  )
+  await db.close()
+  t.is(peering.bees.size, 0, 'closing the room releases its tracker')
 })
 
 test('mirrors: absent option leaves blind peering off', async (t) => {

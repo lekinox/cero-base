@@ -83,6 +83,11 @@ function staticCheck() {
       console.log(`  ✓ ${pkg.name}`)
     }
   }
+  // Metro and Vite need the browser implementation even though Node has a builtin.
+  for (const app of ['chat-desktop', 'chat-mobile']) {
+    const pkg = readJson(join(root, 'example', app, 'package.json'))
+    if (!pkg.dependencies.events) throw new Error(app + ' needs events for ready-resource')
+  }
   if (bad) throw new Error(`${bad} package(s) import undeclared dependencies`)
 }
 

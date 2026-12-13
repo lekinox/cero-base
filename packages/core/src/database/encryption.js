@@ -9,6 +9,7 @@ import { struct } from '../lib/encoding.js'
 import { Identity } from '../identity/index.js'
 
 const { AutobeeEncryption } = autobeeEncryption
+// This literal is part of AutobeeEncryption's on-disk key derivation.
 const NS_HASH_KEY = crypto.namespace('autobase', 4)[2]
 const NS_BLOBS = crypto.namespace('cero/blobs', 1)[0]
 const derived = new WeakMap()

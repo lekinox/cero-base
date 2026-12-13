@@ -176,11 +176,7 @@ export class Inbox extends ReadyResource {
     this._discovery = this.network.join(this._dk)
     if (mirrors.length) {
       this._core = this.network.store.get({ key: this.address })
-      this.network.peering().addCoreBackground(this._core, {
-        keys: mirrors,
-        pick: mirrors.length,
-        referrer: this.address
-      })
+      this.network.peering().addCoreBackground(this._core, mirrors, { referrer: this.address })
     }
   }
 
