@@ -1,35 +1,10 @@
 import test from 'brittle'
-import { Duplex } from 'streamx'
-import createTestnet from '@hyperswarm/testnet'
-
 import { cero, put, set, get, watch, open } from '@cero-base/cero'
 import { errorMessage } from 'chat-backend/errors'
 import { serve } from '../server.js'
 import * as ui from 'chat-backend/client'
 import { spec } from '../index.js'
-
-function streamPair() {
-  let a, b
-  a = new Duplex({
-    write(data, cb) {
-      b.push(data)
-      cb(null)
-    }
-  })
-  b = new Duplex({
-    write(data, cb) {
-      a.push(data)
-      cb(null)
-    }
-  })
-  return [a, b]
-}
-
-async function makeTestnet(t) {
-  const net = await createTestnet(3)
-  t.teardown(() => net.destroy(), { order: 100 })
-  return net
-}
+import { makeTestnet, streamPair } from './helpers/index.js'
 
 async function makeChat(t, opts = {}) {
   const me = await cero(await t.tmp(), spec, opts)

@@ -4,19 +4,9 @@ React Native / Expo chat reference app built on top of [cero](../../packages/cer
 
 ## Architecture
 
-```text
-+---------------------------+        +----------------------------+
-|  React Native JS thread   |        |   Bare worklet (BareKit)   |
-|                           |        |                            |
-|   @cero-base/cero/client.cero()      | <----> |  worklets/main.js          |
-|   over BareKit.IPC        |  HRPC  |  serve() from chat-backend |
-|   src/components/*        |        |  cero + chat-backend       |
-+---------------------------+        +----------------------------+
-```
-
-- The Bare worklet owns the real cero instance: storage, hyperjoin, autobees.
-- The JS thread connects via `cero(ipc)` from the generated client over `BareKit.IPC`.
-  Every verb (`put`, `get`, `watch`, `open`, `invite`, `leave` and the rest) proxies through HRPC.
+The React Native UI imports `cero` from `chat-backend/client` and connects with `cero(ipc)`.
+The Bare worker owns storage and replication and registers the device with `isMobile: true`.
+WebRTC media stays in the UI. Call signaling and controls travel over IPC.
 
 ## Run
 
@@ -32,10 +22,26 @@ npm run ios
 npm run android
 ```
 
-The `expo-bare-kit` plugin (in `app.json`, with `metro.config.cjs`) packs the worker whenever Metro
-starts and links its runtime at prebuild: run `npx expo prebuild` again when the worker gains a
-native addon. `npm run ios` and `npm run android` first apply `patches/`, the one edit
-`react-native-webrtc` needs for calls.
+Metro bundles the worker. Expo prebuild links the Bare runtime and native addons. When either
+changes, run `npx expo prebuild` again and rebuild the app for your platform. A cached native
+build can load the UI and still fail to open the worker. Both launch commands apply the
+`react-native-webrtc` patch for calls.
+
+Run `npm test -w chat-mobile` from the repository root to exercise the worker under Bare on
+a local test network. The test queues the first RPC request alongside the storage path
+and checks setup, device registration and profile persistence after a worker restart.
+
+To check the Android UI, install the release build on a disposable emulator, create a
+test profile and put the emulator in airplane mode. Enable the on-screen keyboard.
+From the repository root, use the serial shown by `adb devices`.
+
+```sh
+npx playwright install android
+ANDROID_SERIAL=emulator-5554 node e2e/android.js
+```
+
+The test creates a room, checks that Invite is visible, sends a message with the keyboard
+open and reopens the room after a cold restart. It leaves the test data on the emulator.
 
 ## Files
 
