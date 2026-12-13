@@ -37,6 +37,7 @@ export declare class Post extends ReadyResource {
     });
     /** @private */
     private _open;
+    wait(): Promise<void>;
     /** The key of the core it travels in, once opened. */
     get key(): any;
     /** @private */

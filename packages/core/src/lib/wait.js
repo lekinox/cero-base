@@ -1,6 +1,22 @@
 import { CeroError } from './errors.js'
 
 /**
+ * Keep an operation visible to close() until it settles.
+ * @template T
+ * @param {Set<Promise<T>>} pending
+ * @param {Promise<T>} operation
+ * @returns {Promise<T>}
+ */
+export async function track(pending, operation) {
+  pending.add(operation)
+  try {
+    return await operation
+  } finally {
+    pending.delete(operation)
+  }
+}
+
+/**
  * Wait for `promise`, at most `ms`.
  *
  * @param {Promise<unknown>} promise

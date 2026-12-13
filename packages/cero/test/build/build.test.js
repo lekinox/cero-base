@@ -10,7 +10,7 @@ import { cero, put, set, get, open, t } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
 import { serve } from '../../src/rpc/server.js'
 import * as ui from '../../src/rpc/client.js'
-import { RESERVED } from '../../src/lib/reserved.js'
+import { reserved } from '../../src/lib/reserved.js'
 import { bundled } from '../../src/extensions/index.js'
 import { fields } from '../../src/build/internal.js'
 import { rpc, contract, main } from '../../src/build/schemas.js'
@@ -200,10 +200,16 @@ test('build: an app ref named like a builtin ref of its scope is refused', async
 
 test('build: a name only the root computes is free in a handle type', async (a) => {
   const text = t.collection({ text: t.string })
-  const specDir = await buildInto(a, 'ref-free', { room: { topics: text, nearby: text } })
-  const { meta } = await importSpec(specDir)
-  a.is(meta.handles.room.refs.topics.kind, 'collection')
-  a.is(meta.handles.room.refs.nearby.kind, 'collection')
+  const room = { topics: text, nearby: text, logs: text }
+  const { spec } = await importSpec(await buildInto(a, 'ref-free', { room }))
+  const { bootstrap } = await makeTestnet(a)
+  const me = await cero(await a.tmp(), spec, { bootstrap })
+  a.teardown(() => me.close(), { order: 5 })
+  const ctx = await open(me.room, { name: null })
+  for (const name of Object.keys(room)) {
+    await put(ctx[name], { id: 'one', text: name })
+    a.is((await get(ctx[name], 'one')).data.text, name)
+  }
 })
 
 test('build: passes is an app noun, free in the root and a handle type', async (a) => {
@@ -233,6 +239,15 @@ test('build: an app ref that makes one of Cero routes is refused', async (a) => 
   await refused(a, 'route-refusal', { refusal }, /'refusal' makes Cero's route 'del-refusal'/)
   const rotate = t.action({ x: t.string })
   await refused(a, 'route-rotate', { 'rotate-key': rotate }, /makes Cero's route 'rotate-key'/)
+})
+
+test('build: an action cannot reuse a stored write route in either declaration order', async (a) => {
+  const page = t.single({ title: t.string })
+  const pages = t.collection({ title: t.string })
+  const action = t.action({ value: t.string })
+  await refused(a, 'action-after', { pages, 'add-pages': action }, /route 'add-pages'/)
+  await refused(a, 'action-before', { 'set-page': action, page }, /route 'set-page'/)
+  await refused(a, 'action-room', { room: { page, 'del-page': action } }, /route 'del-page'/)
 })
 
 test('build: an action named near a route of Cero builds', async (a) => {
@@ -294,7 +309,7 @@ test('build: the members the build refuses cover every field a handle and a clie
   const pages = [client, await ui.open(client.team, { name: null }), client.local]
   for (const o of [...worker, ...pages]) {
     a.alike(
-      members(o).filter((k) => !RESERVED.includes(k)),
+      members(o).filter((k) => !reserved(k)),
       [],
       `${worker.includes(o) ? 'worker' : 'client'} ${o.constructor.name}`
     )
@@ -475,6 +490,72 @@ test('build: a field appended keeps every stored row', async (a) => {
   a.teardown(() => again.close().catch(() => {}), { order: 5 })
   const { data } = await get(again.notes, 'n1')
   a.alike([data.title, data.body, data.due], ['Groceries', 'milk', null])
+})
+
+test('build: reordering fields keeps stored data in every scope and leaves the schema untouched', async (a) => {
+  const fields = { title: t.string, body: t.string, seen: t.bool }
+  const layout = (fields) => {
+    const notes = t.collection(fields)
+    return { notes, local: { notes }, team: { notes } }
+  }
+  const first = layout(fields)
+  const next = layout({
+    priority: t.uint,
+    seen: t.bool,
+    body: t.string,
+    title: t.string,
+    tag: t.string
+  })
+  const original = structuredClone(next)
+  const { spec: before } = await importSpec(await rebuilt(a, 'order-v1', first))
+  const { spec: after } = await importSpec(await rebuilt(a, 'order-v2', first, next))
+  a.alike(next, original)
+  const { bootstrap } = await makeTestnet(a)
+  const dir = await a.tmp()
+  const me = await cero(dir, before, { bootstrap, extensions: [] })
+  const team = await cero.open(me.team, { name: 'work' })
+  const rows = []
+  for (const ctx of [me, me.local, team]) {
+    const row = { id: 'one', title: 'title ' + rows.length, body: 'body', seen: false }
+    await cero.put(ctx.notes, row)
+    rows.push((await cero.get(ctx.notes, row.id)).data)
+  }
+  await me.close()
+
+  const again = await cero(dir, after, { bootstrap, extensions: [] })
+  a.teardown(() => again.close(), { order: 5 })
+  const reopened = await cero.open(again.team, { id: team.id })
+  for (const [i, ctx] of [again, again.local, reopened].entries()) {
+    const { data } = await cero.get(ctx.notes, 'one')
+    a.alike(data, { ...rows[i], priority: 0, tag: null })
+    const updated = await cero.set(ctx.notes, { id: data.id, priority: 7, tag: 'new' })
+    a.is(updated.data.title, rows[i].title)
+    a.is(updated.data.seen, false)
+    a.is(updated.data.priority, 7)
+    a.is(updated.data.tag, 'new')
+    a.is(data.priority, 0)
+  }
+})
+
+test('build: an action named add-profile beside a single keeps its own event and fields', async (a) => {
+  const schema = {
+    'add-profile': t.action({ title: t.string }),
+    profile: t.single({ name: t.string })
+  }
+  const profile = t.single({ name: t.string, title: t.later(t.string) })
+  const { spec } = await importSpec(
+    await rebuilt(a, 'action-and-single', schema, { ...schema, profile })
+  )
+  const { bootstrap } = await makeTestnet(a)
+  const me = await cero(await a.tmp(), spec, { bootstrap, extensions: [] })
+  a.teardown(() => me.close(), { order: 5 })
+  const seen = []
+  me.database.on('apply', ({ op, name }) => seen.push([op, name]))
+  cero.hook(me['add-profile'], { after: ({ row, set }) => set(me.profile, { name: row.title }) })
+  a.absent(await cero.supports(me.profile, 'title'), 'only the single holds back title')
+  await cero.call(me['add-profile'], { title: 'Ada' })
+  a.alike(seen, [['add-profile', 'add-profile']])
+  a.is((await cero.get(me.profile)).data.name, 'Ada')
 })
 
 // a route's id is the wire format: one added later takes a free id, wherever its schema registers it,

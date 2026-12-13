@@ -45,6 +45,14 @@ test('a context that cannot says so, before anything is done', (t) => {
   t.is(me.device.bluetooth, true)
 })
 
+test('a device without a root context keeps its own data refs', (t) => {
+  const refs = { nearby: { kind: 'collection' }, topics: { kind: 'collection' } }
+  const database = { refs }
+  const ctx = new Context('local', { database, device: {} })
+  t.is(ctx.nearby.store, database)
+  t.is(ctx.topics.store, database)
+})
+
 test('a context takes its fixed resources and no other', (t) => {
   t.exception(() => new Context('me', { bluetooth: {} }), /INVALID: not a resource: bluetooth/)
 })

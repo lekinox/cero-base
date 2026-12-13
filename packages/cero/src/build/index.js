@@ -13,7 +13,7 @@ import { CeroError } from '@cero-base/core/errors'
 
 import { NS } from '../lib/constants.js'
 import { bundled, extensionsOf } from '../extensions/index.js'
-import { RESERVED } from '../lib/reserved.js'
+import { reserved } from '../lib/reserved.js'
 import * as internal from './internal.js'
 
 /**
@@ -57,25 +57,27 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
     handles[name] = child
     root[name] = { kind: 'handle', type: name }
   }
-  const main = compile(root, ns, 'main', true)
+  const main = compile(root, ns, 'main', extend, true)
   const local = compile(own || {}, ns, 'local')
-  for (const [name, child] of Object.entries(handles)) handles[name] = compile(child, ns)
+  for (const [name, child] of Object.entries(handles)) {
+    handles[name] = compile(child, ns, 'main', extend)
+  }
   const compiled = [main, ...Object.values(handles)]
-  for (const { meta } of compiled) extendBuiltins(meta.refs, extend)
 
   // a refused build leaves the spec as it was: it is written beside it and moved in whole
   const next = `${specDir}.next`
   await fs.rm(next, { recursive: true, force: true })
   if (existsSync(specDir)) await fs.cp(specDir, next, { recursive: true })
   try {
-    emit(join(next, 'main'), main, { rpc: true, extend })
+    const rpc = { types: internal.types('rpc'), commands: internal.commands(ns) }
+    emit(join(next, 'main'), main, rpc)
     emit(join(next, 'local'), local)
     for (const [name, handle] of Object.entries(handles)) {
-      emit(join(next, 'handles', name), handle, { extend })
+      emit(join(next, 'handles', name), handle)
     }
 
     const dirs = ['main', ...Object.keys(handles).map((n) => join('handles', n))]
-    const { version, start, target, dated, shape } = await contract(next, dirs, compiled, extend)
+    const { version, start, target, dated, shape } = await contract(next, dirs, compiled)
     // what a write means to Cero: a view applied under older rules applies its log again
     const rules = internal.contract.version
     const app = { version, rules, start, target }
@@ -84,8 +86,7 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
       meta.handles[type] = { ...handles[type].meta, type, ...app, ...dated[i + 1] }
     }
 
-    const rpc = [internal.types('rpc'), internal.commands(ns)]
-    meta.signature = digest([shape, local.types, rpc, meta])
+    meta.signature = digest([shape, local.types, [rpc.types, rpc.commands], meta])
     await fs.writeFile(join(next, 'client.js'), clientModule(meta))
     await fs.writeFile(join(next, 'worker.js'), workerModule)
     const entry = wireModule(meta, Object.keys(handles), from, extensions)
@@ -154,23 +155,15 @@ function isPlainHandle(v) {
   return v && typeof v === 'object' && typeof v.kind !== 'string' && !v.prim
 }
 
-function compile(root, ns, scope = 'main', top = false) {
-  const ctx = {
-    types: [],
-    collections: [],
-    dispatches: [],
-    indexes: [],
-    things: [],
-    meta: { ns, refs: internal.refs(ns, scope) },
-    ns,
-    scope,
-    taken: internal.reserved(ns, scope, top)
-  }
+function compile(root, ns, scope, extend = {}, top = false) {
+  const { refs, computed, keys, ...ctx } = internal.builtins(ns, scope, top, extend)
+  ctx.meta = { ns, refs }
+  ctx.definitions = root
 
   for (const [name, node] of Object.entries(root)) {
     if (!node.kind || node.kind === 'extend') continue
     if (ctx.taken.refs.has(name)) throw CeroError.INVALID(`'${name}' is a builtin ref, rename it`)
-    if (name.startsWith('_') || RESERVED.includes(name)) {
+    if (reserved(name)) {
       throw CeroError.INVALID(`'${name}' is taken by the handle or the client, rename it`)
     }
     if (node.kind === 'handle') {
@@ -179,22 +172,15 @@ function compile(root, ns, scope = 'main', top = false) {
           `'${name}' is not a handle name: a letter, then letters, digits or _; rename it`
         )
       }
-      ctx.meta.refs[name] = { kind: 'handle', type: node.type || name, schema: `@${ns}/handle` }
+      refs[name] = { kind: 'handle', type: node.type || name, schema: `@${ns}/handle` }
       continue
     }
     register(name, node, ctx)
   }
 
-  if (scope === 'main') Object.assign(ctx.meta.refs, internal.live(ns, top))
-
+  Object.assign(refs, computed)
+  ctx.indexes.push(...keys)
   return ctx
-}
-
-// a field a builtin gains through t.extend is declared like its own
-function extendBuiltins(refs, extend) {
-  for (const [name, { type }] of Object.entries(internal.DEFS.main)) {
-    if (extend[type]) internal.declare(refs[name], extend[type])
-  }
 }
 
 const LATER_HINT = 't.later holds back a field, a collection, a single or an action'
@@ -203,18 +189,22 @@ const written = (field, name) => `'${field}' in '${name}' is a field Cero writes
 
 function register(name, node, ctx) {
   const fqn = `@${ctx.ns}/${name}`
-  const routes = node.kind === 'action' ? [name] : ['add', 'set', 'del'].map((v) => `${v}-${name}`)
-  const route = routes.find((r) => ctx.taken.routes.has(r))
-  if (route) throw CeroError.INVALID(`'${name}' makes Cero's route '${route}', rename it`)
-  if (ctx.taken.types.has(name)) throw CeroError.INVALID(`'${name}' is a builtin type, rename it`)
-  const names = Object.keys(node.fields)
-  const marked = names.filter((field) => node.fields[field].later)
-  const held = node.later ? `'${name}'` : marked.length > 0 && `'${marked[0]}' in '${name}'`
-  if (ctx.scope === 'local' && held) {
-    throw CeroError.INVALID(`${held} is local: t.later holds back what a database shares`)
-  }
-  ctx.things.push({ name, type: fqn, fields: names, later: node.later === true, marked })
   const { kind, indexes } = node
+  if (ctx.scope === 'main') {
+    for (const route of internal.routes(ctx.ns, name, kind)) {
+      if (ctx.taken.routes.has(route.name)) {
+        throw CeroError.INVALID(`'${name}' makes Cero's route '${route.name}', rename it`)
+      }
+      ctx.taken.routes.add(route.name)
+      ctx.dispatches.push(route)
+    }
+  }
+  if (ctx.taken.types.has(name)) throw CeroError.INVALID(`'${name}' is a builtin type, rename it`)
+  if (ctx.scope === 'local') {
+    const marked = Object.keys(node.fields).find((field) => node.fields[field].later)
+    const held = node.later ? `'${name}'` : marked && `'${marked}' in '${name}'`
+    if (held) throw CeroError.INVALID(`${held} is local: t.later holds back what a database shares`)
+  }
   const collection = kind === 'collection'
   const authored = collection && ctx.scope === 'main'
   if (!collection && kind !== 'single' && kind !== 'action') return
@@ -230,29 +220,18 @@ function register(name, node, ctx) {
   ctx.types.push({ name, compact: false, fields })
   const ref = { kind, path: [name], schema: fqn }
   ctx.meta.refs[name] = ref
-  if (kind === 'action') {
-    if (node.push) ref.push = true
-    ctx.dispatches.push({ name, requestType: fqn })
-    return
-  }
-
-  internal.declare(ref, node.fields)
+  if (kind !== 'action') internal.declare(ref, node.fields)
   if (collection) {
     ref.fields = fields.map((field) => field.name)
     ref.authored = authored
     if (node.own) ref.own = true
   }
   if (node.push) ref.push = true
-  ctx.collections.push({ name, schema: fqn, key: collection ? ['id'] : [] })
-  if (collection) ctx.dispatches.push({ name: `add-${name}`, requestType: fqn })
-  ctx.dispatches.push({ name: `set-${name}`, requestType: fqn })
-  ctx.dispatches.push({ name: `del-${name}`, requestType: `@${ctx.ns}/del-by-id` })
+  if (kind === 'action') return
+  ctx.tables.push({ name, schema: fqn, key: collection ? ['id'] : [] })
   if (!collection) return
-
   if (indexes) ref.indexes = indexes
-  for (const [index, key] of Object.entries(indexes || {})) {
-    ctx.indexes.push({ name: `${name}-${index}`, collection: fqn, key })
-  }
+  ctx.indexes.push(...internal.indexes(ctx.ns, name, indexes))
   // The implicit index lets main collections push reverse and limit down to the database.
   if (ctx.scope === 'main' && !indexes?.index) {
     ctx.indexes.push({ name: `${name}-index`, collection: fqn, key: ['index'] })
@@ -261,7 +240,7 @@ function register(name, node, ctx) {
 }
 
 // Only stored data and write rules change the app's contract. RPC has its own signature.
-async function contract(specDir, dirs, compiled, extend) {
+async function contract(specDir, dirs, compiled) {
   const file = join(specDir, 'contract.json')
   const kept = existsSync(file) ? JSON.parse(await fs.readFile(file, 'utf-8')) : null
   // apply reads own from the reader's spec, so a collection keeps the one it shipped with
@@ -317,7 +296,7 @@ async function contract(specDir, dirs, compiled, extend) {
   })
 
   const target = aim(
-    dirs.flatMap((dir, i) => declared(compiled[i], extend, dated[i].since.types)),
+    dirs.flatMap((dir, i) => declared(compiled[i], dated[i].since.types)),
     Math.max(kept?.target ?? start, floor),
     version
   )
@@ -339,29 +318,17 @@ function routeOf({ kind, path, verb }, ns) {
 }
 
 // every thing the app declares in a directory, with its since and whether t.later holds it back
-function declared({ things, meta }, extend, types) {
+function declared({ definitions, meta, extend }, types) {
   const out = []
-  for (const { name, type, fields, later, marked } of things) {
-    out.push({ label: `'${name}'`, since: meta.refs[name].since, mark: later, held: later })
-    for (const f of fields) {
-      const mark = marked.includes(f)
-      out.push({ label: `'${f}' in '${name}'`, since: types[type][f], mark, held: later || mark })
-    }
-  }
-  // a handle type cannot be held: what it brings turns on with it
   for (const [name, ref] of Object.entries(meta.refs)) {
-    if (ref.kind === 'handle') out.push({ label: `'${name}'`, since: ref.since, mark: false })
-  }
-  for (const [type, fields] of Object.entries(extend)) {
-    const ref = Object.keys(internal.DEFS.main).find((k) => internal.DEFS.main[k].type === type)
-    for (const [f, m] of Object.entries(fields)) {
-      const mark = m.later === true
-      out.push({
-        label: `'${f}' in '${ref}'`,
-        since: types[`@${meta.ns}/${type}`][f],
-        mark,
-        held: mark
-      })
+    const node = definitions[name]
+    const held = node?.later === true
+    if (node) out.push({ label: `'${name}'`, since: ref.since, mark: held, held })
+    const fields = ref.internal ? extend[ref.verb] : node?.fields
+    for (const [field, def] of Object.entries(fields ?? {})) {
+      const mark = def.later === true
+      const since = types[ref.schema][field]
+      out.push({ label: `'${field}' in '${name}'`, since, mark, held: held || mark })
     }
   }
   return out
@@ -413,43 +380,37 @@ async function shapeOf(dir) {
   }
 }
 
-function emit(dir, { ns, scope, types, collections, dispatches, indexes }, { rpc, extend } = {}) {
+function emit(dir, { ns, scope, builtins, types, tables, dispatches, indexes }, rpc) {
   const schemaDir = join(dir, 'schema')
   const dbDir = join(dir, 'db')
-  const main = scope === 'main'
-  const tables = [...internal.collections(ns, scope), ...collections]
-  const routes = main ? [...internal.dispatches(ns), ...dispatches] : []
   const stored = new Set(tables.map((table) => table.schema))
-  for (const route of routes) stored.add(route.requestType)
+  for (const route of dispatches) stored.add(route.requestType)
 
   const s = Hyperschema.from(schemaDir)
   const sns = s.namespace(ns)
   const keep = slots(schemaDir, ns, stored)
-  for (const desc of internal.types(scope, extend)) sns.register(keep(desc))
-  for (const desc of types) sns.register(keep(desc))
-  if (rpc) for (const desc of internal.types('rpc')) sns.register(keep(desc))
+  for (const desc of [...builtins, ...types, ...(rpc?.types ?? [])]) sns.register(keep(desc))
   Hyperschema.toDisk(s, schemaDir, { esm: true })
 
   const db = HyperdbBuilder.from(schemaDir, dbDir)
   const dns = db.namespace(ns)
   for (const desc of tables) dns.collections.register(desc)
   for (const desc of indexes) dns.indexes.register(desc)
-  for (const desc of internal.indexes(ns, scope)) dns.indexes.register(desc)
   HyperdbBuilder.toDisk(db, dbDir, { esm: true })
-  if (!main) return
+  if (scope === 'local') return
 
   const dispatchDir = join(dir, 'dispatch')
   const d = Hyperdispatch.from(schemaDir, dispatchDir)
   const xns = d.namespace(ns)
-  const numbered = routeIds(dispatchDir, ns, routes)
-  for (const desc of routes) xns.register(numbered(desc))
+  const numbered = routeIds(dispatchDir, ns, dispatches)
+  for (const desc of dispatches) xns.register(numbered(desc))
   Hyperdispatch.toDisk(d, dispatchDir, { esm: true })
 
   if (rpc) {
     const rpcDir = join(dir, 'rpc')
     const r = HRPCBuilder.from(schemaDir, rpcDir)
     const rns = r.namespace(ns)
-    for (const desc of internal.commands(ns)) rns.register(desc)
+    for (const desc of rpc.commands) rns.register(desc)
     HRPCBuilder.toDisk(r, rpcDir, { esm: true })
   }
 }
@@ -489,45 +450,39 @@ function slots(schemaDir, ns, stored) {
   return (desc) => {
     const names = had.get(desc.name)
     if (!names || !desc.fields) return desc
-    const lost = (n) => !desc.fields.some((f) => f.name === n)
+    const fields = new Map(desc.fields.map((f) => [f.name, f]))
     const kept = stored.has(`@${ns}/${desc.name}`)
-    const gone = kept && names.find(lost)
-    if (gone) {
-      throw CeroError.INVALID(
-        `'${gone}' was removed from '${desc.name}': fields are stored by position`
-      )
+    const ordered = []
+    for (const name of names) {
+      if (fields.has(name)) ordered.push(fields.get(name))
+      else if (kept) {
+        throw CeroError.INVALID(
+          `'${name}' was removed from '${desc.name}': fields are stored by position`
+        )
+      }
+      fields.delete(name)
     }
-    // a required field is stored with no sign of its absence: a row written before it would not decode
-    const late = kept && desc.fields.find((f) => f.required && !names.includes(f.name))
+    // A required field has no absence marker, so an older row could not be decoded.
+    const added = [...fields.values()]
+    const late = kept && added.find((f) => f.required)
     if (late) {
       throw CeroError.INVALID(
         `'${late.name}' on '${desc.name}' is required, and rows stored before it lack it: add it without required`
       )
     }
-    const at = (f) => (names.includes(f.name) ? names.indexOf(f.name) : names.length)
-    return { ...desc, fields: desc.fields.toSorted((a, b) => at(a) - at(b)) }
+    return { ...desc, fields: ordered.concat(added) }
   }
 }
 
-const IMPORTS = {
-  database: (n) => `import ${n}Database from './handles/${n}/db/index.js'`,
-  dispatch: (n) => `import * as ${n}Dispatch from './handles/${n}/dispatch/index.js'`,
-  schema: (n) => `import * as ${n}Schema from './handles/${n}/schema/index.js'`
+function imports(name) {
+  const dir = `./handles/${name}`
+  return `import ${name}Database from '${dir}/db/index.js'
+import * as ${name}Dispatch from '${dir}/dispatch/index.js'
+import * as ${name}Schema from '${dir}/schema/index.js'`
 }
 
-const cap = (s) => s[0].toUpperCase() + s.slice(1)
-
-function handleImports(names, kinds) {
-  return names.flatMap((n) => kinds.map((k) => IMPORTS[k](n))).join('\n')
-}
-
-function handleEntries(names, kinds) {
-  return names
-    .map((n) => {
-      const parts = kinds.map((k) => `${k}: ${n}${cap(k)}`).join(', ')
-      return `    ${n}: { ${parts}, meta: meta.handles.${n} }`
-    })
-    .join(',\n')
+function handle(name) {
+  return `    ${name}: { database: ${name}Database, dispatch: ${name}Dispatch, schema: ${name}Schema, meta: meta.handles.${name} }`
 }
 
 // the spec carries the list cero() runs, so every process runs the same one; a list of objects
@@ -575,7 +530,6 @@ export const cero = Object.assign(launch, client.cero, { peek: (ipc) => client.c
 }
 
 function wireModule(meta, names, from, list) {
-  const kinds = ['database', 'dispatch', 'schema']
   return `// autogenerated by cero/build
 import database from './main/db/index.js'
 import * as dispatch from './main/dispatch/index.js'
@@ -583,7 +537,7 @@ import * as schema from './main/schema/index.js'
 import rpc from './main/rpc/index.js'
 import localDatabase from './local/db/index.js'
 import * as localSchema from './local/schema/index.js'
-${handleImports(names, kinds)}
+${names.map(imports).join('\n')}
 ${named(from, list)}
 
 export const meta = ${JSON.stringify(meta, null, 2)}
@@ -597,7 +551,7 @@ export const spec = {
   meta,
   extensions,
   handles: {
-${handleEntries(names, kinds)}
+${names.map(handle).join(',\n')}
   }
 }
 `

@@ -8,9 +8,7 @@ import { CeroError } from '@cero-base/core'
 import { sameBytes } from '@cero-base/core/utils'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import { get, set, del } from '../operators/crud.js'
-import { open } from '../operators/open.js'
-import { close } from '../operators/close.js'
-import { activate } from '../operators/activate.js'
+import { open, close, activate } from '../operators/context.js'
 import {
   PULSE_NAMESPACE,
   STATUS,

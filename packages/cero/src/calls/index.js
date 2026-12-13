@@ -1,11 +1,10 @@
 import hid from 'hypercore-id-encoding'
 import { CeroError } from '@cero-base/core/errors'
 import { inTurn } from '@cero-base/core/utils'
-import { Line, ghost } from './line.js'
+import { Line } from './line.js'
 import { muted } from './lanes.js'
 import { call, del, get, put } from '../operators/crud.js'
-import { close } from '../operators/close.js'
-import { open } from '../operators/open.js'
+import { open, close } from '../operators/context.js'
 import { CALL_DURATIONS } from '../lib/constants.js'
 import { within } from '../lib/wait.js'
 
@@ -118,9 +117,9 @@ class Calls {
     const device = hid.encode(ctx.database.writerKey)
     const keyPair = await ctx.database.store.createKeyPair('cero/call/' + ctx.id)
     const key = hid.encode(keyPair.publicKey)
-    let seats = await this._seats(ctx, device)
+    let seats = await this.seats(ctx, device)
     const alone = seats.mine && !seats.live.length
-    if (alone) seats = await call(ctx.callLeave).then(() => this._seats(ctx, device))
+    if (alone) seats = await call(ctx.callLeave).then(() => this.seats(ctx, device))
     const { rows, live, mine } = seats
     if (!live.length) await call(ctx.callStart, { to, over: rows[0]?.callId ?? null, key, off })
     else await call(ctx.callJoin, { call: live[0].callId, to, key, off })
@@ -129,10 +128,10 @@ class Calls {
     return new Line(this, held, device, stream, keyPair)
   }
 
-  async _seats(ctx, device) {
+  async seats(ctx, device) {
     const { data: rows } = await get(ctx.participants)
-    const now = this.now()
-    const live = rows.filter((row) => row.id !== device && !ghost(row, now))
+    const fresh = this.now() - CALL_DURATIONS.ghost
+    const live = rows.filter((row) => row.id !== device && row.seenAt > fresh)
     return { rows, live, mine: rows.find((row) => row.id === device) }
   }
 

@@ -150,6 +150,9 @@ test('hook validates both rules before installing either and removes both togeth
   const before = ({ row }) => row.text !== 'blocked'
   t.exception(() => cero.hook(me.messages, {}), /INVALID/)
   t.exception(() => cero.hook(me.messages, { before, after: true }), /INVALID/)
+  for (const ref of [me.local.tasks, me.logs, me.team, me.team.status]) {
+    t.exception(() => cero.hook(ref, { before }), /INVALID/)
+  }
   await cero.put(me.messages, { id: 'first', text: 'blocked' })
   const off = cero.hook(me.messages, {
     before,

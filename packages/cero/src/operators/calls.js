@@ -1,6 +1,6 @@
 import { CeroError } from '@cero-base/core/errors'
 import { isOptions } from '@cero-base/core/utils'
-import { reason } from './decline.js'
+import { reason } from './invite.js'
 import { CALL_LANES } from '../lib/constants.js'
 import { Lanes, media } from '../calls/lanes.js'
 

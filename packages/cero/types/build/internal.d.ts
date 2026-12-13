@@ -73,16 +73,8 @@ export declare const DEFS: {
         };
     };
 };
-export declare const BASE: {
-    name: string;
-    type: string;
-    required: boolean;
-}[];
-export declare const ACTORS: {
-    name: string;
-    type: string;
-    required: boolean;
-}[];
+export declare const BASE: Column[];
+export declare const ACTORS: Column[];
 export type RefInfo = import('../lib/spec.js').RefInfo;
 export type FieldType = {
     prim: string;
@@ -95,17 +87,6 @@ export type Column = {
     required: boolean;
     array?: boolean;
 };
-/**
- * @typedef {import('../lib/spec.js').RefInfo} RefInfo
- * @typedef {{ prim: string, required?: boolean, array?: boolean }} FieldType  A `t` field.
- * @typedef {{ name: string, type: string, required: boolean, array?: boolean }} Column
- */
-/**
- * @param {string} ns
- * @param {boolean} root
- * @returns {Record<string, RefInfo>}
- */
-export declare function live(ns: string, root: boolean): Record<string, RefInfo>;
 /**
  * @param {Record<string, FieldType>} map
  * @returns {Column[]}
@@ -122,62 +103,39 @@ export declare function types(scope: 'main' | 'local' | 'rpc', extend?: Record<s
     fields: Column[];
 }>;
 /**
- * @param {string} ns
- * @param {'main' | 'local'} scope
- * @returns {Record<string, RefInfo & { path: string[] }>}
- */
-export declare function refs(ns: string, scope: 'main' | 'local'): Record<string, RefInfo & {
-    path: string[];
-}>;
-/**
- * Add `fields` to a ref: file ones resolve on read, required ones the RPC client fills on a set.
+ * File fields resolve on read. Required fields are checked on write.
  *
  * @param {RefInfo} ref
  * @param {Record<string, FieldType>} fields
- * @returns {RefInfo}
  */
-export declare function declare(ref: RefInfo, fields: Record<string, FieldType>): RefInfo;
-/**
- * @param {string} ns
- * @param {'main' | 'local'} scope
- * @returns {Array<{ name: string, schema: string, key: string[] }>}
- */
-export declare function collections(ns: string, scope: 'main' | 'local'): Array<{
-    name: string;
-    schema: string;
-    key: string[];
-}>;
-/**
- * @param {string} ns
- * @param {'main' | 'local'} scope
- * @returns {Array<{ name: string, collection: string, key: string[] }>}
- */
-export declare function indexes(ns: string, scope: 'main' | 'local'): Array<{
+export declare function declare(ref: RefInfo, fields: Record<string, FieldType>): void;
+export declare function routes(ns: any, name: any, kind: any): any[];
+export declare function indexes(ns: any, name: any, keys?: {}): {
     name: string;
     collection: string;
-    key: string[];
-}>;
-/**
- * @param {string} ns
- * @returns {Array<{ name: string, requestType: string }>}
- */
-export declare function dispatches(ns: string): Array<{
-    name: string;
-    requestType: string;
-}>;
-/**
- * The names Cero takes in a scope, which an app ref would shadow: its refs and collections, its
- * types and its routes.
- *
- * @param {string} ns
- * @param {'main' | 'local'} scope
- * @param {boolean} root
- * @returns {{ refs: Set<string>, types: Set<string>, routes: Set<string> }}
- */
-export declare function reserved(ns: string, scope: 'main' | 'local', root: boolean): {
-    refs: Set<string>;
-    types: Set<string>;
-    routes: Set<string>;
+    key: any;
+}[];
+export declare function builtins(ns: any, scope: any, root: any, extend: any): {
+    ns: any;
+    scope: any;
+    extend: any;
+    refs: {};
+    computed: Record<string, import("../lib/spec.js").RefInfo>;
+    tables: any[];
+    keys: any[];
+    dispatches: any[];
+    taken: {
+        refs: Set<any>;
+        types: Set<string>;
+        routes: Set<any>;
+    };
+    builtins: {
+        name: string;
+        compact: boolean;
+        fields: Column[];
+    }[];
+    types: any[];
+    indexes: any[];
 };
 /**
  * @param {string} ns

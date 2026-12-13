@@ -34,14 +34,16 @@ class Context extends ReadyResource {
       if (resource != null) this._resources[name] = resource
     }
     if (!resources.database) return
+    const { entry } = this._resources
+    const root = entry?.me === this
     for (const [name, ref] of Object.entries(refs(this, resources.database))) {
       const taken = RESOURCES.includes(name) ? name in this._resources : name in this
       if (taken) throw CeroError.INVALID('table name taken: ' + name)
-      if (name === 'status' && this._resources.entry) ref.store = status(this)
-      if (name === 'files' && this._resources.entry) this._stopWith((ref.store = new Files(this)))
-      if (name === 'topics') ref.store = new Topics(this)
-      if (name === 'logs' && this._resources.device) ref.store = this.device.logs
-      if (name === 'nearby' && this._resources.entry) ref.store = new Nearby(this)
+      if (entry && name === 'status') ref.store = status(this)
+      if (entry && name === 'files') this._stopWith((ref.store = new Files(this)))
+      if (root && name === 'topics') ref.store = new Topics(this)
+      if (root && name === 'logs') ref.store = this.device.logs
+      if (root && name === 'nearby') ref.store = new Nearby(this)
       Object.defineProperty(this, name, { value: ref })
     }
   }

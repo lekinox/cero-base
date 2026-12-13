@@ -22,6 +22,27 @@ async function bytes(url) {
   return res.status === 200 ? b4a.from(await res.arrayBuffer()) : null
 }
 
+test('files: a hook on a room type can refuse writes and use other rows in the same transaction', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap })
+  t.teardown(() => close(me), { order: 5 })
+  const off = cero.hook(me.team.files, {
+    before: ({ op, row }) => op !== 'put' || row.name !== 'blocked',
+    after: ({ op, row }, ctx) => op === 'put' && put(ctx.notes, { id: row.id, text: row.name })
+  })
+  const team = await open(me.team, { name: null })
+  const file = { data: b4a.from('content'), type: 'text/plain', name: 'blocked' }
+  await t.exception(put(team.files, file), /REFUSED/)
+  t.alike((await get(team.files)).data, [])
+  t.alike((await get(team.notes)).data, [])
+  const { data } = await put(team.files, { ...file, name: 'allowed' })
+  t.is((await get(team.notes, data.id)).data.text, 'allowed')
+  t.is(data.memberId, me.id)
+  off()
+  const saved = await put(team.files, file)
+  t.is((await get(team.notes, saved.data.id)).data, null)
+})
+
 test('files: put keeps the bytes and gives back the file, with a url served on this device; get and watch read it', async (t) => {
   const testnet = await makeTestnet(t)
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })

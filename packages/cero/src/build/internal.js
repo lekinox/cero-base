@@ -1,5 +1,6 @@
 import { CeroError } from '@cero-base/core/errors'
 import { COUNTERS, EPOCHS, REMOVALS, REFUSALS, SPENT, ASKS, PASSES } from '../lib/constants.js'
+import { t } from '../lib/spec.js'
 import * as schemas from './schemas.js'
 
 // internal refs by scope; kind defaults to collection
@@ -32,25 +33,26 @@ export const DEFS = {
   }
 }
 
-// the fields Cero writes on every collection row, ahead of the app's
-export const BASE = [
-  { name: 'id', type: 'string', required: true },
-  { name: 'index', type: 'uint', required: false },
-  { name: 'createdAt', type: 'int', required: false },
-  { name: 'updatedAt', type: 'int', required: false }
-]
+// a DSL primitive is its hyperdb column type, except bytes (a buffer) and file (an id string)
+const COLUMN = { bytes: 'buffer', file: 'string' }
 
-export const ACTORS = [
-  { name: 'createdBy', type: 'string', required: false },
-  { name: 'updatedBy', type: 'string', required: false }
-]
+export const BASE = fields({
+  id: t.required(t.string),
+  index: t.uint,
+  createdAt: t.int,
+  updatedAt: t.int
+})
+export const ACTORS = fields({ createdBy: t.string, updatedBy: t.string })
 
-// computed on the device, never stored: `get` and `watch` read them like any other ref
-const LIVE = {
-  status: { type: 'status', kind: 'single' },
-  nearby: { type: 'peer', root: true },
-  logs: { type: 'log', root: true },
-  topics: { type: 'topic', root: true }
+// These tables have no public refs.
+const PRIVATE = {
+  [COUNTERS]: { type: 'counter', key: ['name'] },
+  [EPOCHS]: { type: 'epoch', key: ['epoch'] },
+  [REMOVALS]: { type: 'removal' },
+  [REFUSALS]: { type: 'refusal' },
+  [SPENT]: { type: 'spent' },
+  [ASKS]: { type: 'owed' },
+  [PASSES]: { type: 'pass' }
 }
 
 /**
@@ -64,22 +66,17 @@ const LIVE = {
  * @param {boolean} root
  * @returns {Record<string, RefInfo>}
  */
-export function live(ns, root) {
-  const out = {}
-  for (const [name, def] of Object.entries(LIVE)) {
-    if (def.root && !root) continue
-    out[name] = {
-      kind: def.kind || 'collection',
-      internal: true,
-      live: true,
-      schema: `@${ns}/${def.type}`
-    }
-  }
+function live(ns, root) {
+  const ref = (type, kind = 'collection') => ({
+    kind,
+    internal: true,
+    live: true,
+    schema: `@${ns}/${type}`
+  })
+  const out = { status: ref('status', 'single') }
+  if (root) Object.assign(out, { nearby: ref('peer'), logs: ref('log'), topics: ref('topic') })
   return out
 }
-
-// a DSL primitive is its hyperdb column type, except bytes (a buffer) and file (an id string)
-const COLUMN = { bytes: 'buffer', file: 'string' }
 
 /**
  * @param {Record<string, FieldType>} map
@@ -116,127 +113,109 @@ export function types(scope, extend = {}) {
 }
 
 /**
- * @param {string} ns
- * @param {'main' | 'local'} scope
- * @returns {Record<string, RefInfo & { path: string[] }>}
- */
-export function refs(ns, scope) {
-  return Object.fromEntries(
-    Object.entries(DEFS[scope]).map(([name, def]) => [
-      name,
-      {
-        kind: def.kind || 'collection',
-        path: [name],
-        internal: true,
-        ...(scope === 'main' && declare({ verb: def.type }, schemas.main[def.type])),
-        ...(def.indexes && { indexes: def.indexes }),
-        schema: `@${ns}/${def.type}`
-      }
-    ])
-  )
-}
-
-/**
- * Add `fields` to a ref: file ones resolve on read, required ones the RPC client fills on a set.
+ * File fields resolve on read. Required fields are checked on write.
  *
  * @param {RefInfo} ref
  * @param {Record<string, FieldType>} fields
- * @returns {RefInfo}
  */
 export function declare(ref, fields) {
-  ref.fields = [...(ref.fields ?? []), ...Object.keys(fields)]
+  ref.fields ??= []
   for (const [name, m] of Object.entries(fields)) {
-    if (m.prim === 'file') ref.files = [...(ref.files ?? []), name]
-    if (m.required) ref.required = { ...ref.required, [name]: m.prim }
+    ref.fields.push(name)
+    if (m.prim === 'file') (ref.files ??= []).push(name)
+    if (m.required) (ref.required ??= Object.create(null))[name] = m.prim
   }
-  return ref
 }
 
-/**
- * @param {string} ns
- * @param {'main' | 'local'} scope
- * @returns {Array<{ name: string, schema: string, key: string[] }>}
- */
-export function collections(ns, scope) {
-  const out = Object.entries(DEFS[scope]).map(([name, def]) => ({
-    name,
-    schema: `@${ns}/${def.type}`,
-    key: def.kind === 'single' ? [] : ['id']
-  }))
-  if (scope === 'main') {
-    out.push({ name: COUNTERS, schema: `@${ns}/counter`, key: ['name'] })
-    out.push({ name: EPOCHS, schema: `@${ns}/epoch`, key: ['epoch'] })
-    out.push({ name: REMOVALS, schema: `@${ns}/removal`, key: ['id'] })
-    out.push({ name: REFUSALS, schema: `@${ns}/refusal`, key: ['id'] })
-    out.push({ name: SPENT, schema: `@${ns}/spent`, key: ['id'] })
-    out.push({ name: ASKS, schema: `@${ns}/owed`, key: ['id'] })
-    out.push({ name: PASSES, schema: `@${ns}/pass`, key: ['id'] })
-  }
+const ROUTES = {
+  join: 'join',
+  accept: 'accept',
+  deny: 'deny',
+  'rotate-key': 'epoch',
+  'del-refusal': 'del-by-id',
+  upgrade: 'upgrade',
+  revoke: 'revoke',
+  'ask-key': 'owed',
+  'del-owed': 'del-by-id',
+  'cancel-join': 'del-by-id',
+  'add-pass': 'pass',
+  'del-pass': 'del-by-id'
+}
+
+export function routes(ns, name, kind) {
+  const requestType = `@${ns}/${name}`
+  if (kind === 'action') return [{ name, requestType }]
+  const out = []
+  if (kind === 'collection') out.push({ name: `add-${name}`, requestType })
+  out.push({ name: `set-${name}`, requestType })
+  out.push({ name: `del-${name}`, requestType: `@${ns}/del-by-id` })
   return out
 }
 
-/**
- * @param {string} ns
- * @param {'main' | 'local'} scope
- * @returns {Array<{ name: string, collection: string, key: string[] }>}
- */
-export function indexes(ns, scope) {
-  return Object.entries(DEFS[scope]).flatMap(([name, def]) =>
-    Object.entries(def.indexes || {}).map(([idx, key]) => ({
-      name: `${name}-${idx}`,
-      collection: `@${ns}/${name}`,
-      key
-    }))
-  )
+export function indexes(ns, name, keys = {}) {
+  return Object.entries(keys).map(([index, key]) => ({
+    name: `${name}-${index}`,
+    collection: `@${ns}/${name}`,
+    key
+  }))
 }
 
-/**
- * @param {string} ns
- * @returns {Array<{ name: string, requestType: string }>}
- */
-// a route keeps the id a built spec gave it, and one added here takes the next free id there
-export function dispatches(ns) {
-  return [
-    { name: 'add-writer', requestType: `@${ns}/writer` },
-    { name: 'del-writer', requestType: `@${ns}/writer` },
-    ...Object.values(DEFS.main).flatMap(({ type }) => [
-      { name: `add-${type}`, requestType: `@${ns}/${type}` },
-      { name: `set-${type}`, requestType: `@${ns}/${type}` },
-      { name: `del-${type}`, requestType: `@${ns}/del-by-id` }
-    ]),
-    { name: 'join', requestType: `@${ns}/join` },
-    { name: 'accept', requestType: `@${ns}/accept` },
-    { name: 'deny', requestType: `@${ns}/deny` },
-    { name: 'rotate-key', requestType: `@${ns}/epoch` },
-    { name: 'del-refusal', requestType: `@${ns}/del-by-id` },
-    { name: 'upgrade', requestType: `@${ns}/upgrade` },
-    { name: 'revoke', requestType: `@${ns}/revoke` },
-    { name: 'ask-key', requestType: `@${ns}/owed` },
-    { name: 'del-owed', requestType: `@${ns}/del-by-id` },
-    { name: 'cancel-join', requestType: `@${ns}/del-by-id` },
-    { name: 'add-pass', requestType: `@${ns}/pass` },
-    { name: 'del-pass', requestType: `@${ns}/del-by-id` }
-  ]
-}
-
-/**
- * The names Cero takes in a scope, which an app ref would shadow: its refs and collections, its
- * types and its routes.
- *
- * @param {string} ns
- * @param {'main' | 'local'} scope
- * @param {boolean} root
- * @returns {{ refs: Set<string>, types: Set<string>, routes: Set<string> }}
- */
-export function reserved(ns, scope, root) {
+// Reserve the same tables and routes we emit, including tables with no public ref.
+export function builtins(ns, scope, root, extend) {
   const main = scope === 'main'
-  return {
-    refs: new Set([
-      ...collections(ns, scope).map((c) => c.name),
-      ...Object.keys(main ? live(ns, root) : {})
-    ]),
+  const refs = {}
+  const computed = main ? live(ns, root) : {}
+  const tables = []
+  const keys = []
+  const dispatches = []
+  if (main) {
+    dispatches.push({ name: 'add-writer', requestType: `@${ns}/writer` })
+    dispatches.push({ name: 'del-writer', requestType: `@${ns}/writer` })
+  }
+  for (const [name, def] of Object.entries(DEFS[scope])) {
+    const { type, kind = 'collection' } = def
+    const schema = `@${ns}/${type}`
+    tables.push({ name, schema, key: kind === 'single' ? [] : ['id'] })
+    const ref = { kind, path: [name], internal: true }
+    if (main) {
+      ref.verb = type
+      declare(ref, schemas.main[type])
+      dispatches.push(...routes(ns, type, kind))
+    }
+    if (def.indexes) {
+      ref.indexes = def.indexes
+      keys.push(...indexes(ns, name, def.indexes))
+    }
+    ref.schema = schema
+    if (extend[type]) declare(ref, extend[type])
+    refs[name] = ref
+  }
+  if (main) {
+    for (const [name, { type, key = ['id'] }] of Object.entries(PRIVATE)) {
+      tables.push({ name, schema: `@${ns}/${type}`, key })
+    }
+    for (const [name, type] of Object.entries(ROUTES)) {
+      dispatches.push({ name, requestType: `@${ns}/${type}` })
+    }
+  }
+  const taken = {
+    refs: new Set([...tables.map((c) => c.name), ...Object.keys(computed)]),
     types: new Set(Object.keys({ ...schemas[scope], ...(main && schemas.rpc) })),
-    routes: new Set(main ? dispatches(ns).map((d) => d.name) : [])
+    routes: new Set(dispatches.map((d) => d.name))
+  }
+  return {
+    ns,
+    scope,
+    extend,
+    refs,
+    computed,
+    tables,
+    keys,
+    dispatches,
+    taken,
+    builtins: types(scope, extend),
+    types: [],
+    indexes: []
   }
 }
 
