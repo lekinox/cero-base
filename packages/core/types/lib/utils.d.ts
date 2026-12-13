@@ -1,5 +1,5 @@
-export { inTurn } from './wait.js';
-export { filter, searchHit } from './query.js';
+export { inTurn, keyedTurn } from './wait.js';
+export { filter, searchHit, equalFields } from './query.js';
 export { WRITE, INVITE, ASSIGN, REMOVE } from './constants.js';
 /** @type {(dbKey: Uint8Array, writer: Uint8Array, appender: Uint8Array) => Uint8Array} */
 export declare function admission(dbKey: Uint8Array<ArrayBufferLike>, writer: Uint8Array<ArrayBufferLike>, appender: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBufferLike>;
@@ -52,11 +52,12 @@ export declare function stamp<T>(row: T, createdAt: number, ts?: number): T & {
  * Refuse a field the ref does not declare: the encoder would drop it and the returned row would lie.
  *
  * @param {string} name
- * @param {{ fields?: string[] } | undefined} ref
+ * @param {{ fields?: string[], authored?: boolean } | undefined} ref
  * @param {Record<string, unknown> | null | undefined} row
  */
 export declare function checkFields(name: string, ref: {
     fields?: string[];
+    authored?: boolean;
 } | undefined, row: Record<string, unknown> | null | undefined): void;
 /**
  * Refuse a whole row that lacks a required field: the encoder would fail on it with no code.

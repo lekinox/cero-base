@@ -5,16 +5,22 @@ import { useQuery } from '../hooks/use-query'
 import { Button } from './ui'
 import { styles, colors } from '../styles'
 
+const MEDIA = {
+  [cero.STATUS.CONNECTING]: 'connecting',
+  [cero.STATUS.CONNECTED]: 'no media',
+  [cero.STATUS.RECONNECTING]: 'reconnecting'
+}
+
 const tile = { width: 120, height: 160, borderRadius: 6, backgroundColor: '#000' }
 
-function Tile({ stream, label, mirror = false, reconnecting = false }) {
+function Tile({ stream, label, mirror = false, status = cero.STATUS.CONNECTING }) {
   return (
     <View style={{ gap: 4, width: tile.width }}>
       {stream ? (
         <RTCView streamURL={stream.toURL()} style={tile} objectFit='cover' mirror={mirror} />
       ) : (
         <View style={[tile, { alignItems: 'center', justifyContent: 'center' }]}>
-          <Text style={styles.muted}>{reconnecting ? 'reconnecting' : 'connecting'}</Text>
+          <Text style={styles.muted}>{MEDIA[status]}</Text>
         </View>
       )}
       <Text style={styles.muted} numberOfLines={1}>
@@ -45,15 +51,10 @@ export function Call({ line, camera, names, onEnd }) {
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Tile stream={camera} label='you' mirror />
         {peers.map((peer) => {
-          const name = names[peer.member] || peer.member.slice(0, 8)
+          const name = names[peer.memberId] || peer.memberId.slice(0, 8)
           const flags = `${peer.audio ? '' : ' · muted'}${peer.video ? '' : ' · camera off'}`
           return [
-            <Tile
-              key={peer.id}
-              stream={peer.stream}
-              label={name + flags}
-              reconnecting={peer.reconnecting}
-            />,
+            <Tile key={peer.id} stream={peer.stream} label={name + flags} status={peer.status} />,
             peer.screen && <Tile key={peer.id + '/screen'} stream={peer.screen} label='screen' />
           ]
         })}

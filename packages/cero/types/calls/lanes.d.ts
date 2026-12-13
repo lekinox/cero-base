@@ -5,10 +5,11 @@ declare class Lanes {
     _abort: AbortController;
     _owned: Set<any>;
     _told: Set<any>;
+    refs: {};
     constructor(id: any);
     get signal(): AbortController.AbortSignal;
     own(stream: any): any;
-    watch(name: any): import("streamx").Readable<any>;
+    watch(name: any, query: any): import("streamx").Readable<any>;
     lane(lane: any, on: any): Promise<void>;
     share(kind: any, stream: any): Promise<any>;
     _changed(): void;

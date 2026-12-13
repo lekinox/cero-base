@@ -93,7 +93,7 @@ const DRY_HOST = [
  * @property {boolean} [ranked]                        On removing a member or changing her rank: whether the writer's rank alone allows it. A rule answers `'grant'` to allow what rank refuses, `false` to refuse.
  * @property {(ref: string | { name: string }, query?: string | Record<string, unknown>) => Promise<{ data: unknown }>} get
  * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<{ data: Record<string, unknown> }>} put
- * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<void>} set
+ * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<SingleResult>} set
  * @property {(ref: string | { name: string }, id?: string) => Promise<void>} del
  * @typedef {(ctx: HookContext) => unknown} HookFn
  */
@@ -1390,6 +1390,11 @@ export class Database extends ReadyResource {
     const existing = ref.kind === SINGLE || row?.id ? (await this.get(name, row?.id)).data : null
     if (!upsert && !existing) return null
     const stored = prepareRow(ref, row, existing, merge)
+    // The first author comes from the signed operation, never from the submitted row.
+    if (ref.meta.authored) {
+      delete stored.createdBy
+      delete stored.updatedBy
+    }
     const adds = !merge || (ref.kind === COLLECTION && upsert && !BESPOKE.has(ref.verb))
     const op = `${adds ? 'add' : 'set'}-${ref.verb}`
     let payload = stored
@@ -1399,6 +1404,10 @@ export class Database extends ReadyResource {
       payload = { ...stored, state: null }
     }
     await this.write([[op, payload]])
+    if (!ref.meta.authored || !this.txQueue) return stored
+    stored.index = existing?.index ?? null
+    stored.createdBy = existing ? (existing.createdBy ?? null) : this.identity.id
+    stored.memberId = this.identity.id
     return stored
   }
 

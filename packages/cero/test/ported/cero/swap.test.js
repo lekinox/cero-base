@@ -3,7 +3,7 @@
 import test from 'brittle'
 import fs from 'fs'
 import FDLock from 'fd-lock'
-import { cero, put, get } from '../../../src/index.js'
+import { STATUS, cero, put, get } from '../../../src/index.js'
 import { receive } from '../../../src/push/index.js'
 import { spec } from '../fixtures/spec/index.js'
 import { makeTestnet, waitUntil, ceroOpen } from '../helpers/index.js'
@@ -11,7 +11,9 @@ import { makeTestnet, waitUntil, ceroOpen } from '../helpers/index.js'
 test.configure({ timeout: 45000 })
 
 const asked = (me) =>
-  waitUntil(async () => (await get(me.requests)).data.find((r) => !r.admitted) || null)
+  waitUntil(
+    async () => (await get(me.requests)).data.find((r) => r.status === STATUS.ASKING) || null
+  )
 
 // a recovery nobody answers ends soon, in the tests that end one that way
 const SOON = { pairingTimeout: 1000 }
@@ -109,7 +111,7 @@ test('switch with an invite: a denied link keeps this identity open, and the nex
   const id = me.id
   const linking = cero.switch(me, { invite: await cero.invite(a.me) })
   linking.catch(() => {})
-  await cero.deny(a.me, await asked(a.me), 'not mine')
+  await cero.decline(a.me, await asked(a.me), { reason: 'not mine' })
   await t.exception(linking, /DENIED/)
   await kept(t, me, id)
   await me.close()
@@ -132,7 +134,7 @@ test('switch with an invite: a second link while one waits replaces it, and the 
   await cero.accept(
     a.me,
     await waitUntil(async () =>
-      (await get(a.me.requests)).data.find((r) => !r.admitted && r.id === id)
+      (await get(a.me.requests)).data.find((r) => r.status === STATUS.ASKING && r.id === id)
     )
   )
   const linked = await second
@@ -448,7 +450,7 @@ test('swap: another launch of the dir while a link waits leaves the incoming ide
   await cero.accept(
     a.me,
     await waitUntil(async () =>
-      (await get(a.me.requests)).data.find((r) => !r.admitted && r.id === id)
+      (await get(a.me.requests)).data.find((r) => r.status === STATUS.ASKING && r.id === id)
     )
   )
   const linked = await linking

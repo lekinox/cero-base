@@ -11,6 +11,14 @@ export type RefInfo = {
      */
     type?: string;
     /**
+     * The public row format supplied by an extension.
+     */
+    view?: string;
+    /**
+     * A shared collection whose writers are recorded at apply.
+     */
+    authored?: boolean;
+    /**
      * A builtin: members, devices, files and the like.
      */
     internal?: boolean;
@@ -95,6 +103,8 @@ export type Row = import('@cero-base/core/database').Row;
  * @property {'single' | 'collection' | 'action' | 'handle'} [kind]
  * @property {string} [schema]
  * @property {string} [type]      The handle type a `handle` ref opens.
+ * @property {string} [view] The public row format supplied by an extension.
+ * @property {boolean} [authored] A shared collection whose writers are recorded at apply.
  * @property {boolean} [internal] A builtin: members, devices, files and the like.
  * @property {boolean} [live]     Computed on the device, never stored: status, nearby, topics.
  * @property {string[]} [fields]  The declared fields, in schema order.

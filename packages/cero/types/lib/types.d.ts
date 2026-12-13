@@ -21,7 +21,8 @@
  *
  * @typedef {import('@cero-base/core/database').Row} Row
  * @typedef {import('@cero-base/core/database').SingleResult} SingleResult
- * @typedef {import('@cero-base/core/database').ListResult} ListResult
+ * @typedef {import('@cero-base/core/database').ListResult & { limit: number | null, offset: number }} ListResult
+ * @typedef {Record<string, unknown> & { limit?: number, offset?: number, total?: boolean, reverse?: boolean, status?: number | readonly number[] }} Query
  * @typedef {import('@cero-base/core/database').HookContext} HookContext
  */
 export type RefKind = 'collection' | 'single' | 'action' | 'handle' | 'lane';
@@ -71,6 +72,16 @@ export type Root = Context & Required<Pick<ContextMembers, 'device' | 'local'>>;
 export type Handle = Context;
 export type Row = import('@cero-base/core/database').Row;
 export type SingleResult = import('@cero-base/core/database').SingleResult;
-export type ListResult = import('@cero-base/core/database').ListResult;
+export type ListResult = import('@cero-base/core/database').ListResult & {
+    limit: number | null;
+    offset: number;
+};
+export type Query = Record<string, unknown> & {
+    limit?: number;
+    offset?: number;
+    total?: boolean;
+    reverse?: boolean;
+    status?: number | readonly number[];
+};
 export type HookContext = import('@cero-base/core/database').HookContext;
 export {};

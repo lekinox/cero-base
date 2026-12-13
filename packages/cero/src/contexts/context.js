@@ -3,6 +3,7 @@ import ReadyResource from 'ready-resource'
 import AbortController from 'bare-abort-controller'
 import { Database, CeroError } from '@cero-base/core'
 import { subscribe } from '@cero-base/core/utils'
+import { STATUS } from '../lib/constants.js'
 import { refs } from '../lib/device.js'
 import { Files } from '../lib/files.js'
 import { Topics } from '../push/topics.js'
@@ -160,7 +161,7 @@ function status(ctx) {
       suspended: entry.me.suspended,
       behind,
       version,
-      nearby: entry.me.device.bluetooth?.state ?? null,
+      nearby: STATUS[entry.me.device.bluetooth?.state.toUpperCase()] ?? null,
       owed
     }
     return { data: ctx === entry.me ? data : { ...data, topic: b4a.toHex(database.discoveryKey) } }

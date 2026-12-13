@@ -8,7 +8,7 @@ import { Database } from '@cero-base/core/database'
 import { CeroError } from '@cero-base/core/errors'
 
 import { get, open, del } from '../../../src/operators/index.js'
-import { cero } from '../../../src/index.js'
+import { STATUS, cero } from '../../../src/index.js'
 import { Members } from '../../../src/lib/members.js'
 import { spec } from '../fixtures/spec/index.js'
 import {
@@ -174,7 +174,7 @@ test('invites: a removed member comes back only through an invite minted after i
   const err = await open(b.me.team, { invite: before }).catch((e) => e)
   t.is(err.code, 'DENIED', 'the old invite admits nobody')
   t.is(err.reason, 'removed', 'and says why')
-  t.is((await get(b.me.team, room.id)).data.state, 'removed', 'and its row reads removed')
+  t.is((await get(b.me.team, room.id)).data.status, STATUS.REMOVED, 'and its row reads removed')
   t.absent((await get(room.members, b.identity.id)).data)
 
   const back = await open(b.me.team, { invite: await cero.invite(room) })
@@ -244,7 +244,7 @@ test('seat: a member of a room both are in is let into another, with nothing cal
   t.is(plans.pair.serving, false, 'which owes no answer')
   t.is((await passesOf(general)).length, 1, 'and its pass waits in the room both are in')
 
-  await waitUntil(async () => (await rowOf(b.me, plans.id))?.state === 'in' || null)
+  await waitUntil(async () => (await rowOf(b.me, plans.id))?.status === STATUS.IN || null)
   const room = await open(b.me.team, { id: plans.id })
   t.teardown(() => room.close().catch(() => {}))
   t.is((await get(room.status)).data.role, 'member', 'she is in, at the role it named')
@@ -255,7 +255,7 @@ test('seat: a member of a room both are in is let into another, with nothing cal
   await waitUntil(async () => (await passesOf(general)).length === 0 || null)
   await waitUntil(async () => (await passesOf(b.room)).length === 0 || null)
   t.pass('her device takes the pass out once she is in')
-  t.is((await get(a.me.handles, plans.id)).data?.state ?? 'in', 'in')
+  t.is((await get(a.me.handles, plans.id)).data?.status ?? STATUS.IN, STATUS.IN)
 })
 
 test('invites: a code made to a member lets her in by hand and nobody else', async (t) => {
@@ -310,14 +310,14 @@ test('seat: a pass the room both are in cannot keep, or that room below the vers
 })
 
 const code = async (run) => (await run().catch((e) => e))?.code
-const stateOf = async (me, id) => (await rowOf(me, id))?.state
+const stateOf = async (me, id) => (await rowOf(me, id))?.status
 const reaches = (me, id, state) => waitUntil(async () => (await stateOf(me, id)) === state || null)
 // her row once she is out: `denied` when her join was turned away, `removed` when her device had the
 // seat before it heard, which a slow link decides
 const out = (me, id) =>
   waitUntil(async () => {
     const row = await rowOf(me, id)
-    return ['denied', 'removed'].includes(row?.state) ? row : null
+    return [STATUS.DENIED, STATUS.REMOVED].includes(row?.status) ? row : null
   })
 
 test('seat: a reader, a rank above your own or a room you cannot write in is DENIED, what is no seat INVALID or UNKNOWN, and nothing is written', async (t) => {
@@ -366,10 +366,11 @@ test('seat: a reader, a rank above your own or a room you cannot write in is DEN
   const data = { to: her, from: general, data: b4a.from('hi') }
   t.is(await code(() => cero.invite(plans, data)), 'INVALID', 'nor with data nobody reads')
   const there = c.identity.id
+  t.is(await cero.invite(plans, { to: there, from: general }), null, 'already a member')
   t.is(
-    await code(() => cero.invite(plans, { to: there, from: general })),
+    await code(() => cero.invite(plans, { to: there, from: general, role: 'reader' })),
     'INVALID',
-    'nor one in already'
+    'a retry cannot change the role'
   )
   const other = new Identity()
   await other.ready()
@@ -475,7 +476,7 @@ test('seat: she is offline at the seat, and the room shows up once she opens the
   const me = await back(t, b)
   t.absent(await rowOf(me, plans.id), 'nothing while the room both are in stays closed')
   await open(me.team, { id: general.id })
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   t.pass('in once it opens')
   await waitUntil(async () => (await passesOf(general)).length === 0 || null)
   t.pass('and the pass goes')
@@ -496,7 +497,7 @@ test('seat: revoked before she comes, she is turned away, the pass goes and the 
   t.is((await get(plans.members)).data.length, 1, 'nobody let in')
 
   await cero.invite(plans, { to: b.me.id, from: general })
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   t.pass('seated again after her row ended, she is in')
 })
 
@@ -511,7 +512,7 @@ test('seat: revoked by a device her seat had not reached, she is out with the re
   await a.me.close()
   const seated = await back(t, b, { mirrors })
   await open(seated.team, { id: general.id })
-  await reaches(seated, plans.id, 'in')
+  await reaches(seated, plans.id, STATUS.IN)
   await seated.close()
 
   const admin = await back(t, a)
@@ -520,15 +521,15 @@ test('seat: revoked by a device her seat had not reached, she is out with the re
   t.ok(await cero.revoke(room, id), 'the invite still stands where her seat never came')
   const me = await back(t, b)
   await open(me.team, { id: plans.id })
-  await reaches(me, plans.id, 'removed')
+  await reaches(me, plans.id, STATUS.REMOVED)
   const row = await rowOf(me, plans.id)
   t.is(row.reason, 'revoked', 'with the reason')
-  t.is(row.by, null, 'and nobody as her remover')
+  t.is(row.removedBy, null, 'and nobody as her remover')
   t.is((await get(room.members)).data.length, 1, 'nobody let in')
 
   await cero.invite(room, { to: b.me.id, from: await open(admin.team, { id: general.id }) })
   await open(me.team, { id: general.id })
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   await memberCount(room, 2)
   t.pass('seated again, she is in')
 })
@@ -569,7 +570,7 @@ test('seat: the room rotated after the seat and its other owner left as she came
   await waitUntil(async () => (await owners(plans)).length === 2 || null)
   // gone before her device could ask it for the key
   await cero.leave(plans)
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   const room = await open(me.team, { id: plans.id })
   t.teardown(() => room.close().catch(() => {}))
   await waitUntil(async () => (await get(room.members)).data.length === 1 || null)
@@ -605,7 +606,7 @@ test('seat: a rotation under way as her invite goes in does not name her, and sh
   await waitUntil(async () => (await owners(plans)).length === 2 || null)
   // gone before her device could ask it for the key
   await cero.leave(plans)
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   const room = await open(me.team, { id: plans.id })
   t.teardown(() => room.close().catch(() => {}))
   await waitUntil(async () => (await get(room.members)).data.length === 1 || null)
@@ -640,7 +641,7 @@ test('seat: the seater is offline when she comes, and she is let in through the 
   await a.me.close()
   const me = await back(t, b, { mirrors })
   await open(me.team, { id: general.id })
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   t.pass('in with nobody else online')
 })
 
@@ -662,7 +663,7 @@ async function stopsAt(t, n) {
   Database.prototype.claim = claim
   const me = await back(t, b)
   await open(me.team, { id: general.id })
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   await memberCount(plans, 2)
   t.is((await devicesOf(plans, b.me.id)).length, 1, 'one seat')
   return state
@@ -670,11 +671,11 @@ async function stopsAt(t, n) {
 
 test('seat: stopped after its claim, before the root row moves on, she comes back in with one seat', async (t) => {
   // the offer's keys are on her root before the first claim: it reads joining at both stops
-  t.is(await stopsAt(t, 1), 'joining')
+  t.is(await stopsAt(t, 1), STATUS.JOINING)
 })
 
 test('seat: stopped while her root row is joining, she comes back in with one seat', async (t) => {
-  t.is(await stopsAt(t, 2), 'joining')
+  t.is(await stopsAt(t, 2), STATUS.JOINING)
 })
 
 test('seat: her other device took the seat and stopped before her root moved on, so this one sits beside it, that one comes in from her root, and so does one linked after', async (t) => {
@@ -683,7 +684,8 @@ test('seat: her other device took the seat and stopped before her root moved on,
     const fresh = await cero(dir, spec, { bootstrap: testnet.bootstrap })
     t.teardown(() => fresh.close().catch(() => {}), { order: 5 })
     const linking = cero.switch(fresh, { invite: await cero.invite(root) })
-    const asked = async () => (await get(root.requests)).data.find((r) => !r.admitted) || null
+    const asked = async () =>
+      (await get(root.requests)).data.find((r) => r.status === STATUS.ASKING) || null
     await cero.accept(root, await waitUntil(asked))
     const me = await linking
     t.teardown(() => me.close().catch(() => {}), { order: 4 })
@@ -711,20 +713,20 @@ test('seat: her other device took the seat and stopped before her root moved on,
 
   const me = await back(t, b)
   await open(me.team, { id: general.id })
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   const room = await open(me.team, { id: plans.id })
   await cero.put(room.notes, { text: 'beside' })
   await waitUntil(async () => (await get(plans.notes)).data.length === 1 || null)
   t.pass('in, writing, on a writer of its own')
 
   const again = await back(t, phone)
-  await reaches(again, plans.id, 'in')
+  await reaches(again, plans.id, STATUS.IN)
   const theirs = await open(again.team, { id: plans.id })
   await cero.put(theirs.notes, { text: 'phone' })
   await waitUntil(async () => (await get(plans.notes)).data.length === 2 || null)
   t.pass('the phone comes in on the seat it took')
   const laptop = await linked(await t.tmp(), me)
-  await reaches(laptop, plans.id, 'in')
+  await reaches(laptop, plans.id, STATUS.IN)
   const late = await open(laptop.team, { id: plans.id })
   t.is(late.id, plans.id, 'one linked after opens it from her root')
 })
@@ -745,7 +747,7 @@ test('seat: the room out of reach, nothing is on her root; in reach, she is in w
   )
   const seater = await back(t, a)
   await open(seater.team, { id: plans.id })
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   t.pass('in once it is in reach')
 })
 
@@ -762,16 +764,50 @@ test('seat: the one who made it leaves before she comes: the leaving waits for h
   })
   await cero.leave(plans)
   await waiting
-  t.is((await rowOf(a.me, plans.id)).state, 'leaving', 'leaving, until she comes')
+  t.is((await rowOf(a.me, plans.id)).status, STATUS.LEAVING, 'leaving, until she comes')
 })
 
-test('seat: one at a time: a second before she comes, or while she is let in and not yet seated, is INVALID, and none is left open once she is in', async (t) => {
-  const { b, general, plans } = await apart(t)
-  const again = () => code(() => cero.invite(plans, { to: b.me.id, from: general }))
+test('seat: a delivery interrupted by closing resumes when the sender reopens', async (t) => {
+  const { a, b, general, plans } = await apart(t)
   await b.me.close()
-  await cero.invite(plans, { to: b.me.id, from: general })
-  t.is(await again(), 'INVALID', 'a second before she comes')
-  t.is((await get(plans.invites)).data.length, 1, 'one seat open')
+  const db = general.database
+  const { call } = db
+  db.call = async function (name, row) {
+    if (name === 'add-pass') throw CeroError.CLOSED('delivery')
+    return call.call(this, name, row)
+  }
+  const send = () => cero.invite(plans, { from: general, to: b.me.id })
+  t.is(await code(send), 'CLOSED')
+  db.call = call
+  t.is(await code(send), 'INVALID', 'no claim of delivery before a pass exists')
+  t.is((await get(plans.invites)).data.length, 1)
+  await a.me.close()
+  const sender = await back(t, a)
+  const from = await open(sender.team, { id: general.id })
+  const destination = await open(sender.team, { id: plans.id })
+  await waitUntil(async () => (await passesOf(from)).length === 1 || null)
+  t.is(await cero.invite(destination, { from, to: b.me.id }), null)
+  const recipient = await back(t, b)
+  await open(recipient.team, { id: from.id })
+  await reaches(recipient, plans.id, STATUS.IN)
+  t.pass('the original pass admits the recipient')
+})
+
+test('seat: retries preserve one invite and one pass through admission and membership', async (t) => {
+  const { b, general, plans } = await apart(t)
+  const opts = { to: b.me.id, from: general, ttl: 60000 }
+  const again = () => cero.invite(plans, opts)
+  await b.me.close()
+  const [first, second] = await Promise.all([again(), again()])
+  t.is(typeof first, 'string')
+  t.is(second, null)
+  const before = (await get(plans.invites, { to: b.me.id })).data
+  t.is(before.length, 1, 'one seat open')
+  t.is(await cero.invite(plans, { ...opts, ttl: 0 }), null)
+  t.is(await code(() => cero.invite(plans, { ...opts, role: 'reader' })), 'INVALID')
+  t.is(await code(() => cero.invite(plans, { ...opts, reuse: true })), 'INVALID')
+  t.alike((await get(plans.invites)).data, before, 'no change to the invite or its expiry')
+  t.is((await passesOf(general)).length, 1, 'one pass')
 
   const { claim } = Database.prototype
   t.teardown(() => void (Database.prototype.claim = claim))
@@ -783,15 +819,16 @@ test('seat: one at a time: a second before she comes, or while she is let in and
       await waitUntil(promised)
       t.absent((await get(plans.members, b.me.id)).data, 'let in, not yet a member')
       t.is((await get(plans.invites)).data.length, 0, 'her seat used')
-      t.is(await again(), 'INVALID', 'a second while her seat is not yet claimed')
+      t.is(await again(), null, 'her seat is not yet claimed')
     }
     return claim.call(this, opts)
   }
   const me = await back(t, b)
   await open(me.team, { id: general.id })
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   t.ok(held)
   await memberCount(plans, 2)
+  t.is(await again(), null, 'membership satisfies the retry')
   t.is((await get(plans.invites)).data.length, 0, 'none left open once she is in')
 })
 
@@ -802,7 +839,7 @@ test('seat: a device that closes a room as soon as nothing holds it keeps the wr
     onerror: (err) => errors.push(err)
   })
   await cero.invite(plans, { to: b.me.id, from: general })
-  await reaches(b.me, plans.id, 'in')
+  await reaches(b.me, plans.id, STATUS.IN)
   await waitUntil(async () => (await devicesOf(plans, b.me.id)).length === 1 || null)
   await waitUntil(async () => (await b.me.device.storage.get('joins')).data.length === 0 || null)
   const { data: kept } = await b.me.device.storage.get('handle-keypairs', plans.id)
@@ -832,7 +869,7 @@ test('seat: revoked and seated again before she comes, she takes the new seat wh
   const errors = []
   const me = await back(t, b, { onerror: (err) => errors.push(err) })
   await open(me.team, { id: general.id })
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   t.pass('in on the new seat')
   t.alike(errors, [], 'turned away under the old one at no point')
 })
@@ -871,7 +908,7 @@ test('seat: a pass whose invite ended, read while she holds the room under anoth
   await gone
   t.pass('the pass goes')
   const row = await rowOf(me, plans.id)
-  t.is(row.state, 'in', 'she stays in')
+  t.is(row.status, STATUS.IN, 'she stays in')
   t.is(row.invite, invite, 'under the invite she came in with')
 })
 
@@ -901,7 +938,7 @@ test('seat: a pass whose invite never shows in its room, or whose keys open noth
   const errors = []
   const me = await back(t, b, { onerror: (err) => errors.push(err) })
   await open(me.team, { id: general.id })
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   t.pass('in on the seat that shows')
   t.alike(errors, [], 'and onerror hears nothing')
 })
@@ -961,7 +998,7 @@ test('seat: of the passes one member leaves her, a device looks at the newest 16
   await cero.invite(plans, { to: b.me.id, from: general })
   const me = await back(t, b)
   const there = await open(me.team, { id: general.id })
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
   t.pass('in on the seat another member gave her')
   await waitUntil(() => there.pair._looks.size === 16 || null)
   t.pass('with 16 of the 20 rooms the first one named looked at')
@@ -992,7 +1029,7 @@ test('seat: a seat she took on her device that never counted in the room does no
   await open(me.team, { id: general.id })
   await waitUntil(async () => (await devicesOf(plans, b.me.id)).length === 1 || null)
   t.pass('she takes the seat')
-  await reaches(me, plans.id, 'in')
+  await reaches(me, plans.id, STATUS.IN)
 })
 
 test('seat: taken out while the room is closed on her device and seated again, she takes the new seat', async (t) => {
@@ -1002,7 +1039,7 @@ test('seat: taken out while the room is closed on her device and seated again, s
     onerror: (err) => errors.push(err)
   })
   await cero.invite(plans, { to: b.me.id, from: general })
-  await reaches(b.me, plans.id, 'in')
+  await reaches(b.me, plans.id, STATUS.IN)
   await waitUntil(async () => (await devicesOf(plans, b.me.id)).length === 1 || null)
   await cero.del(plans.members, b.me.id)
   await waitUntil(async () => (await devicesOf(plans, b.me.id)).length === 0 || null)
@@ -1025,18 +1062,18 @@ test('seat: her request turned away after she asked, her row is denied with the 
     if (this.identity.id === b.me.id && b4a.equals(this.key, plans.database.key)) {
       t.is(
         await stateOf(b.me, plans.id),
-        'joining',
+        STATUS.JOINING,
         'she asked, with the keys of the offer on her root'
       )
       const asked = async () => (await get(plans.requests)).data[0] || null
-      await cero.deny(plans, await waitUntil(asked), 'not now')
+      await cero.decline(plans, await waitUntil(asked), { reason: 'not now' })
       const writer = hid.encode(this.writerKey)
       await waitUntil(() => this.view.get(`@${this.ns}/refusals`, { id: writer }))
     }
     return claim.call(this, opts)
   }
   await cero.invite(plans, { to: b.me.id, from: general })
-  await reaches(b.me, plans.id, 'denied')
+  await reaches(b.me, plans.id, STATUS.DENIED)
   t.is((await rowOf(b.me, plans.id)).reason, 'not now')
   await waitUntil(async () => (await passesOf(general)).length === 0 || null)
   t.pass('and the pass goes')

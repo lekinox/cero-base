@@ -1,5 +1,6 @@
 import { parse, write } from 'sdp-transform'
 import { inTurn } from '@cero-base/core/utils'
+import { STATUS } from '../lib/constants.js'
 
 const HOST = '127.0.0.1'
 // max-bundle: an offer sends from one local port from the start, so the worker follows one sender
@@ -136,15 +137,17 @@ export class Media {
    *
    * @param {string} id
    * @param {boolean} sharing
-   * @returns {{ stream: MediaStream | null, screen: MediaStream | null, connected: boolean }}
+   * @param {number} link  The worker's connection to this device.
+   * @returns {{ stream: MediaStream | null, screen: MediaStream | null, status: number }}
    */
-  entry(id, sharing) {
+  entry(id, sharing, link) {
     const conn = this._conns.get(id)
     const connected = !!conn?.streams && conn.pc.connectionState === 'connected'
+    const retry = conn?.streams || link === STATUS.RECONNECTING
     return {
       stream: connected ? conn.streams.stream : null,
       screen: connected && sharing ? conn.streams.screen : null,
-      connected
+      status: connected ? STATUS.CONNECTED : retry ? STATUS.RECONNECTING : STATUS.CONNECTING
     }
   }
 

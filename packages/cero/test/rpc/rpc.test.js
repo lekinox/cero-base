@@ -9,7 +9,7 @@ import { makeTestnet, spec, waitFor } from '../utils.js'
 const { put, get, set, del, watch, open, close, invite, reveal } = client
 const { accept, leave, suspend, resume } = client
 const { send } = client.cero
-import { cero, peek, derive } from '../../src/index.js'
+import { STATUS, cero, peek, derive } from '../../src/index.js'
 
 const real = { ...verbs, peek, derive }
 import { RPC_VERBS } from '../../src/lib/constants.js'
@@ -76,7 +76,7 @@ test('the UI is you, as the worker has you: your id, this device, your tables by
     [],
     'each is on cero too, as cero.put'
   )
-  const calls = ['dial', 'decline', 'end', 'lane', 'signal', 'level', 'verify']
+  const calls = ['dial', 'declineCall', 'end', 'lane', 'signal', 'level', 'verify']
   t.ok(
     RPC_VERBS.every((verb) => typeof real[verb] === 'function' || calls.includes(verb)),
     'and each it asks for by name is one, or one of the calls'
@@ -256,7 +256,7 @@ test('linked from the UI: the request is shown as it is sent, and the UI is then
     invite: await real.invite(phone),
     onpairing: (id) => (shown = id)
   })
-  const asked = async () => (await real.get(phone.requests, { admitted: false })).data[0]
+  const asked = async () => (await real.get(phone.requests, { status: STATUS.ASKING })).data[0]
   const request = await waitFor(asked)
   t.is(shown, request.id, 'the request the phone lists is the one the UI showed')
   await real.accept(phone, request)
@@ -371,7 +371,7 @@ test('from the UI: someone asks to join and is let in, and what you read is what
   const room = await open(me.team, { name: 'Builders' })
   const bob = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   const joining = real.open(bob.team, { invite: await invite(room, { confirm: true }) })
-  const asked = async () => (await get(room.requests, { admitted: false })).data[0]
+  const asked = async () => (await get(room.requests, { status: STATUS.ASKING })).data[0]
   await accept(room, await waitFor(asked))
   await joining
   await waitFor(async () => (await get(room.members)).data.length === 2)
@@ -486,7 +486,7 @@ test('with a messaging service, a UI that becomes another you follows your topic
   t.pass('followed')
   const phone = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   const linking = cero.switch(me, { invite: await real.invite(phone) })
-  const asked = async () => (await real.get(phone.requests, { admitted: false })).data[0]
+  const asked = async () => (await real.get(phone.requests, { status: STATUS.ASKING })).data[0]
   await real.accept(phone, await waitFor(asked))
   const you = await linking
   await waitFor(() => !push.topics.has(topic))

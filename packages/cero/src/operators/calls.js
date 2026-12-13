@@ -1,11 +1,12 @@
 import { CeroError } from '@cero-base/core/errors'
 import { isOptions } from '@cero-base/core/utils'
+import { reason } from './decline.js'
 import { CALL_LANES } from '../lib/constants.js'
 import { Lanes, media } from '../calls/lanes.js'
 
 /**
  * @typedef {import('../lib/types.js').Context} Context
- * @typedef {import('../calls/line.js').Line & Record<'audio' | 'video' | 'screen' | 'peers', Ref>} Line
+ * @typedef {import('../calls/line.js').Line & Record<'audio' | 'video' | 'screen' | 'peers' | 'call', Ref>} Line
  * @typedef {import('../lib/types.js').Ref} Ref
  */
 
@@ -63,14 +64,16 @@ function leave(line) {
 /**
  * Decline an incoming call using its row in me.local.rings.
  * @param {Context} ctx
- * @param {{ id: string }} ring
- * @param {string} [reason]
+ * @param {{ id: string, rungAt: number }} ring
+ * @param {{ reason?: string }} [opts]
  * @returns {Promise<void>}
  */
-async function decline(ctx, ring, reason = '') {
+async function decline(ctx, ring, opts) {
   const calls = ctx.entry.me.device.calls
-  if (!calls || ring?.id !== ctx.id) throw CeroError.INVALID('expected a matching ring')
-  return calls.deny(ctx, reason)
+  if (!calls || ring?.id !== ctx.id || typeof ring.rungAt !== 'number') {
+    throw CeroError.INVALID('expected a matching ring')
+  }
+  return calls.deny(ctx, reason(opts))
 }
 
 /**

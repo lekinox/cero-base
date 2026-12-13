@@ -1,4 +1,4 @@
-import { schema, t } from '@cero-base/core/schema'
+import { t } from '@cero-base/core/schema'
 
 const defs = {
   profile: t.single({
@@ -44,10 +44,10 @@ const defs = {
   }
 }
 
-export default schema(defs)
+export default defs
 
 // the next release of the app: everything it adds is held back, so its databases stay where they are
-export const next = schema({
+export const next = {
   ...defs,
   profile: t.single({ ...defs.profile.fields, bio: t.later(t.string) }),
   messages: t.collection(
@@ -64,4 +64,4 @@ export const next = schema({
   visits: t.later(t.collection({ date: t.string })),
   prefs: t.later(t.single({ theme: t.string })),
   ping: t.later(t.action({ x: t.string }))
-})
+}

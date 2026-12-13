@@ -13,7 +13,7 @@ export function Settings() {
   const me = useCero()
   const { data: profile } = useQuery(me.profile)
   const { data: devices } = useQuery(me.devices)
-  const { data: requests } = useQuery(me.requests, { admitted: false })
+  const { data: requests } = useQuery(me.requests, { status: cero.STATUS.ASKING })
   const { theme, toggle } = useTheme()
   const toast = useToast()
   const seated = useSeated()
@@ -130,7 +130,10 @@ export function Settings() {
               <div className='text-xs font-mono text-card-foreground break-all my-1'>{r.id}</div>
               <div className='flex gap-2'>
                 <Button onClick={() => cero.accept(me, r).catch(fail)}>Approve</Button>
-                <Button onClick={() => cero.deny(me, r, 'denied').catch(fail)} variant='secondary'>
+                <Button
+                  onClick={() => cero.decline(me, r, { reason: 'denied' }).catch(fail)}
+                  variant='secondary'
+                >
                   Deny
                 </Button>
               </div>

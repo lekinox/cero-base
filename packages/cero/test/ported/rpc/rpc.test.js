@@ -12,6 +12,7 @@ import { Invite } from '@cero-base/core/invite'
 import { Identity } from '@cero-base/core/identity'
 
 import {
+  STATUS,
   cero,
   put,
   set,
@@ -22,7 +23,7 @@ import {
   open,
   rotate,
   accept,
-  deny,
+  decline,
   send,
   receive
 } from '../../../src/index.js'
@@ -522,14 +523,14 @@ test('rpc: client.create(type) opens a child handle on the server', async (t) =>
 test('rpc: a room reads as in over the bridge, and its state once it has one', async (t) => {
   const { me, client } = await openPair(t)
   const team = await open(client.team, { name: 'clinic' })
-  t.is((await get(client.team, team.id)).data.state, 'in', 'by id')
+  t.is((await get(client.team, team.id)).data.status, STATUS.IN, 'by id')
   t.alike(
-    (await get(client.team)).data.map((row) => row.state),
-    ['in'],
+    (await get(client.team)).data.map((row) => row.status),
+    [STATUS.IN],
     'and in a list'
   )
   await me.database.set('handles', { id: team.id, state: 'leaving' })
-  t.is((await get(client.team, team.id)).data.state, 'leaving')
+  t.is((await get(client.team, team.id)).data.status, STATUS.LEAVING)
 })
 
 test('rpc: a list over the bridge is the rooms the identity is in, a state named lists the others, and an id reads any', async (t) => {
@@ -543,8 +544,8 @@ test('rpc: a list over the bridge is the rooms the identity is in, a state named
   const ids = (res) => res.data.map((row) => row.id)
   t.alike(ids(await get(client.team)), [room.id], 'by type')
   t.alike(ids(await get(client.handles)), [room.id], 'among every handle')
-  t.alike(ids(await get(client.team, { state: 'left' })), ['left'], 'a state named')
-  t.is((await get(client.team, 'denied')).data.state, 'denied', 'an id whatever its state')
+  t.alike(ids(await get(client.team, { status: STATUS.LEFT })), ['left'], 'a state named')
+  t.is((await get(client.team, 'denied')).data.status, STATUS.DENIED, 'an id whatever its state')
 
   const stream = watch(client.team)
   t.teardown(() => stream.destroy())
@@ -571,10 +572,10 @@ test('rpc: a rename over the bridge sends no state, and a list filtered on in re
   me.database.write = write
   t.absent(sent[0][1].state, 'the rename sends no state')
   const { data: row } = await get(client.team, 'waiting')
-  t.alike([row.name, row.state], ['renamed', 'asking'], 'and the row stands where it stood')
+  t.alike([row.name, row.status], ['renamed', STATUS.ASKING], 'and the row stands where it stood')
 
   t.is((await me.database.get('handles', team.id)).data.state, 'in', 'the room is stored in')
-  const listed = await get(client.team, { state: 'in' })
+  const listed = await get(client.team, { status: STATUS.IN })
   t.alike(
     listed.data.map((row) => row.id),
     [team.id],
@@ -980,9 +981,11 @@ test('rpc: an invite from a room names it by its id from the UI, and she is let 
   const [row] = (await get(plans.invites)).data
   t.is(row?.to, other.id, 'an invite made to her')
   t.is(b4a.toHex(Invite.parse(code).id), row.id, 'and its code comes back')
-  await waitUntil(async () => (await get(other.handles, plans.id)).data?.state === 'in' || null)
+  await waitUntil(
+    async () => (await get(other.handles, plans.id)).data?.status === STATUS.IN || null
+  )
   await waitUntil(async () => (await get(plans.members)).data.length === 2 || null)
-  t.pass('she is in')
+  t.is(await cero.invite(plans, { to: other.id, from: general }), null, 'already in')
   t.ok(theirs, 'by the room both are in')
 })
 
@@ -1078,7 +1081,7 @@ test('rpc: a verb answers in the UI as in the worker, results and refusals', asy
     'reuse above member': (root, room) => cero.invite(room, { role: 'admin', reuse: true }),
     'revoke on the root': (root) => cero.revoke(root, stray),
     'accept an unknown request': (root, room) => cero.accept(room, { id: 'x' }),
-    'deny an unknown request': (root, room) => cero.deny(room, { id: 'x' }, 'no'),
+    'decline an unknown request': (root, room) => cero.decline(room, { id: 'x' }, { reason: 'no' }),
     'suspend a room': (root, room) => cero.suspend(room),
     'resume a room': (root, room) => cero.resume(room),
     'invite with null for options': (root, room) => cero.invite(room, null),
@@ -1137,7 +1140,7 @@ test('rpc: an argument or option left undefined takes its default in the worker'
   t.is((await get(room.invites)).data[0].role, 'member', 'the default role')
   t.ok(await cero.invite(room, undefined), 'no options at all')
   await cero.discover(client, false, { topic: undefined })
-  t.is((await get(client.status)).data.nearby, 'off', 'the default topic')
+  t.is((await get(client.status)).data.nearby, STATUS.OFF, 'the default topic')
 })
 
 test('rpc: cancel runs on the handle it is called with', async (t) => {
@@ -1344,10 +1347,14 @@ test('rpc: a join that lands after the caller stopped waiting shows up in handle
 
   const arrived = (async () => {
     for await (const { data } of watch(client.handles)) {
-      if (data.some((row) => row.id === room.id && row.state === 'in')) return true
+      if (data.some((row) => row.id === room.id && row.status === STATUS.IN)) return true
     }
   })()
-  t.is((await get(client.team, room.id)).data.state, 'asking', 'its row reads asking meanwhile')
+  t.is(
+    (await get(client.team, room.id)).data.status,
+    STATUS.ASKING,
+    'its row reads asking meanwhile'
+  )
   await cero.resume(owner)
   t.ok(await arrived, 'the client sees the room once a member answers')
   t.is((await open(client.team, { id: room.id })).id, room.id)
@@ -1370,7 +1377,7 @@ test("rpc: the UI sees a confirm invite's requests and answers them", async (t) 
   const bob = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => bob.close().catch(() => {}), { order: 5 })
   const refused = open(bob.team, { invite }).catch((e) => e)
-  await deny(room, await nextRequest(room, request), 'not now')
+  await decline(room, await nextRequest(room, request), { reason: 'not now' })
   t.is((await refused).code, 'DENIED', 'denied from the UI')
 })
 
@@ -1381,14 +1388,18 @@ test('rpc: a promise withdrawn while the UI waits for its seat rejects DENIED, w
   const room = await open(owner.team, { name: 'clinic' })
   const promised = () =>
     waitUntil(async () => (await get(room.requests)).data.find((r) => r.promised) || null)
-  const withdraw = async () => deny(room, await promised(), 'not you')
+  const withdraw = async () => decline(room, await promised(), { reason: 'not you' })
 
   const err = await refusedAtClaim(t, me, client.team, await cero.invite(room), withdraw)
   t.is(err.code, 'DENIED')
   t.is(err.reason, 'not you')
   t.is((await get(client.team)).data.length, 0, 'in no room')
-  const [row] = (await get(client.team, { state: 'denied' })).data
-  t.alike([row.state, row.reason], ['denied', 'not you'], 'its row reads denied, with the reason')
+  const [row] = (await get(client.team, { status: STATUS.DENIED })).data
+  t.alike(
+    [row.status, row.reason],
+    [STATUS.DENIED, 'not you'],
+    'its row reads denied, with the reason'
+  )
 })
 
 test('rpc: a join denied to the UI rejects with the reason', async (t) => {
@@ -1399,7 +1410,7 @@ test('rpc: a join denied to the UI rejects with the reason', async (t) => {
   const refused = open(client.team, { invite: await cero.invite(room, { confirm: true }) }).catch(
     (e) => e
   )
-  await deny(room, await nextRequest(room), 'full')
+  await decline(room, await nextRequest(room), { reason: 'full' })
   const err = await refused
   t.is(err.code, 'DENIED')
   t.is(err.reason, 'full')
@@ -1431,7 +1442,7 @@ test('rpc: a denial after the join stopped waiting reaches onerror with the reas
   const room = await open(owner.team, { name: 'gated' })
   const invite = await cero.invite(room, { confirm: true })
   t.is((await me.shared.enter('team', { invite, timeout: 500 }).catch((e) => e)).code, 'TIMEOUT')
-  await deny(room, await nextRequest(room), 'full')
+  await decline(room, await nextRequest(room), { reason: 'full' })
   const late = await waitUntil(() => errors.find((err) => err.code === 'DENIED'))
   t.is(late.reason, 'full')
 })
@@ -1445,11 +1456,11 @@ test('rpc: pending joins are listed and cancelled over the wire', async (t) => {
   await waitUntil(async () => ((await joinsOf(client)).length ? true : null))
   t.alike(await joinsOf(client), [invite])
   const id = hid.encode(Invite.parse(invite).key)
-  t.is((await get(client.team, id)).data.state, 'asking', 'the UI reads the join on its row')
+  t.is((await get(client.team, id)).data.status, STATUS.ASKING, 'the UI reads the join on its row')
   t.ok(await cero.cancel(client, invite))
   t.alike(await joinsOf(client), [])
   t.is((await joining).code, 'CANCELLED')
-  t.is((await get(client.team, id)).data.state, 'cancelled')
+  t.is((await get(client.team, id)).data.status, STATUS.CANCELLED)
 })
 
 // an invite nobody serves, so its join stays asking
@@ -1464,7 +1475,7 @@ test('rpc: a join whose invite expires rejects EXPIRED over the bridge, and its 
   const invite = nowhere({ ttl: 1500 })
   t.is((await open(client.team, { invite }).catch((e) => e)).code, 'EXPIRED')
   const id = hid.encode(Invite.parse(invite).key)
-  t.is((await get(client.team, id)).data.state, 'expired')
+  t.is((await get(client.team, id)).data.status, STATUS.EXPIRED)
 })
 
 test('rpc: a cancel from a second device ends the join the UI waits on with CANCELLED', async (t) => {
@@ -1477,10 +1488,10 @@ test('rpc: a cancel from a second device ends the join the UI waits on with CANC
   const invite = nowhere()
   const joining = open(client.team, { invite }).catch((e) => e)
   const id = hid.encode(Invite.parse(invite).key)
-  await waitUntil(async () => (await get(other.team, id)).data?.state === 'asking')
+  await waitUntil(async () => (await get(other.team, id)).data?.status === STATUS.ASKING)
   t.ok(await cero.cancel(other, invite), 'no join of its own, the second device cancels it')
   t.is((await joining).code, 'CANCELLED')
-  t.is((await get(client.team, id)).data.state, 'cancelled')
+  t.is((await get(client.team, id)).data.status, STATUS.CANCELLED)
 })
 
 // only the files ref uploads: a user collection with its own `data` column
@@ -1662,20 +1673,20 @@ test('rpc: server rejects local ops on builtin refs', async (t) => {
 test('rpc: the UI turns the radio off and on, and reads it', async (t) => {
   const { client } = await openPair(t, { bluetooth: { on: true, backend: makeMockBluetooth() } })
   const radio = async () => (await get(client.status)).data.nearby
-  t.is(await radio(), 'on')
+  t.is(await radio(), STATUS.ON)
   await cero.discover(client, false)
-  t.is(await radio(), 'off')
+  t.is(await radio(), STATUS.OFF)
   await cero.discover(client, true)
-  t.is(await radio(), 'on')
+  t.is(await radio(), STATUS.ON)
   await cero.discover(client, false)
   await t.exception(cero.discover(client, 'yryinvite'), /INVALID/, 'an invite is not a mode')
   await t.exception(cero.discover(client, { on: true }), /INVALID/, 'nor an object')
   await t.exception(cero.discover(client, true, { topic: null }), /INVALID/, 'nor a null topic')
-  t.is(await radio(), 'off', 'and none turned the radio on')
+  t.is(await radio(), STATUS.OFF, 'and none turned the radio on')
   await cero.discover(client, false, { topic: 'hall-1' })
-  t.is(await radio(), 'off', 'false with a topic stays off')
+  t.is(await radio(), STATUS.OFF, 'false with a topic stays off')
   await cero.discover(client, true, { topic: 'hall-1' })
-  t.is(await radio(), 'on', 'true with a topic comes on')
+  t.is(await radio(), STATUS.ON, 'true with a topic comes on')
 })
 
 test('rpc: the UI reads who is nearby, with their name and device type', async (t) => {
@@ -1820,7 +1831,7 @@ test('rpc: a denied link rejects DENIED on the client', async (t) => {
   const other = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => other.close().catch(() => {}), { order: 4 })
   const linking = cero.switch(client, { invite: await cero.invite(other) })
-  await cero.deny(other, await nextRequest(other), 'not mine')
+  await cero.decline(other, await nextRequest(other), { reason: 'not mine' })
   await t.exception(linking, /DENIED/)
 })
 
@@ -1881,7 +1892,10 @@ async function hostedRoom(t) {
 test('rpc: leave reads leaving, then the row is gone in the UI once the room holds the removal', async (t) => {
   const { me, client, room, joined } = await hostedRoom(t)
   await cero.leave(joined)
-  t.ok([undefined, 'leaving'].includes((await get(client.team, room.id)).data?.state), 'leaving')
+  t.ok(
+    [undefined, STATUS.LEAVING].includes((await get(client.team, room.id)).data?.status),
+    'leaving'
+  )
   await waitUntil(async () => !(await get(client.team, room.id)).data)
   t.is(await statusIn(room.database, me.identity.id), 'left', 'the room holds her leaving')
 })
@@ -1891,9 +1905,9 @@ test('rpc: a removal by an admin reads removed in the UI, with her id in by', as
   await del(room.members, me.identity.id)
   const row = await waitUntil(async () => {
     const { data } = await get(client.team, room.id)
-    return data.state === 'removed' ? data : null
+    return data.status === STATUS.REMOVED ? data : null
   })
-  t.is(row.by, host.identity.id, 'by the admin')
+  t.is(row.removedBy, host.identity.id, 'by the admin')
 })
 
 test('rpc: status.owed reads in the UI as in the worker, true while its device waits for keys and false after', async (t) => {
@@ -1935,7 +1949,7 @@ test('rpc: a link denied on a new store leaves the worker able to create', async
   const { open } = await fresh(t, testnet)
   const linking = open({ invite: await cero.invite(owner) })
   linking.catch(() => {})
-  await deny(owner, await nextRequest(owner))
+  await decline(owner, await nextRequest(owner))
   await t.exception(linking, /DENIED/)
   const created = await open()
   t.not(created.id, owner.id, 'a new identity')

@@ -4,24 +4,8 @@ import { Lanes } from './lanes.js';
 declare const ghost: (row: any, now: any) => boolean;
 declare class Line extends Lanes {
     refs: {
-        _lanes: {
-            kind: string;
-        };
-        _ports: {
-            kind: string;
-        };
-        peers: {
-            kind: string;
-        };
-        audio: {
-            kind: string;
-        };
-        video: {
-            kind: string;
-        };
-        screen: {
-            kind: string;
-        };
+        _lanes: {};
+        _ports: {};
     };
     _calls: any;
     _shared: any;
@@ -52,14 +36,12 @@ declare class Line extends Lanes {
     constructor(calls: any, shared: any, device: any, stream: any, keyPair: any);
     _start(stream: any, keyPair: any): void;
     _wired(webrtc: any, stream: any): Media;
-    get(name: any): Promise<{
+    get(name: any, query: any): Promise<import("@cero-base/core").SingleResult | {
         data: any;
         total?: undefined;
-        size?: undefined;
     } | {
-        data: any;
-        total: any;
-        size: any;
+        data: Record<string, unknown>[];
+        total: number;
     }>;
     close(): any;
     ring(to: any): Promise<void>;
@@ -77,23 +59,22 @@ declare class Line extends Lanes {
         mine: any;
         others: any;
     }>;
-    _entry({ id, member, audio, video, screen, key }: {
+    _entry({ id, memberId, audio, video, screen, key }: {
         audio: any;
         id: any;
         key: any;
-        member: any;
+        memberId: any;
         screen: any;
         video: any;
     }): {
         stream: MediaStream | null;
         screen: MediaStream | null;
-        connected: boolean;
+        status: number;
         id: any;
-        member: any;
+        memberId: any;
         audio: any;
         video: any;
         sharing: any;
-        reconnecting: boolean;
         level: any;
     };
     _feed(): any[];

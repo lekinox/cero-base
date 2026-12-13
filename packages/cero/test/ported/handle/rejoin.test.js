@@ -214,7 +214,7 @@ test('rejoin: she leaves; the reusable code waits too, and a denial turns her aw
   const b = await left(t, testnet, clinic, reusable)
   const back = open(b.me.team, { invite: reusable })
   back.catch(() => {})
-  await cero.deny(clinic, await nextRequest(clinic), 'not now')
+  await cero.decline(clinic, await nextRequest(clinic), { reason: 'not now' })
   await t.exception(back, /DENIED/)
 })
 

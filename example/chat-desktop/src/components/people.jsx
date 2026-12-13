@@ -32,7 +32,10 @@ function Request({ request, onError }) {
         value={reason}
         onChange={(e) => setReason(e.target.value)}
       />
-      <Button variant='secondary' onClick={() => cero.deny(room, request, reason).catch(onError)}>
+      <Button
+        variant='secondary'
+        onClick={() => cero.decline(room, request, { reason }).catch(onError)}
+      >
         Deny
       </Button>
     </div>
@@ -73,7 +76,7 @@ export function People({ seated, onError, avatar }) {
   const { data: rooms } = useQuery(me.room)
   const { data: status } = useQuery(room.status)
   const { data: members } = useQuery(room.members)
-  const { data: requests } = useQuery(room.requests, { admitted: false })
+  const { data: requests } = useQuery(room.requests, { status: cero.STATUS.ASKING })
   const { data: invites } = useQuery(room.invites)
   const [confirm, setConfirm] = useState(false)
   const [role, setRole] = useState('member')

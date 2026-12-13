@@ -9,10 +9,10 @@ export type Context = import('../lib/types.js').Context;
  * Nothing is stored: the app sets it at every start.
  *
  * @param {Context} ctx
- * @param {boolean} on
+ * @param {boolean} [on]
  * @param {{ topic?: string }} [opts]
  * @returns {Promise<void>}
  */
-export declare function discover(ctx: Context, on: boolean, opts?: {
+export declare function discover(ctx: Context, on?: boolean, opts?: {
     topic?: string;
 }): Promise<void>;

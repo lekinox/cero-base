@@ -8,7 +8,7 @@ import { Duplex } from 'streamx'
 import { encode, createNotification } from 'blind-push'
 import { Invite } from '@cero-base/core/invite'
 
-import { cero, open, put, set, get, invite, t } from '../../../src/index.js'
+import { STATUS, cero, open, put, set, get, invite, t } from '../../../src/index.js'
 import { verify, receive as cold } from '../../../src/push/index.js'
 import { build } from '../../../src/build/index.js'
 import { contract } from '../../../src/build/schemas.js'
@@ -111,7 +111,7 @@ test('compat: a room the previous release left stays gone on this one', async (t
     'only the room it kept'
   )
   const { data: row } = await get(me.room, gone.id)
-  t.not(row?.state ?? 'gone', 'in', 'the one it left is not back in')
+  t.not(row?.status ?? 'gone', STATUS.IN, 'the one it left is not back in')
 })
 
 test(
@@ -337,7 +337,9 @@ test(
     await known(mine, other.id)
 
     await cero.invite(theirs, { to: other.id, from: mine })
-    await waitUntil(async () => (await get(other.handles, theirs.id)).data?.state === 'in' || null)
+    await waitUntil(
+      async () => (await get(other.handles, theirs.id)).data?.status === STATUS.IN || null
+    )
     t.pass('she comes in')
     await waitUntil(async () => (await old.get(shared.members)).data.length === 3 || null)
     t.pass('and the release that hosts it reads her')
@@ -367,8 +369,10 @@ test(
     const mine = await open(me.room, { invite: await old.invite(theirs) })
     const code = await old.invite(theirs, { confirm: true })
     const joining = open(joiner.room, { invite: code }).catch((e) => e)
-    const waiting = async (rows) => rows.data.find((r) => !r.admitted) || null
-    const request = await waitUntil(async () => waiting(await old.get(theirs.requests)))
+    const waiting = async (rows) => rows.data.find((r) => r.status === STATUS.ASKING) || null
+    const request = await waitUntil(async () =>
+      (await old.get(theirs.requests)).data.find((r) => !r.admitted)
+    )
     await waitUntil(async () => waiting(await get(mine.requests)))
     t.ok(await cero.cancel(joiner, code), 'the joiner cancels')
     t.is((await joining).code, 'CANCELLED')
@@ -501,9 +505,9 @@ test('compat: a device on this release dials in a room the previous release host
     const two = await old.dial(theirs)
     const [seen] = await waitUntil(async () => {
       const { data } = await get(one.peers)
-      return data.length === 1 && data[0].connected && data
+      return data.length === 1 && data[0].status === STATUS.CONNECTED && data
     })
-    t.is(seen.member, them.id, 'this release sees the previous one on line.peers')
+    t.is(seen.memberId, them.id, 'this release sees the previous one on line.peers')
     t.is(seen.level, 0, 'and reads 0 for it, as the previous release says no level')
     // a level the previous release's channel does not know: it ignores it, and reports nothing
     one.say(2)
@@ -513,7 +517,7 @@ test('compat: a device on this release dials in a room the previous release host
     })
     t.is(back.member, me.id, 'and the other way')
     const { data: rows } = await get(mine.participants)
-    t.is(new Set(rows.map((row) => row.call)).size, 1, 'both on one call')
+    t.is(new Set(rows.map((row) => row.callId)).size, 1, 'both on one call')
   } else {
     // the room is at the version its host is at, from before calls
     const err = await cero.calls.dial(mine).catch((e) => e)

@@ -84,10 +84,10 @@ function groupMessages(messages, myId) {
   const groups = []
   for (const m of messages) {
     const last = groups[groups.length - 1]
-    if (last && last.memberId === m.memberId) {
+    if (last && m.createdBy && last.memberId === m.createdBy) {
       last.messages.push(m)
     } else {
-      groups.push({ memberId: m.memberId, mine: m.memberId === myId, messages: [m] })
+      groups.push({ memberId: m.createdBy, mine: m.createdBy === myId, messages: [m] })
     }
   }
   return groups
@@ -213,7 +213,7 @@ export function Room({ join, onClose }) {
               key={i}
               messages={g.messages}
               mine={g.mine}
-              sender={author?.name || g.memberId?.slice(0, 8)}
+              sender={author?.name || g.memberId?.slice(0, 8) || 'Unknown'}
               avatar={avatar(author)}
             />
           )

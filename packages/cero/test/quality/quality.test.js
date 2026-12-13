@@ -7,7 +7,8 @@ import * as acorn from 'acorn'
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src')
 
 // raised on purpose, in the change that adds the feature needing it, never to make a check pass
-const LIMITS = { total: 4554, file: 220, fn: 40, depth: 3 }
+// Public rows, pagination, status filters and resumable delivery share this budget.
+const LIMITS = { total: 4900, file: 220, fn: 40, depth: 3 }
 
 // one file for one concern: these are larger than the rest, and named
 const LARGER = {

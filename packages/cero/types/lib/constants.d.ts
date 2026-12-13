@@ -1,3 +1,29 @@
+/** Stable public codes for row filters and snapshots. Zero is a valid status. */
+export declare const STATUS: Readonly<{
+    CONNECTING: 0;
+    CONNECTED: 1;
+    RECONNECTING: 2;
+    RINGING: 3;
+    ANSWERED: 4;
+    ENDED: 5;
+    MISSED: 6;
+    ASKING: 7;
+    ADMITTED: 8;
+    JOINING: 9;
+    IN: 10;
+    LEAVING: 11;
+    LEFT: 12;
+    REMOVED: 13;
+    DENIED: 14;
+    EXPIRED: 15;
+    CANCELLED: 16;
+    OFF: 17;
+    ON: 18;
+    WAITING: 19;
+    STARTING: 20;
+    UNAUTHORIZED: 21;
+    UNSUPPORTED: 22;
+}>;
 export declare const NS = "cero";
 export declare const COUNTERS = "counters";
 export declare const EPOCHS = "epochs";
@@ -21,8 +47,8 @@ export declare const SWAP_OLD = "main.old";
 export declare const SUSPEND_HANDOFF = 2000;
 export declare const JOIN_WAIT = 30000;
 export declare const JOIN_ENDS: {
-    DENIED: string;
-    EXPIRED: string;
+    DENIED: 14;
+    EXPIRED: 15;
 };
 export declare const WAITS: {
     carry: number;
@@ -51,4 +77,4 @@ export declare const CALL_DURATIONS: {
 };
 export declare const CLIENT: unique symbol;
 export declare const RPC_VERBS: string[];
-export declare const HANDLE_ENDED: string[];
+export declare const HANDLE_ENDED: (12 | 13 | 14 | 15 | 16)[];

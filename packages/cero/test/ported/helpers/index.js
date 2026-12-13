@@ -14,7 +14,7 @@ import { Network } from '@cero-base/core/network'
 import { Database } from '@cero-base/core/database'
 import { Identity } from '@cero-base/core/identity'
 
-import { cero, get } from '../../../src/index.js'
+import { STATUS, cero, get } from '../../../src/index.js'
 import { spec } from '../fixtures/spec/index.js'
 
 export async function makeStore(t) {
@@ -134,14 +134,16 @@ export async function waitForConnection(net, timeout = 30000) {
 // the invites of the joins not settled yet, as the rows of `me.team` list them
 export async function joinsOf(me) {
   const rows = []
-  for (const state of ['asking', 'joining']) rows.push(...(await get(me.team, { state })).data)
+  for (const status of [STATUS.ASKING, STATUS.JOINING]) {
+    rows.push(...(await get(me.team, { status })).data)
+  }
   return rows.map((row) => row.invite)
 }
 
 // a join waiting on the room's confirm invites, read the way an app reads it; `after` skips one
 export function nextRequest(room, after = null) {
   return waitUntil(async () => {
-    const { data } = await get(room.requests, { admitted: false })
+    const { data } = await get(room.requests, { status: STATUS.ASKING })
     return data.find((r) => r.id !== after?.id) || null
   })
 }

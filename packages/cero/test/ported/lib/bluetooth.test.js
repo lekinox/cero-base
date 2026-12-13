@@ -7,7 +7,7 @@ import { dirname, join } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { Identity } from '@cero-base/core/identity'
 
-import { cero, put, set, get, watch, open as openRef } from '../../../src/index.js'
+import { STATUS, cero, put, set, get, watch, open as openRef } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
 import { spec } from '../fixtures/spec/index.js'
 import { makeTestnet, waitUntil, nextRequest } from '../helpers/index.js'
@@ -47,29 +47,29 @@ test('no backend → the transport reports unsupported, start() is a safe no-op'
 
 test('bluetooth: { on: true } starts the radio at open, "on" when the adapter is powered', async (t) => {
   const me = await open(t, { bluetooth: { on: true, backend: makeMockBluetooth() } })
-  t.is(await radioOf(me), 'on', 'advertising + scanning')
+  t.is(await radioOf(me), STATUS.ON, 'advertising + scanning')
   t.absent(await linked(me), 'no peers alone')
 })
 
 test('adapter powered off → state waiting, not on', async (t) => {
   const me = await open(t, { bluetooth: { backend: makeStateBackend('poweredOff') } })
   await cero.discover(me, true)
-  t.is(await radioOf(me), 'waiting', 'waits for the adapter')
+  t.is(await radioOf(me), STATUS.WAITING, 'waits for the adapter')
 })
 
 test('adapter unauthorized → state surfaced, never silent', async (t) => {
   const me = await open(t, { bluetooth: { backend: makeStateBackend('unauthorized') } })
   await cero.discover(me, true)
-  t.is(await radioOf(me), 'unauthorized')
+  t.is(await radioOf(me), STATUS.UNAUTHORIZED)
 })
 
 test('discover: every cero() has the radio, off until the app turns it on', async (t) => {
   const me = await open(t, { bluetooth: { backend: makeMockBluetooth() } })
-  t.is(await radioOf(me), 'off', 'off at open')
+  t.is(await radioOf(me), STATUS.OFF, 'off at open')
   await cero.discover(me, true)
-  t.is(await radioOf(me), 'on', 'the app turned it on')
+  t.is(await radioOf(me), STATUS.ON, 'the app turned it on')
   await cero.discover(me, false)
-  t.is(await radioOf(me), 'off', 'and off again')
+  t.is(await radioOf(me), STATUS.OFF, 'and off again')
 })
 
 test('bluetooth: the option is an object, on and topic typed', async (t) => {
@@ -90,10 +90,10 @@ test('bluetooth: the option is an object, on and topic typed', async (t) => {
   }
 })
 
-test('discover: true or false, then an optional { topic }, anything else is INVALID', async (t) => {
+test('discover: defaults to on and rejects invalid modes or topics', async (t) => {
   const me = await open(t, { bluetooth: { backend: makeMockBluetooth() } })
   const room = await openRef(me.team, { name: 'r' })
-  const modes = [await cero.invite(room), 'on', 1, null, undefined, { on: true }]
+  const modes = [await cero.invite(room), 'on', 1, null, { on: true }]
   for (const mode of modes) {
     await t.exception(
       cero.discover(me, mode),
@@ -111,7 +111,9 @@ test('discover: true or false, then an optional { topic }, anything else is INVA
   ]) {
     await t.exception(cero.discover(me, true, opts), /INVALID/, JSON.stringify(opts))
   }
-  t.is(await radioOf(me), 'off', 'none of them turned the radio on')
+  t.is(await radioOf(me), STATUS.OFF, 'none of them turned the radio on')
+  await cero.discover(me)
+  t.is(await radioOf(me), STATUS.ON, 'omitting the mode turns the radio on')
 })
 
 test('start/stop toggles the transport and emits update', async (t) => {
@@ -148,7 +150,7 @@ test('toggle cycle: stop() suspends and start() resumes the SAME transport, re-l
 
   await cero.discover(a, false)
   await cero.discover(b, false)
-  t.is(await radioOf(a), 'off', 'stopped')
+  t.is(await radioOf(a), STATUS.OFF, 'stopped')
   t.absent(await linked(a), 'links dropped on stop')
   t.is(a.device.bluetooth.transport, ta, 'transport reused, not recreated, across stop')
 
@@ -156,7 +158,7 @@ test('toggle cycle: stop() suspends and start() resumes the SAME transport, re-l
   await cero.discover(b, true)
   t.is(a.device.bluetooth.transport, ta, 'same transport instance after re-start')
   t.is(b.device.bluetooth.transport, tb, 'same transport instance after re-start')
-  t.is(await radioOf(a), 'on', 'resumed')
+  t.is(await radioOf(a), STATUS.ON, 'resumed')
 
   // the kept GATT service means centrals re-subscribe and a link forms again
   await waitUntil(async () => ((await linked(a)) && (await linked(b))) || null)
@@ -178,7 +180,7 @@ test('discover: a topic keeps devices apart, and the same topic links them', asy
   await waitUntil(async () => !(await linked(a)) || null)
   await new Promise((r) => setTimeout(r, 500))
   t.absent(await linked(a), 'different topics do not link')
-  t.is(await radioOf(a), 'on', 'a topic leaves the radio on')
+  t.is(await radioOf(a), STATUS.ON, 'a topic leaves the radio on')
 
   await cero.discover(b, true, { topic: 'hall-1' })
   await waitUntil(async () => ((await linked(a)) && (await linked(b))) || null)
@@ -214,7 +216,7 @@ test('discover: false with a topic stays off; true with it links on it', async (
   })
   await cero.discover(b, true, { topic: 'hall-1' })
   await cero.discover(a, false, { topic: 'hall-1' })
-  t.is(await radioOf(a), 'off', 'still off')
+  t.is(await radioOf(a), STATUS.OFF, 'still off')
   await cero.discover(a, true, { topic: 'hall-1' })
   await waitUntil(async () => ((await linked(a)) && (await linked(b))) || null)
   t.pass('came on straight onto the topic')

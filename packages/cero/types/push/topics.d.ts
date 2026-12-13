@@ -9,6 +9,7 @@ declare class Topics {
     refs: {
         topics: {
             kind: string;
+            fields: string[];
         };
     };
     _watching: Set<any>;

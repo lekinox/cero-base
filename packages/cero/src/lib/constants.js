@@ -1,5 +1,32 @@
 import b4a from 'b4a'
 
+/** Stable public codes for row filters and snapshots. Zero is a valid status. */
+export const STATUS = Object.freeze({
+  CONNECTING: 0,
+  CONNECTED: 1,
+  RECONNECTING: 2,
+  RINGING: 3,
+  ANSWERED: 4,
+  ENDED: 5,
+  MISSED: 6,
+  ASKING: 7,
+  ADMITTED: 8,
+  JOINING: 9,
+  IN: 10,
+  LEAVING: 11,
+  LEFT: 12,
+  REMOVED: 13,
+  DENIED: 14,
+  EXPIRED: 15,
+  CANCELLED: 16,
+  OFF: 17,
+  ON: 18,
+  WAITING: 19,
+  STARTING: 20,
+  UNAUTHORIZED: 21,
+  UNSUPPORTED: 22
+})
+
 export const NS = 'cero'
 export const COUNTERS = 'counters'
 export const EPOCHS = 'epochs'
@@ -26,7 +53,7 @@ export const SWAP_NEXT = 'main.next'
 export const SWAP_OLD = 'main.old'
 export const SUSPEND_HANDOFF = 2000
 export const JOIN_WAIT = 30000
-export const JOIN_ENDS = { DENIED: 'denied', EXPIRED: 'expired' }
+export const JOIN_ENDS = { DENIED: STATUS.DENIED, EXPIRED: STATUS.EXPIRED }
 export const WAITS = { carry: 30000, close: 10000, file: 30000 }
 export const FILE_UNSERVED = '\n'
 export const ENDED_KEPT = 2 * 24 * 60 * 60 * 1000
@@ -56,8 +83,14 @@ export const CLIENT = Symbol('cero.client')
 export const RPC_VERBS = [
   ...['get', 'put', 'set', 'del', 'call', 'supports'],
   ...['open', 'close', 'suspend', 'resume', 'activate', 'discover'],
-  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave', 'erase', 'rotate'],
+  ...['invite', 'accept', 'decline', 'revoke', 'cancel', 'leave', 'erase', 'rotate'],
   ...['reveal', 'send', 'verify'],
-  ...['dial', 'decline', 'end', 'lane', 'signal', 'level']
+  ...['dial', 'declineCall', 'end', 'lane', 'signal', 'level']
 ]
-export const HANDLE_ENDED = ['left', 'removed', 'denied', 'expired', 'cancelled']
+export const HANDLE_ENDED = [
+  STATUS.LEFT,
+  STATUS.REMOVED,
+  STATUS.DENIED,
+  STATUS.EXPIRED,
+  STATUS.CANCELLED
+]

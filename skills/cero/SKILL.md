@@ -27,14 +27,20 @@ file for each task.
 - A handle is a space shared with other people: `cero.open(me.room, { name })` creates one,
   `cero.open(me.room, { invite })` joins one, `cero.open(me.room, { id })` reopens one.
   Supply exactly one selector. Use `{ name: null }` for an unnamed room.
-  `cero.get(me.room)` lists the rooms you are in; name a `state` (`asking`, `joining`, `leaving`,
-  `removed`, `denied`, `expired`, `cancelled`) to list the others. A room read by its id comes whatever its state.
+  `cero.get(me.room)` lists joined rooms. Use `{ status: cero.STATUS.ASKING }` for waiting joins
+  or `{ status: [cero.STATUS.ASKING, cero.STATUS.JOINING] }` for both stages. An id reads any stage.
 - `me` and every handle are contexts: plain state, no methods. Refs hang off them: `me.notes`,
   `room.messages`, and the builtins `members`, `devices`, `invites`, `requests`, `handles`,
   `files`, `status` on every context, `topics` and `nearby` on `me`.
 - Call verbs on `cero`. Read data with `cero.get(ref)` and follow updates with `cero.watch(ref)`.
   `cero.set(ref, row)` edits the supplied fields. `cero.put(ref, row)` replaces the entire row,
   dropping omitted optional fields. `cero.del(ref, id)` deletes one row.
+- A row read or write returns `{ data }` with `null` for a miss. A list returns
+  `{ data, size, limit, offset, total }`. A skipped count is `null`. Use `total: true` to force one.
+  Shared collection rows preserve `id`, `index`, `createdAt` and `createdBy` across edits.
+  `updatedAt` and `updatedBy` track the latest write. Older rows can have a null creator.
+  Pass a resolved `t.file` back to `set` to keep it, or `null` to clear it.
+  Declare `metadata: t.json` for optional app details and `status: t.uint` for an app lifecycle.
 - Use `cero.hook(ref, { before, after })` for deterministic rules on every peer. Either rule can
   stand alone. Group writes with `cero.transact(room, async (batch) => { ... })` using the batch's refs.
 - A user can have several devices. A device linked by invite has no recovery phrase to reveal.
@@ -107,12 +113,13 @@ A friend with the same `spec/` joins with `cero.open(me.room, { invite })`. Anot
    `cero.watch(ref, query, { signal })`; `await cero.close(me)` on shutdown.
 8. **Invites come from handles.** `cero.invite(room, { role })` admits a member at that rank
    (`owner`, `admin`, `member`, `reader`; `member` by default). A `confirm` invite holds each join in
-   `room.requests` until `cero.accept(room, request)` or `cero.deny(room, request, reason)`.
+   `room.requests` until `cero.accept(room, request)` or `cero.decline(room, request, { reason })`.
    `cero.del(room.members, id)` removes a member and rotates the handle's key in the same step;
    `await cero.rotate(room)` rotates it at any other time. `cero.revoke(room, invite)` takes the code
    or the `id` of its `room.invites` row. `cero.invite(room, { to, from, ttl })` lets in `to`, a member
    of `from`, a handle you both are in, by member id: the room appears in their list with nothing
-   called on their side, and revoking the invite it returns takes it back.
+   called on their side. A new invite returns a code. A retry with the same role returns `null`
+   after delivery, during admission or once joined. Use the pending invite id for revocation.
    A join waiting for approval is ended from any device with `cero.cancel(me, invite)`; the latest
    ask stands, so asking again under another invite takes the older request back. A leave deletes
    the room's row; a row that ended otherwise (`denied`, `expired`, `removed`, `cancelled`) stays
@@ -143,6 +150,9 @@ A friend with the same `spec/` joins with `cero.open(me.room, { invite })`. Anot
 - Add `calls()` to the extensions for `cero.calls.dial(room)`, `mute(line.audio)`,
   `share(line.screen, stream)`, `decline(room, ring)`, `leave(line)` and `end(line)`.
   `cero.calls.share(line.screen, null)` stops sharing. Leaving is local. Ending closes every line.
+  `cero.get(line.call)` reads the call row. Use `{ status: cero.STATUS.CONNECTED }` on `line.peers`,
+  `{ endedAt: 0 }` on `room.calls`, or `{ status: cero.STATUS.ANSWERED }` for ongoing answered calls.
+  Peer rows use `memberId`. Incoming rings have `rungBy`, `rungAt` and `expiresAt`.
 
 ## Reading
 
@@ -153,9 +163,9 @@ const { data: status } = await cero.get(room.status) // { role, writable, epoch,
 ```
 
 - `get(ref)` lists, `get(ref, id)` fetches one, `get(ref, { field })` filters. Queries: equality on
-  fields, `gt` / `gte` / `lt` / `lte` on the id, `reverse`, `limit`, `total`, `search` with
+  fields, `gt` / `gte` / `lt` / `lte` on the id, `reverse`, `limit`, `offset`, `total`, `search` with
   optional `fields`. There is no sort: sort in memory.
-- `watch(ref, query)` streams `{ data }`: the result now and after every change, local or remote.
+- `watch(ref, query)` streams the same shape as `get`: the result now and after every change, local or remote.
   With `changes: true` in the query each item also carries `changes`, the `{ prev, next }` rows
   that changed since the item before, and `reset` on the first.
 - `status` is this device's view of a context: `writable` and `role` turn `false` / `null` when you
@@ -163,7 +173,7 @@ const { data: status } = await cero.get(room.status) // { role, writable, epoch,
   foreground), `behind` asks for an app update (a device behind in its root is behind in every
   handle), `version` is the app version the handle is at. `cero.activate(room)` ranks the handle on screen first
   on the swarm.
-- Bluetooth is only a transport, always there with the radio off: `cero.discover(me, true)` turns it on
+- Bluetooth is only a transport, always there with the radio off: `cero.discover(me)` turns it on
   from the app's own setting at every start, `cero.discover(me, true, { topic })` narrows it to a
   topic within the channel. Joins, sync and recovery run over it unchanged.
 

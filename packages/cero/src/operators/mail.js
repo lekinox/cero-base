@@ -1,3 +1,4 @@
+import { onAbort } from '@cero-base/core/utils'
 import { CeroError } from '@cero-base/core/errors'
 
 /**
@@ -28,12 +29,21 @@ function send(ctx, to, value, opts) {
  * @param {Context} ctx
  * @param {Uint8Array} secret
  * @param {(data: unknown, mail: { id: string, from: string, device: string }) => unknown} fn
- * @param {{ keep?: boolean }} [opts]
+ * @param {{ keep?: boolean, signal?: AbortSignal }} [opts]
  * @returns {() => Promise<void>}  Stops receiving.
  */
-function receive(ctx, secret, fn, opts) {
+function receive(ctx, secret, fn, { signal, ...opts } = {}) {
   if (typeof fn !== 'function') throw CeroError.INVALID('receive takes a mail handler')
-  return ctx.device.mail.inbox(secret, fn, opts)
+  if (signal?.aborted) return async () => {}
+  const close = ctx.device.mail.inbox(secret, fn, opts)
+  if (!signal) return close
+  let closing
+  const stop = () => {
+    off()
+    return (closing ??= Promise.resolve(close()))
+  }
+  const off = onAbort(signal, () => stop().catch(ctx.onerror))
+  return stop
 }
 
 export { send, receive }

@@ -1,4 +1,5 @@
 import test from 'brittle'
+import { STATUS } from '../../src/index.js'
 import b4a from 'b4a'
 import { Identity, Invite } from '@cero-base/core'
 import { Pass } from '@cero-base/core/pairing'
@@ -50,7 +51,7 @@ test('an offer whose look cannot open is reported, and another for the same shar
     return reader
   }
   await open(bob.team, { id: general.id })
-  await waitFor(async () => (await get(bob.handles, plans.id)).data?.state === 'in')
+  await waitFor(async () => (await get(bob.handles, plans.id)).data?.status === STATUS.IN)
   t.pass('in, by the offer that could be read')
   t.ok(errors.includes('no such store'), 'and the one that could not is reported')
   await close(bob)

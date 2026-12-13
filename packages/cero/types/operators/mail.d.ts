@@ -25,14 +25,15 @@ declare function send(ctx: Context, to: string, value: unknown, opts?: {
  * @param {Context} ctx
  * @param {Uint8Array} secret
  * @param {(data: unknown, mail: { id: string, from: string, device: string }) => unknown} fn
- * @param {{ keep?: boolean }} [opts]
+ * @param {{ keep?: boolean, signal?: AbortSignal }} [opts]
  * @returns {() => Promise<void>}  Stops receiving.
  */
 declare function receive(ctx: Context, secret: Uint8Array, fn: (data: unknown, mail: {
     id: string;
     from: string;
     device: string;
-}) => unknown, opts?: {
+}) => unknown, { signal, ...opts }?: {
     keep?: boolean;
+    signal?: AbortSignal;
 }): () => Promise<void>;
 export { send, receive };

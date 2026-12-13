@@ -19,7 +19,7 @@ export declare function keysOf(bytes?: Uint8Array | null): Uint8Array[];
  * spec-defined collection/action ops, returning the router plus an apply loop.
  *
  * @param {object} opts
- * @param {{ dispatch: { Router: Function, encode: (name: string, value: unknown, opts?: { version?: number }) => Uint8Array }, meta?: { refs?: Record<string, { kind?: string, internal?: boolean, own?: boolean, verb?: string, fields?: string[], required?: Record<string, string> }>, encoding?: Record<string, number> } }} opts.spec  Generated hyperdispatch spec.
+ * @param {{ dispatch: { Router: Function, encode: (name: string, value: unknown, opts?: { version?: number }) => Uint8Array }, meta?: { refs?: Record<string, { kind?: string, internal?: boolean, own?: boolean, authored?: boolean, verb?: string, fields?: string[], required?: Record<string, string> }>, encoding?: Record<string, number> } }} opts.spec  Generated hyperdispatch spec.
  * @param {string} opts.ns  Namespace prefix for collection and op names.
  * @param {number} opts.start  The version of a database that holds no version row.
  * @param {() => number} opts.contract  This build's contract: an op whose effective stamp is past it is skipped.
@@ -48,6 +48,7 @@ export declare function makeDispatcher({ spec, ns, start, contract, onskip, buil
                 kind?: string;
                 internal?: boolean;
                 own?: boolean;
+                authored?: boolean;
                 verb?: string;
                 fields?: string[];
                 required?: Record<string, string>;

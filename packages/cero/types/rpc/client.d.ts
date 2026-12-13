@@ -1,5 +1,6 @@
 import { RPCClient } from '@cero-base/core/rpc';
 import * as operators from '../operators/index.js';
+import * as rows from '../operators/crud.js';
 import { t } from '../lib/spec.js';
 export type Spec = import('../lib/spec.js').Spec;
 export type Context = import('../lib/types.js').Context;
@@ -97,12 +98,12 @@ declare class Client extends RPCClient {
  */
 declare function launch(ipc: import('streamx').Duplex, spec: Spec, opts?: ClientOpts): Promise<import('../lib/types.js').Root>;
 declare const cero: typeof launch & {
-    get: typeof import("../operators/crud.js").get;
-    watch: typeof import("../operators/crud.js").watch;
-    put: typeof import("../operators/crud.js").put;
-    set: typeof import("../operators/crud.js").set;
-    del: typeof import("../operators/crud.js").del;
-    call: typeof import("../operators/crud.js").call;
+    get: typeof rows.get;
+    watch: typeof rows.watch;
+    put: typeof rows.put;
+    set: typeof rows.set;
+    del: typeof rows.del;
+    call: typeof rows.call;
     supports: typeof import("../operators/supports.js").supports;
     open: typeof import("../operators/open.js").open;
     close: typeof import("../operators/close.js").close;
@@ -112,7 +113,7 @@ declare const cero: typeof launch & {
     discover: typeof import("../operators/discover.js").discover;
     invite: typeof import("../operators/invite.js").invite;
     accept: typeof import("../operators/accept.js").accept;
-    deny: typeof import("../operators/deny.js").deny;
+    decline: typeof import("../operators/decline.js").decline;
     revoke: typeof import("../operators/revoke.js").revoke;
     cancel: typeof import("../operators/cancel.js").cancel;
     leave: typeof import("../operators/leave.js").leave;
@@ -127,6 +128,31 @@ declare const cero: typeof launch & {
         mute: typeof import("../operators/calls.js").mute;
         share: typeof import("../operators/calls.js").share;
     };
+    STATUS: Readonly<{
+        CONNECTING: 0;
+        CONNECTED: 1;
+        RECONNECTING: 2;
+        RINGING: 3;
+        ANSWERED: 4;
+        ENDED: 5;
+        MISSED: 6;
+        ASKING: 7;
+        ADMITTED: 8;
+        JOINING: 9;
+        IN: 10;
+        LEAVING: 11;
+        LEFT: 12;
+        REMOVED: 13;
+        DENIED: 14;
+        EXPIRED: 15;
+        CANCELLED: 16;
+        OFF: 17;
+        ON: 18;
+        WAITING: 19;
+        STARTING: 20;
+        UNAUTHORIZED: 21;
+        UNSUPPORTED: 22;
+    }>;
     switch: typeof import("../operators/switch.js").change;
     erase(device: import('../lib/types.js').Root['device']): Promise<void>;
 } & {
@@ -159,8 +185,8 @@ declare const cero: typeof launch & {
         };
     };
 };
-export declare const put: typeof import("../operators/crud.js").put, set: typeof import("../operators/crud.js").set, get: typeof import("../operators/crud.js").get, del: typeof import("../operators/crud.js").del, watch: typeof import("../operators/crud.js").watch, call: typeof import("../operators/crud.js").call, supports: typeof import("../operators/supports.js").supports, open: typeof import("../operators/open.js").open, close: typeof import("../operators/close.js").close, suspend: typeof import("../operators/suspend.js").suspend, resume: typeof import("../operators/resume.js").resume;
-export declare const invite: typeof import("../operators/invite.js").invite, accept: typeof import("../operators/accept.js").accept, deny: typeof import("../operators/deny.js").deny, revoke: typeof import("../operators/revoke.js").revoke, cancel: typeof import("../operators/cancel.js").cancel, leave: typeof import("../operators/leave.js").leave, rotate: typeof import("../operators/rotate.js").rotate, reveal: typeof import("../operators/reveal.js").reveal, activate: typeof import("../operators/activate.js").activate;
+export declare const put: typeof rows.put, set: typeof rows.set, get: typeof rows.get, del: typeof rows.del, watch: typeof rows.watch, call: typeof rows.call, supports: typeof import("../operators/supports.js").supports, open: typeof import("../operators/open.js").open, close: typeof import("../operators/close.js").close, suspend: typeof import("../operators/suspend.js").suspend, resume: typeof import("../operators/resume.js").resume;
+export declare const invite: typeof import("../operators/invite.js").invite, accept: typeof import("../operators/accept.js").accept, decline: typeof import("../operators/decline.js").decline, revoke: typeof import("../operators/revoke.js").revoke, cancel: typeof import("../operators/cancel.js").cancel, leave: typeof import("../operators/leave.js").leave, rotate: typeof import("../operators/rotate.js").rotate, reveal: typeof import("../operators/reveal.js").reveal, activate: typeof import("../operators/activate.js").activate;
 export declare const discover: typeof import("../operators/discover.js").discover, calls: {
     dial: typeof import("../operators/calls.js").dial;
     decline: typeof import("../operators/calls.js").decline;
@@ -168,6 +194,30 @@ export declare const discover: typeof import("../operators/discover.js").discove
     leave: typeof import("../operators/calls.js").leave;
     mute: typeof import("../operators/calls.js").mute;
     share: typeof import("../operators/calls.js").share;
-}, send: typeof import("../operators/mail.js").send, erase: typeof operators.erase;
+}, send: typeof import("../operators/mail.js").send, erase: typeof operators.erase, STATUS: Readonly<{
+    CONNECTING: 0;
+    CONNECTED: 1;
+    RECONNECTING: 2;
+    RINGING: 3;
+    ANSWERED: 4;
+    ENDED: 5;
+    MISSED: 6;
+    ASKING: 7;
+    ADMITTED: 8;
+    JOINING: 9;
+    IN: 10;
+    LEAVING: 11;
+    LEFT: 12;
+    REMOVED: 13;
+    DENIED: 14;
+    EXPIRED: 15;
+    CANCELLED: 16;
+    OFF: 17;
+    ON: 18;
+    WAITING: 19;
+    STARTING: 20;
+    UNAUTHORIZED: 21;
+    UNSUPPORTED: 22;
+}>;
 declare const change: typeof import("../operators/switch.js").change;
 export { change as switch, cero, Client, t };

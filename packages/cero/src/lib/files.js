@@ -15,7 +15,7 @@ function mapRows(found, one) {
 class Files {
   constructor(ctx) {
     this.ctx = ctx
-    this.refs = { files: { kind: 'collection' } }
+    this.refs = { files: ctx.database.refs?.files ?? { kind: 'collection' } }
     this._stores = new Map()
     this._served = new Set()
   }

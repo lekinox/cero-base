@@ -46,7 +46,7 @@ test('open room + put message + read back', async (t) => {
   const { data: rows } = await get(room.messages)
   t.is(rows.length, 1)
   t.is(rows[0].text, 'hello')
-  t.is(rows[0].memberId, me.id)
+  t.is(rows[0].createdBy, me.id)
 })
 
 test('host invites + joiner sees existing messages', async (t) => {
@@ -188,7 +188,7 @@ test('guest messages are attributed to guest identity, not host', async (t) => {
   }
   stream.destroy()
   t.is(msgs[0].text, 'hi from guest')
-  t.is(msgs[0].memberId, guest.id, 'message attributed to guest, not host')
+  t.is(msgs[0].createdBy, guest.id, 'message attributed to guest, not host')
 })
 
 test('messages get a monotonic index and sort consistently across writers', async (t) => {

@@ -86,9 +86,10 @@ the handle you share with `from`.
 await cero.invite(plans, { to: ben.id, from: general, ttl: '7d' })
 ```
 
-Nothing is called on Ben's side: `plans` shows up in his `me.room` on its own, the next time his
-device has `general` open. The call returns the invite as always: only Ben joins with it, so
-sending it to him works too.
+Ben's device opens `general` and picks up a sealed invitation. Cero joins `plans` for him.
+The first call returns the invite string. A retry through the same room for the same role
+returns `null` once the pass is there, while Ben is joining or once he is a member.
+It preserves the original invite, role and expiry. A retry never extends the deadline.
 
 | option | default    | meaning                                                 |
 | ------ | ---------- | ------------------------------------------------------- |
@@ -97,15 +98,19 @@ sending it to him works too.
 | `role` | `'member'` | The role they get, at most your own.                    |
 | `ttl`  | never      | How long the invite stays open: ms, or `'12h'`, `'2d'`. |
 
-It needs the invite permission in `plans`. It rejects `DENIED` for a role above your own or when
-you cannot write in `from`, `UNKNOWN` when they are not a member of `from` or none of their
-devices is there, `INVALID` when they are already a member of `plans` or already have an invite
-there, with `data`, or on `me`, and `UNSUPPORTED` when `plans` or `general` is at an older version
-of the app.
+You need invite permission in `plans` and write permission in `general`. Missing permissions
+or a role above your own give `DENIED`. A recipient without a device in `general` gives `UNKNOWN`.
+A different role, `confirm`, `reuse`, `data` or a device invite with `from` gives `INVALID`.
+An older room without the necessary operations gives `UNSUPPORTED`.
+
+Cero saves the sealed pass locally for delivery. If the sender closes during that step, reopening
+resumes the saved delivery. An existing invite without a matching pass in `general` gives
+`INVALID` until delivery can be verified. To replace that invite, revoke it and invite again.
 
 ```js
 const { data: waiting } = await cero.get(plans.invites, { to: ben.id })
-await cero.revoke(plans, waiting[0].id) // before Ben came: he never sees plans
+const { data: member } = await cero.get(plans.members, ben.id)
+if (!member && waiting.length) await cero.revoke(plans, waiting[0].id)
 ```
 
 The invite is a row of `plans.invites` whose `to` is Ben's member id, and `cero.revoke` takes it
@@ -141,12 +146,12 @@ invite to the room, or a row the app deletes, takes the request back the same wa
 new ask under the same invite after either.
 
 ```js
-const { data: waiting } = await cero.get(me.room, { state: 'asking' }) // still waiting for an answer
+const { data: waiting } = await cero.get(me.room, { status: cero.STATUS.ASKING })
 await cero.cancel(me, invite) // give up for good: true when it cancelled one
-const { data: row } = await cero.get(me.room, id) // state: 'asking', 'joining', 'in', or how it ended
+const { data: row } = await cero.get(me.room, id) // read row.status at any stage
 ```
 
-`cero.cancel` ends a join that is `asking` or `joining`. One not in after 2 days is cancelled at a launch.
+`cero.cancel` ends a join that is `cero.STATUS.ASKING` or `cero.STATUS.JOINING`. One not in after 2 days is cancelled at a launch.
 
 A join the handle turns away rejects `DENIED` once a member who can invite is online, with
 `err.reason` saying why: `'revoked'`, `'spent'` for a single-use invite someone already used,
@@ -165,11 +170,11 @@ them, and members who can invite answer them.
 // the host; approve is your app's prompt
 const invite = await cero.invite(room, { confirm: true })
 
-for await (const { data: requests } of cero.watch(room.requests, { admitted: false })) {
+for await (const { data: requests } of cero.watch(room.requests, { status: cero.STATUS.ASKING })) {
   for (const request of requests) {
     // request.identity: the joiner's key, as bytes. request.role: the invite's role
     if (await approve(request)) await cero.accept(room, request)
-    else await cero.deny(room, request, 'not now')
+    else await cero.decline(room, request, { reason: 'not now' })
   }
 }
 ```
@@ -186,10 +191,10 @@ try {
 ```
 
 - `hid.encode(request.identity)`, from `hypercore-id-encoding`, is the id their member row will have.
-  `room.requests` also holds admitted joins until their keys are delivered (`admitted: true`), hence
-  the `{ admitted: false }` filter.
+  `room.requests` also holds admitted joins until their keys are delivered (`status: cero.STATUS.ADMITTED`), hence
+  the `{ status: cero.STATUS.ASKING }` filter.
 - `cero.accept(room, request)` admits at the invite's role, `{ role: 'reader' }` at a lower one.
-  `cero.deny(room, request, reason)` turns the joiner away. The first answer settles the request for
+  `cero.decline(room, request, { reason })` turns the joiner away. The first answer settles the request for
   everyone, and it survives restarts.
 - Both reject `UNKNOWN` once the request is settled, here or by another member, and a reader's
   `NOT_WRITABLE`.
@@ -258,18 +263,18 @@ mechanism.
 await cero.leave(room) // its row reads leaving, then is gone on every device
 ```
 
-`cero.leave` writes `leaving` on the handle's row. Every device of yours seated in the handle
+`cero.leave` writes `cero.STATUS.LEAVING` on the handle's row. Every device of yours seated in the handle
 carries it: it takes you out of the handle's members, at any role, waits until another device or a
 mirror holds that, then deletes the row, keeps none of the handle's keys and closes it. Alone in the
 handle, with nobody let in who has yet to come, there is nobody to wait for and the row goes at once.
 An app closed on the way goes on at its next launch, and a leave nobody held in 2 days is given up
-at one. Removed by someone else, the row reads `removed`, with
-the remover's id in `by`. A seat taken with an invite that had already ended, where this device
-could not see it yet, reads `removed` too, with no `by` and the `reason` its join would have been
-turned away with. A removal, and a join that ended `denied` or `expired`, stays 2 days so
+at one. Removed by someone else, the row reads `cero.STATUS.REMOVED`, with
+the remover's id in `removedBy`. A seat taken with an invite that had already ended, where this device
+could not see it yet, reads `cero.STATUS.REMOVED` too, with no `removedBy` and the `reason` its join would have been
+turned away with. A removal, and a join that ended `cero.STATUS.DENIED` or `cero.STATUS.EXPIRED`, stays 2 days so
 the app can show why, then goes at a launch; a cancelled join goes at a launch of the device that asked once the room holds the cancel, 2 days at most, and a leave
 leaves no row. The app deletes an ended row whenever it likes, with `cero.del(me.room, id)`, and a
-new code joins again; a row still `in`, `leaving`, `asking` or `joining` is `REFUSED`. The last
+new code joins again; a row still `cero.STATUS.IN`, `cero.STATUS.LEAVING`, `cero.STATUS.ASKING` or `cero.STATUS.JOINING` is `REFUSED`. The last
 owner of a handle others are in gets `INVALID` from `cero.leave`, and nothing is written: make
 another member an owner first, with `cero.set(room.members, { id, role: 'owner' })`. Leaving is yours, not a removal: a code minted
 after you left brings you back; an older one, or the handle's reusable one, puts you in
@@ -288,16 +293,16 @@ removal and `cero.close(me)` close it at once. Over RPC, the page's holds end wh
 
 ```js
 const { data: rooms } = await cero.get(me.room) // the rooms you are in
-// [{ id, type: 'room', name, key, encryptionKey, state: 'in', createdAt, updatedAt }]
-const { data: denied } = await cero.get(me.room, { state: 'denied' }) // joins turned away
-const { data: row } = await cero.get(me.room, id) // one room, whatever its state
+const { ASKING, JOINING, DENIED } = cero.STATUS
+const { data: pending } = await cero.get(me.room, { status: [ASKING, JOINING] })
+const { data: denied } = await cero.get(me.room, { status: DENIED })
+const { data: row } = await cero.get(me.room, id)
 
 await cero.activate(room) // the room on screen syncs first
 ```
 
-A list of rooms is the rooms you are in. Name a `state` to list the others: `asking` and `joining`
-for joins on their way, `leaving`, `removed`, `denied` or `expired`. A room read by its id comes
-whatever its state.
+A list defaults to `cero.STATUS.IN`. Select a different `status` or several statuses to follow
+joins, departures or removals. A lookup by id returns the row at any stage.
 `encryptionKey` is the handle's secret: never log it or send it anywhere. `cero.watch(me.room)`
 follows the list, a joined handle once you are in. [Network](network.md) covers `cero.activate`.
 

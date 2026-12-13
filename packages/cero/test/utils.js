@@ -9,7 +9,7 @@ import {
 } from '../../core/test/helpers/index.js'
 
 import { spec } from './fixtures/spec/index.js'
-import { cero } from '../src/index.js'
+import { STATUS, cero } from '../src/index.js'
 import { get, open, invite, accept } from '../src/operators/index.js'
 
 async function device(t, testnet, name, { ontrace, ...opts } = {}) {
@@ -42,7 +42,7 @@ async function member(t, room, opts) {
   const joining = open(me.team, { invite: await invite(room, { confirm: true }) })
   await accept(
     room,
-    await waitFor(async () => (await get(room.requests, { admitted: false })).data[0])
+    await waitFor(async () => (await get(room.requests, { status: STATUS.ASKING })).data[0])
   )
   return { me, ctx: await joining }
 }
@@ -50,7 +50,9 @@ async function member(t, room, opts) {
 // a device of `me` linked in `dir`: invited, asked, let in
 async function second(me, dir, opts) {
   const opening = cero(dir, spec, { ...opts, invite: await invite(me) })
-  const request = await waitFor(async () => (await get(me.requests, { admitted: false })).data[0])
+  const request = await waitFor(
+    async () => (await get(me.requests, { status: STATUS.ASKING })).data[0]
+  )
   await accept(me, request)
   return opening
 }

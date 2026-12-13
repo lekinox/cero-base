@@ -295,7 +295,7 @@ in a container; its README has the setup.
 ```js
 const me = await cero('./data', spec, { channel: 'my-app' })
 
-await cero.discover(me, true) // the app's Bluetooth setting
+await cero.discover(me) // the app's Bluetooth setting
 const { data: status } = await cero.get(me.status)
 status.nearby // see the table
 const { data: peers } = await cero.get(me.nearby) // [{ id, device, name, isMobile }]
@@ -310,14 +310,14 @@ of one person apart, strangers on the same channel included; a stranger syncs no
 `null`; `isMobile` is their device's option. Only Bluetooth carries them, with proof of whose device
 it is. `cero.watch` follows both refs, renames included.
 
-| `status.nearby`  | means                         | do                                  |
-| ---------------- | ----------------------------- | ----------------------------------- |
-| `'on'`           | the radio runs                |                                     |
-| `'starting'`     | the radio is coming up        |                                     |
-| `'waiting'`      | the OS Bluetooth is off       | ask the user to turn it on          |
-| `'unauthorized'` | no Bluetooth permission       | send the user to the app's settings |
-| `'off'`          | stopped                       | `cero.discover(me, true)`           |
-| `'unsupported'`  | no Bluetooth on this platform |                                     |
+| `status.nearby`            | means                         | do                                  |
+| -------------------------- | ----------------------------- | ----------------------------------- |
+| `cero.STATUS.ON`           | the radio runs                |                                     |
+| `cero.STATUS.STARTING`     | the radio is coming up        |                                     |
+| `cero.STATUS.WAITING`      | the OS Bluetooth is off       | ask the user to turn it on          |
+| `cero.STATUS.UNAUTHORIZED` | no Bluetooth permission       | send the user to the app's settings |
+| `cero.STATUS.OFF`          | stopped                       | `cero.discover(me, true)`           |
+| `cero.STATUS.UNSUPPORTED`  | no Bluetooth on this platform |                                     |
 
 Every `cero()` has Bluetooth, with the radio off. The app turns it on and off from its own setting,
 `cero.discover(me, true)` and `cero.discover(me, false)`, at every start: Cero stores neither the radio
@@ -354,7 +354,7 @@ version of the app, `status.version`, and every device writes as that version: a
 release leaves out what the handle has not turned on, and an owner's or an admin's device moves the handle to the
 version its release asks for ([Schema](schema.md#a-handles-version)). A device on a release below
 that version is behind: it reads and syncs, `status.behind` holds the version, and `put`, `set`,
-`del`, `call`, `transact`, `invite`, `accept`, `deny`, `revoke` and `rotate` throw `BEHIND` until the
+`del`, `call`, `transact`, `invite`, `accept`, `decline`, `revoke` and `rotate` throw `BEHIND` until the
 update, since a write from a view missing the newer rows would overwrite them for everyone. Only
 `leave` goes through, unless the root is behind. Once the app upgrades, the next open applies what
 it skipped. A device behind in its root is behind in every handle, so watch `me.status` as well as

@@ -6,7 +6,7 @@ import { ACTION_REVOKE, SYNC_WAIT, SYNCS_AT_ONCE } from './constants.js'
 import { keysIn, has, sameBytes } from './keys.js'
 import { within } from './wait.js'
 import { Tasks } from './tasks.js'
-import { supports } from './members.js'
+import { supports } from './passes.js'
 import { get, set } from '../operators/crud.js'
 
 const among = (keys, others) => keys.every((key) => has(others, key))
