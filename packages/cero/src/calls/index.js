@@ -5,7 +5,7 @@ import { Line } from './line.js'
 import { muted } from './lanes.js'
 import { call, del, get, put } from '../operators/crud.js'
 import { open, close } from '../operators/context.js'
-import { CALL_DURATIONS } from '../lib/constants.js'
+import { STATUS, CALL_DURATIONS } from '../lib/constants.js'
 import { within } from '../lib/wait.js'
 
 class Calls {
@@ -38,7 +38,8 @@ class Calls {
   async dial(ctx, { to = null, stream = null, off = muted(stream) } = {}) {
     if (!this.types.has(ctx.type)) throw CeroError.INVALID('no calls in this context')
     for (const id of ids(to) ?? []) {
-      if (!(await get(ctx.members, id)).data) throw CeroError.UNKNOWN('member', id)
+      const { data } = await get(ctx.members, id)
+      if (data?.status !== STATUS.IN) throw CeroError.UNKNOWN('member', id)
     }
     const was = this.lines.get(ctx.id)
     const line = was && (await was.catch(() => null))

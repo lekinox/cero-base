@@ -4,6 +4,7 @@ import crypto from 'hypercore-crypto'
 import Hypercore from 'hypercore'
 
 import { Network } from '../../src/network/index.js'
+import { keyPair } from '@cero-base/core/mailbox/keys'
 import { Mailbox } from '../../src/mailbox/index.js'
 import { Inbox, erase } from '../../src/mailbox/inbox.js'
 import { Post } from '../../src/mailbox/post.js'
@@ -55,6 +56,18 @@ test('Mailbox.getAddress: what is no secret is INVALID', (t) => {
   for (const secret of [null, undefined, 'secret', {}]) {
     t.exception(() => Mailbox.getAddress(secret), /INVALID: secret must be a buffer/)
   }
+})
+
+test('the standalone mailbox keys open messages for the same address', (t) => {
+  const secret = b4a.alloc(32, 7)
+  const pair = keyPair(secret)
+  t.is(
+    b4a.toHex(pair.publicKey),
+    'f71d00114d59ba7f755be9c0f20e2aa9d7166d17748436c1a1361a5323e53f44'
+  )
+  const sealed = crypto.encrypt(b4a.from('hello'), Mailbox.getAddress(b4a.from(secret)))
+  t.alike(crypto.decrypt(sealed, pair), b4a.from('hello'))
+  t.alike(secret, b4a.alloc(32, 7))
 })
 
 test('Mailbox.keyPair opens what was encrypted to the address', (t) => {

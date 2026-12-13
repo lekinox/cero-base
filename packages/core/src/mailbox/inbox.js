@@ -6,9 +6,9 @@ import b4a from 'b4a'
 import { CeroError } from '../lib/errors.js'
 import { bounded, keyedTurn, track } from '../lib/wait.js'
 import { MAX_AGE } from '../lib/constants.js'
+import { keyPair } from './keys.js'
 import { purge } from '../network/purge.js'
 
-const NS = b4a.from('cero/mailbox')
 const READS = 16
 const PER_PEER = 4
 const QUEUED = 32
@@ -18,23 +18,6 @@ const EMPTY = b4a.alloc(0)
 
 const using = new WeakMap()
 const remoteKeys = new WeakMap()
-const keyPairs = new WeakMap()
-
-/**
- * The keypair behind the address a secret owns.
- *
- * @param {Uint8Array} secret
- * @returns {{ publicKey: Uint8Array, secretKey: Uint8Array }}
- */
-export function keyPair(secret) {
-  if (!b4a.isBuffer(secret)) throw CeroError.INVALID('secret must be a buffer')
-  let pair = keyPairs.get(secret)
-  if (!pair) {
-    pair = crypto.encryptionKeyPair(crypto.hash([NS, secret]))
-    keyPairs.set(secret, pair)
-  }
-  return pair
-}
 
 /**
  * A time over MAX_AGE ago, so what waits on it is given up; a value that is no time is not.

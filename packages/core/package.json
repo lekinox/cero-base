@@ -69,6 +69,10 @@
       "types": "./types/mailbox/index.d.ts",
       "default": "./src/mailbox/index.js"
     },
+    "./mailbox/keys": {
+      "types": "./types/mailbox/keys.d.ts",
+      "default": "./src/mailbox/keys.js"
+    },
     "./pairing": {
       "types": "./types/pairing/index.d.ts",
       "default": "./src/pairing/index.js"

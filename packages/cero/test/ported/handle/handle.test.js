@@ -62,7 +62,9 @@ async function hosted(t, name) {
     const { me } = await ceroOpen(t, { testnet })
     const joined = await open(me.team, { invite })
     // a joiner's device seats itself: the host has the member once that claim reached it
-    await waitUntil(async () => (await get(room.members, me.identity.id)).data)
+    await waitUntil(
+      async () => (await get(room.members, me.identity.id)).data?.status === STATUS.IN
+    )
     return { me, room: joined }
   }
   return { host, room, join, testnet }
@@ -126,7 +128,11 @@ test('invite: made-up keys a reader sends a confirm join are not kept, the accep
   const joined = await joining
   t.teardown(() => joined.close().catch(() => {}))
   // its device seats itself: the host has the member once that claim reached it
-  t.ok(await waitUntil(async () => (await get(room.members, peer.identity.id)).data))
+  t.ok(
+    await waitUntil(
+      async () => (await get(room.members, peer.identity.id)).data?.status === STATUS.IN
+    )
+  )
 })
 
 test('invite: refuses a role that is not a rank', async (t) => {
@@ -2943,7 +2949,7 @@ test('leave: with someone else in the room, the row waits for a device to hold t
   const room = await open(host.team, { name: 'clinic' })
   const { me } = await ceroOpen(t, { testnet })
   const joined = await open(me.team, { invite: await cero.invite(room) })
-  await waitUntil(async () => (await get(room.members, me.identity.id)).data)
+  await waitUntil(async () => (await get(room.members, me.identity.id)).data?.status === STATUS.IN)
   await host.close()
   const held = joined.database.waitHeld.bind(joined.database)
   const waiting = new Promise((resolve) => {
@@ -2989,7 +2995,9 @@ test('leave: a leaving nobody held is given up at a launch once it is over 2 day
   for (const days of [1, 3]) {
     const room = await open(host.team, { name: `clinic ${days}` })
     const joined = await open(me.team, { invite: await cero.invite(room) })
-    await waitUntil(async () => (await get(room.members, me.identity.id)).data)
+    await waitUntil(
+      async () => (await get(room.members, me.identity.id)).data?.status === STATUS.IN
+    )
     rooms.push({ id: room.id, joined, days })
   }
   await host.close()
@@ -3031,7 +3039,7 @@ test('leave: an app closed while leaving goes on at the next launch', async (t) 
   const room = await open(host.team, { name: 'clinic' })
   const { me, dir } = await ceroOpen(t, { testnet })
   const joined = await open(me.team, { invite: await cero.invite(room) })
-  await waitUntil(async () => (await get(room.members, me.identity.id)).data)
+  await waitUntil(async () => (await get(room.members, me.identity.id)).data?.status === STATUS.IN)
   // the rest of the leave is held: nobody holds her removal while this app runs
   joined.database.waitHeld = () => new Promise(() => {})
   await cero.leave(joined)
@@ -3088,16 +3096,16 @@ test('removed: a device removed from a room opens it with a new invite: the open
 
 test('leave: a room left is joined again with a new invite, and a row at removed is deleted by the app', async (t) => {
   const { room, a, onA } = await seatedTwins(t)
-  await waitUntil(async () => (await get(room.members, a.identity.id)).data)
+  await waitUntil(async () => (await get(room.members, a.identity.id)).data?.status === STATUS.IN)
   await cero.leave(onA)
   await waitUntil(async () => !(await get(a.me.team, room.id)).data)
   t.ok(onA.closed, 'the old context is closed before a rejoin can start')
   // a code minted after she left, as the room holds it, brings her back
-  await waitUntil(async () => !(await get(room.members, a.identity.id)).data)
+  await waitUntil(async () => (await get(room.members, a.identity.id)).data?.status !== STATUS.IN)
   const back = await open(a.me.team, { invite: await cero.invite(room) })
   t.teardown(() => back.close().catch(() => {}))
   t.is((await get(a.me.team, room.id)).data.status, STATUS.IN, 'in again')
-  await waitUntil(async () => (await get(room.members, a.identity.id)).data)
+  await waitUntil(async () => (await get(room.members, a.identity.id)).data?.status === STATUS.IN)
   await del(room.members, a.identity.id)
   await waitUntil(async () => (await get(a.me.team, room.id)).data?.status === STATUS.REMOVED)
   await a.me.database.del('handles', room.id)

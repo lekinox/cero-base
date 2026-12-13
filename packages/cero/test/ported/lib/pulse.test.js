@@ -792,6 +792,13 @@ test('a time the service sends twice as a subscription opens wakes once', async 
   await put(room.messages, { text: 'twice' })
   await pulsed(again, room.id, after)
   await quiet(a, room)
+  // A write that reaches the first open room needs no second wake.
+  await waitUntil(() => !again.me.shared.byId(room.id))
+  t.is(
+    again.loads.filter((id) => id === room.id).length,
+    1,
+    'duplicate announcements share one wake'
+  )
   const later = Date.now()
   await put(room.messages, { text: 'later' })
   await pulsed(again, room.id, later)
@@ -907,8 +914,9 @@ test('the last write of a window that closes with the network suspended is told 
   await followed(service, 2)
   await put(there.messages, { text: 'one' })
   await put(there.messages, { text: 'two' })
-  await again.me.device.network.suspend()
+  // Stop announcements before waiting for the network to drain.
   await again.me.device.pulse.suspend()
+  await again.me.device.network.suspend()
   await waitUntil(async () => (await row(again, room)).owed)
   await again.me.device.network.resume()
   again.me.device.pulse.resume()

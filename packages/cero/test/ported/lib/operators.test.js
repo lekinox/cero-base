@@ -1,9 +1,7 @@
 import test from 'brittle'
 import AbortController from 'bare-abort-controller'
-import process from 'process'
-import { rmSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath, pathToFileURL } from 'url'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
 import { Readable } from 'streamx'
 import b4a from 'b4a'
 
@@ -22,6 +20,7 @@ import {
 import { onAbort } from '@cero-base/core/utils'
 import { cero } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
+import { buildDir } from '../../build/dir.js'
 import { spec } from '../fixtures/spec/index.js'
 import { FakeStore, makeTestnet, waitUntil, ceroOpen } from '../helpers/index.js'
 import { Identity } from '@cero-base/core/identity'
@@ -37,13 +36,7 @@ import Corestore from 'corestore'
 
 test.configure({ timeout: 45000 })
 
-const buildRoot = join(
-  dirname(fileURLToPath(import.meta.url)),
-  '..',
-  'fixtures',
-  '.build-operators'
-)
-process.on('exit', () => rmSync(buildRoot, { recursive: true, force: true }))
+const buildRoot = buildDir()
 
 test('onAbort: returns a disposer that detaches the listener early', (t) => {
   const ctrl = new AbortController()

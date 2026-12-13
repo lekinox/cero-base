@@ -25,8 +25,7 @@ async function get(ref, query) {
     await ref.ctx.opening
   }
   const view = reading(ref, query)
-  const found = await ref.store.get(view.name, view.query)
-  const result = view.show(found)
+  const result = view.show(await view.get())
   return ref.ctx?.files?.store.fill?.(ref, result) ?? result
 }
 
@@ -49,7 +48,7 @@ function watch(ref, query, { signal } = {}) {
   const start = () => {
     if (stream.destroying) return
     const view = reading(ref, list ? rows : query)
-    const source = ref.store.watch(view.name, view.query)
+    const source = view.watch()
     const fill = ref.ctx?.files?.store.resolving?.(ref)
     stream.follow(source, fill ? (found) => fill(view.show(found)) : view.show)
   }

@@ -126,7 +126,16 @@ function installCheck() {
         subs.push(NAMES[i] + key.slice(1))
       }
     }
-    const js = subs.map((n) => `await import('${n}')`).join('; ') + "; console.log('imports ok')"
+    const js = `
+      import { createRequire } from 'node:module'
+      import { sep } from 'node:path'
+      await import('@cero-base/core/mailbox/keys')
+      const loaded = Object.keys(createRequire(import.meta.url).cache)
+      for (const name of ['hypercore', 'rocksdb-native']) {
+        if (loaded.some(file => file.split(sep).includes(name))) throw Error('mailbox keys loaded ' + name)
+      }
+      for (const name of ${JSON.stringify(subs)}) await import(name)
+    `
     execFileSync('node', ['--input-type=module', '-e', js], {
       cwd: proj,
       encoding: 'utf8',

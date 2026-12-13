@@ -1,10 +1,17 @@
 import { pulse } from './pulse.js';
 import { calls } from './calls.js';
 import { t } from '../lib/spec.js';
+export type Ref = import('../lib/types.js').Ref;
+export type Context = import('../lib/types.js').Context;
+export type Row = import('../lib/types.js').Row;
+export type SingleResult = import('../lib/types.js').SingleResult;
+export type ListResult = import('../lib/types.js').ListResult;
+export type HookContext = import('../lib/types.js').HookContext;
+export type Line = import('../calls/line.js').Line;
 export type Cleanup = void | (() => void | Promise<void>) | {
     close: () => void | Promise<void>;
 };
-export type Start = (ctx: import('../lib/types.js').Context) => Cleanup | Promise<Cleanup>;
+export type Start = (ctx: Context) => Cleanup | Promise<Cleanup>;
 export type Extension = {
     name?: string;
     /**
@@ -21,8 +28,15 @@ export type Extension = {
     open?: Start;
 };
 /**
+ * @typedef {import('../lib/types.js').Ref} Ref
+ * @typedef {import('../lib/types.js').Context} Context
+ * @typedef {import('../lib/types.js').Row} Row
+ * @typedef {import('../lib/types.js').SingleResult} SingleResult
+ * @typedef {import('../lib/types.js').ListResult} ListResult
+ * @typedef {import('../lib/types.js').HookContext} HookContext
+ * @typedef {import('../calls/line.js').Line} Line
  * @typedef {void | (() => void | Promise<void>) | { close: () => void | Promise<void> }} Cleanup
- * @typedef {(ctx: import('../lib/types.js').Context) => Cleanup | Promise<Cleanup>} Start
+ * @typedef {(ctx: Context) => Cleanup | Promise<Cleanup>} Start
  * @typedef {object} Extension
  * @property {string} [name]
  * @property {Record<string, object> | ((types: string[]) => Record<string, object>)} [schema]  Refs to add, or `t.extend` on a builtin, nested by handle type like the app schema; a function gets the app's handle types and returns them.

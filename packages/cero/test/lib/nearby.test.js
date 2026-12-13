@@ -80,7 +80,7 @@ test('someone with no name on their profile shows the name they have in a shared
   const [alice, bob] = await inRange(t, { testnet })
   const room = await open(alice.team, { name: 'Builders' })
   const theirs = await open(bob.team, { invite: await invite(room) })
-  await waitFor(async () => (await get(room.members, bob.id)).data)
+  await waitFor(async () => (await get(room.members, bob.id)).data?.status === STATUS.IN)
   t.is(
     (await waitFor(async () => (await seen(alice))[0])).name,
     null,

@@ -1,8 +1,7 @@
 import test from 'brittle'
 import process from 'process'
-import { rmSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath, pathToFileURL } from 'url'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
 import { Duplex } from 'streamx'
 import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
@@ -10,6 +9,7 @@ import { parse } from 'sdp-transform'
 
 import { STATUS, cero, t } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
+import { buildDir } from '../build/dir.js'
 import { calls } from '../../src/extensions/index.js'
 import { serve } from '../../src/rpc/server.js'
 import * as ui from '../../src/rpc/client.js'
@@ -24,9 +24,7 @@ const waitUntil = (fn, timeout = 30000) => waitFor(fn, { timeout })
 // the UI's client behind what it holds, to ask the worker what the verbs never would
 const clientOf = (held) => held[Object.getOwnPropertySymbols(held)[0]]
 
-const here = dirname(fileURLToPath(import.meta.url))
-const buildRoot = join(here, '..', 'fixtures', '.build-media')
-process.on('exit', () => rmSync(buildRoot, { recursive: true, force: true }))
+const buildRoot = buildDir()
 
 const extensions = [calls()]
 await build(

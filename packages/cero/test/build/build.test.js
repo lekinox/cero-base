@@ -1,13 +1,13 @@
 import test from 'brittle'
-import process from 'process'
 import b4a from 'b4a'
 import { Duplex } from 'streamx'
-import { promises as fs, rmSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath, pathToFileURL } from 'url'
+import { promises as fs } from 'fs'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
 
 import { cero, put, set, get, open, t } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
+import { buildDir } from './dir.js'
 import { serve } from '../../src/rpc/server.js'
 import * as ui from '../../src/rpc/client.js'
 import { reserved } from '../../src/lib/reserved.js'
@@ -24,9 +24,7 @@ async function makeTestnet(t) {
   return net
 }
 
-const here = dirname(fileURLToPath(import.meta.url))
-const buildRoot = join(here, '..', 'fixtures', '.build-output')
-process.on('exit', () => rmSync(buildRoot, { recursive: true, force: true }))
+const buildRoot = buildDir()
 
 const fixture = {
   profile: t.single({ name: t.string, avatar: t.bytes }),
@@ -72,6 +70,14 @@ async function importSpec(specDir) {
 }
 
 // ─── output structure ─────────────────────────────────────────────────────
+
+test('build: cleaning up a concurrent build leaves the other spec intact', async (a) => {
+  const dir = await buildInto(a, 'concurrent')
+  const other = buildDir()
+  await build(join(other, 'concurrent'), extendFixture)
+  await fs.rm(other, { recursive: true })
+  a.ok((await importSpec(dir)).meta.refs.messages)
+})
 
 test('build: a plain schema keeps a collection named defs and all its siblings', async (a) => {
   const schema = { defs: t.collection({ text: t.string }), ...fixture }
@@ -1279,4 +1285,9 @@ test('generated client uses only the wire spec and the worker loads the extensio
   const { data } = await cero.put(team.notes, { body: 'saved' })
   a.alike((await cero.get(team.notes, data.id)).data, data)
   await cero.close(me)
+})
+
+test('build rejects a status field on members', async (a) => {
+  const members = t.extend({ status: t.uint })
+  await refused(a, 'member-status', { members }, /'status' in 'members'/)
 })

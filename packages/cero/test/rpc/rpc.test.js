@@ -398,6 +398,9 @@ test('from the UI: someone asks to join and is let in, and what you read is what
   await send(me, derive(secret), { hi: 1 })
   await waitFor(() => got.length === 1)
   t.alike(got[0], { hi: 1 }, 'mail sent from the UI arrives')
+  await send(room, derive(secret), { hi: 2 })
+  await waitFor(() => got.length === 2)
+  t.alike(got[1], { hi: 2 }, 'mail sent from a room arrives')
   await real.close(bob)
 })
 
@@ -646,4 +649,34 @@ test('peek fails when the worker exits before answering', async (t) => {
   const opening = client.cero.peek(ui, spec)
   worker.destroy()
   await t.exception(opening)
+})
+
+test('from the UI: one read by id says where she stands: joined, removed and by whom, left, joined again', async (t) => {
+  const { me, testnet } = await served(t)
+  const opts = { bootstrap: testnet.bootstrap }
+  const room = await open(me.team, { name: 'Builders' })
+  const bob = await cero(await t.tmp(), spec, opts)
+  const carol = await cero(await t.tmp(), spec, opts)
+  await real.open(bob.team, { invite: await invite(room) })
+  const hers = await real.open(carol.team, { invite: await invite(room) })
+  const [b, c] = [bob.identity.id, carol.identity.id]
+  const status = async (id) => (await get(room.members, id)).data?.status ?? null
+  await waitFor(async () => (await get(room.members)).data.length === 3)
+  t.alike([await status(b), await status('nobody')], [STATUS.IN, null], 'a member, a stranger')
+
+  const owner = (await get(room.members, { role: 'owner' })).data[0].id
+  await del(room.members, b)
+  t.alike(
+    (await get(room.members, b)).data,
+    { id: b, status: STATUS.REMOVED, removedBy: owner },
+    'one taken out, and by whom'
+  )
+  await real.leave(hers)
+  await waitFor(async () => (await status(c)) === STATUS.LEFT)
+  t.pass('one who left')
+  await real.open(bob.team, { invite: await invite(room) })
+  await waitFor(async () => (await status(b)) === STATUS.IN)
+  t.pass('one let in again')
+  await real.close(carol)
+  await real.close(bob)
 })

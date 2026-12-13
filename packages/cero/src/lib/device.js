@@ -13,6 +13,7 @@ import { Mail } from './mail.js'
 import { Logs, onerror } from './log.js'
 import { get, put, set, del } from '../operators/crud.js'
 import { SETUP, ME, SWAP_NEXT, SWAP_OLD, FILE_UNSERVED, WAITS } from './constants.js'
+import { checkSpec } from './spec.js'
 import { overdue } from './wait.js'
 
 const fsp = fs.promises
@@ -31,8 +32,7 @@ const DEFAULTS = {
 class Device extends ReadyResource {
   constructor(dir, spec, { lock = null, ...options } = {}) {
     if (!dir) throw CeroError.REQUIRED('dir')
-    if (!spec) throw CeroError.REQUIRED('spec')
-    if (!spec.local || !spec.database) throw CeroError.INVALID('spec not built')
+    checkSpec(spec)
     super()
     const given = Object.entries(options).filter(([, value]) => value !== undefined)
     this.options = { ...DEFAULTS, ...Object.fromEntries(given) }

@@ -12,6 +12,7 @@ export const LOGS = Object.freeze({
 export const SETUP = Object.freeze({ READY: 'ready', RECOVERING: 'recovering', LINKING: 'linking' })
 
 export const NS = 'cero'
+export const RULES = 11
 export const COUNTERS = 'counters'
 export const EPOCHS = 'epochs'
 export const REMOVALS = 'removals'

@@ -1,14 +1,13 @@
 import test from 'brittle'
-import process from 'process'
-import { rmSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath, pathToFileURL } from 'url'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
 import { Duplex } from 'streamx'
 import hid from 'hypercore-id-encoding'
 import b4a from 'b4a'
 
 import { STATUS, cero, t } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
+import { buildDir } from '../build/dir.js'
 import { calls } from '../../src/extensions/index.js'
 import { Context } from '../../src/contexts/context.js'
 import { Line } from '../../src/calls/line.js'
@@ -30,9 +29,7 @@ const on = (target) => {
 // the UI's client behind what it holds, to ask the worker what the verbs never would
 const clientOf = (held) => held[Object.getOwnPropertySymbols(held)[0]]
 
-const here = dirname(fileURLToPath(import.meta.url))
-const buildRoot = join(here, '..', 'fixtures', '.build-calls')
-process.on('exit', () => rmSync(buildRoot, { recursive: true, force: true }))
+const buildRoot = buildDir()
 
 const app = { room: { messages: t.collection({ text: t.string }) } }
 const extensions = [calls()]
@@ -1015,6 +1012,7 @@ test('close: a member removed from the room is off the call at once', async (t) 
   await peersOf(one, 1)
   await cero.del(a.room.members, b.me.id)
   t.alike((await cero.get(one.peers)).data, [], 'off line.peers as the removal resolves')
+  await t.exception(cero.calls.dial(a.room, { to: [b.me.id] }), /UNKNOWN/)
   await waitUntil(() => two.signal.aborted)
   t.pass('and her line closes')
   t.absent(one.closed)

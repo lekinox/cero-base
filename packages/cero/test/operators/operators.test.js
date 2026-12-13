@@ -137,7 +137,7 @@ test('receive: fn gets what was sealed for the address, with who sent it; anythi
       return { close: () => (closed = true) }
     }
   }
-  const me = new Context('me', { device: { mail: new Mail(mailbox) }, identity })
+  const me = new Context('me', { entry: { me: { device: { mail: new Mail(mailbox) } } }, identity })
 
   const got = []
   const stop = receive(me, secret, (data, from) => got.push({ data, from }))
@@ -155,7 +155,7 @@ test('send: what is not an address says so', async (t) => {
   const mail = new Mail({})
   const identity = new Identity()
   await identity.ready()
-  const me = new Context('me', { device: { mail }, identity })
+  const me = new Context('me', { entry: { me: { device: { mail } } }, identity })
   t.exception(() => send(me, 'not an address', 'hi'), /INVALID: 'not an address' is not an address/)
 })
 
@@ -668,7 +668,7 @@ test('leave: Bob leaves the room, Alice no longer has him, and it is on his list
   await t.exception(open(bob.team, { id: room.id }), /UNKNOWN/, 'and it opens no more')
 
   await close(bob)
-  await waitFor(async () => !(await get(room.members, bob.identity.id)).data)
+  await waitFor(async () => (await get(room.members, bob.identity.id)).data?.status === STATUS.LEFT)
   t.pass('out of its members, though his app closed right after')
   await close(alice)
 })
@@ -695,7 +695,7 @@ test('leave: its task is saved before anything of it is written, so a kill in be
 test('rejoin: after a leave, a fresh invite lets you in again, listed and writing', async (t) => {
   const { alice, bob, room, theirs } = await joined(t)
   await leave(theirs)
-  await waitFor(async () => !(await get(room.members, bob.identity.id)).data)
+  await waitFor(async () => (await get(room.members, bob.identity.id)).data?.status === STATUS.LEFT)
 
   const back = await open(bob.team, { invite: await invite(room) })
   t.is(back.id, room.id, 'in again')
@@ -958,7 +958,7 @@ function sealed(identity, secret, value) {
   let bytes = null
   const mailbox = { send: (to, sent) => (bytes = sent) }
   const mail = new Mail(mailbox)
-  send(new Context('me', { device: { mail }, identity }), derive(secret), value)
+  send(new Context('me', { entry: { me: { device: { mail } } }, identity }), derive(secret), value)
   return bytes
 }
 
@@ -967,9 +967,13 @@ async function unsealed(secret, bytes) {
   let read = null
   let message = null
   const mailbox = { receive: (key, onmessage) => (read = onmessage) && { close() {} } }
-  receive(new Context('me', { device: { mail: new Mail(mailbox) } }), secret, (value, from) => {
-    message = { value, ...from }
-  })
+  receive(
+    new Context('me', { entry: { me: { device: { mail: new Mail(mailbox) } } } }),
+    secret,
+    (value, from) => {
+      message = { value, ...from }
+    }
+  )
   return (await read(bytes)) === false ? null : message
 }
 
@@ -1181,7 +1185,7 @@ test('a leave cut by a kill finishes at the next launch, on the room found again
   const again = await cero(dir, spec, opts)
   await waitFor(async () => !(await get(again.handles, room.id)).data)
   t.pass('gone from his list')
-  await waitFor(async () => !(await get(room.members, again.identity.id)).data)
+  await waitFor(async () => (await get(room.members, again.identity.id)).data?.status !== STATUS.IN)
   t.pass('and Alice no longer has him')
   await again.device.tasks.flush()
   t.is(again.shared._contexts.size, 0, 'the room it opened to finish it is let go')
@@ -1432,4 +1436,71 @@ test('discover: devices in range sync over Bluetooth when no network joins them'
 
   await close(again)
   await close(alice)
+})
+
+test('members: one read by id says where she stands: joined, removed and by whom, left, joined again; null for a stranger', async (t) => {
+  const { alice, bob, room, opts } = await joined(t)
+  const { me: carol, ctx: hers } = await member(t, room, opts)
+  const status = async (ctx, id) => (await get(ctx.members, id)).data?.status ?? null
+  t.is(await status(room, bob.identity.id), STATUS.IN, 'a member')
+  t.is(await status(room, 'nobody'), null, 'one who never was')
+
+  const seen = []
+  const watched = watch(room.members, bob.identity.id)
+  watched.on('data', ({ data }) => seen.push(data?.status))
+  await set(room.members, { id: carol.identity.id, role: 'admin' })
+  await waitFor(async () => (await get(hers.members, carol.identity.id)).data.role === 'admin')
+  await del(hers.members, bob.identity.id)
+  const removed = { id: bob.identity.id, status: STATUS.REMOVED, removedBy: carol.identity.id }
+  t.alike((await get(hers.members, bob.identity.id)).data, removed, 'removed, and by whom')
+  await waitFor(async () => (await status(room, bob.identity.id)) === STATUS.REMOVED)
+  await waitFor(() => seen.at(-1) === STATUS.REMOVED)
+  t.is(seen[0], STATUS.IN, 'and so on the device of another, watched')
+  t.absent((await get(room.members)).data.find((m) => m.id === bob.id))
+  watched.destroy()
+  await leave(hers)
+  await waitFor(async () => (await status(room, carol.identity.id)) === STATUS.LEFT)
+  t.alike((await get(room.members, carol.id)).data, {
+    id: carol.id,
+    status: STATUS.LEFT,
+    removedBy: null
+  })
+
+  await open(bob.team, { invite: await invite(room) })
+  await waitFor(async () => (await status(room, bob.identity.id)) === STATUS.IN)
+  t.pass('let in again, a member')
+  await close(carol)
+  await close(bob)
+  await close(alice)
+})
+
+test('hooks: a rule on files sees a file added, as a put, and taken out; a before refuses one', async (t) => {
+  const testnet = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
+  const seen = new Set()
+  hook(me.files, {
+    after({ op, name, id }) {
+      seen.add(`${op} ${name} ${id}`)
+    }
+  })
+  const { data: file } = await put(me.files, { data: b4a.from('a'), type: 'text/plain' })
+  await del(me.files, file.id)
+  await waitFor(() => seen.size === 2)
+  t.alike([...seen], ['put files ' + file.id, 'del files ' + file.id])
+
+  hook(me.files, { before: () => false })
+  await t.exception(put(me.files, { data: b4a.from('b'), type: 'text/plain' }), /REFUSED/)
+  t.is((await get(me.files)).data.length, 0, 'nothing was added')
+  await close(me)
+})
+
+test('hooks: a rule on the files of a type reaches every shared context of it, which opens and writes', async (t) => {
+  const testnet = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
+  hook(me.team.files, { before: ({ op, row }) => op === 'del' || row.name !== 'no' })
+  const team = await open(me.team, { name: 'one' })
+  const file = (name) => put(team.files, { data: b4a.from(name), type: 'text/plain', name })
+  await t.exception(file('no'), /REFUSED/)
+  t.is((await file('yes')).data.name, 'yes')
+  await close(me)
 })

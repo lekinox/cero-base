@@ -44,6 +44,13 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
   page skips counting. Pass `total: true` for an exact count. `get` and `watch` share the
   same filters, pagination and ordering. Unknown filter names on declared rows reject.
   With `changes: true`, a watch also sends `reset` and `{ prev, next }` changes.
+- Check `member?.status === cero.STATUS.IN` after reading or watching a member by id.
+  A known departure returns `{ id, status, removedBy }`. A voluntary departure has
+  `STATUS.LEFT` and `removedBy: null`. A removal has `STATUS.REMOVED` and the actor's id.
+  An unknown id still returns `{ data: null }`. Lists contain only current members.
+  You can edit a current member using the row you read. The computed status stays out of storage.
+  Rename a custom `members.status` field, including one copied from a profile by `sync`.
+  For example, use `availability` for a person's busy or away message.
 - Use numeric `status` values and `STATUS` for handles, join requests, calls and call peers.
   Query one status or a list. `STATUS.CONNECTING` is zero. App rows opt in with `status: t.uint`.
   One distinct status uses the same index, order and totals whether passed alone or in
@@ -74,6 +81,18 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
 - File hooks run on the underlying database and can write related rows in the same
   transaction. Registering a hook on a local or live ref or on a handle itself throws
   `INVALID`. Removing a hook twice leaves other registrations of the same function intact.
+- `send` and `receive` accept a room or the root identity. Both use the same device mailbox
+  and sender identity. The extensions entry exports `HookContext`, `Context`, `Ref`, `Row`,
+  `SingleResult`, `ListResult` and `Line` for TypeScript.
+- Core rejects fast-forward views applied under a different build or set of rules before
+  adopting them. This avoids replaying the same history each time a room reopens.
+  Status reads wait for a rebuild to finish.
+- Opening or inspecting an outdated generated spec fails with `INVALID` and a rebuild
+  instruction before Cero opens the store.
+- Closing a room while a second Pulse notification is waiting now saves that notification
+  for delivery after restart.
+- Import `keyPair` from `@cero-base/core/mailbox/keys` to derive the same mailbox keys
+  in a UI without loading the native storage stack.
 - New and resumed inbox messages share the same delivery path. A restart still preserves
   cores the device already owned and keeps unhandled messages available for retry.
 

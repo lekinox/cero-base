@@ -737,6 +737,13 @@ test('a time the service sends twice as a subscription opens wakes once', async 
   await put(ctx.messages, { text: 'twice' })
   await pulsed(again, ctx.id, after)
   await quiet(a, ctx)
+  // A write that reaches the first open room needs no second wake.
+  await until(() => !again.me.shared.byId(ctx.id))
+  t.is(
+    again.loads.filter((id) => id === ctx.id).length,
+    1,
+    'duplicate announcements share one wake'
+  )
   const later = Date.now()
   await put(ctx.messages, { text: 'later' })
   await pulsed(again, ctx.id, later)
@@ -977,4 +984,26 @@ test('close leaves nothing to keep the process alive, the service up or down', a
     const ms = await outlives(t, testnet, mode, key)
     t.ok(ms < HELD, `${mode}: exited ${ms} ms after`)
   }
+})
+
+test('closing a room notifier preserves a pending announcement for the next launch', async (t) => {
+  const { a, b, ctx, service, testnet } = await scene(t)
+  const pulse = a.following
+  const track = pulse._tracks.get(ctx.id)
+  await quiet(a, ctx)
+  await put(ctx.messages, { text: 'first' })
+  // Hold the end of this window until shutdown, even on a slow test machine.
+  clearTimeout(track.pace)
+  await put(ctx.messages, { text: 'last' })
+  t.ok(track.again, 'the last write is queued')
+  await pulse.close()
+  const stored = await row(a, ctx)
+  t.ok(stored.owed, 'the next launch must announce it')
+  await a.me.close()
+  const again = await device(t, testnet, service, { dir: a.dir })
+  await until(async () => !(await row(again, ctx)).owed)
+  const { told } = await row(again, ctx)
+  t.ok(told > stored.told, 'a new announcement was sent')
+  await until(async () => (await row(b, ctx)).since >= told)
+  t.pass('the other device heard it')
 })

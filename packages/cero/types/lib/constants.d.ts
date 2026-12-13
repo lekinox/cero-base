@@ -12,6 +12,7 @@ export declare const SETUP: Readonly<{
     LINKING: "linking";
 }>;
 export declare const NS = "cero";
+export declare const RULES = 11;
 export declare const COUNTERS = "counters";
 export declare const EPOCHS = "epochs";
 export declare const REMOVALS = "removals";
