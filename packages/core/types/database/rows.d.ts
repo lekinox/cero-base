@@ -60,3 +60,9 @@ export declare function liveList(col: string, where: Record<string, unknown> | n
  * @returns {(rows: Row[]) => Row[]}
  */
 export declare function snapshots(): (rows: Row[]) => Row[];
+/**
+ * @param {Row} a
+ * @param {Row} b
+ * @returns {number}  The order of two rows as a read gives them: by index, then by id as the view sorts ids.
+ */
+export declare function inOrder(a: Row, b: Row): number;

@@ -1,4 +1,4 @@
-import { onAbort } from '@cero-base/core/utils'
+import { isOptions, onAbort } from '@cero-base/core/utils'
 import { CeroError } from '@cero-base/core/errors'
 import { Snapshots } from '../lib/changes.js'
 import { reading, stored } from '../lib/rows.js'
@@ -43,12 +43,12 @@ async function get(ref, query) {
  * @returns {import('streamx').Readable}
  */
 function watch(ref, query, { signal } = {}) {
-  const byId = typeof query === 'string'
-  const { changes, ...rows } = byId || !query ? {} : structuredClone(query)
+  const list = isOptions(query)
+  const { changes, ...rows } = list ? structuredClone(query) : {}
   const stream = new Snapshots({ changes })
   const start = () => {
     if (stream.destroying) return
-    const view = reading(ref, byId ? query : rows)
+    const view = reading(ref, list ? rows : query)
     const source = ref.store.watch(view.name, view.query)
     const fill = ref.ctx?.files?.store.resolving?.(ref)
     stream.follow(source, fill ? (found) => fill(view.show(found)) : view.show)

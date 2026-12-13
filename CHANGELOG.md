@@ -46,6 +46,9 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
   With `changes: true`, a watch also sends `reset` and `{ prev, next }` changes.
 - Use numeric `status` values and `STATUS` for handles, join requests, calls and call peers.
   Query one status or a list. `STATUS.CONNECTING` is zero. App rows opt in with `status: t.uint`.
+  One distinct status uses the same index, order and totals whether passed alone or in
+  a list. Multiple statuses filter before pagination. Watches ignore edits outside the
+  selected statuses. Both reads and watches omit `undefined` options, including over IPC.
   `me.status` and `room.status` still report the device's current capabilities.
 - Shared app collections store `createdBy` and `updatedBy` from the authenticated writer.
   Creation time, creator and index survive edits and overwrites. Local collections omit the
@@ -72,6 +75,9 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
   reach `onerror`. IPC preserves `message`, `stack`, `level` and available `code`, `reason`,
   `rule` and `fatal` fields. Keep these details private. Catch startup failures in the
   app and monitor worker exits even before IPC is available.
+- The chat examples use `err.rule` to explain invalid recovery phrases and blocked
+  last-owner departures without exposing private error details. Desktop chat reads
+  member avatars from resolved file references and no longer watches every room file.
 - Use `LOGS.INFO`, `LOGS.WARN`, `LOGS.ERROR` and `LOGS.CRITICAL` with the optional `onlog` callback.
   Set `logs` to a positive count to enable `get(me.logs, query)` and `watch(me.logs, query)`,
   including over IPC. History is bounded, memory-only and disabled by default.

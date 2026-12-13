@@ -205,6 +205,12 @@ A write with a field the schema does not declare, or a row missing a `t.required
 | `fields`                 | Restrict search to these fields. Default search skips `id`, `memberId`, `createdBy` and `updatedBy`.                 |
 | `total`                  | `true` counts every match even when `limit` filled the page.                                                         |
 
+Omit unused options or pass `undefined`. A status code is a nonnegative safe integer.
+`{ status: 4 }`, `{ status: [4] }` and `{ status: [4, 4] }` use the same index when available
+and return identical pages, including order and totals. With several distinct codes, Cero
+filters rows before applying `offset` and `limit`. The order of codes in the array has no
+effect on the row order.
+
 ### watch
 
 ```js

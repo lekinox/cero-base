@@ -64,11 +64,14 @@ export function matcher(query) {
     throw CeroError.INVALID('fields is a list of field names')
   }
   const { gt, gte, lt, lte, fields } = query
-  const eq = equalFields(query)
+  const keys = equalFields(query)
   const folded = query.search ? terms(query.search) : null
-  if (!eq.length && !folded && !hasBounds(query)) return null
+  if (!keys.length && !folded && !hasBounds(query)) return null
+  const statuses = Array.isArray(query.status) ? new Set(query.status) : null
+  const eq = statuses ? keys.filter((key) => key !== 'status') : keys
 
   return (row) => {
+    if (statuses && !statuses.has(row.status)) return false
     for (const key of eq) if (!valueEq(row[key], query[key])) return false
     if (gt !== undefined && !(row.id > gt)) return false
     if (gte !== undefined && !(row.id >= gte)) return false
@@ -119,11 +122,14 @@ export function listKey({ col, where }) {
   const key = [col]
   for (const name of Object.keys(where).sort()) {
     const value = where[name]
-    const fields = name === 'fields' && Array.isArray(value) && value.every(isString)
+    const list =
+      Array.isArray(value) &&
+      ((name === 'fields' && value.every(isString)) ||
+        (name === 'status' && value.every(Number.isSafeInteger)))
     const scalar =
       isString(value) || value === null || typeof value === 'boolean' || Number.isFinite(value)
-    if (!fields && !scalar) return Symbol()
-    key.push(name, fields ? [...value] : value)
+    if (!list && !scalar) return Symbol()
+    key.push(name, list ? [...value] : value)
   }
   return JSON.stringify(key)
 }
@@ -157,7 +163,8 @@ export async function readList(view, { path, range, rest, countFrom = path, sort
     const data = await Promise.all(keys.map((key) => view.get(path, key)))
     return { data: data.map(clone), total: recent.keys.length, size: data.length }
   }
-  const rows = await view.find(path, range).toArray()
+  const empty = Array.isArray(where?.status) && !where.status.length
+  const rows = empty ? [] : await view.find(path, range).toArray()
   const matched = filter(rows, where)
   if (sort && matched.length > 1) matched.sort(sort)
   if (typeof search === 'string' && matched.length <= MAX_MATCHES) {
