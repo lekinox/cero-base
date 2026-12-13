@@ -16,6 +16,7 @@ const TOTALS = new WeakMap()
 // Keep only the IDs of one small search per snapshot. Rows and their buffers stay in storage.
 const MAX_MATCHES = 64
 const MATCHES = new WeakMap()
+const MAX_RANGES = 8
 
 /** A stable sort preserves key order for ties. @param {{ index?: number }} a @param {{ index?: number }} b */
 export function byIndex(a, b) {
@@ -138,6 +139,23 @@ function isString(value) {
   return typeof value === 'string'
 }
 
+// Read consecutive status codes together. Open all ranges on the same view before awaiting.
+function readRows(view, path, range) {
+  const read = (bounds) => view.find(path, bounds).toArray()
+  const codes = range.gte?.status
+  if (!Array.isArray(codes)) return read(range)
+  const ranges = []
+  for (const status of codes) {
+    const key = { ...range.gte, status }
+    const last = ranges.at(-1)
+    // At the cap, extend the final range and let the row filter exclude gaps.
+    if (last && (status === last.lte.status + 1 || ranges.length === MAX_RANGES)) last.lte = key
+    else ranges.push({ gte: key, lte: key })
+  }
+  if (ranges.length === 1) return read(ranges[0])
+  return Promise.all(ranges.map(read)).then((rows) => rows.flat())
+}
+
 /**
  * @param {import('hyperdb')} view
  * @param {{ path: string, range: Record<string, unknown>, rest: Record<string, unknown>, countFrom?: string, sort?: (a: object, b: object) => number }} plan
@@ -164,7 +182,7 @@ export async function readList(view, { path, range, rest, countFrom = path, sort
     return { data: data.map(clone), total: recent.keys.length, size: data.length }
   }
   const empty = Array.isArray(where?.status) && !where.status.length
-  const rows = empty ? [] : await view.find(path, range).toArray()
+  const rows = empty ? [] : await readRows(view, path, range)
   const matched = filter(rows, where)
   if (sort && matched.length > 1) matched.sort(sort)
   if (typeof search === 'string' && matched.length <= MAX_MATCHES) {

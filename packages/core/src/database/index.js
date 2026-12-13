@@ -1534,13 +1534,8 @@ export class Database extends ReadyResource {
     if (index) {
       const path = col + '-' + index
       const key = Object.fromEntries(fields.map((field) => [field, rest[field]]))
-      if (Array.isArray(rest.status)) {
-        // A status range groups rows by code. Filter gaps and restore row order before paging.
-        const gte = { ...key, status: rest.status[0] }
-        const lte = { ...key, status: rest.status.at(-1) }
-        return { path, range: { gte, lte }, rest, sort: inOrder }
-      }
       const bounds = { gte: key, lte: key }
+      if (Array.isArray(rest.status)) return { path, range: bounds, rest, sort: inOrder }
       if (!rest.search && !queries.hasBounds(rest)) return queries.windowed(path, bounds, rest)
       return { path, range: bounds, rest }
     }
