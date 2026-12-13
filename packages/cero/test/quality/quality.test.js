@@ -147,7 +147,7 @@ test('light: the entries a UI bundle pulls in import nothing native', (t) => {
     const below = local.flatMap((name) => reached(path.join(path.dirname(file), name), seen))
     return [...from.filter((name) => !name.startsWith('.')), ...below]
   }
-  // the spec a UI loads imports the app's extensions, and those import the extensions entry
+  // UI code may also import the extension helpers directly.
   for (const entry of [path.join('rpc', 'client.js'), path.join('extensions', 'index.js')]) {
     const heavy = reached(entry).filter((name) => !LIGHT.includes(name))
     t.alike([...new Set(heavy)], [], entry)

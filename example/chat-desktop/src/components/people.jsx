@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero, useRoom } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { Button, Input, Section } from './ui'

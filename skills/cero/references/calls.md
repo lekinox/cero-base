@@ -240,7 +240,7 @@ Read them with `cero.get` and `cero.watch` for a call log. A write to them from 
 | `callId`                   | the call id                                                                 |
 | `memberId`                 | the member who owns the device                                              |
 | `audio`, `video`, `screen` | its microphone, camera and shared screen, each on or off                    |
-| `lastSeenAt`               | when it last joined, sent a heartbeat or changed a flag                     |
+| `seenAt`                   | when it last joined, sent a heartbeat or changed a flag                     |
 | `key`                      | the key the others reach it by on this room's calls, the same on every dial |
 
 ## In a UI
@@ -256,10 +256,10 @@ the handles it held.
 React Native hands its WebRTC over once, when it connects:
 
 ```js
-import { cero } from '@cero-base/cero/client'
+import { cero } from './spec/client.js'
 
 // ipc: the UI's end of the pipe to the worker; spec from build()
-const me = await cero(ipc, spec, { webrtc: require('react-native-webrtc') })
+const me = await cero(ipc, { webrtc: require('react-native-webrtc') })
 ```
 
 A window passes nothing. Where Cero runs in the UI itself, `cero(dir, spec, { webrtc })` takes the

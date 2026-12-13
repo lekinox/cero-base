@@ -22,7 +22,7 @@ import {
   unchecked
 } from '../helpers/index.js'
 import hid from 'hypercore-id-encoding'
-import { MAX_PASS } from '../../src/lib/constants.js'
+import { MAX_PASS, STATUS } from '../../src/lib/constants.js'
 import { genId } from '../../src/lib/ids.js'
 import { admission, joining } from '../../src/lib/utils.js'
 import { getEncoding } from '../../src/lib/spec/index.js'
@@ -906,7 +906,7 @@ test('revoke: the joins that wait or were promised through a key told removed go
   const cut = await join(open, laptop)
   const kept = await join(open, await linked(tablet.identity))
   const waiting = await promise(db, waits)
-  t.is(waiting?.admitted, false, 'one waits')
+  t.is(waiting?.status, STATUS.ASKING, 'one waits')
   t.ok((await promise(db, cut))?.promised, 'one is promised')
 
   const lists = { removed: keys(phone), standing: keys(tablet) }
@@ -1284,7 +1284,7 @@ test('collections: memberId is derived from the signer, never merged off the wir
 
   const { data: after } = await db.get('messages', mine.id)
   t.is(after.text, 'edited', 'the edit itself is allowed — they may write')
-  t.is(after.memberId, b.id, 'but it is credited to the signer, not the victim')
+  t.is(after.updatedBy, b.id, 'but it is credited to the signer, not the victim')
 })
 
 // ─── set-member takes an intent, not a row ────────────────────────────────
@@ -1725,7 +1725,7 @@ test('join: apply admits the member, seats its writer and spends the invite', as
   t.alike(seated, [hid.encode(writer)], 'the device seats itself: the join is in its own core')
   t.absent((await db.get('invites', b4a.toHex(invite.id))).data, 'single-use: spent')
   const { data: owed } = await db.get('requests', hid.encode(writer))
-  t.is(owed?.admitted, true, 'and it is owed its keys until a member delivers them')
+  t.is(owed?.status, STATUS.ADMITTED, 'and it is owed its keys until a member delivers them')
 })
 
 test('join: removing a member drops the keys it was still owed', async (t) => {
@@ -1930,7 +1930,7 @@ test('promise: a join on an invite with its own address writes no member and no 
   t.alike(seated, [], 'no seat')
   const owed = await promise(db, writer)
   t.is(owed?.promised, true, 'a promise')
-  t.is(owed.admitted, true, 'no longer waiting for a member')
+  t.is(owed.status, STATUS.ADMITTED, 'no longer waiting for a member')
   t.is(owed.role, 'member', "at the invite's role")
   t.absent((await db.get('invites', b4a.toHex(invite.id))).data, 'single-use: spent')
 
@@ -2410,7 +2410,7 @@ test('promise: a device removed takes the requests that stand on its key, linked
   await apply(db, waits, 'join', named(db, invite, { identity: stranger, writer: waits }))
   await apply(db, sits, 'join', named(db, open, { identity: stranger, writer: sits }))
   t.is(await claimed(db, stranger, sits), null)
-  t.absent((await promise(db, waits))?.admitted, 'still waiting')
+  t.absent((await promise(db, waits))?.status === STATUS.ADMITTED, 'still waiting')
 
   t.is(await apply(db, db.writerKey, 'del-device', { id: phone.writer.id }), null)
   t.absent(await promise(db, through.writer), 'the promise linked through it goes')
@@ -2437,7 +2437,7 @@ test('accept: a waiting join whose device key was removed since is refused', asy
   const key = hid.encode(identity.device.publicKey)
   await db.view.insert(`@${db.ns}/removals`, { id: key, index: 0 })
   t.is((await apply(db, db.writerKey, 'accept', { id }))?.rule, 'removed')
-  t.absent((await promise(db, writer))?.admitted, 'it is let in nowhere')
+  t.absent((await promise(db, writer))?.status === STATUS.ADMITTED, 'it is let in nowhere')
 })
 
 test('accept: a waiting join stands on the chain it proved: a device earlier on it removed, the accept is refused and the request goes with the removal', async (t) => {
@@ -2456,13 +2456,13 @@ test('accept: a waiting join stands on the chain it proved: a device earlier on 
   const sits = Identity.randomKeyPair().publicKey
   await apply(db, sits, 'join', named(db, open, { identity: stranger, writer: sits }))
   t.is(await claimed(db, stranger, sits), null)
-  t.absent((await promise(db, waits))?.admitted, 'still waiting')
+  t.absent((await promise(db, waits))?.status === STATUS.ADMITTED, 'still waiting')
 
   // the removal recorded and the request still there, as a reorder leaves them
   const removal = { id: hid.encode(first), index: 0 }
   await db.view.insert(`@${db.ns}/removals`, removal)
   t.is((await apply(db, db.writerKey, 'accept', { id }))?.rule, 'removed')
-  t.absent((await promise(db, waits))?.admitted, 'it is let in nowhere')
+  t.absent((await promise(db, waits))?.status === STATUS.ADMITTED, 'it is let in nowhere')
   await db.view.delete(`@${db.ns}/removals`, removal)
 
   t.is(await apply(db, db.writerKey, 'del-device', { id: hid.encode(sits) }), null)
@@ -2576,7 +2576,7 @@ test('confirm: a join waits as a request; accepting it is capped by the invite a
   t.is(await as('accept', { id, role: 'reader' }), null, 'within it')
   t.is((await db.get('members', identity.id)).data?.role, 'reader')
   t.alike((await db.get('devices', id)).data?.key, identity.device.publicKey, 'its device key kept')
-  t.is((await db.get('requests', id)).data?.admitted, true, 'admitted, owed its keys')
+  t.is((await db.get('requests', id)).data?.status, STATUS.ADMITTED, 'admitted, owed its keys')
   t.absent((await db.get('invites', b4a.toHex(invite.id))).data, 'spent')
   t.is(await as('accept', { id, role: 'member' }), null, 'accepting it again does nothing')
   t.is((await db.get('members', identity.id)).data?.role, 'reader')
@@ -2643,8 +2643,8 @@ test("cancel-join: the joiner takes its waiting join back from its own core, nev
   t.is(await as('accept', { id: admitted.id }), null)
   t.is(await apply(db, admitted.writer, 'cancel-join', { id: admitted.id }), null)
   t.is(
-    (await db.get('requests', admitted.id)).data?.admitted,
-    true,
+    (await db.get('requests', admitted.id)).data?.status,
+    STATUS.ADMITTED,
     'an accept that landed first stands'
   )
   t.ok((await db.get('members', admitted.identity.id)).data, 'and its member')
@@ -2702,7 +2702,7 @@ test('join: a reader writes nothing, not through an optimistic op either', async
 
 test('confirm: revoking the invite turns its waiting joins away', async (t) => {
   const { db } = await withRole(t, 'owner')
-  const invite = await minted(db, { confirm: true, reuse: true, expires: 99 })
+  const invite = await minted(db, { confirm: true, reuse: true, expiresAt: 99 })
   const identity = new Identity()
   await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
@@ -2711,7 +2711,7 @@ test('confirm: revoking the invite turns its waiting joins away', async (t) => {
   t.alike((await db.get('requests')).data, [])
   const refused = await refusal(db, hid.encode(writer))
   t.is(refused?.reason, 'revoked', 'told why')
-  t.is(refused?.expires, 99, 'until the invite would have run out')
+  t.is(refused?.expiresAt, 99, 'until the invite would have run out')
 })
 
 test('join: a spent or revoked invite turns its joins away; one the room never held is ignored', async (t) => {
@@ -2761,7 +2761,7 @@ test('join: a writer has a request or a refusal, never both', async (t) => {
   await joiner(admitted)(revoked)
   await joiner(admitted)(open)
   t.absent(await refusal(db, hid.encode(admitted)), 'an admission takes over too')
-  t.is((await db.get('requests', hid.encode(admitted))).data?.admitted, true)
+  t.is((await db.get('requests', hid.encode(admitted))).data?.status === STATUS.ADMITTED, true)
 })
 
 const refused = (db) => db.view.find(`@${db.ns}/refusals`, {}).toArray()
@@ -2972,7 +2972,7 @@ test('accept: with a proof, the joiner is admitted as a device of the accepter, 
   t.alike(row?.key, device.publicKey)
   t.alike(row?.proof, proof, 'with the chain its reply will carry')
   t.is((await db.get('members')).data.length, 1, 'no member was added')
-  t.is((await db.get('requests', id)).data?.admitted, true)
+  t.is((await db.get('requests', id)).data?.status === STATUS.ADMITTED, true)
   t.absent((await db.get('invites', b4a.toHex(invite.id))).data, 'spent')
 })
 
@@ -3036,7 +3036,7 @@ test('del-refusal: answering a refused join needs INVITE', async (t) => {
 test('del-invite: a spent invite is forgotten once it ran out, by a member who can remove', async (t) => {
   const { db, as } = await withMember(t)
   const expires = Date.now() + 60000
-  const invite = await minted(db, { reuse: true, expires })
+  const invite = await minted(db, { reuse: true, expiresAt: expires })
   const id = b4a.toHex(invite.id)
   t.is(await apply(db, db.writerKey, 'del-invite', { id }), null)
   t.is((await spent(db, id))?.reason, 'revoked')
@@ -3050,7 +3050,7 @@ test('del-invite: a spent invite is forgotten once it ran out, by a member who c
 
 test('del-invite: a join under an invite revoked twice is still turned away as revoked', async (t) => {
   const { db, identity } = await withRole(t, 'owner')
-  const invite = await minted(db, { expires: Date.now() + 60000 })
+  const invite = await minted(db, { expiresAt: Date.now() + 60000 })
   const id = b4a.toHex(invite.id)
   t.is(await apply(db, db.writerKey, 'del-invite', { id }), null)
   t.is(await apply(db, db.writerKey, 'del-invite', { id }, noHost, Date.now()), null)
@@ -4013,7 +4013,10 @@ test('removal: one who left, let back in by an accept on a single-use invite old
 
   const again = Identity.randomKeyPair().publicKey
   await apply(db, again, 'join', named(db, once, { identity, writer: again }))
-  t.absent((await promise(db, again))?.admitted, 'she waits, though the invite asks for no accept')
+  t.absent(
+    (await promise(db, again))?.status === STATUS.ADMITTED,
+    'she waits, though the invite asks for no accept'
+  )
   t.is(await apply(db, db.writerKey, 'accept', { id: hid.encode(again) }), null)
   t.ok((await promise(db, again))?.promised)
   t.is((await spent(db, b4a.toHex(once.id)))?.confirm, true, 'the invite is spent by an accept')
@@ -4200,7 +4203,10 @@ test('removal: one who left, let back in by an accept on a reusable invite older
 
   const back = Identity.randomKeyPair().publicKey
   await apply(db, back, 'join', named(db, again, { identity, writer: back }))
-  t.absent((await promise(db, back))?.admitted, 'she waits, though the invite asks for no accept')
+  t.absent(
+    (await promise(db, back))?.status === STATUS.ADMITTED,
+    'she waits, though the invite asks for no accept'
+  )
   t.is(await apply(db, db.writerKey, 'accept', { id: hid.encode(back) }), null)
   t.ok((await promise(db, back))?.accepted, 'the promise says a member made it')
 
@@ -4324,7 +4330,11 @@ test('to: a room below the version that brings it keeps none on an invite, which
   await add(early, 1)
   t.absent((await live(db, early))?.to, 'one in the log all the same keeps none')
   const anyone = await joined(db, early)
-  t.is((await db.get('requests', anyone)).data?.admitted, true, 'and lets in whoever holds it')
+  t.is(
+    (await db.get('requests', anyone)).data?.status,
+    STATUS.ADMITTED,
+    'and lets in whoever holds it'
+  )
 
   t.is(await apply(db, db.writerKey, 'upgrade', { version: 2 }), null)
   const late = Invite.create({ key: db.key, address: db.address })

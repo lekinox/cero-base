@@ -759,6 +759,7 @@ test('invites: a join that lands with nobody waiting is let go', async (t) => {
 
 test("invites: a join that lands with nobody waiting is the app's once it opens it", async (t) => {
   const { joiner, room } = await unclaimed(t)
+  await waitUntil(() => joiner.shared._idle.has(room))
   t.ok(joiner.shared._idle.has(room), 'idle until somebody opens it')
   const mine = await open(joiner.team, { id: room.id })
   t.is(mine, room, 'opened while idle, the same handle')
@@ -777,10 +778,10 @@ async function replied(me, invite, { key, encryptionKey, epochs, writer }) {
   const kept = { id, type: 'team', invite, ...writer, key, encryptionKey }
   await put(me.local.joins, { ...kept, epochs: c.encode(epochEntries, epochs) })
   const asking = { id, type: 'team', key, name: null, createdAt: ts, updatedAt: ts, invite }
-  await me.database.call('add-handle', { ...asking, state: 'asking' })
+  await me.database.call('add-handle', { ...asking, status: STATUS.ASKING })
   await me.database.set('handles', {
     id,
-    state: 'joining',
+    status: STATUS.JOINING,
     encryptionKey,
     epochs: c.encode(epochEntries, epochs)
   })
@@ -1613,22 +1614,21 @@ test('cero(): data persists across reopen with same dir + phrase', async (t) => 
 
 // ─── auto-recovery ────────────────────────────────────────────────────────
 
-test.skip('cero(): device B can _load a sub-handle created by device A and write to it', async (t) => {
+test('recovery: a second device reopens a room and writes without losing the first message', async (t) => {
   const testnet = await makeTestnet(t)
-
-  const a = await ceroOpen(t, { testnet, name: 'laptop-A' })
-  const phrase = a.me.identity.toPhrase()
-  const room = await a.me._create('team', { name: 'general' })
-  await put(room.messages, { text: 'from-a' })
-
-  const b = await ceroOpen(t, { testnet, phrase, name: 'laptop-B' })
-  // B sees the handle metadata via root replication, then loads + writes.
-  const bRoom = await b.me._load('team', room.id)
-  await put(bRoom.messages, { text: 'from-b' })
-
-  const { data: msgs } = await get(bRoom.messages)
-  const texts = msgs.map((m) => m.text).sort()
-  t.alike(texts, ['from-a', 'from-b'])
+  const { me } = await ceroOpen(t, { testnet })
+  const room = await open(me.team, { name: 'general' })
+  const first = await put(room.messages, { text: 'from-a' })
+  const phrase = await cero.reveal(me)
+  const { me: other } = await ceroOpen(t, { testnet, phrase })
+  await waitUntil(async () => (await get(other.team, room.id)).data?.encryptionKey)
+  const reopened = await open(other.team, { id: room.id })
+  await waitUntil(async () => (await get(reopened.messages, first.data.id)).data)
+  const second = await put(reopened.messages, { text: 'from-b' })
+  await waitUntil(async () => (await get(room.messages, second.data.id)).data)
+  for (const ref of [room.messages, reopened.messages]) {
+    t.alike((await get(ref)).data, [first.data, second.data])
+  }
 })
 
 test('cero(): joiner sees the joined room in its handles collection', async (t) => {
@@ -2230,7 +2230,7 @@ test('close: a failing step still tears down the rest, then the error surfaces',
   await again.close()
 })
 
-test('onerror: without a handler background errors are printed', async (t) => {
+test('onerror: the default console shows only safe diagnostic fields', async (t) => {
   const { me } = await ceroOpen(t)
   const printed = []
   const error = console.error
@@ -2240,7 +2240,10 @@ test('onerror: without a handler background errors are printed', async (t) => {
     throw new Error('radio')
   }
   await cero.suspend(me)
-  t.is(printed[0]?.message, 'radio')
+  const [{ createdAt, ...entry }] = printed
+  t.ok(Number.isSafeInteger(createdAt))
+  t.alike(entry, { event: 'background', code: 'UNKNOWN', level: cero.LOGS.ERROR })
+  t.absent(JSON.stringify(printed).includes('radio'))
   await cero.resume(me)
 })
 

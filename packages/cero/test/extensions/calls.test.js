@@ -206,10 +206,10 @@ test('calls: the rows are written only through the calls actions', async (t) => 
   } = await cero.get(room.participants)
 
   for (const write of [
-    () => cero.put(room.calls, { by: 'someone' }),
-    () => cero.set(room.calls, { id: call.id, ended: 1 }),
+    () => cero.put(room.calls, { createdBy: 'someone', status: STATUS.RINGING }),
+    () => cero.set(room.calls, { id: call.id, endedAt: 1 }),
     () => cero.del(room.calls, call.id),
-    () => cero.put(room.participants, { call: call.id, member: 'someone' }),
+    () => cero.put(room.participants, { callId: call.id, memberId: 'someone' }),
     () => cero.set(room.participants, { id: row.id, audio: false }),
     () => cero.del(room.participants, row.id)
   ]) {
@@ -725,7 +725,7 @@ test('ghost: a dial onto a call with only ghosts on it ends that call and starts
   await cero.suspend(a.me)
   await waitUntil(async () => {
     const { data } = await cero.get(b.room.participants, row.id)
-    return Date.now() - data.lastSeenAt > CALL_DURATIONS.ghost
+    return Date.now() - data.seenAt > CALL_DURATIONS.ghost
   })
 
   const two = await cero.calls.dial(b.room)
@@ -733,7 +733,7 @@ test('ghost: a dial onto a call with only ghosts on it ends that call and starts
   t.not(second.id, first.id, 'a new call')
   t.is(second.createdBy, b.me.id)
   const { data: old } = await cero.get(b.room.calls, first.id)
-  t.ok(old.endedAt >= row.lastSeenAt, 'the old one ended where its last device was heard')
+  t.ok(old.endedAt >= row.seenAt, 'the old one ended where its last device was heard')
   t.is(old.endedBy, null, 'by nobody')
 
   await cero.resume(a.me)
@@ -888,8 +888,8 @@ test('rings: a ring past its end is gone at the next start', async (t) => {
   const opts = { bootstrap: testnet.bootstrap, extensions }
   let me = await cero(dir, spec, opts)
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
-  await cero.put(me.local.rings, { id: 'over', type: 'room', until: Date.now() - 1 })
-  await cero.put(me.local.rings, { id: 'ringing', type: 'room', until: Date.now() + 60000 })
+  await cero.put(me.local.rings, { id: 'over', type: 'room', expiresAt: Date.now() - 1 })
+  await cero.put(me.local.rings, { id: 'ringing', type: 'room', expiresAt: Date.now() + 60000 })
   await me.close()
   me = await cero(dir, spec, opts)
   await waitUntil(async () => (await rung(me)).length === 1)

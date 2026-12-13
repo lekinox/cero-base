@@ -1137,12 +1137,7 @@ test('handleSync: a t.file room avatar lands in the handles list and resolves th
   t.alike(await bytesOf(row), avatar, 'the handles row resolves with the room closed')
 })
 
-// SKIP: blocked by an upstream autobee 1.0.9 bug. Two handles syncing their
-// profile names fire two concurrent local appends to `me.handles`, which under a
-// live swarm strands one in autobee's apply pipeline (the view never converges).
-// Minimal repro filed against autobee (test/concurrent-append-crash.js). Re-enable
-// once autobee ships a fix.
-test.skip('handleSync: multiple handles are named independently', async (t) => {
+test('handleSync: multiple handles are named independently', async (t) => {
   const exts = [sync('handles')]
   const me = await openCero(t, await buildSpec(t, 'his-many', handleSchema, exts))
 

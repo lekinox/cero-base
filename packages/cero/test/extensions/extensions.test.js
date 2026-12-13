@@ -307,3 +307,31 @@ test('the extensions entry has what an extension module needs: each verb, flat a
     'and on cero'
   )
 })
+
+test('open waits for async extensions and gives back a failed room', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  let count = 0
+  let closed = 0
+  const extensions = [
+    {
+      async open() {
+        count++
+        return () => closed++
+      }
+    },
+    {
+      async open() {
+        if (count === 1) throw new Error('setup failed')
+      }
+    }
+  ]
+  const me = await cero(await t.tmp(), spec, { bootstrap, extensions, maxIdleOpen: 0 })
+  t.teardown(() => close(me))
+  await t.exception(open(me.team, { name: 'First' }), /setup failed/)
+  t.is(closed, 1)
+  const [{ id }] = (await get(me.team)).data
+  const rooms = await Promise.all([open(me.team, { id }), open(me.team, { id })])
+  t.is(count, 2)
+  await Promise.all(rooms.map((room) => close(room)))
+  t.is(closed, 2)
+})

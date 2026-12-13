@@ -10,8 +10,8 @@ export const DEFS = {
     members: { type: 'member' },
     devices: { type: 'device' },
     invites: { type: 'invite' },
-    // the handles of one state, and a page of one type and state in list order, are read through them
-    handles: { type: 'handle', indexes: { state: ['state'], type: ['type', 'state', 'index'] } },
+    // the handles of one status, and a page of one type and status in list order, are read through them
+    handles: { type: 'handle', indexes: { status: ['status'], type: ['type', 'status', 'index'] } },
     files: { type: 'file' },
     requests: { type: 'request' }
   },
@@ -27,23 +27,29 @@ export const DEFS = {
     serving: { type: 'serving' },
     topics: { type: 'subscription' },
     told: { type: 'told', kind: 'single' },
-    asks: { type: 'ask' }
+    asks: { type: 'ask' },
+    'pending-tasks': { type: 'pending-task' }
   }
 }
 
 // the fields Cero writes on every collection row, ahead of the app's
 export const BASE = [
   { name: 'id', type: 'string', required: true },
-  { name: 'memberId', type: 'string', required: false },
   { name: 'index', type: 'uint', required: false },
   { name: 'createdAt', type: 'int', required: false },
   { name: 'updatedAt', type: 'int', required: false }
+]
+
+export const ACTORS = [
+  { name: 'createdBy', type: 'string', required: false },
+  { name: 'updatedBy', type: 'string', required: false }
 ]
 
 // computed on the device, never stored: `get` and `watch` read them like any other ref
 const LIVE = {
   status: { type: 'status', kind: 'single' },
   nearby: { type: 'peer', root: true },
+  logs: { type: 'log', root: true },
   topics: { type: 'topic', root: true }
 }
 
@@ -151,7 +157,6 @@ export function declare(ref, fields) {
  * @param {'main' | 'local'} scope
  * @returns {Array<{ name: string, schema: string, key: string[] }>}
  */
-// frozen once an app ships: collections number by position, so a new one goes after the app's
 export function collections(ns, scope) {
   const out = Object.entries(DEFS[scope]).map(([name, def]) => ({
     name,
@@ -164,21 +169,10 @@ export function collections(ns, scope) {
     out.push({ name: REMOVALS, schema: `@${ns}/removal`, key: ['id'] })
     out.push({ name: REFUSALS, schema: `@${ns}/refusal`, key: ['id'] })
     out.push({ name: SPENT, schema: `@${ns}/spent`, key: ['id'] })
+    out.push({ name: ASKS, schema: `@${ns}/owed`, key: ['id'] })
+    out.push({ name: PASSES, schema: `@${ns}/pass`, key: ['id'] })
   }
   return out
-}
-
-/**
- * @param {string} ns
- * @returns {Array<{ name: string, schema: string, key: string[] }>}
- */
-// collections cero added once apps shipped: numbered after the app's collections and indexes, so
-// a new spec gives each of those the id an older release gave it
-export function added(ns) {
-  return [
-    { name: ASKS, schema: `@${ns}/owed`, key: ['id'] },
-    { name: PASSES, schema: `@${ns}/pass`, key: ['id'] }
-  ]
 }
 
 /**
@@ -214,18 +208,7 @@ export function dispatches(ns) {
     { name: 'accept', requestType: `@${ns}/accept` },
     { name: 'deny', requestType: `@${ns}/deny` },
     { name: 'rotate-key', requestType: `@${ns}/epoch` },
-    { name: 'del-refusal', requestType: `@${ns}/del-by-id` }
-  ]
-}
-
-/**
- * @param {string} ns
- * @returns {Array<{ name: string, requestType: string }>}
- */
-// routes cero added once apps shipped: numbered after the app's, so a new spec gives the app's
-// routes the ids an older release gave them
-export function appended(ns) {
-  return [
+    { name: 'del-refusal', requestType: `@${ns}/del-by-id` },
     { name: 'upgrade', requestType: `@${ns}/upgrade` },
     { name: 'revoke', requestType: `@${ns}/revoke` },
     { name: 'ask-key', requestType: `@${ns}/owed` },
@@ -250,11 +233,10 @@ export function reserved(ns, scope, root) {
   return {
     refs: new Set([
       ...collections(ns, scope).map((c) => c.name),
-      ...(main ? added(ns) : []).map((c) => c.name),
       ...Object.keys(main ? live(ns, root) : {})
     ]),
     types: new Set(Object.keys({ ...schemas[scope], ...(main && schemas.rpc) })),
-    routes: new Set(main ? [...dispatches(ns), ...appended(ns)].map((d) => d.name) : [])
+    routes: new Set(main ? dispatches(ns).map((d) => d.name) : [])
   }
 }
 
@@ -263,21 +245,10 @@ const COMMANDS = [
   ['init', 'req-empty', 'res-identity'],
   ['restore', 'req-restore', 'res-identity'],
   ['errors', 'req-empty', 'res-error', true],
-  ['add-row', 'req-row', 'res-data'],
-  ['add-file', 'req-add-file', 'res-data'],
-  ['set', 'req-row', 'res-data'],
-  ['get', 'req-query', 'res-rows'],
-  ['del', 'req-id', 'res-ok'],
   ['watch', 'req-query', 'res-rows', true],
-  ['call', 'req-call', 'res-data'],
-  ['add-handle', 'req-row', 'res-handle'],
-  ['open-handle', 'req-open', 'res-handle'],
-  ['join', 'req-join', 'res-handle'],
-  ['close-handle', 'req-handle', 'res-ok'],
-  // not a verb: it ends the handle on both sides
-  ['leave', 'req-handle', 'res-ok'],
   ['verb', 'req-verb', 'res-data'],
-  ['link', 'req-link', 'res-link', true]
+  ['link', 'req-link', 'res-identity', true],
+  ['peek', 'req-empty', 'res-peek']
 ]
 
 /**

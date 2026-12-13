@@ -14,9 +14,7 @@ export const create = Tasks.define(
     try {
       await put(ctx.local['handle-keypairs'], { id, ...writer })
       const devices = await readDevices(ctx)
-      const since = database.meta.since?.routes[`@${database.ns}/${ACTION_REVOKE}`] ?? 0
-      const holds = since <= database.target && devices?.removed.length > 0
-      const told = holds && (await ctx.database.hasRotated())
+      const told = devices?.removed.length && (await ctx.database.hasRotated())
       const lists = told && {
         removed: b4a.concat(devices.removed),
         standing: b4a.concat(devices.standing)

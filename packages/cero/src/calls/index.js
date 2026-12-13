@@ -6,7 +6,6 @@ import { muted } from './lanes.js'
 import { call, del, get, put } from '../operators/crud.js'
 import { close } from '../operators/close.js'
 import { open } from '../operators/open.js'
-import { supports } from '../operators/supports.js'
 import { CALL_DURATIONS } from '../lib/constants.js'
 import { within } from '../lib/wait.js'
 
@@ -28,7 +27,7 @@ class Calls {
 
   follow(ctx) {
     if (!this.types.has(ctx.type)) return null
-    const step = () => this._queue(() => this._ring(ctx).then(() => this._mark(ctx)))
+    const step = () => this._queue(() => this._mark(ctx))
     const off = ctx.database.onUpdate('participants', step)
     step()
     return () => {
@@ -100,10 +99,11 @@ class Calls {
 
   async _mark(ctx) {
     const { local, handles } = this.me
-    const key = ctx.database.writerKey
-    const seat = (await get(ctx.participants, hid.encode(key))).data
+    const { data: rows } = await get(ctx.participants)
+    await this._ring(ctx, rows)
+    const device = hid.encode(ctx.database.writerKey)
     const { data: was } = await get(local.lines, ctx.id)
-    if (!seat) {
+    if (!rows.some((seat) => seat.id === device)) {
       if (was) await del(local.lines, ctx.id)
       const kept = this._kept.get(ctx.id)
       return kept && this._kept.delete(ctx.id) && close(kept)
@@ -122,11 +122,8 @@ class Calls {
     const alone = seats.mine && !seats.live.length
     if (alone) seats = await call(ctx.callLeave).then(() => this._seats(ctx, device))
     const { rows, live, mine } = seats
-    const rides = off.length > 0 && (await supports(ctx.callStart, 'off'))
-    const dark = rides ? { off } : {}
-    if (!live.length) await call(ctx.callStart, { to, over: rows[0]?.callId ?? null, key, ...dark })
-    else await call(ctx.callJoin, { call: live[0].callId, to, key, ...dark })
-    if (!rides) for (const lane of off) await call(ctx.callLane, { lane, on: false })
+    if (!live.length) await call(ctx.callStart, { to, over: rows[0]?.callId ?? null, key, off })
+    else await call(ctx.callJoin, { call: live[0].callId, to, key, off })
     if (mine?.screen) await call(ctx.callLane, { lane: 'screen', on: false })
     const held = await open(this.me[ctx.type], { id: ctx.id })
     return new Line(this, held, device, stream, keyPair)
@@ -144,10 +141,10 @@ class Calls {
     this._rings = inTurn(this._rings, fn).catch(heard)
   }
 
-  async _ring(ctx) {
+  async _ring(ctx, rows) {
     const { rings } = this.me.local
     const now = this.now()
-    const rang = await this._rang(ctx)
+    const rang = await this._rang(ctx, rows)
     const key = rang && `${rang.call}/${rang.at}`
     if (rang && this._seen.get(ctx.id)?.key !== key) {
       const fresh = now - rang.at < CALL_DURATIONS.fresh
@@ -157,26 +154,20 @@ class Calls {
     const { data: was } = await get(rings, ctx.id)
     if (until <= now) return was && del(rings, ctx.id)
     const name = (await get(this.me.handles, ctx.id)).data?.name ?? null
-    const ring = {
-      id: ctx.id,
-      type: ctx.type,
-      name,
-      rungBy: rang.by,
-      rungAt: rang.at,
-      expiresAt: until
-    }
+    const { id, type } = ctx
+    const ring = { id, type, name, rungBy: rang.by, rungAt: rang.at, expiresAt: until }
     if (was && Object.keys(ring).every((field) => was[field] === ring[field])) return
     await put(rings, ring)
     this._expire()
   }
 
-  async _rang(ctx) {
+  async _rang(ctx, rows) {
     const you = this.me.identity.id
-    const { data: rows } = await get(ctx.participants)
-    const { data: going } = rows.length ? await get(ctx.calls, rows[0].callId) : { data: null }
-    const rang = going?.rung?.[you]
     const on = (member) => rows.some((row) => row.memberId === member)
-    if (!rang || you in (going.denied ?? {}) || on(you) || !on(rang.by)) return null
+    if (!rows.length || on(you)) return null
+    const { data: going } = await get(ctx.calls, rows[0].callId)
+    const rang = going?.rung?.[you]
+    if (!rang || you in (going.denied ?? {}) || !on(rang.by)) return null
     return { ...rang, call: going.id }
   }
 

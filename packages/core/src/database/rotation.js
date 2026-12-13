@@ -4,10 +4,10 @@ import sodium from 'sodium-universal'
 import b4a from 'b4a'
 
 import { REMOVE, COUNTERS, OWED, ASKS } from '../lib/constants.js'
-import { keyId } from '../lib/keys.js'
+import { keyId, keysOf, hasKey } from '../lib/keys.js'
 import { can, inTurn } from '../lib/utils.js'
 import { wraps, epochEntries, seal, opened } from './encryption.js'
-import { chainOf, seatChain, keysOf } from './dispatch.js'
+import { chainOf, seatChain } from './dispatch.js'
 import { Identity } from '../identity/index.js'
 import { keyPair } from '../mailbox/inbox.js'
 import { CeroError } from '../lib/errors.js'
@@ -333,7 +333,7 @@ export class Rotation {
       const removed = (await db.getMember(me.memberId))?.keys.removed ?? []
       const untold = ops
         .flatMap(([, data]) => keysOf(data.removed))
-        .some((key) => !removed.some((told) => b4a.equals(told, key)))
+        .some((key) => !hasKey(removed, key))
       if (!untold) return null
     }
     const member = await this._memberRole(me)
@@ -392,8 +392,8 @@ export class Rotation {
     const promised = []
     for (const row of requests) if (await this._stands(row)) promised.push(row)
     const now = Date.now()
-    for (const { keys, expires } of invites) {
-      if (expires > 0 && now > expires) continue
+    for (const { keys, expiresAt } of invites) {
+      if (expiresAt > 0 && now > expiresAt) continue
       for (const key of keysOf(keys)) promised.push({ id: keyId(key), key })
     }
     return promised
@@ -401,7 +401,7 @@ export class Rotation {
 
   /** @private */
   async _stands(row) {
-    if (!row.promised || (row.expires > 0 && Date.now() > row.expires)) return false
+    if (!row.promised || (row.expiresAt > 0 && Date.now() > row.expiresAt)) return false
     return this.db.dispatcher.stands(this.db.view, [row.identity, ...chainOf(row)])
   }
 

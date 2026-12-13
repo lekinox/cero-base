@@ -3,8 +3,9 @@ import { Duplex } from 'streamx'
 import createTestnet from '@hyperswarm/testnet'
 
 import { cero, put, set, get, watch, open } from '@cero-base/cero'
+import { errorMessage } from 'chat-backend/errors'
 import { serve } from '../server.js'
-import { connect } from '../client.js'
+import * as ui from 'chat-backend/client'
 import { spec } from '../index.js'
 
 function streamPair() {
@@ -87,12 +88,20 @@ test('cero() opens a chat backend over a tmp dir', async (t) => {
   t.is(data.name, 'jb')
 })
 
-test('serve() + connect(): client mirrors server identity over the wire', async (t) => {
+test('serve() + cero(): client mirrors server identity over the wire', async (t) => {
   const [s, c] = streamPair()
   const server = await serve(s, { storage: await t.tmp() })
   t.teardown(() => server.close())
 
-  const client = await connect(c)
+  t.is(await ui.cero.peek(c), null)
+  t.absent(server.me)
+  const client = await ui.cero(c)
+  t.is(await ui.cero.peek(c), cero.SETUP.READY)
+  t.is(ui.cero.STATUS, cero.STATUS)
+  t.is(ui.cero.LOGS, cero.LOGS)
+  t.is(ui.cero.SETUP, cero.SETUP)
+  await ui.cero.set(client.profile, { name: 'Alice' })
+  t.is((await ui.cero.get(client.profile)).data.name, 'Alice')
   t.teardown(() => {
     try {
       s.destroy()
@@ -247,13 +256,13 @@ test('two separate ceros: host with multiple handles, guest joins specific room'
   t.is(joined.id, roomB.id, 'joined into roomB (not roomA or root)')
 })
 
-test('serve() + connect(): full pairing flow with both sides over RPC', async (t) => {
+test('serve() + cero(): full pairing flow with both sides over RPC', async (t) => {
   const net = await makeTestnet(t)
 
   const [hs, hc] = streamPair()
   const hostMe = await serve(hs, { storage: await t.tmp(), bootstrap: net.bootstrap })
   t.teardown(() => hostMe.close())
-  const hostClient = await connect(hc)
+  const hostClient = await ui.cero(hc)
   t.teardown(() => {
     try {
       hs.destroy()
@@ -266,7 +275,7 @@ test('serve() + connect(): full pairing flow with both sides over RPC', async (t
   const [gs, gc] = streamPair()
   const guestMe = await serve(gs, { storage: await t.tmp(), bootstrap: net.bootstrap })
   t.teardown(() => guestMe.close())
-  const guestClient = await connect(gc)
+  const guestClient = await ui.cero(gc)
   t.teardown(() => {
     try {
       gs.destroy()
@@ -310,7 +319,7 @@ test('serve() + connect(): full pairing flow with both sides over RPC', async (t
   t.alike(texts, ['thanks for the invite', 'welcome'], 'host sees guest message')
 })
 
-test('serve() + connect(): joined room persists in handles list across reopen', async (t) => {
+test('serve() + cero(): joined room persists in handles list across reopen', async (t) => {
   const net = await makeTestnet(t)
   const storage = await t.tmp()
 
@@ -331,7 +340,7 @@ test('serve() + connect(): joined room persists in handles list across reopen', 
   t.is(rooms[0].id, hostRoom.id, 'same room id')
 })
 
-test('serve() + connect(): open(client.room, invite) joins via RPC', async (t) => {
+test('serve() + cero(): open(client.room, invite) joins via RPC', async (t) => {
   const net = await makeTestnet(t)
   const hostMe = await makeChat(t, { bootstrap: net.bootstrap })
   const room = await open(hostMe.room, { name: 'general' })
@@ -341,7 +350,7 @@ test('serve() + connect(): open(client.room, invite) joins via RPC', async (t) =
   const [s, c] = streamPair()
   const guestMe = await serve(s, { storage: await t.tmp(), bootstrap: net.bootstrap })
   t.teardown(() => guestMe.close())
-  const guestClient = await connect(c)
+  const guestClient = await ui.cero(c)
   t.teardown(() => {
     try {
       s.destroy()
@@ -363,12 +372,12 @@ test('serve() + connect(): open(client.room, invite) joins via RPC', async (t) =
   t.is(msgs[0]?.text, 'welcome')
 })
 
-test('serve() + connect(): cero.invite(room) round-trips over the wire', async (t) => {
+test('serve() + cero(): cero.invite(room) round-trips over the wire', async (t) => {
   const [s, c] = streamPair()
   const server = await serve(s, { storage: await t.tmp() })
   t.teardown(() => server.close())
 
-  const client = await connect(c)
+  const client = await ui.cero(c)
   t.teardown(() => {
     try {
       s.destroy()
@@ -385,12 +394,12 @@ test('serve() + connect(): cero.invite(room) round-trips over the wire', async (
   t.ok(invite.length > 0)
 })
 
-test('serve() + connect(): cero.revoke(room, invite) over RPC', async (t) => {
+test('serve() + cero(): cero.revoke(room, invite) over RPC', async (t) => {
   const [s, c] = streamPair()
   const server = await serve(s, { storage: await t.tmp() })
   t.teardown(() => server.close())
 
-  const client = await connect(c)
+  const client = await ui.cero(c)
   t.teardown(() => {
     try {
       s.destroy()
@@ -407,12 +416,12 @@ test('serve() + connect(): cero.revoke(room, invite) over RPC', async (t) => {
   t.is(await cero.revoke(room, invite), false, 'second revoke returns false')
 })
 
-test('serve() + connect(): open(me.room, { id }) loads existing room over the wire', async (t) => {
+test('serve() + cero(): open(me.room, { id }) loads existing room over the wire', async (t) => {
   const [s, c] = streamPair()
   const server = await serve(s, { storage: await t.tmp() })
   t.teardown(() => server.close())
 
-  const client = await connect(c)
+  const client = await ui.cero(c)
   t.teardown(() => {
     try {
       s.destroy()
@@ -445,7 +454,7 @@ test('switch with a phrase over RPC: swaps client identity to the given phrase',
   const [s, c] = streamPair()
   const server = await serve(s, { storage: await t.tmp(), bootstrap: net.bootstrap })
   t.teardown(() => server.close())
-  const client = await connect(c)
+  const client = await ui.cero(c)
   t.teardown(() => {
     try {
       s.destroy()
@@ -475,7 +484,7 @@ test('switch with a phrase over RPC: client sees data from the peer after recove
   const [s, c] = streamPair()
   const server = await serve(s, { storage: await t.tmp(), bootstrap: net.bootstrap })
   t.teardown(() => server.close())
-  const client = await connect(c)
+  const client = await ui.cero(c)
   t.teardown(() => {
     try {
       s.destroy()
@@ -500,7 +509,7 @@ test('switch with a phrase over RPC: rejects empty phrase', async (t) => {
   const [s, c] = streamPair()
   const server = await serve(s, { storage: await t.tmp() })
   t.teardown(() => server.close())
-  const client = await connect(c)
+  const client = await ui.cero(c)
   t.teardown(() => {
     try {
       s.destroy()
@@ -588,4 +597,17 @@ test('handle close() detaches without removing the row (resume on next open)', a
   // And the joiner can reopen the same room by id.
   const reopened = await open(guest.room, { id: joinedId })
   t.is(reopened.id, joinedId, 'reopen works after close')
+})
+
+test('chat displays fixed messages even when errors contain secrets', (t) => {
+  const err = {
+    message: 'secret phrase',
+    reason: 'secret invite',
+    stack: '/secret/path',
+    code: 'secret key'
+  }
+  for (const code of [err.code, 'constructor', '__proto__', 'INVALID', 'DENIED', 'REFUSED']) {
+    t.absent(errorMessage({ ...err, code }).includes('secret'))
+  }
+  t.is(errorMessage(err, 'Restart chat.'), 'Restart chat.')
 })

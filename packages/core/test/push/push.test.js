@@ -135,13 +135,17 @@ test('push: a burst of writes is at most two pushes, the last at the latest bloc
 
 test('push: a write while the network sleeps pushes at resume', async (t) => {
   const { gateway, a } = await pair(t)
+  const listening = () => a.network.listenerCount('resume')
+  t.is(listening(), 0, 'an idle room has no resume listener')
   await a.network.suspend()
   await a.db.put('messages', { text: 'queued' })
-  await waitFor(() => !a.db.pushing)
+  await a.db.put('messages', { text: 'latest' })
+  t.is(listening(), 1, 'two writes wait on one resume listener')
   t.is(gateway.sent.length, gateway.before, 'nothing while suspended')
   await a.network.resume()
-  await waitFor(() => gateway.sent.length === gateway.before + 1)
-  t.pass('pushed at resume')
+  await waitFor(() => gateway.sent.length === gateway.before + 1 && !a.db.pushing)
+  t.is(gateway.indexes.at(-1), a.db.bee.local.length - 1, 'only the latest block is pushed')
+  t.is(listening(), 0, 'resuming releases the listener')
 })
 
 test('push: a push attempt outlives its database without a crash', async (t) => {

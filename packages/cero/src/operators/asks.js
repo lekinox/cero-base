@@ -58,7 +58,7 @@ async function check(me, ask) {
   const going = taking.get(me) ?? taking.set(me, new Set()).get(me)
   if (going.has(ask.id)) return
   going.add(ask.id)
-  const quiet = (err) => me.closing || me.onerror(err)
+  const quiet = (err) => !me.closing && me.onerror(err)
   takeBack(me, ask)
     .catch(quiet)
     .finally(() => going.delete(ask.id))
@@ -81,7 +81,7 @@ function announce(me, { type, invite, publicKey, secretKey }) {
 
 export async function sweep(me) {
   const old = Date.now() - ENDED_KEPT
-  const quiet = (err) => me.closing || me.onerror(err)
+  const quiet = (err) => !me.closing && me.onerror(err)
   const ended = []
   for (const status of HANDLE_ENDED) ended.push(...(await get(me.handles, { status })).data)
   const gone = ended.filter((row) => row.updatedAt < old).map((row) => row.id)

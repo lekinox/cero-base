@@ -11,10 +11,6 @@ export type RefInfo = {
      */
     type?: string;
     /**
-     * The public row format supplied by an extension.
-     */
-    view?: string;
-    /**
      * A shared collection whose writers are recorded at apply.
      */
     authored?: boolean;
@@ -23,7 +19,7 @@ export type RefInfo = {
      */
     internal?: boolean;
     /**
-     * Computed on the device, never stored: status, nearby, topics.
+     * Computed on the device, never stored: status, nearby, logs, topics.
      */
     live?: boolean;
     /**
@@ -49,6 +45,10 @@ export type RefInfo = {
     since?: number;
 };
 export type SpecMeta = {
+    /**
+     * Identifies the spec shared by a UI and its worker.
+     */
+    signature?: string;
     ns?: string;
     /**
      * The handle type, on a handle's spec.
@@ -103,10 +103,9 @@ export type Row = import('@cero-base/core/database').Row;
  * @property {'single' | 'collection' | 'action' | 'handle'} [kind]
  * @property {string} [schema]
  * @property {string} [type]      The handle type a `handle` ref opens.
- * @property {string} [view] The public row format supplied by an extension.
  * @property {boolean} [authored] A shared collection whose writers are recorded at apply.
  * @property {boolean} [internal] A builtin: members, devices, files and the like.
- * @property {boolean} [live]     Computed on the device, never stored: status, nearby, topics.
+ * @property {boolean} [live]     Computed on the device, never stored: status, nearby, logs, topics.
  * @property {string[]} [fields]  The declared fields, in schema order.
  * @property {Record<string, string>} [required]  The required fields and their types.
  * @property {string[]} [files]   The fields holding file ids.
@@ -115,6 +114,7 @@ export type Row = import('@cero-base/core/database').Row;
  * @property {number} [since]     The contract that brought it, 0 for one the spec had when its history began.
  *
  * @typedef {object} SpecMeta
+ * @property {string} [signature] Identifies the spec shared by a UI and its worker.
  * @property {string} [ns]
  * @property {string} [type]     The handle type, on a handle's spec.
  * @property {number} [version]

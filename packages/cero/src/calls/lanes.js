@@ -1,26 +1,17 @@
 import AbortController from 'bare-abort-controller'
 import { CeroError } from '@cero-base/core/errors'
-import { subscribe } from '@cero-base/core/utils'
+import { Media, bindings } from './media.js'
+import { Live } from '../lib/changes.js'
 import { CALL_LANES, CALL_FLAGS } from '../lib/constants.js'
 
-class Lanes {
+class Lanes extends Live {
   constructor(id) {
+    super()
     this.id = id
     this.closed = false
     this._abort = new AbortController()
     this._owned = new Set()
-    this._told = new Set()
-    const fields = [
-      'id',
-      'memberId',
-      'audio',
-      'video',
-      'screen',
-      'sharing',
-      'stream',
-      'status',
-      'level'
-    ]
+    const fields = ['id', 'memberId', ...CALL_FLAGS, 'sharing', 'stream', 'status', 'level']
     this.refs = {}
     for (const name of ['peers', 'call', ...CALL_FLAGS]) {
       const kind = name === 'peers' ? 'collection' : 'single'
@@ -40,9 +31,11 @@ class Lanes {
     return stream
   }
 
-  watch(name, query) {
-    const watch = (fn) => this._told.add(fn) && (() => this._told.delete(fn))
-    return subscribe({ get: () => this.get(name, query), watch })
+  _wire(webrtc, stream, events) {
+    const api = bindings(webrtc)
+    if (!api) return
+    this._media = new Media(api, { ...events, onchange: () => this._changed() })
+    this._media.share(stream)
   }
 
   async lane(lane, on) {
@@ -57,10 +50,6 @@ class Lanes {
     if (!this._media && stream) return
     this._media?.present(stream)
     await this._flag('screen', !!stream)
-  }
-
-  _changed() {
-    for (const fn of this._told) fn()
   }
 
   _ended() {

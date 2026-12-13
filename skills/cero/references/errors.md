@@ -15,8 +15,8 @@ try {
 
 ## Match on the code
 
-- In process, every error Cero throws is a `CeroError` (from `@cero-base/core/errors`). It carries `err.code`, the same code at the start of `err.message`, and `err.isCeroError`; `CeroError.isCeroError(err)` is a guard that works across realms. `DENIED` adds `err.reason` and `REFUSED` adds `err.rule`.
-- Across RPC, in a UI on `@cero-base/cero/client`, an error keeps its `code` and `message`, and a denied join its `reason`. Match `err.code` everywhere: `err.rule` and `isCeroError` are for code in the worker.
+- Use `err.code` to decide what the app can do. In process, `CeroError.isCeroError(err)` from `@cero-base/core/errors` also identifies Cero errors. Platform errors can come from storage or networking.
+- Over IPC, the UI receives an `Error` with the worker's `message` and `stack` when available. It also gets `level` and any `code`, `rule`, `reason` and `fatal`. A refused write keeps `err.rule` and a denied join keeps `err.reason`. Keep these details in trusted app code. A stack or message can contain a path, a key or a phrase.
 
 ## Codes
 
@@ -38,16 +38,16 @@ try {
 | `EXPIRED`          | The invite is past its `ttl`: joining with it, or `cero.accept` on a request it brought.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Ask for, or mint, a fresh one.                                                                                        |
 | `DENIED`           | A member turned your join away, with their `err.reason`, or the handle did: `'revoked'`, `'spent'` (a single-use invite already used), `'removed'` (an invite minted before your removal, or spent by one), `'denied'` (an invite made `to` someone else). Or your role falls short: an invite above your own role, an invite `from` a handle you cannot write in, `revoke` without the remove permission.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Tell the user; nothing to retry.                                                                                      |
 | `CANCELLED`        | A join waiting in `cero.open` when you `cero.cancel` it, and `open` again with the invite of a join you cancelled.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Ask for a fresh invite to join after all.                                                                             |
-| `REFUSED`          | A rule refused your write, on every peer, and its whole batch is dropped. `err.rule`, in process: `'write'` your role cannot write, `'own'` another member's row, `'hook'` a hook said no, `'assign'` a role beyond your rank, `'remove'` a member you do not outrank, `'file'` a file id that is not one, or `'invite'`, `'rotate'`, `'member'`, `'device'`, `'request'`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Show it as not allowed.                                                                                               |
+| `REFUSED`          | A rule refused your write, on every peer, and its whole batch is dropped. `err.rule` identifies the rule. `'write'` your role cannot write, `'own'` another member's row, `'hook'` a hook said no, `'assign'` a role beyond your rank, `'remove'` a member you do not outrank, `'file'` a file id that is not one, or `'invite'`, `'rotate'`, `'member'`, `'device'`, `'request'`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Show it as not allowed.                                                                                               |
 | `NETWORK_ERROR`    | Writing or announcing a join failed. The join has ended.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Call `cero.open` again.                                                                                               |
 | `UNKNOWN_EPOCH`    | Handled inside the handle. A removed member may see it on `onerror`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Ignore it.                                                                                                            |
 
 ## Joining
 
 ```js
-import { cero } from '@cero-base/cero/client'
+import { cero } from './spec/client.js'
 
-// in the UI: me from cero(ipc, spec), invite pasted by the user, toast is yours
+// in the UI: me from cero(ipc), invite pasted by the user, toast is yours
 try {
   return await cero.open(me.room, { invite })
 } catch (err) {
@@ -71,33 +71,91 @@ try {
   await cero.put(room.messages, { text })
 } catch (err) {
   if (err.code === 'NOT_WRITABLE') return readOnly() // a reader, or removed
-  if (err.code === 'REFUSED') return toast('Not allowed here') // err.rule in process only
+  if (err.code === 'REFUSED') return toast('Not allowed here')
   throw err
 }
 ```
 
-## Background errors
+## Structured logs
 
-Your calls reject to you. What Cero does on its own (replication, pairing, mirroring, a suspend step, a join nobody waits on any more) goes to `onerror`, and without one it prints. That is so at the root, in every handle and for mail. One you will see from a handle is `REFUSED`: a write from another device that the rules turned away. It was not applied.
-
-```js
-// dir and spec as in the Quickstart, toast is yours
-const me = await cero(dir, spec, { onerror: (err) => toast(err.message) })
-```
-
-A split app is the same: the worker sends its background errors to every connected client, whose `onerror` gets `code`, `message`, `stack` and a denied join's `reason`. The worker's own `onerror` runs only while no client is connected.
+The app controls where diagnostics go and how long to keep them. In the worker or in process,
+set `onlog` to receive individual events. Set `logs` to keep a bounded history in memory.
+Both options are independent and off by default.
 
 ```js
-import { cero } from '@cero-base/cero/client'
+import { serve, LOGS } from './spec/worker.js'
 
-// ipc and spec from your worker setup, see Apps
-const me = await cero(ipc, spec, {
-  onerror: (err) => {
-    if (err.code === 'UNKNOWN_EPOCH') return // safe to ignore
-    toast(err.message)
+const server = await serve(ipc, {
+  storage,
+  logs: 100,
+  onlog(entry) {
+    if (entry.level === LOGS.CRITICAL) alertOperator(entry)
+    else logger.write(entry)
   }
 })
 ```
+
+Each event has `createdAt` in Unix milliseconds, `level` and `event`. Failures include a known
+Cero `code` or `UNKNOWN`. A throw or rejected promise from the logger leaves the operation intact.
+
+| Level                | Meaning                                                               |
+| -------------------- | --------------------------------------------------------------------- |
+| `cero.LOGS.INFO`     | The context opened, closed, suspended or resumed.                     |
+| `cero.LOGS.WARN`     | An expected rejection, such as invalid input, a refusal or a timeout. |
+| `cero.LOGS.ERROR`    | An unexpected failure that did not report itself as fatal.            |
+| `cero.LOGS.CRITICAL` | The error has `fatal: true` or an explicit critical level.            |
+
+The event names are `open`, `close`, `suspend`, `resume`, `startup`, `write` and `background`.
+The default console handler and `onlog` omit messages, stacks, reasons, row contents, identifiers,
+paths and credentials. Only the app can choose to persist these structured events.
+
+```js
+import { cero } from './spec/client.js'
+
+const me = await cero(ipc)
+const { data } = await cero.get(me.logs, { level: cero.LOGS.ERROR, reverse: true, limit: 20 })
+const stream = cero.watch(me.logs, { level: cero.LOGS.CRITICAL })
+stream.on('data', ({ data }) => renderDiagnostics(data))
+stream.on('error', () => showDiagnosticsUnavailable())
+// On leaving this screen
+stream.destroy()
+```
+
+`me.logs` is read-only and local to this running identity. Each row adds an ephemeral `id`.
+History starts empty on the next launch and never enters a database or replication.
+The UI reads the worker's history over IPC. With `logs: 0`, reads return an empty page.
+Use `onlog` to capture a failed boot before there is a `me` to query.
+
+## Background errors
+
+Catch a rejected operation at the call site. Use `onerror` for background work such as
+replication, pairing and mirroring. In process it receives the original error. In a split
+app, the worker sends errors to connected clients and calls its own `onerror` when no client
+is listening. An unexpected handler failure can also reject the call that triggered it.
+
+```js
+import { cero } from './spec/client.js'
+
+async function openChat(ipc) {
+  try {
+    const state = await cero.peek(ipc)
+    if (state === null) return showSetup(ipc)
+    return await cero(ipc, {
+      onerror(err) {
+        if (err.level === cero.LOGS.CRITICAL) showRecovery()
+        else if (err.code === 'TIMEOUT') showConnectionWarning()
+      }
+    })
+  } catch {
+    showRecovery()
+  }
+}
+```
+
+The app owns recovery. A worker failing to start, a locked store or a disconnected pipe can
+prevent the first connection. Treat a failed open as a startup failure even when the error
+has no level. Only a successful `peek` returning `null` means the store is new.
+Offer retry or a restart without creating another identity or deleting the store.
 
 `cero.close(me)` still rejects when a step fails, but only after every step ran, so the storage lock is never left held.
 

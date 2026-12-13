@@ -14,9 +14,10 @@ const leaving = Tasks.define(async function leave(ctx) {
   const old = listed?.status === STATUS.LEAVING && listed.updatedAt < Date.now() - ENDED_KEPT
   await removeYou(ctx)
   if (!old && !(await alone(ctx))) await ctx.database.waitHeld()
-  await del(me.handles, ctx.id)
-  if (old) await del(me.local['handle-keypairs'], ctx.id)
+  // A fresh invite can reopen this id as soon as its handle disappears.
   await ctx.close({ all: true })
+  if (old) await del(me.local['handle-keypairs'], ctx.id)
+  await del(me.handles, ctx.id)
 })
 
 async function alone(ctx) {

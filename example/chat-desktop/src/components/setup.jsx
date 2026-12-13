@@ -1,3 +1,4 @@
+import { errorMessage } from 'chat-backend/errors'
 import { useState } from 'react'
 import { Button, Input, Page } from './ui'
 
@@ -12,7 +13,7 @@ export function Setup({ onCreate, onRecover, onLink }) {
     setBusy(true)
     setError(null)
     Promise.resolve(fn())
-      .catch((err) => setError(err.message || String(err)))
+      .catch((err) => setError(errorMessage(err)))
       .finally(() => setBusy(false))
   }
 

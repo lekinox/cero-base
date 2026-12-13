@@ -1,6 +1,7 @@
+import { errorMessage } from 'chat-backend/errors'
 import { useState } from 'react'
 import { View, Text, TouchableOpacity } from 'react-native'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { Button, Input, Card, ErrorBox, Page } from './ui'
@@ -34,7 +35,7 @@ export function Rooms({ onOpen, onSettings }) {
       setName('')
       onOpen(room.id)
     } catch (err) {
-      setError(err.message)
+      setError(errorMessage(err))
     } finally {
       setBusy(false)
     }
@@ -53,7 +54,7 @@ export function Rooms({ onOpen, onSettings }) {
       setError(
         err.code === 'TIMEOUT'
           ? 'No member has answered yet. The room will appear here once someone lets you in.'
-          : err.message || 'Failed to join room'
+          : errorMessage(err, 'Failed to join room')
       )
     } finally {
       setBusy(false)
@@ -88,7 +89,7 @@ export function Rooms({ onOpen, onSettings }) {
             <Button title='Join call' onPress={() => onOpen(left.id, true)} />
             <Button
               title='Leave call'
-              onPress={() => leave(left).catch((err) => setError(err.message))}
+              onPress={() => leave(left).catch((err) => setError(errorMessage(err)))}
               variant='secondary'
             />
           </View>

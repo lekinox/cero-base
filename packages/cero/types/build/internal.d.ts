@@ -15,7 +15,7 @@ export declare const DEFS: {
         handles: {
             type: string;
             indexes: {
-                state: string[];
+                status: string[];
                 type: string[];
             };
         };
@@ -68,9 +68,17 @@ export declare const DEFS: {
         asks: {
             type: string;
         };
+        'pending-tasks': {
+            type: string;
+        };
     };
 };
 export declare const BASE: {
+    name: string;
+    type: string;
+    required: boolean;
+}[];
+export declare const ACTORS: {
     name: string;
     type: string;
     required: boolean;
@@ -141,15 +149,6 @@ export declare function collections(ns: string, scope: 'main' | 'local'): Array<
 }>;
 /**
  * @param {string} ns
- * @returns {Array<{ name: string, schema: string, key: string[] }>}
- */
-export declare function added(ns: string): Array<{
-    name: string;
-    schema: string;
-    key: string[];
-}>;
-/**
- * @param {string} ns
  * @param {'main' | 'local'} scope
  * @returns {Array<{ name: string, collection: string, key: string[] }>}
  */
@@ -163,14 +162,6 @@ export declare function indexes(ns: string, scope: 'main' | 'local'): Array<{
  * @returns {Array<{ name: string, requestType: string }>}
  */
 export declare function dispatches(ns: string): Array<{
-    name: string;
-    requestType: string;
-}>;
-/**
- * @param {string} ns
- * @returns {Array<{ name: string, requestType: string }>}
- */
-export declare function appended(ns: string): Array<{
     name: string;
     requestType: string;
 }>;

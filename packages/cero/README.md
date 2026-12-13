@@ -58,6 +58,23 @@ for await (const { data } of cero.watch(room.messages)) console.log(data)
 
 That is a working, encrypted, offline-first, peer-to-peer app. Your phrase, `await cero.reveal(me)`, opens the same identity on any other device.
 
+## Worker and UI
+
+The build also generates entry points that include the app's spec.
+
+```js
+// Worker
+import { serve } from './spec/worker.js'
+const server = await serve(ipc, { storage: './data' })
+```
+
+```js
+// UI
+import { cero } from './spec/client.js'
+const held = await cero.peek(ipc) // null on first run
+const me = await cero(ipc)
+```
+
 ## Docs
 
 - [Quickstart](https://github.com/lekinox/cero-base/blob/main/docs/quickstart.md)
@@ -67,15 +84,15 @@ That is a working, encrypted, offline-first, peer-to-peer app. Your phrase, `awa
 
 ## Exports
 
-| Subpath                         | What it gives you                                                                                                            |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `@cero-base/cero`               | `cero(dir, spec, opts)`, 29 verbs, `cero.calls` and the field types `t`                                                      |
-| `@cero-base/cero/build`         | `build(specDir, schema, opts)` takes a plain object of declarations                                                          |
-| `@cero-base/cero/server`        | `serve(ipc, spec, opts)` and `Server`, the worker that owns the data                                                         |
-| `@cero-base/cero/client`        | `cero(ipc, spec, opts)`, `Client`, `t`, `cero.calls` and the verbs except `peek`, `hook`, `transact`, `derive` and `receive` |
-| `@cero-base/cero/extensions`    | `sync`, `calls`, `pulse`, `bundled`, `extensionsOf`, `t` and `cero` for extension modules                                    |
-| `@cero-base/cero/push`          | `verify(me, payload)` while running, `receive(dir, spec, payload, opts)` while closed and `push(spec, show)`                 |
-| `@cero-base/cero/push/firebase` | `firebase(messaging)` for client push notifications                                                                          |
+| Subpath                         | What it gives you                                                                                                                            |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@cero-base/cero`               | `cero(dir, spec, opts)`, 29 verbs, `cero.calls` and the field types `t`                                                                      |
+| `@cero-base/cero/build`         | `build(specDir, schema, opts)` takes a plain object of declarations                                                                          |
+| `@cero-base/cero/server`        | `serve(ipc, spec, opts)` and `Server`, the worker that owns the data                                                                         |
+| `@cero-base/cero/client`        | `cero(ipc, spec, opts)`, `cero.peek(ipc, spec)`, `Client`, `t`, `cero.calls` and the verbs except `hook`, `transact`, `derive` and `receive` |
+| `@cero-base/cero/extensions`    | `sync`, `calls`, `pulse`, `bundled`, `extensionsOf`, `t` and `cero` for extension modules                                                    |
+| `@cero-base/cero/push`          | `verify(me, payload)` while running, `receive(dir, spec, payload, opts)` while closed and `push(spec, show)`                                 |
+| `@cero-base/cero/push/firebase` | `firebase(messaging)` for client push notifications                                                                                          |
 
 See [all verbs in a working app](https://github.com/lekinox/cero-base/blob/main/packages/cero/example/verbs.js).
 Use `cero.calls.leave(line)` to leave locally, `cero.calls.end(line)` to end the call for everyone,

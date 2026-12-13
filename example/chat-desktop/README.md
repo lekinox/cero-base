@@ -9,7 +9,7 @@ worker and talks to the React renderer over RPC with the same `cero.*` verbs.
 electron/        electron main + preload (CommonJS preload for sandboxed renderer)
 workers/main.js  Bare worker — owns the cero instance, exposes chat ops via HRPC
 src/             react renderer
-  hooks/use-chat.js   connects to the worker over the preload bridge via @cero-base/cero/client
+  hooks/use-chat.js   checks the store and connects through the generated client
   lib/ipc.js          duplex stream over the Electron preload bridge
 ```
 

@@ -477,31 +477,6 @@ test('build: a field appended keeps every stored row', async (a) => {
   a.alike([data.title, data.body, data.due], ['Groceries', 'milk', null])
 })
 
-// a built spec keeps its route numbers, so the routes cero registers ahead of the app's are
-// frozen: one more there takes the id an app route shipped with
-test('build: the app routes start at the id they shipped with', async (t) => {
-  const specDir = await buildInto(t, 'route-ids')
-  const json = await fs.readFile(join(specDir, 'main/dispatch/dispatch.json'), 'utf-8')
-  const ids = Object.fromEntries(JSON.parse(json).schema.map((r) => [r.name, r.id]))
-  t.is(ids['@cero/set-profile'], 25, 'the first app route')
-})
-
-test("build: a collection Cero added once apps shipped is numbered after the app's collections and indexes", async (t) => {
-  const specDir = await buildInto(t, 'added-ids')
-  const json = await fs.readFile(join(specDir, 'main/db/db.json'), 'utf-8')
-  const rows = JSON.parse(json).schema
-  t.ok(
-    rows.some((row) => row.type === 2),
-    'the app has an index'
-  )
-  const last = [...rows].sort((a, b) => a.id - b.id).slice(-2)
-  t.alike(
-    last.map((row) => row.name),
-    ['owed', 'seats'],
-    'so none of theirs moved'
-  )
-})
-
 // a route's id is the wire format: one added later takes a free id, wherever its schema registers it,
 // and never the id of a route registered after it, as the bundled extensions' are after an app's
 test('build: a collection added to a shipped app builds a spec that loads, every route on its id', async (a) => {
@@ -694,11 +669,6 @@ test('build: push on a ref lands in its meta and keeps the contract', async (t) 
 test('build: a rebuild with no change keeps the contract, and it never goes down', async (t) => {
   const dir = await rebuilt(t, 'contract-keep', plain, tagged, tagged)
   t.is(JSON.parse(await fs.readFile(join(dir, 'contract.json'), 'utf-8')).version, 2, 'kept')
-  // a spec built before the contract was kept: the first build carries its number forward
-  await fs.rm(join(dir, 'contract.json'), { force: true })
-  await build(dir, tagged, { extensions: [] })
-  const { spec } = await importSpec(dir)
-  t.is(spec.meta.version, 2, 'carried forward, never reset')
 })
 
 test('fields: bytes is a buffer column, file an id string, the rest map to themselves', (t) => {
@@ -815,18 +785,6 @@ test('build: a refused build leaves the spec as it was, and what it held builds 
   await a.exception(build(dir, more, { extensions: [] }), /shipped without own/)
   a.is(await fs.readFile(file, 'utf-8'), before, 'nothing of the refused build is on disk')
   await a.execution(build(dir, loose, { extensions: [] }), 'the schema it held builds again')
-})
-
-test('build: a spec built before own was kept builds, and keeps it from then on', async (t) => {
-  const dir = await rebuilt(t, 'own-unrecorded', loose)
-  const file = join(dir, 'contract.json')
-  const { own, ...old } = JSON.parse(await fs.readFile(file, 'utf-8'))
-  t.ok(own, 'this release records it')
-  await fs.writeFile(file, JSON.stringify(old))
-  await build(dir, loose, { extensions: [] })
-  const kept = JSON.parse(await fs.readFile(file, 'utf-8'))
-  t.is(kept.own?.main?.notes, false, 'recorded on the first build that finds none')
-  t.is(kept.version, old.version, 'and the contract holds')
 })
 
 // a type nothing stores is bound by hyperschema alone, which compares fields by position and type
@@ -1028,26 +986,6 @@ test('build: meta dates every field, collection, single, action, route and handl
   a.is(meta.handles.board.refs.cards.since, 2, 'and its refs')
 })
 
-// contract.json as a build before the history wrote it
-async function unrecorded(dir) {
-  const { version, shape, own } = await keptOf(dir)
-  await fs.writeFile(join(dir, 'contract.json'), JSON.stringify({ version, shape, own }))
-}
-
-test('build: what a spec had before it kept a history is since 0, the history starting at its contract', async (a) => {
-  const dir = await rebuilt(a, 'pre-history', titled, dated)
-  await unrecorded(dir)
-  await build(dir, tasked, { extensions: [] })
-  const kept = await keptOf(dir)
-  a.alike(Object.keys(kept.history), ['2', '3'], 'it starts at the contract the spec had')
-  a.is(kept.start, 2)
-  a.is(kept.floor, 2, 'Cero rules did not change: the floor is the start')
-  const { meta } = (await importSpec(dir)).spec
-  a.is(meta.since.types['@cero/notes'].due, 0, 'a field the spec had')
-  a.is(meta.refs.notes.since, 0, 'a collection it had')
-  a.is(meta.refs.tasks.since, 3, 'one added after')
-})
-
 test('build: a row encoded as of an older contract is what the older spec writes, and it reads there', async (a) => {
   const { spec: before } = await importSpec(await rebuilt(a, 'encode-v1', plain))
   const { spec: after } = await importSpec(await rebuilt(a, 'encode-v2', plain, tagged))
@@ -1142,26 +1080,6 @@ test('build: a Cero release that changes what a write means raises the floor, an
   a.is((await keptOf(dir)).floor, 3, 'and the next build keeps it')
 })
 
-test('build: a spec built before its history holds back what it adds, unless Cero rules changed', async (a) => {
-  const held = {
-    notes: t.collection({ title: t.string, body: t.string, due: t.later(t.string) })
-  }
-  const dir = await rebuilt(a, 'pre-history-later', titled)
-  await unrecorded(dir)
-  await build(dir, held, { extensions: [] })
-  const kept = await keptOf(dir)
-  a.alike([kept.version, kept.start, kept.floor, kept.target], [2, 1, 1, 1], 'it is held')
-
-  await rebuilt(a, 'pre-history-rules', titled)
-  await unrecorded(join(buildRoot, 'pre-history-rules'))
-  const was = contract.version
-  contract.version = was + 1
-  a.teardown(() => {
-    contract.version = was
-  })
-  await refused(a, 'pre-history-rules', held, /'due' in 'notes'.*in use already/)
-})
-
 test('build: a handle type added with a held thing in it is refused: it cannot be held on its own', async (a) => {
   await rebuilt(a, 'later-handle-new', titled)
   const board = { cards: t.later(t.collection({ x: t.string })) }
@@ -1205,7 +1123,7 @@ test('build: a refused mark leaves the spec as it was', async (a) => {
   a.alike(await read(), before, 'nothing of the refused build is on disk')
 })
 
-test('build: the table tasks are kept in is numbered after an extension’s own', async (a) => {
+test('build: pending tasks are private to the device alongside app and extension tables', async (a) => {
   const kept = { schema: { local: { kept: t.collection({ text: t.string }) } } }
   const dir = join(buildRoot, 'tasks-last')
   a.teardown(() => fs.rm(dir, { recursive: true, force: true }))
@@ -1213,7 +1131,10 @@ test('build: the table tasks are kept in is numbered after an extension’s own'
   const { schema: tables } = JSON.parse(await fs.readFile(join(dir, 'local/db/db.json'), 'utf-8'))
   const id = (name) => tables.find((table) => table.name === name).id
   a.ok(id('drafts') < id('kept'), 'the app’s, then the extension’s')
-  a.ok(id('kept') < id('pending-tasks'), 'then the one tasks are kept in')
+  const { meta } = await import(pathToFileURL(join(dir, 'index.js')).href)
+  a.ok(meta.local.refs['pending-tasks'].internal, 'only the worker can access pending tasks')
+  a.absent(meta.local.refs.kept.internal, 'the extension stays accessible')
+  a.absent(meta.local.refs.drafts.internal, 'the app stays accessible')
 })
 
 test('build: system metadata cannot overwrite app fields', async (a) => {
@@ -1232,4 +1153,49 @@ test('build: system metadata cannot overwrite app fields', async (a) => {
       await refused(a, name + '-' + key, schema, new RegExp(key))
     }
   }
+})
+
+test('build rejects conflicting extension names, refs and file columns', async (a) => {
+  const dir = join(buildRoot, 'conflicts')
+  const notes = { name: 'notes', schema: { team: { notes: t.collection({ body: t.string }) } } }
+  const schema = { team: { notes: t.collection({ body: t.bytes }) } }
+  await a.exception(build(dir, {}, { extensions: [notes, notes] }), /duplicate extension.*notes/)
+  await a.exception(build(dir, schema, { extensions: [notes] }), /notes.body/)
+  const fields = { files: t.extend({ metadata: t.json }) }
+  const other = { schema: { files: t.extend({ metadata: t.bytes }) } }
+  await a.exception(build(dir, fields, { extensions: [other] }), /files.metadata/)
+  await a.exception(build(dir, { files: t.extend({ url: t.string }) }), /url/)
+  await a.exception(build(dir, {}, { extensions: [{ open: 1 }] }), /open/)
+})
+
+test('generated client uses only the wire spec and the worker loads the extensions', async (a) => {
+  const { bootstrap } = await makeTestnet(a)
+  const dir = join(buildRoot, 'entries')
+  const schema = { team: { notes: t.collection({ body: t.string }) } }
+  await fs.mkdir(buildRoot, { recursive: true })
+  const file = join(buildRoot, 'worker-only.js')
+  await fs.writeFile(file, 'export const extensions = [{ setup(me) { me.testWorker = true } }]')
+  await build(dir, schema, { extensions: '../worker-only.js' })
+  const load = (name) => import(pathToFileURL(join(dir, name + '.js')).href)
+  await fs.rm(file)
+  const ui = await load('client')
+  const { cero } = ui
+  await fs.writeFile(file, 'export const extensions = [{ setup(me) { me.testWorker = true } }]')
+  const api = await load('worker')
+  const { serve } = api
+  for (const key of ['STATUS', 'LOGS', 'SETUP']) {
+    a.is(cero[key], api[key])
+    a.is(cero[key], ui[key])
+  }
+  const [up, down] = pair()
+  const worker = await serve(up, { storage: await a.tmp(), bootstrap })
+  a.teardown(() => worker.close())
+  a.is(await cero.peek(down), null)
+  const me = await cero(down)
+  a.ok(worker.me.testWorker)
+  a.absent(me.testWorker)
+  const team = await cero.open(me.team, { name: 'Team' })
+  const { data } = await cero.put(team.notes, { body: 'saved' })
+  a.alike((await cero.get(team.notes, data.id)).data, data)
+  await cero.close(me)
 })

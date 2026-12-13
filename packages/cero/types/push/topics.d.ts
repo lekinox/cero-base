@@ -1,10 +1,11 @@
+import { Live } from '../lib/changes.js';
 declare const shown: (row: any) => {
     id: any;
     handle: any;
     type: any;
     name: any;
 };
-declare class Topics {
+declare class Topics extends Live {
     me: any;
     refs: {
         topics: {
@@ -12,7 +13,6 @@ declare class Topics {
             fields: string[];
         };
     };
-    _watching: Set<any>;
     _turn: any;
     _queued: {
         list: boolean;
@@ -20,7 +20,6 @@ declare class Topics {
     };
     constructor(me: any);
     get(name: any, query: any): Promise<any>;
-    watch(name: any, query: any): import("streamx").Readable<any>;
     read(payload: any): Promise<{
         id: any;
         type: any;

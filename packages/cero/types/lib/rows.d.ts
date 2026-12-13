@@ -1,6 +1,4 @@
-export declare function column(meta: any, field: any): any;
 export declare function stored(meta: any, row: any): any;
-export declare function written(meta: any, result: any): any;
 export declare function page(rows: any, query: any): {
     data: any;
     total?: undefined;
@@ -11,7 +9,7 @@ export declare function page(rows: any, query: any): {
 export declare function reading({ name, store }: {
     name: any;
     store: any;
-}, query: any, watch?: boolean): {
+}, query: any): {
     name: any;
     query: any;
     show: ({ data, total }: {

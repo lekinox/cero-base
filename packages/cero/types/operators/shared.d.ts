@@ -10,4 +10,4 @@ export declare const calls: {
     mute: typeof mute;
     share: typeof share;
 };
-export { STATUS } from '../lib/constants.js';
+export { STATUS, LOGS, SETUP } from '../lib/constants.js';

@@ -213,27 +213,6 @@ test('one made after you took a device out holds that from the start, and is not
   await close(phone)
 })
 
-test('one made after you took a device out, of a type that cannot hold that yet, is made all the same', async (t) => {
-  const { team } = spec.handles
-  const routes = { ...team.meta.since.routes, '@cero/revoke': team.meta.version + 1 }
-  const meta = { ...team.meta, since: { ...team.meta.since, routes } }
-  const older = { ...spec, handles: { ...spec.handles, team: { ...team, meta } } }
-  const testnet = await makeTestnet(t)
-  const opts = { bootstrap: testnet.bootstrap }
-  const phone = await cero(await t.tmp(), older, opts)
-  const laptop = await second(phone, await t.tmp(), opts)
-  await del(phone.devices, laptop.device.id)
-
-  const made = await open(phone.team, { name: 'after' })
-  t.alike(
-    await keysOf(made.database, phone.identity.id),
-    { removed: [], standing: [] },
-    'with nothing told'
-  )
-  await close(laptop)
-  await close(phone)
-})
-
 test('told with nobody else there to have it, a shared context is not marked, and the next pass tells it again', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }

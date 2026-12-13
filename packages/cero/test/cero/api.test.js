@@ -17,14 +17,23 @@ test('the public verbs are the same on both sides except for local operations', 
     ...['reveal', 'switch', 'erase', 'activate', 'discover', 'suspend', 'resume', 'send']
   ]
   const calls = ['decline', 'dial', 'end', 'leave', 'mute', 'share']
-  const local = ['peek', 'transact', 'hook', 'derive', 'receive']
+  const local = ['transact', 'hook', 'derive', 'receive']
   for (const [api, names] of [
     [sdk, [...common, ...local]],
     [ui, common]
   ]) {
-    t.alike(Object.keys(api.cero).sort(), [...names, 'calls', 't', 'STATUS'].sort())
+    t.alike(
+      Object.keys(api.cero).sort(),
+      [...names, 'calls', 't', 'STATUS', 'LOGS', 'SETUP', 'peek'].sort()
+    )
     t.alike(Object.keys(api.cero.calls).sort(), calls)
     for (const name of names) t.is(api.cero[name], cero[name], name)
+    for (const name of ['STATUS', 'LOGS', 'SETUP']) {
+      t.is(api.cero[name], api[name])
+      t.is(api[name], cero[name])
+      t.ok(Object.isFrozen(api[name]))
+    }
+    t.is(api.cero.peek, api.peek)
     t.absent(api.connect)
     t.absent(api.schema)
   }
@@ -114,7 +123,9 @@ test('a device held before a switch cannot erase the replacement over IPC', asyn
   await t.exception(ui.cero.erase(remote), /INVALID/)
   await t.exception(ui.cero.leave(linked), /INVALID/)
   await t.exception(linked[CLIENT].verb(linked, 'erase', [null, false, old.id]), /wrong device/)
-  await t.exception(linked[CLIENT].rpc.restore({ phrase, from: old.id }), /wrong device/)
+  const { error } = await linked[CLIENT].rpc.restore({ phrase, from: old.id })
+  t.is(error.code, 'INVALID')
+  t.ok(error.message.includes('wrong device'))
   t.is((await ui.cero.get(linked.messages, 'kept')).data.text, 'original')
   await ui.cero.erase(linked.device)
   await waitFor(async () => (await cero.get(phone.devices)).data.length === 1)
@@ -150,8 +161,15 @@ test('set and put preserve inputs and earlier snapshots across IPC and a restart
   const room = await ui.cero.open(page.team, { name: 'Notes' })
   const { data: file } = await ui.cero.put(room.files, {
     data: b4a.from('cover'),
-    type: 'text/plain'
+    type: 'text/plain',
+    metadata: { width: 240 }
   })
+  t.alike(file.metadata, { width: 240 })
+  const caption = { alt: 'blue' }
+  const patch = Object.freeze({ ...file, metadata: Object.freeze(caption) })
+  const changedFile = await ui.cero.set(room.files, patch)
+  t.alike(changedFile.data, (await ui.cero.get(room.files, file.id)).data)
+  t.alike(file.metadata, { width: 240 })
   const metadata = Object.freeze({ color: 'blue', crop: Object.freeze([4, 5]), pinned: false })
   const input = Object.freeze({ id: 'one', text: 'first', cover: file.id, metadata })
   await ui.cero.put(room.notes, input)
@@ -164,6 +182,7 @@ test('set and put preserve inputs and earlier snapshots across IPC and a restart
   const { data: saved } = await ui.cero.set(room.notes, edit)
   t.alike(saved, await ui.cero.get(room.notes, input.id).then(({ data }) => data))
   t.is(saved.cover.id, file.id)
+  t.absent(saved.cover.metadata)
   t.alike(saved.metadata, metadata, 'the edited row retains nested app data')
   t.is((await ui.cero.get(room.files)).size, 1, 'the file is not uploaded twice')
   await t.exception(ui.cero.set(room.notes, { ...edit, cover: { url: file.url } }), /INVALID/)
@@ -197,7 +216,7 @@ test('set and put preserve inputs and earlier snapshots across IPC and a restart
   const reopened = await cero.open(me.team, { id: room.id })
   t.alike((await cero.get(reopened.notes)).data, [seen.at(-1)])
   t.alike((await cero.get(reopened.notes, input.id)).data.metadata, metadata)
-  t.is((await cero.get(reopened.files, file.id)).data.id, file.id, 'the file itself still exists')
+  t.alike((await cero.get(reopened.files, file.id)).data.metadata, caption)
 })
 
 test('one numeric status works on indexed handles and application rows, directly and over IPC', async (t) => {
@@ -251,8 +270,8 @@ test('one numeric status works on indexed handles and application rows, directly
     t.is((await cero.get(me.handles, pending.id)).data.status, STATUS.ASKING)
   }
   const raw = (await server.me.database.get('handles', pending.id)).data
-  t.is(raw.state, 'asking', 'the indexed wire value is unchanged')
-  t.absent('status' in raw)
+  t.is(raw.status, STATUS.ASKING, 'the index stores the public code')
+  t.absent('state' in raw)
   await cero.set(page.handles, { id: pending.id, status: STATUS.DENIED })
   t.is((await cero.get(page.team, query)).size, 0)
   t.is(pending.status, STATUS.ASKING, 'the first snapshot is intact')
@@ -325,6 +344,11 @@ test('a query means the same for a snapshot and a watch, locally, shared and ove
   const query = Object.freeze({ status: 0, offset: 1, limit: 1, reverse: true, total: true })
   for (const me of [server.me, page]) {
     for (const ref of [me.tasks, me.local.tasks]) {
+      const clipped = await cero.get(ref, { limit: 1 })
+      t.is(clipped.total, null, 'a full page without a count has an unknown total')
+      clipped.data[0].text = 'changed in the UI'
+      const original = await cero.get(ref, clipped.data[0].id)
+      t.is(original.data.text, original.data.id, 'editing a result leaves the stored row intact')
       const one = await cero.get(ref, 'c')
       const list = { data: [one.data], size: 1, limit: 1, offset: 1, total: 3 }
       t.alike(await cero.get(ref, query), list)
@@ -385,4 +409,79 @@ test('a query means the same for a snapshot and a watch, locally, shared and ove
   )
   t.alike(pages[0], first, 'changes do not mutate earlier pages')
   stream.destroy()
+})
+
+test('opt-in logs contain only lifecycle events and safe error codes', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const storage = await t.tmp()
+  const logs = []
+  const errors = []
+  const onlog = (entry) => {
+    logs.push(entry)
+    if (entry.level === 'error') return Promise.reject(new Error('logger offline'))
+    throw new Error('logger offline')
+  }
+  const opts = { bootstrap, onlog, onerror: (err) => errors.push(err) }
+  await t.exception(cero(storage, spec, { ...opts, phrase: 'secret phrase' }))
+  const me = await cero(storage, spec, opts)
+  const room = await cero.open(me.team, { name: 'secret name' })
+  const error = Object.assign(new Error('secret message'), { code: 'SECRET' })
+  room.onerror(error)
+  t.is(errors[0], error)
+  await t.exception(cero.put(room.notes, { secret: 'secret data' }), /INVALID/)
+  await cero.put(room.notes, { text: 'secret content' })
+  t.is((await cero.get(room.notes)).data[0].text, 'secret content')
+  await cero.close(me)
+  t.ok(logs.some((e) => e.event === 'startup' && e.level === 'warn'))
+  t.ok(logs.some((e) => e.event === 'open' && e.level === 'info'))
+  t.ok(logs.some((e) => e.event === 'close'))
+  t.ok(logs.some((e) => e.event === 'write' && e.code === 'INVALID'))
+  t.is(logs.filter((e) => e.event === 'background' && e.code === 'UNKNOWN').length, 1)
+  t.ok(logs.every((e) => Number.isSafeInteger(e.createdAt)))
+  t.ok(
+    logs.every((e) =>
+      Object.keys(e).every((k) => ['event', 'level', 'code', 'createdAt'].includes(k))
+    )
+  )
+  for (const value of ['secret', me.id, room.id, storage]) {
+    t.absent(JSON.stringify(logs).toLowerCase().includes(value.toLowerCase()))
+  }
+})
+
+test('log history is opt-in, bounded, read-only, local to the active identity and ephemeral', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const storage = await t.tmp()
+  const opts = { bootstrap, onerror() {} }
+  for (const logs of [-1, 0.1, Infinity, '3']) {
+    await t.exception(cero(storage, spec, { ...opts, logs }), /INVALID/)
+  }
+  const me = await cero(storage, spec, { ...opts, logs: 3 })
+  const emit = (data) => me.onerror(Object.assign(new Error('do not persist'), data))
+  emit({ code: 'TIMEOUT' })
+  emit({ code: 'NETWORK_ERROR' })
+  emit({ code: 'PRIVATE_KEY', fatal: true })
+  const before = await cero.get(me.logs)
+  t.alike(
+    before.data.map((e) => e.level),
+    ['warn', 'error', 'critical']
+  )
+  t.is(before.total, 3)
+  t.is(before.data[2].code, 'UNKNOWN')
+  t.absent(JSON.stringify(before).includes('PRIVATE_KEY'))
+  const first = before.data[0]
+  before.data.length = 0
+  t.alike((await cero.get(me.logs, first.id)).data, first)
+  emit({ code: 'DENIED' })
+  t.is((await cero.get(me.logs, first.id)).data, null)
+  const last = await cero.get(me.logs, { reverse: true, limit: 1, offset: 1 })
+  t.alike([last.size, last.total, last.data[0].level], [1, 3, 'critical'])
+  await t.exception(cero.del(me.logs, last.data[0].id), /INVALID/)
+  await cero.close(me)
+  const again = await cero(storage, spec, { ...opts, logs: 3 })
+  t.is((await cero.get(again.logs, { event: 'background' })).size, 0)
+  await cero.close(again)
+  const plain = await cero(storage, spec, opts)
+  plain.onerror(new Error('history disabled'))
+  t.is((await cero.get(plain.logs)).size, 0)
+  await cero.close(plain)
 })

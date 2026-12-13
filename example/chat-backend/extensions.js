@@ -1,3 +1,7 @@
-import { bundled, calls } from '@cero-base/cero/extensions'
+import { calls, sync, t } from '@cero-base/cero/extensions'
 
-export const extensions = [...bundled, calls()]
+export const extensions = [
+  sync('profile', { fields: { avatar: t.file } }),
+  sync('handles'),
+  calls()
+]

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useQuery } from '../hooks/use-query'
 import { Button } from './ui'
 

@@ -4,6 +4,7 @@ import { t } from '../../src/index.js'
 const tasks = t.collection({ text: t.string, status: t.uint })
 
 export const fixture = {
+  files: t.extend({ metadata: t.json }),
   tasks,
   local: { tasks },
   messages: t.collection({ text: t.string }),

@@ -25,10 +25,10 @@ case of a rule every device must enforce, [below](#when-every-device-must-enforc
 
 An operator takes a context: the thing its data hangs off. There are two kinds.
 
-| Context        | Is                                                                                           | Its refs                                                                                       |
-| -------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `me`, the root | the user on this device, from `cero('./data', spec)` in process or `cero(ipc, spec)` in a UI | the schema's top level, such as `me.settings`; a handle ref such as `me.expo` lists your expos |
-| a handle       | a space opened from `me`, such as an expo, with its own members, roles and key               | its handle type's entries, such as `fair.guests` and `fair.profile`                            |
+| Context        | Is                                                                                     | Its refs                                                                                       |
+| -------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `me`, the root | the user on this device, from `cero('./data', spec)` in process or `cero(ipc)` in a UI | the schema's top level, such as `me.settings`; a handle ref such as `me.expo` lists your expos |
+| a handle       | a space opened from `me`, such as an expo, with its own members, roles and key         | its handle type's entries, such as `fair.guests` and `fair.profile`                            |
 
 Both are plain state with refs hanging off them and no methods, which is why an operator takes one
 as its first argument. `me.expo` is a ref on the root, not a handle: `cero.open(me.expo, …)` gives
@@ -128,18 +128,17 @@ const { data: waiting } = await guest.waiting(fair)
 In a UI over the worker ([Apps](apps.md)):
 
 ```js
-import { cero } from '@cero-base/cero/client'
-import { spec } from './spec/index.js'
+import { cero } from './spec/client.js'
 import { guest } from './operators/index.js'
 
-const me = await cero(ipc, spec)
+const me = await cero(ipc)
 const fair = await cero.open(me.expo, { id })
 await guest.create(fair, { name: 'Marta' })
 cero.watch(fair.guests, { seen: false }).on('data', ({ data }) => render(data))
 ```
 
 In the UI the verbs inside the operator travel to the worker, so the checks, errors and results are
-the same as in process. Keep `hook`, `transact`, `peek`, `derive` and `receive` in the worker.
+the same as in process. Keep `hook`, `transact`, `derive` and `receive` in the worker.
 
 ## As classes
 

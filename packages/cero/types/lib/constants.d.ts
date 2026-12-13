@@ -1,28 +1,15 @@
-/** Stable public codes for row filters and snapshots. Zero is a valid status. */
-export declare const STATUS: Readonly<{
-    CONNECTING: 0;
-    CONNECTED: 1;
-    RECONNECTING: 2;
-    RINGING: 3;
-    ANSWERED: 4;
-    ENDED: 5;
-    MISSED: 6;
-    ASKING: 7;
-    ADMITTED: 8;
-    JOINING: 9;
-    IN: 10;
-    LEAVING: 11;
-    LEFT: 12;
-    REMOVED: 13;
-    DENIED: 14;
-    EXPIRED: 15;
-    CANCELLED: 16;
-    OFF: 17;
-    ON: 18;
-    WAITING: 19;
-    STARTING: 20;
-    UNAUTHORIZED: 21;
-    UNSUPPORTED: 22;
+import { STATUS } from '@cero-base/core/utils';
+export { STATUS };
+export declare const LOGS: Readonly<{
+    INFO: "info";
+    WARN: "warn";
+    ERROR: "error";
+    CRITICAL: "critical";
+}>;
+export declare const SETUP: Readonly<{
+    READY: "ready";
+    RECOVERING: "recovering";
+    LINKING: "linking";
 }>;
 export declare const NS = "cero";
 export declare const COUNTERS = "counters";
@@ -37,7 +24,6 @@ export declare const ME = "me";
 export declare const TASKS_TABLE = "pending-tasks";
 export declare const TOPICS_TABLE = "topics";
 export declare const ACTION_REVOKE = "revoke";
-export declare const ACTION_ADD_FILE = "add-file";
 export declare const MAIL_PROOF: Uint8Array<ArrayBufferLike>;
 export declare const DEVICE_PROOF: Uint8Array<ArrayBufferLike>;
 export declare const NEARBY_PROTOCOL = "cero/info";

@@ -23,7 +23,8 @@ function profileSync({ fields = AVATAR } = {}) {
     turns.set(ctx, turn)
     return turn
   }
-  const tell = (ctx, profile) => write(ctx, profile).catch((err) => ctx.closing || ctx.onerror(err))
+  const tell = (ctx, profile) =>
+    write(ctx, profile).catch((err) => !ctx.closing && ctx.onerror(err))
   const stamp = async (me) => {
     const { data: profile } = await get(me.profile)
     return profile ? keys.map((key) => idOf(profile[key])) : null
@@ -92,7 +93,7 @@ async function carried(from, to, key, value, had) {
 
 function follow(ctx, ref, fn) {
   const stream = watch(ref)
-  stream.on('data', ({ data }) => fn(data).catch((err) => ctx.closing || ctx.onerror(err)))
+  stream.on('data', ({ data }) => fn(data).catch((err) => !ctx.closing && ctx.onerror(err)))
   return () => stream.destroy()
 }
 

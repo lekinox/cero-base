@@ -1,29 +1,14 @@
 import AbortController from 'bare-abort-controller';
 import { RPCServer } from '@cero-base/core/rpc';
+import { onerror as report } from '../lib/log.js';
 export type Spec = import('../lib/spec.js').Spec;
-export type ServerOpts = {
-    /**
-     * Directory passed to `cero()` for the local store.
-     */
+export type ServerOpts = Omit<import('../index.js').CeroOpts, 'phrase' | 'invite' | 'onpairing'> & {
     storage: string;
-    /**
-     * Optional display name forwarded to `cero()`.
-     */
-    name?: string;
-    /**
-     * Custom DHT bootstrap.
-     */
-    bootstrap?: Array<{
-        host: string;
-        port: number;
-    }>;
-    isMobile?: boolean;
-    onerror?: (err: Error) => void;
 };
 declare class Server extends RPCServer {
     storage: any;
     options: {};
-    onerror: (...data: any[]) => void;
+    onerror: typeof report;
     me: any;
     _starting: Promise<void>;
     contexts: Map<any, any>;
@@ -31,9 +16,10 @@ declare class Server extends RPCServer {
     streams: Set<any>;
     errors: Set<any>;
     stop: AbortController;
+    _state: void | "linking" | "ready" | "recovering";
     _becoming: Promise<import("../lib/types.js").Root>;
     constructor(ipc: any, spec: any, { storage, onerror, ...options }?: {
-        onerror?: (...data: any[]) => void;
+        onerror?: typeof report;
     });
     get id(): any;
     get identity(): any;
@@ -46,7 +32,7 @@ declare class Server extends RPCServer {
         deviceName: any;
     }>;
     _adopt(me: any): void;
-    _asked(fn: any): Promise<any>;
+    _asked(fn: any, request: any): Promise<any>;
     _report(err: any): void;
     _verb({ handle, verb, args }: {
         args: any;

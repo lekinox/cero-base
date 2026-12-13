@@ -520,7 +520,7 @@ test('rpc: client.create(type) opens a child handle on the server', async (t) =>
   void me
 })
 
-test('rpc: a room reads as in over the bridge, and its state once it has one', async (t) => {
+test('rpc: a room moves from IN to LEAVING over the bridge', async (t) => {
   const { me, client } = await openPair(t)
   const team = await open(client.team, { name: 'clinic' })
   t.is((await get(client.team, team.id)).data.status, STATUS.IN, 'by id')
@@ -529,23 +529,24 @@ test('rpc: a room reads as in over the bridge, and its state once it has one', a
     [STATUS.IN],
     'and in a list'
   )
-  await me.database.set('handles', { id: team.id, state: 'leaving' })
+  await me.database.set('handles', { id: team.id, status: STATUS.LEAVING })
   t.is((await get(client.team, team.id)).data.status, STATUS.LEAVING)
 })
 
-test('rpc: a list over the bridge is the rooms the identity is in, a state named lists the others, and an id reads any', async (t) => {
+test('rpc: lists default to joined rooms, a status filter selects others and an id reads any', async (t) => {
   const { me, client } = await openPair(t)
   const room = await open(client.team, { name: 'clinic' })
-  for (const [i, state] of ['asking', 'left', 'denied'].entries()) {
+  const rows = { asking: STATUS.ASKING, left: STATUS.LEFT, denied: STATUS.DENIED }
+  for (const [i, id] of Object.keys(rows).entries()) {
     const key = b4a.alloc(32, i + 1)
-    await me.database.set('handles', { id: state, type: 'team', key, state, invite: 'one' })
+    await me.database.set('handles', { id, type: 'team', key, status: rows[id], invite: 'one' })
   }
 
   const ids = (res) => res.data.map((row) => row.id)
   t.alike(ids(await get(client.team)), [room.id], 'by type')
   t.alike(ids(await get(client.handles)), [room.id], 'among every handle')
-  t.alike(ids(await get(client.team, { status: STATUS.LEFT })), ['left'], 'a state named')
-  t.is((await get(client.team, 'denied')).data.status, STATUS.DENIED, 'an id whatever its state')
+  t.alike(ids(await get(client.team, { status: STATUS.LEFT })), ['left'], 'explicit status')
+  t.is((await get(client.team, 'denied')).data.status, STATUS.DENIED, 'any status by id')
 
   const stream = watch(client.team)
   t.teardown(() => stream.destroy())
@@ -553,7 +554,7 @@ test('rpc: a list over the bridge is the rooms the identity is in, a state named
   t.alike(ids(seen), [room.id], 'and by a watch')
 })
 
-test('rpc: a rename over the bridge sends no state, and a list filtered on in returns a room stored in', async (t) => {
+test('rpc: a rename keeps the status and the room remains visible under IN', async (t) => {
   const { me, client } = await openPair(t)
   const team = await open(client.team, { name: 'clinic' })
   const key = b4a.alloc(32, 1)
@@ -561,7 +562,7 @@ test('rpc: a rename over the bridge sends no state, and a list filtered on in re
     id: 'waiting',
     type: 'team',
     key,
-    state: 'asking',
+    status: STATUS.ASKING,
     invite: 'one'
   })
 
@@ -570,11 +571,11 @@ test('rpc: a rename over the bridge sends no state, and a list filtered on in re
   me.database.write = (ops) => (sent.push(...ops), write.call(me.database, ops))
   await set(client.handles, { id: 'waiting', name: 'renamed' })
   me.database.write = write
-  t.absent(sent[0][1].state, 'the rename sends no state')
+  t.absent(sent[0][1].status, 'the rename omits status')
   const { data: row } = await get(client.team, 'waiting')
   t.alike([row.name, row.status], ['renamed', STATUS.ASKING], 'and the row stands where it stood')
 
-  t.is((await me.database.get('handles', team.id)).data.state, 'in', 'the room is stored in')
+  t.is((await me.database.get('handles', team.id)).data.status, STATUS.IN, 'the room is stored in')
   const listed = await get(client.team, { status: STATUS.IN })
   t.alike(
     listed.data.map((row) => row.id),
@@ -590,12 +591,12 @@ test('rpc: a row is deleted over the bridge once it is over, not while asking', 
     id: 'waiting',
     type: 'team',
     key,
-    state: 'asking',
+    status: STATUS.ASKING,
     invite: 'one'
   })
   const err = await del(client.handles, 'waiting').catch((err) => err)
   t.is(err?.code, 'REFUSED', 'refused while asking')
-  await me.database.set('handles', { id: 'waiting', state: 'cancelled' })
+  await me.database.set('handles', { id: 'waiting', status: STATUS.CANCELLED })
   await del(client.handles, 'waiting')
   t.absent((await get(client.team, 'waiting')).data, 'gone once it is over')
 })
@@ -607,12 +608,12 @@ test('rpc: an ended row is deleted over the bridge through its type, not while a
     id: 'waiting',
     type: 'team',
     key,
-    state: 'asking',
+    status: STATUS.ASKING,
     invite: 'one'
   })
   const err = await del(client.team, 'waiting').catch((err) => err)
   t.is(err?.code, 'REFUSED', 'refused while asking')
-  await me.database.set('handles', { id: 'waiting', state: 'denied' })
+  await me.database.set('handles', { id: 'waiting', status: STATUS.DENIED })
   await del(client.team, 'waiting')
   t.absent((await get(client.team, 'waiting')).data, 'gone once it is over')
 })
@@ -1124,10 +1125,9 @@ test('rpc: the worker runs a verb only by its name in the list', async (t) => {
     t.is(err?.code, 'UNKNOWN', `${verb} is refused`)
   }
   // a verb's args on the wire start with the table it is on and whether it is the device's
-  const from = c.encode(c.any, [null, false, { from: 'nope' }])
-  const listed = await client[CLIENT].rpc
-    .verb({ handle: client.id, verb: 'invite', args: from })
-    .catch((e) => e)
+  const listed = await client[CLIENT].verb(client, 'invite', [null, false, { from: 'nope' }]).catch(
+    (e) => e
+  )
   t.is(listed?.code, 'INVALID', 'invite is listed: it runs, and the root delivers none')
   t.absent(server.me.closing, 'the root is still open')
 })

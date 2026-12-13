@@ -14,4 +14,4 @@ export const calls = {
   mute,
   share
 }
-export { STATUS } from '../lib/constants.js'
+export { STATUS, LOGS, SETUP } from '../lib/constants.js'

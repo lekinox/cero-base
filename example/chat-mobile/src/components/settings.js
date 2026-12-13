@@ -1,6 +1,7 @@
+import { errorMessage } from 'chat-backend/errors'
 import { useState } from 'react'
 import { View, Text, ScrollView } from 'react-native'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { useToast } from '../hooks/use-toast'
@@ -24,7 +25,7 @@ export function Settings() {
     try {
       setPhrase(await cero.reveal(me))
     } catch (err) {
-      toast.show(err.message || 'no phrase stored')
+      toast.show(errorMessage(err, 'No phrase stored.'))
     }
   }
 

@@ -3,6 +3,9 @@ import test from 'brittle'
 import {
   can,
   filter,
+  hasKey,
+  keysOf,
+  sameBytes,
   WRITE,
   INVITE,
   ASSIGN,
@@ -10,6 +13,19 @@ import {
   inTurn,
   subscribe
 } from '../../src/lib/utils.js'
+
+test('packed device keys keep their boundaries and reject partial lists', (t) => {
+  const bytes = new Uint8Array(64)
+  bytes[32] = 1
+  const before = bytes.slice()
+  const keys = keysOf(bytes)
+  t.is(keys.length, 2)
+  t.ok(hasKey(keys, bytes.slice(32)))
+  t.absent(sameBytes(keys[0], keys[1]))
+  t.alike(keysOf(bytes.subarray(0, 63)), [])
+  t.alike(keysOf(), [])
+  t.alike(bytes, before)
+})
 
 test('can: the permissions each role has, as the docs list them', (t) => {
   const table = {

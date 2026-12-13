@@ -11,7 +11,7 @@ declare class PrivateContext extends Context {
     _sync: Sync;
     _setup: any;
     _pointer: any;
-    _setups: Promise<any>;
+    _setups: Promise<PromiseRejectedResult>;
     _letGo: any;
     _swap: {
         committing: boolean;

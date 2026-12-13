@@ -1,6 +1,6 @@
 import { View, Text } from 'react-native'
 import { RTCView } from 'react-native-webrtc'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useQuery } from '../hooks/use-query'
 import { Button } from './ui'
 import { styles, colors } from '../styles'
