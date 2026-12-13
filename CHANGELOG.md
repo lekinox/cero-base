@@ -86,10 +86,13 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
   `SingleResult`, `ListResult` and `Line` for TypeScript.
 - Cero and Core use Hypercore 11.42.0, Hypercore Storage 3.5.0 and updated Bare
   filesystem and crypto modules. Core uses Hyperbee2 2.22.1 and Autobee 2.16.2.
-- Core uses `blind-peering` 3 to track an Autobee and its writers. The bootstrap and
-  local views are mirrored from the first write, even before the room has a trusted
-  head. Room pushes use the same two closest mirrors as replication. Mail still uses
-  every specified mirror. Connections omit optional OS and client version information.
+- Core uses one `blind-peering` 3 tracker per Autobee for its writers, bootstrap and views.
+  This removes separate view sessions and duplicate registrations. A new room mirrors
+  from its first write, and a second device can seed a fresh mirror after reopening.
+  Room pushes use the same two closest mirrors as replication. Mail still uses every
+  specified mirror. Connections omit optional OS and client version information.
+- A mirror client first opened for mail while the network is suspended waits for resume.
+  Leaving a topic releases its store even if discovery fails to close.
 - The desktop and mobile examples declare `events` directly. The desktop build no longer
   installs the Node polyfill plugin. The mobile example uses Expo 58.1.3 with its matching
   React Native version. The workspace pins a patched `minimatch` for Expo fingerprinting.

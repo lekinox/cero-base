@@ -289,7 +289,6 @@ export class Database extends ReadyResource {
       read: (view, name, query) => this._read(view, name, query)
     })
 
-    const known = !!this.key
     try {
       await this._boot()
       const caught = this._skipped !== null && this._skipped <= this.version
@@ -309,7 +308,6 @@ export class Database extends ReadyResource {
     this.rotation.heal()
     this._writable = this.bee.writable
     this._wire()
-    if (this.network && !known) this._joinSwarm(this.bee, this.bee.discoveryKey)
     if (this.network) {
       const stored = await this.bee.local.getUserData(KNOWN)
       if (stored) this._known = c.decode(keys, stored)
@@ -1126,11 +1124,14 @@ export class Database extends ReadyResource {
       apply: this._apply.bind(this),
       update: this._update.bind(this)
     })
-    if (this.network && this.key) this._joinSwarm(bee, crypto.discoveryKey(this.key))
     this.bee = bee
     await bee.ready()
     this.key = bee.key
     this._writerId = keyId(bee.local.key)
+    if (this.network) {
+      this.network.attach(bee)
+      this._discovery ??= this.network.join(bee.discoveryKey, { pin: this.pinned })
+    }
     await bee.update()
     if (!heads) return
     bee.hintWakeup(heads)
@@ -1236,12 +1237,6 @@ export class Database extends ReadyResource {
     this._landed = false
     if (!quiet) this.emit('update', touched.size === 0 ? new Set(['*']) : touched)
     if (!quiet || landed) this._discovery?.touch()
-  }
-
-  /** @private */
-  _joinSwarm(bee, discoveryKey) {
-    this.network.attach(bee)
-    this._discovery ??= this.network.join(discoveryKey, { pin: this.pinned })
   }
 
   /** @private */

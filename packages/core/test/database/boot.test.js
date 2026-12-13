@@ -334,6 +334,21 @@ test('hold: a pass that holds a room stops once its bee was swapped, as a view a
   t.is(held, true, 'no writer of the old bee is held against the new one')
 })
 
+test('mirrors: a new room offers each local key once and only when requested', async (t) => {
+  const { bee } = await device(t, { encryptionKey: Identity.randomBytes(32) })
+  const opts = Object.freeze({ all: true, local: true })
+  const { writers, views } = await bee.cores(opts)
+  const local = new Set(bee.views().map(({ key }) => b4a.toHex(key)))
+  t.alike(writers, [bee.key], 'the first writer is also the bootstrap')
+  t.alike(
+    views.map((key) => b4a.toHex(key)),
+    [...local],
+    'both views before the first write'
+  )
+  t.alike((await bee.cores({ all: true, local: false })).views, [], 'remote views only')
+  t.alike((await bee.cores({ local: true })).views, [], 'ordinary lookups still need a head')
+})
+
 // autobee pins the views of the head a device vouches for: every member would hold the admin's view
 test("hold: a member holds no view of the admin's for the head it vouches for", async (t) => {
   const admin = await device(t, { encryptionKey: Identity.randomBytes(32) })

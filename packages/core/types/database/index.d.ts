@@ -706,8 +706,6 @@ export declare class Database extends ReadyResource {
     /** @private */
     private _update;
     /** @private */
-    private _joinSwarm;
-    /** @private */
     private _meet;
     /** @private */
     private _keep;
