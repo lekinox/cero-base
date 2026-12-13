@@ -3,6 +3,7 @@ import HypercoreStorage from 'hypercore-storage'
 import Corestore from 'corestore'
 import b4a from 'b4a'
 import { Storage, CeroError } from '@cero-base/core'
+import { ROUTES } from '../operators/routed.js'
 import { read, shown } from './topics.js'
 
 /**
@@ -41,7 +42,7 @@ async function receive(dir, spec, payload, { storageKey } = {}) {
  * encrypts its local store.
  *
  * @param {import('../lib/spec.js').Spec} spec
- * @param {(push: { id: string, type: string, name: string | null, newer: boolean, ref: string | null, row: object | null }) => { title: string, body: string } | null | undefined | Promise<{ title: string, body: string } | null | undefined>} show  The show handler: what to show for a verified push, as `cero.receive` would give it to the app.
+ * @param {(push: { id: string, type: string, name: string | null, newer: boolean, ref: string | null, row: object | null }) => { title: string, body: string } | null | undefined | Promise<{ title: string, body: string } | null | undefined>} show  The show handler: what to show for a verified push, as `verify` would give it to the app.
  * @returns {(ipc: import('streamx').Duplex) => void}  The worker's `start`.
  */
 function push(spec, show) {
@@ -63,3 +64,4 @@ function push(spec, show) {
 }
 
 export { read, receive, push }
+export const { verify } = ROUTES

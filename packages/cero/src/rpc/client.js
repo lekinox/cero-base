@@ -1,12 +1,15 @@
 import c from 'compact-encoding'
 import { RPCClient } from '@cero-base/core/rpc'
 import { CeroError } from '@cero-base/core/errors'
-import { isOptions, inTurn } from '@cero-base/core/utils'
+import { isOptions, inTurn, onAbort } from '@cero-base/core/utils'
 import { Media, bindings } from '../calls/media.js'
 import { Lanes, media, muted } from '../calls/lanes.js'
 import * as operators from '../operators/index.js'
 import { Snapshots, replace } from '../lib/changes.js'
-import { t, schema } from '../lib/spec.js'
+import { selector } from '../operators/open.js'
+import { owners } from '../operators/leave.js'
+import { credentials } from '../operators/switch.js'
+import { t } from '../lib/spec.js'
 import { RPC_VERBS, CLIENT } from '../lib/constants.js'
 
 /**
@@ -15,7 +18,7 @@ import { RPC_VERBS, CLIENT } from '../lib/constants.js'
  */
 
 /**
- * @typedef {object} Messaging  The platform's messaging service, as `connect` takes it for push.
+ * @typedef {object} Messaging  The platform's messaging service, as `cero` takes it for push.
  * @property {(topic: string) => Promise<void>} subscribe
  * @property {(topic: string) => Promise<void>} unsubscribe
  * @property {(event: 'push', fn: (payload: Uint8Array) => void) => (() => void) | void} on
@@ -43,10 +46,7 @@ class Client extends RPCClient {
 
   async _open() {
     await super._open()
-    const { phrase, invite, onpairing } = this.how
-    if (phrase) await this.restore(phrase)
-    else if (invite) await this.link(invite, onpairing)
-    else this._identify(await this.rpc.init({}))
+    await this._identifyWith(this.how)
     const woken = (payload) => wake(this.me, payload).catch(this.onerror)
     this._unheard = this.push?.on('push', woken)
     this._hear().catch((err) => err.code === 'CHANNEL_CLOSED' || this.onerror(err))
@@ -60,19 +60,17 @@ class Client extends RPCClient {
 
   _identify({ id, deviceId, deviceName }) {
     const device = { id: deviceId, name: deviceName || null }
-    const local = this.me?.local ?? this._context({ id }, this.spec.meta.local, true)
     this.me ??= this._context({ id }, this.spec.meta)
     this.me.id = id
     this.me.device = device
-    this.me.local = local
-    local.id = id
+    owners.set(device, this.me)
+    this.me.local ??= this._context({ id }, this.spec.meta.local, true)
+    this.me.local.id = id
     if (!this.push) return
-    this._following = inTurn(this._following, () => this._follow()).catch(this.onerror)
-  }
-
-  async _follow() {
-    await this._unfollow?.()
-    this._unfollow = follow(this.me, this.push, this.onerror)
+    this._following = inTurn(this._following, async () => {
+      await this._unfollow?.()
+      this._unfollow = follow(this.me, this.push, this.onerror)
+    }).catch(this.onerror)
   }
 
   async _close() {
@@ -102,13 +100,14 @@ class Client extends RPCClient {
     return line ?? out
   }
 
-  async restore(phrase) {
-    this._identify(await this.rpc.restore({ phrase }))
-    return this.me
-  }
-
-  link(invite, onpairing) {
-    const wire = this.rpc.link({ invite })
+  async _identifyWith(opts, from) {
+    credentials(opts, from != null)
+    const { phrase, invite, onpairing } = opts
+    if (invite == null) {
+      this._identify(phrase ? await this.rpc.restore({ phrase, from }) : await this.rpc.init({}))
+      return this.me
+    }
+    const wire = this.rpc.link({ invite, from })
     wire.on('data', ({ request, ...you }) => (request ? onpairing?.(request) : this._identify(you)))
     return new Promise((resolve, reject) => {
       wire.on('error', reject)
@@ -137,8 +136,6 @@ class Line extends Lanes {
   constructor(client, id, stream) {
     super(id)
     Object.defineProperty(this, CLIENT, { value: client })
-    this._stream = stream
-    this._released = null
     this._bridge = { self: null, peers: [] }
     const report = (err) => this.closed || client.onerror(err)
     const webrtc = bindings(client.webrtc)
@@ -184,10 +181,6 @@ class Line extends Lanes {
 
   close() {
     this._media?.close()
-    return this._release()
-  }
-
-  _release() {
     return (this._released ??= verbs.close(this))
   }
 
@@ -201,11 +194,10 @@ class Line extends Lanes {
   }
 
   _shut() {
-    this._media?.close()
+    this.close().catch(() => {})
     for (const feed of this._feeds) feed.destroy()
     this._ended()
     this[CLIENT].lines.delete(this.id)
-    this._release().catch(() => {})
   }
 }
 
@@ -225,8 +217,15 @@ const HERE = {
     return ctx.device ? ctx[CLIENT].close() : verbs.close(ctx)
   },
 
-  restore(me, phrase) {
-    return me[CLIENT].restore(phrase)
+  async switch(me, opts) {
+    if (!isOptions(opts) || me !== me[CLIENT].me) {
+      throw CeroError.INVALID('switch takes me and options')
+    }
+    return me[CLIENT]._identifyWith(opts, me.device.id)
+  },
+
+  async open(ref, opts) {
+    return verbs.open(ref, selector(opts))
   },
 
   async invite(ctx, opts) {
@@ -235,19 +234,22 @@ const HERE = {
     return verbs.invite(ctx, from === undefined ? opts : { ...opts, from })
   },
 
-  link(me, invite, { onpairing } = {}) {
-    return me[CLIENT].link(invite, onpairing)
-  },
-
   get(target, ...args) {
     return target.store?.get(target.name) ?? verbs.get(target, ...args)
   },
 
-  watch({ ctx, name, local, store }, query) {
-    if (!store) return remote(ctx, name, local, query)
-    const source = store.watch(name)
-    return ctx.own(query?.changes ? new Snapshots({ changes: true }).follow(source) : source)
+  watch({ ctx, name, local, store }, query, { signal } = {}) {
+    const stream = store
+      ? ctx.own(localWatch(store.watch(name), query))
+      : remote(ctx, name, local, query)
+    const off = onAbort(signal, () => stream.destroy())
+    if (off) stream.once('close', off)
+    return stream
   }
+}
+
+function localWatch(source, query) {
+  return query?.changes ? new Snapshots({ changes: true }).follow(source) : source
 }
 
 function remote(ctx, name, local = false, query) {
@@ -292,7 +294,7 @@ function follow(me, messaging, onerror) {
 
 async function wake(me, payload) {
   if ((await verbs.get(me.status)).data.suspended) return
-  const hit = await verbs.receive(me, payload)
+  const hit = await verbs.verify(me, payload)
   if (!hit?.newer) return
   const ctx = await verbs.open(me[hit.type], { id: hit.id })
   await verbs.activate(ctx).finally(() => verbs.close(ctx))
@@ -304,18 +306,19 @@ async function wake(me, payload) {
  * @param {import('streamx').Duplex} ipc
  * @param {Spec} spec
  * @param {ClientOpts} [opts]
- * @returns {Promise<Context>}
+ * @returns {Promise<import('../lib/types.js').Root>}
  */
-async function connect(ipc, spec, opts) {
+async function launch(ipc, spec, opts) {
   const client = new Client(ipc, spec, opts)
   await client.ready()
   return client.me
 }
 
-const { before, after, tx, ...shared } = operators
-Object.assign(connect, shared, { connect, t, schema })
+const { hook, transact, receive, ...shared } = operators
+const cero = Object.assign(launch, shared, { t })
 
 export const { put, set, get, del, watch, call, supports, open, close, suspend, resume } = shared
-export const { invite, accept, deny, revoke, cancel, leave, rotate, phrase, activate } = shared
-export const { nearby, dial, end, mute, share, unshare, restore, link } = shared
-export { connect, connect as cero, Client, t, schema }
+export const { invite, accept, deny, revoke, cancel, leave, rotate, reveal, activate } = shared
+export const { discover, calls, send, erase } = shared
+const change = shared.switch
+export { change as switch, cero, Client, t }

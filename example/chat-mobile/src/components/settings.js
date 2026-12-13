@@ -22,7 +22,7 @@ export function Settings() {
   // asked of the worker only when the user wants to see it, and never stored
   const reveal = async () => {
     try {
-      setPhrase(await cero.phrase(me))
+      setPhrase(await cero.reveal(me))
     } catch (err) {
       toast.show(err.message || 'no phrase stored')
     }

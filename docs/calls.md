@@ -12,9 +12,9 @@ devices directly, or through one of your relays, with no media server.
 
 ```js
 // extensions.js
-import { profileSync, handleSync, calls } from '@cero-base/cero/extensions'
+import { bundled, calls } from '@cero-base/cero/extensions'
 
-export const extensions = [profileSync(), handleSync(), calls()]
+export const extensions = [...bundled, calls()]
 ```
 
 Every handle type of your schema gets calls; `calls({ types: ['room'] })` gives them to the types
@@ -22,25 +22,25 @@ named only, and a name that is no handle type fails the build with `INVALID`. Ea
 gets `calls` and `participants`, the actions that write them, and the device gets `me.local.rings`
 and `me.local.lines`.
 Rebuild the spec: like any schema change, it raises the app's contract once. On a handle without
-calls, `cero.dial` is `INVALID`.
+calls, `cero.calls.dial` is `INVALID`.
 
 ## Make a call
 
 ```js
 // in the UI; room from cero.open; ana is a row of room.members
 const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
-const line = await cero.dial(room, { to: [ana.id], stream })
+const line = await cero.calls.dial(room, { to: [ana.id], stream })
 for await (const { data } of cero.watch(line.peers)) {
   render(data) // the other devices on the call, each with its stream
 }
 ```
 
-`cero.dial(room, { to })` joins the call going in the room, or starts one, ringing the members `to`
+`cero.calls.dial(room, { to })` joins the call going in the room, or starts one, ringing the members `to`
 names by id, or every other member who may write without it. With a call going, `to` rings those
 members too. The same room gives the same line until it closes; two rooms give two lines, so a
 device can be on two calls, and one call at a time is your app's rule to keep, if it wants one.
 `stream` is your camera and microphone, as your platform gives it: Cero never opens a camera, and
-never turns on a track you turned off; only `cero.mute(lane, false)` turns a lane on. A kind the stream has
+never turns on a track you turned off; only `cero.calls.mute(lane, false)` turns a lane on. A kind the stream has
 no track of turned on starts muted: the others see it so from the first moment. A
 reader cannot dial: `NOT_WRITABLE`. A room still at a version of your app from before calls has
 none yet: `UNSUPPORTED`, until an owner's or an admin's device on the new build opens it. `to` that is not a list of ids, or a `stream` that is no
@@ -87,15 +87,15 @@ everyone on the call.
 ## Mute and share
 
 ```js
-await cero.mute(line.audio) // or line.video
-await cero.mute(line.audio, false) // back on
+await cero.calls.mute(line.audio) // or line.video
+await cero.calls.mute(line.audio, false) // back on
 
 const screen = await navigator.mediaDevices.getDisplayMedia({ video: true })
-await cero.share(line.screen, screen) // beside the camera
-await cero.unshare(line.screen)
+await cero.calls.share(line.screen, screen) // beside the camera
+await cero.calls.share(line.screen, null)
 
-await cero.share(line, other) // another camera and microphone, in place of the ones before
-await cero.unshare(line) // send none, and stay on the call
+await cero.calls.share(line, other) // another camera and microphone, in place of the ones before
+await cero.calls.share(line, null) // send none, and stay on the call
 
 const { data: on } = await cero.get(line.audio) // true while your microphone is on
 ```
@@ -109,19 +109,19 @@ Read a lane with `cero.get` or `cero.watch` for what your buttons say: `line.aud
 screen. They come from this device's row on the call, so a window that reloads shows what the call
 has. On a closed line each is `null`.
 
-`cero.share(line.screen, stream)` shows a screen beside the camera: the others get it as `screen`.
-`cero.share(line, stream)` replaces the camera and microphone, and keeps the mutes on the new
-tracks. `cero.unshare` stops sending; your tracks stay as they are, so stop them yourself when you
-are done with them, and call `cero.unshare(line.screen)` when the user stops a screen share from
+`cero.calls.share(line.screen, stream)` shows a screen beside the camera: the others get it as `screen`.
+`cero.calls.share(line, stream)` replaces the camera and microphone, and keeps the mutes on the new
+tracks. Passing `null` to `cero.calls.share` stops sending. Your tracks stay as they are, so stop them yourself when you
+are done with them, and call `cero.calls.share(line.screen, null)` when the user stops a screen share from
 the browser's own control. None of them renegotiates or interrupts the call. A share target that
 is not a line or `line.screen`, or a `stream` that is no `MediaStream`, is `INVALID`. In a worker
-with no UI, `share` and `unshare` do nothing.
+with no UI, `share` does nothing.
 
 ## Leave or end
 
 ```js
-await cero.close(line) // this device leaves, the call goes on for the others
-await cero.end(line) // the call ends for everyone
+if (endForEveryone) await cero.calls.end(line)
+else await cero.calls.leave(line)
 ```
 
 A call ends when no device is left on it, or when a device on it ends it. Then every line of it
@@ -132,18 +132,24 @@ further. Two ends at once end it once, and report nothing.
 A line keeps its room open until it closes. Closing the app with `cero.close(me)` leaves its calls
 first. A member who leaves the room, is removed from it or is made a reader, and a device removed
 from it, are off the call as the change lands, on every device.
-`cero.end`, `cero.mute`, `cero.share` and `cero.unshare` on a closed line are
+`cero.calls.end`, `cero.calls.mute`, and `cero.calls.share` on a closed line are
 `CLOSED`.
 
 ## Ring
 
 ```js
-for await (const { data } of cero.watch(me.local.rings)) showIncoming(data)
-
-// the user picks up
-const line = await cero.dial(room, { stream })
-// or turns it down
-await cero.deny(room, ring, 'busy')
+// Handle the ring for the open room.
+for await (const { data } of cero.watch(me.local.rings)) {
+  const ring = data.find((row) => row.id === room.id)
+  if (!ring) continue
+  if (await answer(ring)) {
+    const line = await cero.calls.dial(room, { stream })
+    showCall(line)
+  } else {
+    await cero.calls.decline(room, ring, 'busy')
+  }
+  break
+}
 ```
 
 `me.local.rings` holds one row for each room whose call rings this device:
@@ -153,7 +159,7 @@ it, the call rang its member, the one who rang is on it, and no device of that m
 turned it down. It rings for 45 seconds from when this device first sees it, on its own clock, and
 not at all when it rang more than 2 minutes before this device first sees it.
 
-`cero.deny(room, ring, reason)` turns the call down for your member: your devices stop ringing, the
+`cero.calls.decline(room, ring, reason)` turns the call down for your member: your devices stop ringing, the
 call goes on for the others, and its row in `room.calls` shows who turned it down and why. When
 every member it rang turns it down before anyone answers, it ends.
 
@@ -179,7 +185,7 @@ for await (const { data } of cero.watch(me.local.lines)) askAbout(data) // [{ id
 
 // the person joins the call again
 const room = await cero.open(me.room, { id })
-const line = await cero.dial(room, { stream })
+const line = await cero.calls.dial(room, { stream })
 
 // or leaves it
 await cero.call(room.callLeave)

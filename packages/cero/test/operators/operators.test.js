@@ -7,59 +7,28 @@ import AbortController from 'bare-abort-controller'
 import { Readable } from 'streamx'
 import { Identity, Storage } from '@cero-base/core'
 import { makeMockBluetooth } from 'ble-swarm/mock.js'
-import { cero, peek, address, link, restore } from '../../src/index.js'
+import { cero, peek, derive } from '../../src/index.js'
 import { Context } from '../../src/contexts/context.js'
 import { PrivateContext } from '../../src/contexts/private.js'
 import { Device } from '../../src/lib/device.js'
 import { Mail } from '../../src/lib/mail.js'
 import * as verbs from '../../src/operators/index.js'
 import { create } from '../../src/operators/create.js'
-const operators = { ...verbs, peek, address }
-const { put, set, del, call, get, watch, after, suspend, resume, close, open } = operators
-const { invite, accept, deny, revoke, cancel, leave, inbox, send, before } = operators
-const { phrase, nearby } = operators
+const operators = { ...verbs, peek, derive }
+const { put, set, del, call, get, watch, hook, suspend, resume, close, open } = operators
+const { invite, accept, deny, revoke, cancel, leave, receive, send } = operators
+const { reveal, discover } = operators
 import {
   device,
   makeTestnet,
   admit,
   randomTopic,
   waitFor,
-  unbuilt,
   spec,
   joined,
   member,
   second
 } from '../utils.js'
-
-const data = ['put', 'set', 'del', 'call', 'get', 'watch', 'tx', 'supports', 'before', 'after']
-const lifecycle = ['open', 'close', 'suspend', 'resume']
-const tasks = ['link', 'restore', 'leave']
-const others = [
-  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'rotate'],
-  ...['activate', 'nearby', 'phrase', 'peek'],
-  ...['address', 'send', 'inbox', 'receive']
-]
-
-const lines = ['dial', 'end', 'share', 'unshare', 'mute']
-
-const api = [...data, ...lifecycle, ...tasks, ...others, ...lines]
-const built = [
-  ...lines,
-  ...['put', 'set', 'del', 'call', 'get', 'watch'],
-  ...['open', 'close', 'suspend', 'resume'],
-  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave'],
-  ...['rotate', 'activate', 'nearby', 'phrase', 'link', 'restore', 'peek'],
-  ...['address', 'send', 'inbox', 'receive'],
-  ...['tx', 'before', 'after', 'supports']
-]
-
-test('every operator flat on cero is there, and no other', (t) => {
-  t.alike(Object.keys(operators).sort(), api.sort())
-})
-
-test('built so far; every other one says UNSUPPORTED until it moves onto that list', (t) => {
-  t.alike(unbuilt(operators).sort(), api.filter((name) => !built.includes(name)).sort())
-})
 
 test('a context on the real Core: you write to your database, and it replicates', async (t) => {
   const testnet = await makeTestnet(t)
@@ -104,7 +73,7 @@ test('trace: a write says one line, written or failed with its code, and never h
   const { ctx } = await device(t, await makeTestnet(t), 'alice', { ontrace })
 
   await put(ctx.messages, { text: 'a secret' })
-  operators.before(ctx.messages, () => false)
+  operators.hook(ctx.messages, { before: () => false })
   await t.exception(put(ctx.messages, { text: 'a secret' }))
 
   t.alike(lines[1], { what: 'written', context: 'alice', ref: 'messages' })
@@ -157,7 +126,7 @@ test('set changes a row, del takes it out, and a watch is told each time', async
   stream.destroy()
 })
 
-test('inbox: fn gets what was sealed for the address, with who sent it; anything else is dropped', async (t) => {
+test('receive: fn gets what was sealed for the address, with who sent it; anything else is dropped', async (t) => {
   const identity = new Identity()
   await identity.ready()
   const secret = Buffer.alloc(32, 3)
@@ -171,7 +140,7 @@ test('inbox: fn gets what was sealed for the address, with who sent it; anything
   const me = new Context('me', { device: { mail: new Mail(mailbox) }, identity })
 
   const got = []
-  const stop = inbox(me, secret, (data, from) => got.push({ data, from }))
+  const stop = receive(me, secret, (data, from) => got.push({ data, from }))
   t.is(await mailbox.deliver(Buffer.from('not sealed by anyone')), false, 'dropped')
   await mailbox.deliver(sealed(identity, secret, { text: 'hi' }))
 
@@ -217,7 +186,7 @@ test('hooks: one write builds the context its hooks share, and only once one rea
     if ('row' in database) built++
     return over.call(me, database)
   }
-  const off = before(me.messages, (hook) => hook.row.text !== 'no')
+  const off = hook(me.messages, { before: (hook) => hook.row.text !== 'no' })
   await put(me.messages, { text: 'one' })
   off()
   t.is(built, 0, 'a hook that never reads its context builds none')
@@ -227,8 +196,8 @@ test('hooks: one write builds the context its hooks share, and only once one rea
     given.set(hook, [...(given.get(hook) ?? []), ctx])
     return ctx.messages.name === 'messages'
   }
-  before(me.messages, read)
-  before(me.messages, read)
+  hook(me.messages, { before: read })
+  hook(me.messages, { before: read })
   await put(me.messages, { text: 'two' })
   const shared = [...given.values()].every((all) => all.every((ctx) => ctx === all[0]))
   t.ok(shared, 'the hooks of one write get one context')
@@ -242,7 +211,7 @@ test('a signal ends a watch and takes a hook off', async (t) => {
   const stop = new AbortController()
   const stream = watch(ctx.messages, {}, { signal: stop.signal })
   let refused = 0
-  before(ctx.messages, () => ++refused && false, { signal: stop.signal })
+  hook(ctx.messages, { before: () => ++refused && false }, { signal: stop.signal })
   await t.exception(put(ctx.messages, { text: 'refused' }), /REFUSED/)
 
   stop.abort()
@@ -251,7 +220,7 @@ test('a signal ends a watch and takes a hook off', async (t) => {
   await put(ctx.messages, { text: 'lands' })
   t.is(refused, 1, 'and the hook is off')
 
-  before(ctx.messages, () => false, { signal: stop.signal })
+  hook(ctx.messages, { before: () => false }, { signal: stop.signal })
   await put(ctx.messages, { text: 'lands too' })
   t.pass('a hook given a signal aborted already is never on')
 })
@@ -260,13 +229,17 @@ test('before can refuse a write, after sees it, and a tx lands its writes togeth
   const { ctx } = await device(t, await makeTestnet(t), 'alice')
 
   const called = []
-  const off = operators.before(ctx.messages, (hook) => {
-    called.push(hook.name)
-    return hook.row.text !== 'no'
+  const off = operators.hook(ctx.messages, {
+    before: (hook) => {
+      called.push(hook.name)
+      return hook.row.text !== 'no'
+    }
   })
   const seen = []
-  operators.after(ctx.messages, (hook) => {
-    seen.push(hook.row.text)
+  operators.hook(ctx.messages, {
+    after: (hook) => {
+      seen.push(hook.row.text)
+    }
   })
 
   await t.exception(put(ctx.messages, { text: 'no' }), /REFUSED/, 'before refused it')
@@ -283,7 +256,7 @@ test('before can refuse a write, after sees it, and a tx lands its writes togeth
   await put(ctx.messages, { text: 'no' })
   t.is((await get(ctx.messages)).data.length, 2, 'with before gone, it lands')
 
-  await operators.tx(ctx, async (batch) => {
+  await operators.transact(ctx, async (batch) => {
     await put(batch.messages, { text: 'one' })
     await put(batch.messages, { text: 'two' })
     t.is((await get(ctx.messages)).data.length, 2, 'nothing lands before the batch ends')
@@ -296,8 +269,8 @@ test('hooks: a before that changes the row decides what lands, the same for ever
   const shout = (hook) => {
     hook.row.text = hook.row.text.toUpperCase()
   }
-  before(room.messages, shout)
-  before(theirs.messages, shout)
+  hook(room.messages, { before: shout })
+  hook(theirs.messages, { before: shout })
 
   const { data: sent } = await put(room.messages, { text: 'hi' })
   const hers = (await get(room.messages, sent.id)).data
@@ -311,8 +284,8 @@ test('hooks: a before that changes the row decides what lands, the same for ever
 test('hooks: an after writes a row of its own through its context, the same for everyone in it', async (t) => {
   const { alice, bob, room, theirs } = await joined(t)
   const note = (hook, ctx) => put(ctx.notes, { id: 'n-' + hook.row.id, text: hook.row.text })
-  after(room.messages, note)
-  after(theirs.messages, note)
+  hook(room.messages, { after: note })
+  hook(theirs.messages, { after: note })
 
   const { data: row } = await put(room.messages, { text: 'hello' })
   const hers = await waitFor(async () => (await get(room.notes, 'n-' + row.id)).data)
@@ -327,16 +300,18 @@ test('hooks: a before refuses a del and the row stays; several on one table all 
   const testnet = await makeTestnet(t)
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
 
-  before(me.tasks, (hook) => hook.op !== 'del')
+  hook(me.tasks, { before: (hook) => hook.op !== 'del' })
   const { data: kept } = await put(me.tasks, { text: 'keep' })
   await t.exception(del(me.tasks, kept.id), /REFUSED/)
   t.ok((await get(me.tasks, kept.id)).data, 'the row stays')
 
   const ran = []
-  const offs = ['a', 'b'].map((who) => after(me.messages, () => ran.push(who)))
+  const offs = ['a', 'b'].map((who) => hook(me.messages, { after: () => ran.push(who) }))
   let had = null
-  before(me.messages, async (hook, ctx) => {
-    had = (await get(ctx.messages)).data.length
+  hook(me.messages, {
+    before: async (hook, ctx) => {
+      had = (await get(ctx.messages)).data.length
+    }
   })
   const count = (who) => ran.filter((name) => name === who).length
   await put(me.messages, { text: 'one' })
@@ -357,7 +332,7 @@ test('a hook on a type runs in every shared context of it: open already, made af
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   const first = await open(me.team, { name: 'one' })
 
-  const off = before(me.team.messages, (hook) => hook.row.text !== 'no')
+  const off = hook(me.team.messages, { before: (hook) => hook.row.text !== 'no' })
   await t.exception(put(first.messages, { text: 'no' }), /REFUSED/, 'in one open already')
   const second = await open(me.team, { name: 'two' })
   await t.exception(put(second.messages, { text: 'no' }), /REFUSED/, 'in one made after')
@@ -375,10 +350,12 @@ test('a hook on a type runs in every shared context of it: open already, made af
 test('a hook as the guides write it: one argument, with the reads and writes of its write', async (t) => {
   const testnet = await makeTestnet(t)
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
-  after(me.team.messages, async ({ op, row, memberId, get, put }) => {
-    if (op === 'del') return
-    const { data } = await get(me.team.messages)
-    return put(me.team.notes, { id: memberId, text: `${row.text} ${data.length}` })
+  hook(me.team.messages, {
+    after: async ({ op, row, memberId, get, put }) => {
+      if (op === 'del') return
+      const { data } = await get(me.team.messages)
+      return put(me.team.notes, { id: memberId, text: `${row.text} ${data.length}` })
+    }
   })
   const team = await open(me.team, { name: 'one' })
   await put(team.messages, { text: 'hi' })
@@ -414,13 +391,13 @@ test('status: where you stand in a context, read and watched as its one row', as
   await close(alice)
 })
 
-test('tx: its writes land together, or none do when one is refused; fn takes the batch', async (t) => {
+test('transact: its writes land together, or none do when one is refused; fn takes the batch', async (t) => {
   const testnet = await makeTestnet(t)
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   const room = await open(me.team, { name: 'Builders' })
-  before(room.notes, (hook) => hook.row.text !== 'no')
+  hook(room.notes, { before: (hook) => hook.row.text !== 'no' })
   const batch = (note) =>
-    operators.tx(room, async (tx) => {
+    operators.transact(room, async (tx) => {
       await put(tx.messages, { text: 'hi' })
       await put(tx.notes, { text: note })
       return note
@@ -432,7 +409,7 @@ test('tx: its writes land together, or none do when one is refused; fn takes the
   t.is((await get(room.messages)).data.length, 1)
   t.is((await get(room.notes)).data.length, 1)
   await t.exception(
-    operators.tx(room, async () => {}),
+    operators.transact(room, async () => {}),
     /fn takes the batch/
   )
   await close(me)
@@ -454,7 +431,7 @@ test('open takes nothing or a name to make one, an id, or an invite, and nothing
   }
   t.is((await get(me.team)).data.length, 0, 'nothing was made')
   t.ok((await open(me.team, { name: 'real' })).id, 'a name makes one')
-  t.ok((await open(me.team)).id, 'and so does nothing at all')
+  t.ok((await open(me.team, { name: null })).id, 'a null name creates an unnamed room')
   await close(me)
 })
 
@@ -605,7 +582,7 @@ test('two invites to one shared context, asked at once, are one join: each open 
   const room = await open(alice.team, { name: 'Builders' })
   const codes = [await invite(room), await invite(room)]
 
-  const asking = [open(bob.team, codes[0]), open(bob.team, { invite: codes[1] })]
+  const asking = [open(bob.team, { invite: codes[0] }), open(bob.team, { invite: codes[1] })]
   const [one, two] = await Promise.all(asking)
   t.is(one, two, 'the one context')
   await put(one.messages, { text: 'hi' })
@@ -838,7 +815,7 @@ test('your second device, by phrase, reads a shared context past its rotation, t
   await operators.rotate(room)
   await put(room.messages, { text: 'post' })
 
-  const laptop = await cero(await t.tmp(), spec, { ...opts, phrase: await phrase(phone) })
+  const laptop = await cero(await t.tmp(), spec, { ...opts, phrase: await reveal(phone) })
   await waitFor(async () => (await get(laptop.team)).data.length === 1)
   const mine = await open(laptop.team, { id: room.id })
   await waitFor(async () => (await texts(mine)).length === 2)
@@ -900,19 +877,19 @@ test('the last owner cannot leave a room others are in', async (t) => {
   await close(alice)
 })
 
-test('leave(me): this device leaves you and keeps nothing of you; your last device cannot', async (t) => {
+test('erase(me.device): this device leaves you and keeps nothing of you; your last device cannot', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
 
-  await t.exception(leave(phone), /INVALID: last device/)
+  await t.exception(cero.erase(phone.device), /INVALID: last device/)
   t.absent(phone.closed, 'and it is still open')
 
   const laptopDir = await t.tmp()
   const laptop = await second(phone, laptopDir, opts)
   await waitFor(async () => (await get(phone.devices)).data.length === 2)
 
-  await leave(laptop)
+  await cero.erase(laptop.device)
   t.ok(laptop.closed, 'closed')
   t.absent(fs.existsSync(path.join(laptopDir, 'main')), 'nothing of you on it')
   await waitFor(async () => (await get(phone.devices)).data.length === 1)
@@ -946,7 +923,7 @@ test('a create run again, as after a kill, makes the same room once', async (t) 
   await close(me)
 })
 
-test('inbox: what a sender sealed for this address gets in, and nothing else', async (t) => {
+test('receive: what a sender sealed for this address gets in, and nothing else', async (t) => {
   const alice = new Identity()
   await alice.ready()
   const [secret, other] = [b4a.alloc(32, 1), b4a.alloc(32, 2)]
@@ -976,7 +953,7 @@ function sealed(identity, secret, value) {
   let bytes = null
   const mailbox = { send: (to, sent) => (bytes = sent) }
   const mail = new Mail(mailbox)
-  send(new Context('me', { device: { mail }, identity }), address(secret), value)
+  send(new Context('me', { device: { mail }, identity }), derive(secret), value)
   return bytes
 }
 
@@ -985,7 +962,7 @@ async function unsealed(secret, bytes) {
   let read = null
   let message = null
   const mailbox = { receive: (key, onmessage) => (read = onmessage) && { close() {} } }
-  inbox(new Context('me', { device: { mail: new Mail(mailbox) } }), secret, (value, from) => {
+  receive(new Context('me', { device: { mail: new Mail(mailbox) } }), secret, (value, from) => {
     message = { value, ...from }
   })
   return (await read(bytes)) === false ? null : message
@@ -997,8 +974,10 @@ test('call: an action runs what its after hook does; with none, call says so. A 
 
   await t.exception(call(me.ping, { text: 'hi' }), /INVALID/, 'nothing would run it')
   const pinged = []
-  const off = after(me.ping, (hook) => {
-    pinged.push(hook.row.text)
+  const off = hook(me.ping, {
+    after: (hook) => {
+      pinged.push(hook.row.text)
+    }
   })
   await call(me.ping, { text: 'hi' })
   await waitFor(() => pinged.length > 0)
@@ -1006,8 +985,10 @@ test('call: an action runs what its after hook does; with none, call says so. A 
   off()
 
   const themes = []
-  after(me.settings, (hook) => {
-    themes.push(hook.row.theme)
+  hook(me.settings, {
+    after: (hook) => {
+      themes.push(hook.row.theme)
+    }
   })
   await set(me.settings, { theme: 'dark' })
   await waitFor(() => themes.length > 0)
@@ -1089,9 +1070,9 @@ test('a verb called with nothing it can use rejects: none of them throws', async
     'cancel',
     'close',
     'deny',
-    'link',
-    'nearby',
-    'receive',
+    'switch',
+    'discover',
+    'erase',
     'revoke'
   ]
   for (const name of [...verbs, 'rotate']) {
@@ -1330,13 +1311,7 @@ test('watch: changes are asked for; with them, replaying every item rebuilds the
   t.alike(await first, { data: [a] }, 'not asked for, an item is the rows alone')
 })
 
-test('the facade: every operator is on cero, with t and schema', (t) => {
-  for (const name of api) t.is(cero[name], operators[name], name)
-  t.is(typeof cero.t.collection, 'function')
-  t.is(typeof cero.schema, 'function')
-})
-
-test('link: an open app becomes a device of the identity behind the invite; denied, it stays as it was', async (t) => {
+test('switch with an invite: an open app becomes a device of the identity behind the invite; denied, it stays as it was', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
@@ -1344,7 +1319,7 @@ test('link: an open app becomes a device of the identity behind the invite; deni
   const laptop = await cero(dir, spec, opts)
   const own = laptop.identity.id
 
-  const turned = t.exception(link(laptop, await invite(phone)), /DENIED/)
+  const turned = t.exception(cero.switch(laptop, { invite: await invite(phone) }), /DENIED/)
   await deny(
     phone,
     await waitFor(async () => (await get(phone.requests, { admitted: false })).data[0]),
@@ -1355,7 +1330,7 @@ test('link: an open app becomes a device of the identity behind the invite; deni
   t.absent(laptop.closed, 'still open')
   t.absent(fs.existsSync(path.join(dir, 'main.next')), 'and nothing of the attempt left')
 
-  const linking = link(laptop, await invite(phone))
+  const linking = cero.switch(laptop, { invite: await invite(phone) })
   const ask = (rows) => rows.find((row) => !row.admitted && row.reason !== 'no')
   await accept(phone, await waitFor(async () => ask((await get(phone.requests)).data)))
   const you = await linking
@@ -1369,19 +1344,19 @@ test('link: an open app becomes a device of the identity behind the invite; deni
   await close(phone)
 })
 
-test('restore: an open app becomes you from your phrase; your own phrase gives back what you have', async (t) => {
+test('switch with a phrase: an open app becomes you from your phrase; your own phrase gives back what you have', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
   await put(phone.messages, { text: 'from the phone' })
   const fresh = await cero(await t.tmp(), spec, opts)
 
-  const you = await restore(fresh, await phrase(phone))
+  const you = await cero.switch(fresh, { phrase: await reveal(phone) })
   t.is(you.identity.id, phone.identity.id, 'now you')
   t.ok(fresh.closed, 'the identity it had is closed')
   await waitFor(async () => (await get(you.messages)).data.length === 1)
   t.pass('with your data')
-  t.is(await restore(you, await phrase(you)), you, 'your own phrase: the same me')
+  t.is(await cero.switch(you, { phrase: await reveal(you) }), you, 'your own phrase: the same me')
 
   await close(you)
   await close(phone)
@@ -1408,7 +1383,7 @@ test('peek: what a folder holds, read without starting the device', async (t) =>
   t.is(await peek(recovering, spec), 'recovering', 'a phrase still finding your root')
 })
 
-test('nearby: devices in range sync over Bluetooth when no network joins them', async (t) => {
+test('discover: devices in range sync over Bluetooth when no network joins them', async (t) => {
   const backend = makeMockBluetooth()
   const first = await makeTestnet(t)
   const alice = await cero(await t.tmp(), spec, {
@@ -1429,15 +1404,15 @@ test('nearby: devices in range sync over Bluetooth when no network joins them', 
   const apart = await makeTestnet(t)
   const again = await cero(dir, spec, { bootstrap: apart.bootstrap, bluetooth: { backend } })
   const theirs = await open(again.team, { id: room.id })
-  await nearby(alice, true)
-  await nearby(theirs, true)
+  await discover(alice, true)
+  await discover(theirs, true)
   t.is(alice.device.bluetooth.state, 'on', 'Bluetooth is on')
 
   await put(room.messages, { text: 'over the air' })
   await waitFor(async () => (await get(theirs.messages)).data.length === 1)
   t.pass('it reached him over Bluetooth alone')
 
-  await nearby(alice, false)
+  await discover(alice, false)
   t.is(alice.device.bluetooth.state, 'off', 'and off again')
 
   await close(again)

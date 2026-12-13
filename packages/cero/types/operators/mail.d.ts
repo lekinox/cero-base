@@ -1,14 +1,14 @@
+export type Context = import('../lib/types.js').Context;
 /**
  * @typedef {import('../lib/types.js').Context} Context
  */
-export type Context = import('../lib/types.js').Context;
 /**
  * Send a value to an address, signed by this identity. Resolves once the outbox keeps it; it is
  * delivered in the background, from a mirror too when the owner is offline. `keep: false` erases
  * this device's copy once a device or a mirror stored it.
  *
  * @param {Context} ctx
- * @param {string} to  As `cero.address(secret)` gives it.
+ * @param {string} to  As `cero.derive(secret)` gives it.
  * @param {unknown} value
  * @param {{ keep?: boolean }} [opts]
  * @returns {Promise<void>}
@@ -28,11 +28,11 @@ declare function send(ctx: Context, to: string, value: unknown, opts?: {
  * @param {{ keep?: boolean }} [opts]
  * @returns {() => Promise<void>}  Stops receiving.
  */
-declare function inbox(ctx: Context, secret: Uint8Array, fn: (data: unknown, mail: {
+declare function receive(ctx: Context, secret: Uint8Array, fn: (data: unknown, mail: {
     id: string;
     from: string;
     device: string;
 }) => unknown, opts?: {
     keep?: boolean;
 }): () => Promise<void>;
-export { send, inbox };
+export { send, receive };

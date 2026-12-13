@@ -23,7 +23,7 @@ export function Settings() {
 
   const reveal = async () => {
     try {
-      setSeed(await cero.phrase(me))
+      setSeed(await cero.reveal(me))
     } catch {
       setSeed('(no seed stored)')
     }

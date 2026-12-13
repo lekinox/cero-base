@@ -13,6 +13,6 @@ export type Context = import('../lib/types.js').Context;
  * @param {{ topic?: string }} [opts]
  * @returns {Promise<void>}
  */
-export declare function nearby(ctx: Context, on: boolean, opts?: {
+export declare function discover(ctx: Context, on: boolean, opts?: {
     topic?: string;
 }): Promise<void>;

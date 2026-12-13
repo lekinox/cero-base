@@ -11,7 +11,7 @@ import { spec } from './spec/index.js'
 
 // the first device
 const laptop = await cero('./laptop-data', spec, { name: 'laptop' })
-const phrase = await cero.phrase(laptop) // show it to the user once
+const phrase = await cero.reveal(laptop) // show it to the user once
 
 // a second device, linked from the laptop: an invite there, accepted there
 const invite = await cero.invite(laptop)
@@ -38,7 +38,7 @@ const me = fresh
       ...(invite ? { invite } : phrase ? { phrase } : {})
     })
   : await cero('./data', spec)
-if (fresh && !invite && !phrase) showOnce(await cero.phrase(me)) // showOnce is your UI
+if (fresh && !invite && !phrase) showOnce(await cero.reveal(me)) // showOnce is your UI
 ```
 
 `cero(dir, spec)` on an empty directory creates a new identity and stores it there. With `invite`
@@ -71,7 +71,7 @@ const me = await cero('./data', spec, {
 
 The new device asks in with the invite and a key of its own; the device that accepts attests that
 key under your identity and sends the root's keys. From then on it is you, with no phrase on it:
-`cero.phrase` is `INVALID` there, and it can link further devices itself. Show the request id on
+`cero.reveal` is `INVALID` there, and it can link further devices itself. Show the request id on
 both screens: an intercepted invite can ask in, but only the request you compared gets accepted.
 
 `cero()` waits `pairingTimeout` (30 s by default, `0` for as long as the invite lasts) for the
@@ -117,39 +117,43 @@ Handles do not open by themselves on a new device. The list arrives with the res
 you open each handle by id. The first open by id waits for a device already in that handle, and rejects
 `TIMEOUT` after 30 s.
 
+## Erase this device
+
+Use `await cero.erase(me.device)` to remove this device from the identity and delete its
+local data. Cero refuses to erase the last device. A copied descriptor or a device
+saved before a switch cannot authorize the operation. Use `cero.close(me)` to shut
+down and keep the store.
+
 ## Switch to another identity
 
-```js
-// me is open on a directory that holds another identity
-const restored = await cero.restore(me, phrase)
-```
-
-`cero.restore` opens the phrase's identity beside `me`, with every other option `me` had, the
-channel and mirrors included, and recovers it like a new device. Only once it has opened does it
-close `me`, delete its data and resolve with the new one. Until then `me` stays open and untouched:
-`TIMEOUT` when no device of that identity answers, or a bad phrase, leaves this device as it was, so
-retry later. Closing `me` while it waits ends it with `CLOSED`, and the next launch opens the identity
-`me` had. Once the new identity has opened the swap goes through: a close of `me` waits for it, and
-`cero.restore` or `cero.link` still resolves with the new `me`, open, for the app to close. A swap
-that dies part way is finished or undone the next time `cero(dir, spec)` opens the directory. Another
-phrase in `cero()` on a used directory is `INVALID`: switching goes through `cero.restore`.
-
-A phrase that is already `me`'s returns `me` unchanged. A client makes the same call.
+Use `cero.switch` when the app is already open and the user wants this device to
+belong to another identity. **Confirm first. A successful change deletes the old
+local store.** Keep the returned `me` for subsequent calls.
 
 ```js
-// or link it as a device of the identity behind an invite from another device
-const linked = await cero.link(me, invite, { onpairing: (id) => show(id) })
+// Recover with the other identity's phrase.
+const restored = await cero.switch(me, { phrase })
 ```
 
-`cero.link` is the same switch by a device invite: it links beside `me`, as `cero()` with `invite`
-does, and replaces `me` only once accepted. It waits for the accept as long as the invite lasts,
-since the other device is in the user's other hand. Once accepted, it waits up to `pairingTimeout`
-(30 s by default) for a device of that identity to seat it. A code that is no device invite
-(`INVALID_INVITE`), `DENIED`, `TIMEOUT` when no device seats it, or a newer `restore` or `link`
-(`CLOSED`) leaves `me` as it was; the other device keeps the request until the invite expires.
-Closing `me` while it waits ends it with `CLOSED` too.
-An app whose worker opens cero before the user chooses, as one driven over RPC does, offers all
-three ways in from one screen with `cero.restore` and `cero.link`.
+Cero opens the new identity alongside the current one using the same channel, mirrors
+and other options. A bad phrase or a timeout leaves the current store intact. Passing
+the current identity's phrase returns the same `me`.
+
+```js
+// Alternatively, link to an identity using an invite from one of its devices.
+const linked = await cero.switch(me, { invite, onpairing: (id) => show(id) })
+```
+
+Compare the displayed ID with the request on the inviting device before accepting it.
+The request can wait for approval until the invite expires. After approval, Cero waits
+up to `pairingTimeout` (30 seconds by default) to join the identity. An invalid invite,
+denial or timeout leaves the previous identity in place.
+
+While a switch is waiting, a second switch or closing `me` cancels the first attempt
+with `CLOSED`. Once Cero starts replacing the store, closing waits for that step to finish.
+If the process stops midway, the next launch finishes or rolls back the change.
+The direct app and UI use the same API. On a new directory pass credentials to the
+launcher instead, as shown in [First run](#first-run).
 
 ## Remove a device
 

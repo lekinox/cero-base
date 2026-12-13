@@ -4,9 +4,9 @@ Describe your app's data once, build it, and every device opens the same shape.
 
 ```js
 // schema.js
-import { cero, t } from '@cero-base/cero'
+import { t } from '@cero-base/cero'
 
-export const schema = cero.schema({
+export const schema = {
   profile: t.single({ name: t.string }),
   todos: t.collection({ text: t.required(t.string), done: t.bool }),
   room: {
@@ -14,7 +14,7 @@ export const schema = cero.schema({
     messages: t.collection({ text: t.string }, { own: true })
   },
   local: { drafts: t.collection({ text: t.string }) }
-})
+}
 ```
 
 `profile` is a single and `todos` a collection, the two kinds of data you declare, explained
@@ -32,10 +32,10 @@ Everything you store is one of two kinds:
   change, find and delete rows one at a time.
 
 ```js
-const schema = cero.schema({
+const schema = {
   settings: t.single({ theme: t.string, compact: t.bool }),
   todos: t.collection({ text: t.string, done: t.bool })
-})
+}
 ```
 
 ```js
@@ -92,7 +92,7 @@ field holds the id of an upload, see [Files](data.md#files).
 ## Let only the author change a row
 
 ```js
-const schema = cero.schema({ notes: t.collection({ text: t.string }, { own: true }) })
+const schema = { notes: t.collection({ text: t.string }, { own: true }) }
 ```
 
 With `own`, anyone who may write adds rows, but only the author, or a member with the remove
@@ -102,9 +102,9 @@ every row. [Sharing](handles.md) explains roles.
 ## Push a notification on a write
 
 ```js
-const schema = cero.schema({
+const schema = {
   room: { messages: t.collection({ text: t.string }, { push: true }) }
-})
+}
 ```
 
 With `push`, a write to the collection, single or action pushes a notification to the other
@@ -117,9 +117,9 @@ setup. Declaring `push` changes nothing stored, so the contract stays.
 ## Look rows up by a field
 
 ```js
-const schema = cero.schema({
+const schema = {
   todos: t.collection({ text: t.string, done: t.bool }, { indexes: { 'by-done': ['done'] } })
-})
+}
 ```
 
 A query whose equality fields are exactly an index's fields reads through it, here
@@ -130,12 +130,12 @@ also has an index on `index`, so `{ reverse: true, limit: 20 }` reads only the n
 ## Share a space with other people
 
 ```js
-const schema = cero.schema({
+const schema = {
   room: {
     profile: t.single({ name: t.string }),
     messages: t.collection({ text: t.string })
   }
-})
+}
 ```
 
 A plain object declares a handle type: a space you open, share by invite and remove people from.
@@ -158,7 +158,7 @@ hooks, batches, actions or `t.file`, and lists come back in id order. Cero keeps
 ## Add fields to a builtin
 
 ```js
-const schema = cero.schema({ members: t.extend({ bio: t.string }) })
+const schema = { members: t.extend({ bio: t.string }) }
 ```
 
 Every scope, the root and each handle, has the builtins `members`, `devices`, `invites`,
@@ -166,7 +166,7 @@ Every scope, the root and each handle, has the builtins `members`, `devices`, `i
 extends that builtin in every scope, and inside a handle type it is ignored. Redeclaring a
 builtin's own field fails the build.
 
-The bundled extensions add fields too. `profileSync` declares `profile: t.single({ name, avatar })`
+The bundled extensions add fields too. `sync('profile')` declares `profile: t.single({ name, avatar })`
 and copies `name` and its `fields` onto your row in `members`. To add a profile field, list it in
 `fields`, and every member sees it, or declare `profile` yourself with it: a field outside `fields`
 stays on `me.profile`, on your devices only. `profile` is not a builtin, so `t.extend` cannot add to
@@ -197,7 +197,7 @@ The build throws `INVALID` on a name Cero takes, and says which one to rename:
 ## Declare an action
 
 ```js
-const schema = cero.schema({ archive: t.action({ until: t.int }) })
+const schema = { archive: t.action({ until: t.int }) }
 ```
 
 ```js
@@ -231,9 +231,9 @@ rows.
 ## Change a schema that shipped
 
 ```js
-const v1 = cero.schema({ todos: t.collection({ text: t.string, done: t.bool }) })
+const v1 = { todos: t.collection({ text: t.string, done: t.bool }) }
 // a new field goes at the end
-const v2 = cero.schema({ todos: t.collection({ text: t.string, done: t.bool, due: t.int }) })
+const v2 = { todos: t.collection({ text: t.string, done: t.bool, due: t.int }) }
 ```
 
 Fields are stored by position, so add new ones at the end. A field added later is optional: the
@@ -268,10 +268,10 @@ A release can ship a field, a collection, a single or an action before handles u
 devices still on the previous release keep writing. Mark it with `t.later`:
 
 ```js
-const v3 = cero.schema({
+const v3 = {
   todos: t.collection({ text: t.string, done: t.bool, due: t.int, tag: t.later(t.string) }),
   visits: t.later(t.collection({ date: t.string }))
-})
+}
 ```
 
 The build then asks handles for the version below the first thing held back, and an owner's or an admin's device

@@ -24,11 +24,11 @@ import {
   accept,
   deny,
   send,
-  inbox
+  receive
 } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
 import { serve } from '../../../src/rpc/server.js'
-import { Client, connect, restore, link, supports } from '../../../src/rpc/client.js'
+import * as ui from '../../../src/rpc/client.js'
 import { CLIENT } from '../../../src/lib/constants.js'
 import { bindCodec } from '@cero-base/core/rpc'
 import { makeMockBluetooth } from 'ble-swarm/mock.js'
@@ -74,7 +74,7 @@ async function openPair(t, serverOpts = {}, clientOpts, built = spec) {
     bootstrap: testnet.bootstrap,
     ...serverOpts
   })
-  const client = await connect(clientStream, built, clientOpts)
+  const client = await ui.cero(clientStream, built, clientOpts)
 
   t.teardown(
     async () => {
@@ -186,9 +186,9 @@ test('rpc: recovery phrase is fetched on demand, not via init', async (t) => {
   // it, so an app that never shows it never pulls the account into its memory
   t.absent(client.identity, 'init carries no identity, so no phrase')
 
-  const phrase = await cero.phrase(client)
+  const phrase = await cero.reveal(client)
   t.ok(phrase && phrase.split(' ').length >= 12, 'the client asks the worker for it')
-  t.is(phrase, await cero.phrase(me), 'matches the server identity phrase')
+  t.is(phrase, await cero.reveal(me), 'matches the server identity phrase')
 })
 
 test('rpc: client exposes refs lifted from the spec', async (t) => {
@@ -627,7 +627,7 @@ test('rpc: a room created while the root closes rejects with CLOSED', async (t) 
 
 test('rpc: put/get on a child handle round-trips via the wire', async (t) => {
   const { client } = await openPair(t)
-  const team = await open(client.team)
+  const team = await open(client.team, { name: null })
   const { data: row } = await put(team.messages, { text: 'team msg' })
   t.is(row.text, 'team msg')
   const { data: list } = await get(team.messages)
@@ -802,7 +802,7 @@ test('rpc: a restore no device answers keeps the worker serving this identity', 
   const id = client.id
   await put(client.messages, { text: 'mine' })
   const phrase = Identity.toPhrase(Identity.randomBytes(32))
-  await t.exception(restore(client, phrase), /TIMEOUT/)
+  await t.exception(cero.switch(client, { phrase }), /TIMEOUT/)
   t.is((await get(client.messages)).data[0]?.text, 'mine', 'still reads')
   await put(client.messages, { text: 'and writes' })
   t.is(client.id, id)
@@ -811,7 +811,7 @@ test('rpc: a restore no device answers keeps the worker serving this identity', 
 test('rpc: a mistyped link keeps the worker serving this identity', async (t) => {
   const { client } = await openPair(t)
   await put(client.messages, { text: 'mine' })
-  await t.exception(link(client, 'nothing like a code'), /INVALID_INVITE/)
+  await t.exception(cero.switch(client, { invite: 'nothing like a code' }), /INVALID_INVITE/)
   t.is((await get(client.messages)).data[0]?.text, 'mine', 'still reads')
 })
 
@@ -820,7 +820,10 @@ test('rpc: the root closing while a link waits ends it CLOSED on the client', as
   const other = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => other.close().catch(() => {}), { order: 4 })
   let request = null
-  const linking = link(client, await cero.invite(other), { onpairing: (r) => (request = r) })
+  const linking = cero.switch(client, {
+    invite: await cero.invite(other),
+    onpairing: (r) => (request = r)
+  })
   linking.catch(() => {})
   await waitUntil(() => request)
   await me.close()
@@ -829,7 +832,7 @@ test('rpc: the root closing while a link waits ends it CLOSED on the client', as
 
 test('rpc: the root closing while a restore looks for a device ends it CLOSED on the client', async (t) => {
   const { me, client } = await openPair(t, { pairingTimeout: 0 })
-  const restoring = restore(client, Identity.toPhrase(Identity.randomBytes(32)))
+  const restoring = cero.switch(client, { phrase: Identity.toPhrase(Identity.randomBytes(32)) })
   restoring.catch(() => {})
   await waitUntil(() => existsSync(`${me.device.dir}/main.next/main`))
   await me.close()
@@ -843,7 +846,7 @@ test('rpc: the server closing as a link takes the root’s place closes the link
   let closing = null
   // the root closing under the swap: the commit is under way
   me.own(new Duplex({ predestroy: () => (closing = server.close()) }))
-  link(client, await cero.invite(other)).catch(() => {})
+  cero.switch(client, { invite: await cero.invite(other) }).catch(() => {})
   await accept(other, await nextRequest(other))
   await waitUntil(() => closing !== null)
   await closing
@@ -892,14 +895,14 @@ test('rpc: status.version and supports answer in the UI as in the worker, before
   const { me, client } = await openPair(t, {}, undefined, next)
   const version = async () => (await get(client.status)).data.version
   t.is(await version(), next.meta.target, 'the version crosses the wire')
-  t.ok(await supports(client.messages, 'text'), 'a field it had')
-  t.absent(await supports(client.messages, 'tag'), 'a field held back')
-  t.absent(await supports(client.visits), 'a collection held back')
+  t.ok(await ui.supports(client.messages, 'text'), 'a field it had')
+  t.absent(await ui.supports(client.messages, 'tag'), 'a field held back')
+  t.absent(await ui.supports(client.visits), 'a collection held back')
 
   await me.database.write([['upgrade', { version: next.meta.version }]])
   await waitUntil(async () => (await version()) === next.meta.version || null)
-  t.ok(await supports(client.messages, 'tag'), 'the field is on')
-  t.ok(await supports(client.visits), 'and the collection')
+  t.ok(await ui.supports(client.messages, 'tag'), 'the field is on')
+  t.ok(await ui.supports(client.visits), 'and the collection')
 })
 
 test('rpc: a write of what the version holds back is refused with UNSUPPORTED in the UI', async (t) => {
@@ -943,7 +946,7 @@ test('rpc: a removal made from the UI rotates the room key as it resolves, and t
   const team = await open(client.team, { name: 'engineering' })
   const other = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => other.close().catch(() => {}), { order: 5 })
-  const theirs = await open(other.team, await cero.invite(team))
+  const theirs = await open(other.team, { invite: await cero.invite(team) })
   await put(team.messages, { text: 'pre' })
   await waitUntil(async () => (await get(theirs.messages)).data.length === 1 || null)
 
@@ -968,7 +971,7 @@ test('rpc: an invite from a room names it by its id from the UI, and she is let 
   const general = await open(client.team, { name: 'general' })
   const other = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => other.close().catch(() => {}), { order: 5 })
-  const theirs = await open(other.team, await cero.invite(general))
+  const theirs = await open(other.team, { invite: await cero.invite(general) })
   const known = async () => (await get(general.devices)).data.some((d) => d.memberId === other.id)
   await waitUntil(async () => (await known()) || null)
 
@@ -1003,7 +1006,7 @@ test('rpc: a watch stream over the wire survives a rotation mid-stream', async (
 
 test('rpc: child handle close is server-side teardown', async (t) => {
   const { client } = await openPair(t)
-  const team = await open(client.team)
+  const team = await open(client.team, { name: null })
   await put(team.messages, { text: 'hi' })
   await cero.close(team)
   t.pass('child close did not throw')
@@ -1048,10 +1051,10 @@ test('rpc: leaving a handle ends its watch streams (no dangling)', async (t) => 
   t.ok(how, 'watch stream ended when the handle left')
 })
 
-// on me, leave takes this device out of you: only your last device is refused
+// erase removes this device from your identity: only your last device is refused
 test('rpc: a verb the root cannot take fails the same way in the UI as in the worker', async (t) => {
   const { client } = await openPair(t)
-  await t.exception(cero.leave(client), /last device/)
+  await t.exception(cero.erase(client.device), /last device/)
   await t.exception(cero.accept(client, { id: 'x' }), /unknown request/)
   t.is(typeof (await cero.invite(client)), 'string', 'a device invite, minted in the worker')
 })
@@ -1065,8 +1068,8 @@ test('rpc: a verb answers in the UI as in the worker, results and refusals', asy
   // a room nobody here has, at an address that can be sealed to: a random one cannot always
   const stray = Invite.create({ key: random(), address: served.database.address, link }).toString()
   const cases = {
-    'phrase on the root': (root) => cero.phrase(root),
-    'phrase on a room': (root, room) => cero.phrase(room),
+    'phrase on the root': (root) => cero.reveal(root),
+    'phrase on a room': (root, room) => cero.reveal(room),
     'activate a room': (root, room) => cero.activate(room),
     'revoke an invite never minted': (root, room) => cero.revoke(room, stray),
     'cancel a join never started': (root) => cero.cancel(root, stray),
@@ -1133,7 +1136,7 @@ test('rpc: an argument or option left undefined takes its default in the worker'
   t.is(Invite.parse(code).expires, 0, 'no ttl')
   t.is((await get(room.invites)).data[0].role, 'member', 'the default role')
   t.ok(await cero.invite(room, undefined), 'no options at all')
-  await cero.nearby(client, false, { topic: undefined })
+  await cero.discover(client, false, { topic: undefined })
   t.is((await get(client.status)).data.nearby, 'off', 'the default topic')
 })
 
@@ -1242,7 +1245,7 @@ async function fresh(t, testnet, opts = {}) {
   })
   t.teardown(() => server.close().catch(() => {}), { order: 5 })
   const open = (how) => {
-    const client = new Client(clientStream, spec, how)
+    const client = new ui.Client(clientStream, spec, how)
     t.teardown(() => client.close().catch(() => {}), { order: 4 })
     return client.ready().then(() => client.me)
   }
@@ -1263,7 +1266,7 @@ test('rpc: on a new store the client recovers with a phrase, links with an invit
   const owner = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => owner.close().catch(() => {}), { order: 6 })
 
-  const recovered = await (await fresh(t, testnet)).open({ phrase: await cero.phrase(owner) })
+  const recovered = await (await fresh(t, testnet)).open({ phrase: await cero.reveal(owner) })
   t.is(recovered.id, owner.id, 'recovered')
 
   let request = null
@@ -1304,7 +1307,7 @@ test('rpc: a recovery the worker closes on goes on at its next open and ends onc
   const ownerDir = await t.tmp()
   const owner = await cero(ownerDir, spec, opts)
   const { id } = owner
-  const phrase = await cero.phrase(owner)
+  const phrase = await cero.reveal(owner)
   await owner.close()
 
   const first = await fresh(t, testnet, { pairingTimeout: 0 })
@@ -1319,7 +1322,7 @@ test('rpc: a recovery the worker closes on goes on at its next open and ends onc
   const storage = first.storage
   const server = await serve(serverStream, spec, { storage, ...opts, pairingTimeout: 0 })
   t.teardown(() => server.close().catch(() => {}), { order: 5 })
-  const resumed = connect(clientStream, spec)
+  const resumed = ui.cero(clientStream, spec)
   const again = await cero(ownerDir, spec, opts)
   t.teardown(() => again.close().catch(() => {}), { order: 6 })
   const client = await resumed
@@ -1357,7 +1360,7 @@ test("rpc: the UI sees a confirm invite's requests and answers them", async (t) 
 
   const ana = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => ana.close().catch(() => {}), { order: 5 })
-  const joining = open(ana.team, invite)
+  const joining = open(ana.team, { invite })
   const request = await nextRequest(room)
   t.alike(request.identity, ana.identity.publicKey, 'who is asking')
   t.is(request.role, 'member', 'as what, over the wire too')
@@ -1366,7 +1369,7 @@ test("rpc: the UI sees a confirm invite's requests and answers them", async (t) 
 
   const bob = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => bob.close().catch(() => {}), { order: 5 })
-  const refused = open(bob.team, invite).catch((e) => e)
+  const refused = open(bob.team, { invite }).catch((e) => e)
   await deny(room, await nextRequest(room, request), 'not now')
   t.is((await refused).code, 'DENIED', 'denied from the UI')
 })
@@ -1393,7 +1396,9 @@ test('rpc: a join denied to the UI rejects with the reason', async (t) => {
   const owner = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => owner.close().catch(() => {}), { order: 5 })
   const room = await open(owner.team, { name: 'gated' })
-  const refused = open(client.team, await cero.invite(room, { confirm: true })).catch((e) => e)
+  const refused = open(client.team, { invite: await cero.invite(room, { confirm: true }) }).catch(
+    (e) => e
+  )
   await deny(room, await nextRequest(room), 'full')
   const err = await refused
   t.is(err.code, 'DENIED')
@@ -1436,7 +1441,7 @@ test('rpc: pending joins are listed and cancelled over the wire', async (t) => {
   const random = () => Identity.randomBytes(32)
   const link = { key: random(), length: 1 }
   const invite = Invite.create({ key: random(), address: random(), link }).toString()
-  const joining = open(client.team, invite).catch((e) => e)
+  const joining = open(client.team, { invite }).catch((e) => e)
   await waitUntil(async () => ((await joinsOf(client)).length ? true : null))
   t.alike(await joinsOf(client), [invite])
   const id = hid.encode(Invite.parse(invite).key)
@@ -1457,7 +1462,7 @@ function nowhere(opts) {
 test('rpc: a join whose invite expires rejects EXPIRED over the bridge, and its row reads expired', async (t) => {
   const { client } = await openPair(t)
   const invite = nowhere({ ttl: 1500 })
-  t.is((await open(client.team, invite).catch((e) => e)).code, 'EXPIRED')
+  t.is((await open(client.team, { invite }).catch((e) => e)).code, 'EXPIRED')
   const id = hid.encode(Invite.parse(invite).key)
   t.is((await get(client.team, id)).data.state, 'expired')
 })
@@ -1466,11 +1471,11 @@ test('rpc: a cancel from a second device ends the join the UI waits on with CANC
   const { me, client, testnet } = await openPair(t)
   const other = await cero(await t.tmp(), spec, {
     bootstrap: testnet.bootstrap,
-    phrase: await cero.phrase(me)
+    phrase: await cero.reveal(me)
   })
   t.teardown(() => other.close().catch(() => {}), { order: 5 })
   const invite = nowhere()
-  const joining = open(client.team, invite).catch((e) => e)
+  const joining = open(client.team, { invite }).catch((e) => e)
   const id = hid.encode(Invite.parse(invite).key)
   await waitUntil(async () => (await get(other.team, id)).data?.state === 'asking')
   t.ok(await cero.cancel(other, invite), 'no join of its own, the second device cancels it')
@@ -1539,7 +1544,7 @@ test('rpc: a file with an empty type that another member wrote serves through th
   const room = await open(owner.team, { name: 'files' })
   const data = b4a.from('no type')
   const { data: file } = await put(room.files, { data, type: '' })
-  const mine = await open(client.team, await cero.invite(room))
+  const mine = await open(client.team, { invite: await cero.invite(room) })
   const row = await waitUntil(async () => (await get(mine.files, file.id)).data)
   const body = await waitUntil(async () => {
     const res = await fetch(row.url)
@@ -1570,7 +1575,7 @@ test('rpc: after a phrase restore, a new file url serves its bytes', async (t) =
   const other = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => other.close().catch(() => {}), { order: 4 })
 
-  await restore(client, await cero.phrase(other))
+  await cero.switch(client, { phrase: await cero.reveal(other) })
   t.is(client.id, other.id, 'the UI is the restored identity')
   const data = b4a.from('after-restore')
   const { data: file } = await put(client.files, { data, name: 'r.txt', type: 'text/plain' })
@@ -1658,18 +1663,18 @@ test('rpc: the UI turns the radio off and on, and reads it', async (t) => {
   const { client } = await openPair(t, { bluetooth: { on: true, backend: makeMockBluetooth() } })
   const radio = async () => (await get(client.status)).data.nearby
   t.is(await radio(), 'on')
-  await cero.nearby(client, false)
+  await cero.discover(client, false)
   t.is(await radio(), 'off')
-  await cero.nearby(client, true)
+  await cero.discover(client, true)
   t.is(await radio(), 'on')
-  await cero.nearby(client, false)
-  await t.exception(cero.nearby(client, 'yryinvite'), /INVALID/, 'an invite is not a mode')
-  await t.exception(cero.nearby(client, { on: true }), /INVALID/, 'nor an object')
-  await t.exception(cero.nearby(client, true, { topic: null }), /INVALID/, 'nor a null topic')
+  await cero.discover(client, false)
+  await t.exception(cero.discover(client, 'yryinvite'), /INVALID/, 'an invite is not a mode')
+  await t.exception(cero.discover(client, { on: true }), /INVALID/, 'nor an object')
+  await t.exception(cero.discover(client, true, { topic: null }), /INVALID/, 'nor a null topic')
   t.is(await radio(), 'off', 'and none turned the radio on')
-  await cero.nearby(client, false, { topic: 'hall-1' })
+  await cero.discover(client, false, { topic: 'hall-1' })
   t.is(await radio(), 'off', 'false with a topic stays off')
-  await cero.nearby(client, true, { topic: 'hall-1' })
+  await cero.discover(client, true, { topic: 'hall-1' })
   t.is(await radio(), 'on', 'true with a topic comes on')
 })
 
@@ -1761,7 +1766,7 @@ test('rpc: open by id refuses a handle of another type, as in process', async (t
   const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', '.build-rpc')
   t.teardown(() => rmSync(dir, { recursive: true, force: true }), { order: 10 })
   const notes = { notes: cero.t.collection({ text: cero.t.string }) }
-  await build(dir, cero.schema({ expo: notes, group: notes }), { extensions: [] })
+  await build(dir, { expo: notes, group: notes }, { extensions: [] })
   const { spec: two } = await import(pathToFileURL(join(dir, 'index.js')).href)
   const testnet = await makeTestnet(t)
   const [serverStream, clientStream] = pair()
@@ -1771,7 +1776,7 @@ test('rpc: open by id refuses a handle of another type, as in process', async (t
     bootstrap: testnet.bootstrap,
     extensions: []
   })
-  const client = await connect(clientStream, two)
+  const client = await ui.cero(clientStream, two)
   t.teardown(
     async () => {
       await cero.close(client).catch(() => {})
@@ -1791,14 +1796,17 @@ test('rpc: a client links the app to another identity by invite, the request id 
   t.teardown(() => other.close().catch(() => {}), { order: 4 })
 
   let code = null
-  const linking = link(client, await cero.invite(other), { onpairing: (id) => (code = id) })
+  const linking = cero.switch(client, {
+    invite: await cero.invite(other),
+    onpairing: (id) => (code = id)
+  })
   linking.catch(() => {})
   const request = await nextRequest(other)
   t.is(request.id, code, 'the same id on both screens')
   await cero.accept(other, request)
   await linking
   t.is(client.id, other.id, 'the UI is the linked identity')
-  await t.exception(cero.phrase(client), /no phrase on this device/, 'no phrase on a linked device')
+  await t.exception(cero.reveal(client), /no phrase on this device/, 'no phrase on a linked device')
   const { data: file } = await put(client.files, {
     data: b4a.from('linked'),
     name: 'l.txt',
@@ -1811,7 +1819,7 @@ test('rpc: a denied link rejects DENIED on the client', async (t) => {
   const { client, testnet } = await openPair(t)
   const other = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => other.close().catch(() => {}), { order: 4 })
-  const linking = link(client, await cero.invite(other))
+  const linking = cero.switch(client, { invite: await cero.invite(other) })
   await cero.deny(other, await nextRequest(other), 'not mine')
   await t.exception(linking, /DENIED/)
 })
@@ -1835,9 +1843,9 @@ test('rpc: send from a client reaches an inbox, signed by the worker identity', 
   t.teardown(() => other.close(), { order: 4 })
   const secret = Identity.randomBytes(32)
   const got = []
-  t.teardown(inbox(other, secret, (data, sender) => got.push({ data, sender })))
+  t.teardown(receive(other, secret, (data, sender) => got.push({ data, sender })))
 
-  await send(client, cero.address(secret), { kind: 'pass', unit: 5 })
+  await send(client, cero.derive(secret), { kind: 'pass', unit: 5 })
 
   await waitUntil(() => got.length > 0)
   t.alike(got[0].data, { kind: 'pass', unit: 5 })
@@ -1850,13 +1858,13 @@ test('rpc: send passes keep on to the worker', async (t) => {
   const post = me.device.mailbox.send.bind(me.device.mailbox)
   me.device.mailbox.send = (to, m, opts) => seen.push(opts.keep) && post(to, m, opts)
 
-  await send(client, cero.address(Identity.randomBytes(32)), 'x', { keep: false })
+  await send(client, cero.derive(Identity.randomBytes(32)), 'x', { keep: false })
   t.alike(seen, [false])
 })
 
 test("rpc: inbox is the worker's, INVALID on a client", async (t) => {
   const { client } = await openPair(t)
-  t.exception(() => inbox(client, Identity.randomBytes(32), () => {}), /INVALID/)
+  t.exception(() => receive(client, Identity.randomBytes(32), () => {}), /INVALID/)
 })
 
 // a host's room the UI's identity is in
@@ -1865,7 +1873,7 @@ async function hostedRoom(t) {
   const host = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => host.close().catch(() => {}), { order: 5 })
   const room = await open(host.team, { name: 'clinic' })
-  const joined = await open(client.team, await cero.invite(room))
+  const joined = await open(client.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(room.members, me.identity.id)).data)
   return { me, client, host, room, joined }
 }
@@ -1893,7 +1901,7 @@ test('rpc: status.owed reads in the UI as in the worker, true while its device w
   const other = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => other.close().catch(() => {}), { order: 5 })
   const room = await open(other.team, { name: 'keys' })
-  const mine = await open(client.team, await cero.invite(room))
+  const mine = await open(client.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(room.members)).data.length === 2 || null)
   t.is((await get(mine.status)).data.owed, false)
   const seen = []

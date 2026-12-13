@@ -1,3 +1,4 @@
+import { verify } from '../../../src/push/index.js'
 import test from 'brittle'
 import process from 'process'
 import b4a from 'b4a'
@@ -22,7 +23,7 @@ import { SharedContext } from '../../../src/contexts/shared.js'
 import { WAITS } from '../../../src/lib/constants.js'
 import { resume } from '../../../src/operators/join.js'
 import { sweep } from '../../../src/operators/asks.js'
-import { cero, schema, t as T } from '../../../src/index.js'
+import { cero, t as T } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
 import { DEFS } from '../../../src/build/internal.js'
 import {
@@ -34,9 +35,8 @@ import {
   rotate,
   accept,
   deny,
-  receive,
   watch,
-  after
+  hook
 } from '../../../src/operators/index.js'
 import { Response, STATUS_ACCEPTED } from '../../../../core/src/pairing/response.js'
 import { spec } from '../fixtures/spec/index.js'
@@ -66,7 +66,7 @@ async function hosted(t, name) {
   const room = await open(host.team, { name })
   const join = async (invite) => {
     const { me } = await ceroOpen(t, { testnet })
-    const joined = await open(me.team, invite)
+    const joined = await open(me.team, { invite })
     // a joiner's device seats itself: the host has the member once that claim reached it
     await waitUntil(async () => (await get(room.members, me.identity.id)).data)
     return { me, room: joined }
@@ -81,7 +81,7 @@ test('invite: a confirm invite waits for the app to accept', async (t) => {
   const invite = await cero.invite(room, { role: 'reader', confirm: true })
 
   const peer = await openHandle(t, { testnet })
-  const joining = open(peer.me.team, invite)
+  const joining = open(peer.me.team, { invite })
   const request = await nextRequest(room)
   t.alike(request.identity, peer.identity.publicKey, 'the room lists who is asking')
   t.is(request.role, 'reader', 'and the role they ask for, from the invite')
@@ -99,11 +99,11 @@ test('invite: made-up keys a reader sends a confirm join are not kept, the accep
   const host = await openHandle(t, { testnet })
   const room = await open(host.me.team, { name: 'gated' })
   const reader = await openHandle(t, { testnet })
-  const seen = await open(reader.me.team, await cero.invite(room, { role: 'reader' }))
+  const seen = await open(reader.me.team, { invite: await cero.invite(room, { role: 'reader' }) })
   const invite = await cero.invite(room, { confirm: true })
 
   const peer = await openHandle(t, { testnet })
-  const joining = open(peer.me.team, invite)
+  const joining = open(peer.me.team, { invite })
   // a reader sees where the reply goes
   const { reply } = await nextRequest(seen)
   const read = new Set()
@@ -281,7 +281,7 @@ test('open: a reader opens the room by id on a second device', async (t) => {
   t.teardown(() => room.close().catch(() => {}))
   await put(room.messages, { text: 'hi' })
   const a = await openHandle(t, { testnet })
-  const joined = await open(a.me.team, await cero.invite(room, { role: 'reader' }))
+  const joined = await open(a.me.team, { invite: await cero.invite(room, { role: 'reader' }) })
   t.teardown(() => joined.close().catch(() => {}))
   const b = await openHandle(t, { testnet, identity: a.identity, key: a.me.database.key })
   await b.me.database.bootstrap({ recovering: true })
@@ -300,7 +300,7 @@ test('open: an invited member opens the room by id on a second device and writes
   const room = await open(host.me.team, { name: 'clinic' })
   t.teardown(() => room.close().catch(() => {}))
   const a = await openHandle(t, { testnet })
-  const joined = await open(a.me.team, await cero.invite(room))
+  const joined = await open(a.me.team, { invite: await cero.invite(room) })
   t.teardown(() => joined.close().catch(() => {}))
   const b = await openHandle(t, { testnet, identity: a.identity, key: a.me.database.key })
   await b.me.database.bootstrap({ recovering: true })
@@ -373,7 +373,7 @@ test('join: a room past the budget of the network is joined at once, its invite 
   const invite = await cero.invite(rooms[10])
   const peer = await openHandle(t, { testnet })
   const start = Date.now()
-  await open(peer.me.team, invite)
+  await open(peer.me.team, { invite })
   const took = Date.now() - start
   t.ok(took < 10000, `joined in ${took} ms`)
 })
@@ -385,7 +385,7 @@ test('a room off the network hears a device that held it before at once: the dev
   const busy = await open(host.me.team, { name: 'busy' })
 
   const guest = await ceroOpen(t, { testnet })
-  const theirs = await open(guest.me.team, await cero.invite(quiet))
+  const theirs = await open(guest.me.team, { invite: await cero.invite(quiet) })
   const id = theirs.id
   await waitUntil(() => theirs.database.known.length === 1)
   await guest.me.close()
@@ -415,7 +415,7 @@ test('join: a second device reads asking, joining and in, and carries the join t
   a.me.shared.hold = async () => {
     throw new Error('stopped')
   }
-  const joining = open(a.me.team, invite).catch((e) => e)
+  const joining = open(a.me.team, { invite }).catch((e) => e)
   await waitUntil(() => states.includes('asking'))
   await accept(room, await nextRequest(room))
   t.is((await joining).message, 'stopped')
@@ -430,7 +430,7 @@ test('join: a second device reads asking, joining and in, and carries the join t
 
 test('join: a cancel from a second device ends the join on the first with CANCELLED, and its request goes from the room', async (t) => {
   const { room, invite, a, b, states } = await twins(t)
-  const joining = open(a.me.team, invite).catch((e) => e)
+  const joining = open(a.me.team, { invite }).catch((e) => e)
   await waitUntil(() => states.includes('asking'))
   await nextRequest(room)
   t.ok(await cero.cancel(b.me, invite), 'no join of its own, the second device cancels it')
@@ -443,7 +443,7 @@ test('join: a cancel from a second device ends the join on the first with CANCEL
 
 test('join: a cancel from a second device while the asking one is offline takes the request back once it is online, and its launch then deletes the row', async (t) => {
   const { room, invite, a, b, states } = await twins(t)
-  const joining = open(a.me.team, invite).catch((e) => e)
+  const joining = open(a.me.team, { invite }).catch((e) => e)
   const request = await nextRequest(room)
   // the second device read the ask before the first goes offline
   await waitUntil(() => states.includes('asking'))
@@ -464,13 +464,13 @@ test('join: a cancel from a second device while the asking one is offline takes 
 test('join: a cancel from a second device that then asks under another invite, while the asking one is offline, takes the first request back once it is online', async (t) => {
   const { room, invite, a, b, states } = await twins(t)
   const second = await cero.invite(room, { confirm: true })
-  const joining = open(a.me.team, invite).catch((e) => e)
+  const joining = open(a.me.team, { invite }).catch((e) => e)
   const request = await nextRequest(room)
   // the second device read the ask before the first goes offline
   await waitUntil(() => states.includes('asking'))
   await cero.suspend(a.me)
   t.ok(await cero.cancel(b.me, invite))
-  open(b.me.team, second).catch(() => {})
+  open(b.me.team, { invite: second }).catch(() => {})
   await nextRequest(room, request)
   await cero.resume(a.me)
   await waitUntil(async () => (await get(a.me.team, room.id)).data?.invite === second)
@@ -484,7 +484,7 @@ test('join: a cancel from a second device that then asks under another invite, w
 
 test('join: a cancelled row the app deletes on a second device, while the asking one is offline, still takes the request back once it is online', async (t) => {
   const { room, invite, a, b, states } = await twins(t)
-  const joining = open(a.me.team, invite).catch((e) => e)
+  const joining = open(a.me.team, { invite }).catch((e) => e)
   const request = await nextRequest(room)
   // the second device read the ask before the first goes offline
   await waitUntil(() => states.includes('asking'))
@@ -501,14 +501,14 @@ test('join: a cancelled row the app deletes on a second device, while the asking
 
 test('join: a cancelled row a second device deletes and asks again under the same invite, while the asking one is offline, takes the first request back once it is online', async (t) => {
   const { room, invite, a, b, states } = await twins(t)
-  const joining = open(a.me.team, invite).catch((e) => e)
+  const joining = open(a.me.team, { invite }).catch((e) => e)
   const request = await nextRequest(room)
   // the second device read the ask before the first goes offline
   await waitUntil(() => states.includes('asking'))
   await cero.suspend(a.me)
   t.ok(await cero.cancel(b.me, invite))
   await del(b.me.team, room.id)
-  open(b.me.team, invite).catch(() => {})
+  open(b.me.team, { invite }).catch(() => {})
   const latest = await nextRequest(room, request)
   await cero.resume(a.me)
   const ended = await Promise.race([joining, new Promise((r) => setTimeout(r, 10000, null))])
@@ -525,9 +525,9 @@ test('join: a cancelled row a second device deletes and asks again under the sam
 test('join: a cancel under the invite a device asked with, once a second device asked again under another, ends the ask that stands', async (t) => {
   const { room, invite, a, b } = await twins(t)
   const second = await cero.invite(room, { confirm: true })
-  const first = open(a.me.team, invite).catch((e) => e)
+  const first = open(a.me.team, { invite }).catch((e) => e)
   const request = await nextRequest(room)
-  open(b.me.team, second).catch(() => {})
+  open(b.me.team, { invite: second }).catch(() => {})
   const latest = await nextRequest(room, request)
   t.is((await first).code, 'CANCELLED', 'the first ask is taken back')
   t.ok(await cero.cancel(a.me, invite), 'a join was asking')
@@ -546,7 +546,7 @@ test('join: a cancel the join beats once it read the row asking cancels nothing,
   const room = await open(host.me.team, { name: 'clinic' })
   const invite = await cero.invite(room, { confirm: true })
   const { me } = await ceroOpen(t, { testnet })
-  const joining = open(me.team, invite).catch((e) => e)
+  const joining = open(me.team, { invite }).catch((e) => e)
   const request = await nextRequest(room)
   const read = me.database.get
   let asking = null
@@ -580,7 +580,7 @@ test('join: a cancel ends a join let in whose room is no longer reached', async 
       return enter(...args)
     }
   })
-  const joining = open(me.team, invite).catch((e) => e)
+  const joining = open(me.team, { invite }).catch((e) => e)
   await entering
   t.is((await get(me.team, room.id)).data.state, 'joining', 'let in, not seated')
   t.is(await cero.cancel(me, invite), true, 'cancelled')
@@ -606,7 +606,7 @@ test('join: a cancel from her other device ends a join let in on this one whose 
       return enter(...args)
     }
   })
-  const joining = open(a.me.team, invite).catch((e) => e)
+  const joining = open(a.me.team, { invite }).catch((e) => e)
   await entering
   await waitUntil(async () => (await get(b.me.team, room.id)).data?.state === 'joining')
   t.is(await cero.cancel(b.me, invite), true, 'cancelled there')
@@ -622,7 +622,7 @@ test('join: a cancel as the app closes reaches onerror with nothing', async (t) 
   const invite = await cero.invite(room, { confirm: true })
   const errors = []
   const { me } = await ceroOpen(t, { testnet, onerror: (err) => errors.push(err) })
-  const joining = open(me.team, invite).catch((e) => e)
+  const joining = open(me.team, { invite }).catch((e) => e)
   await nextRequest(room)
   const { storage: local } = me.device
   const read = local.del
@@ -677,11 +677,11 @@ test('join: a member opens the room with each new invite at once, asks nothing a
   const host = await openHandle(t, { testnet })
   const room = await open(host.me.team, { name: 'clinic' })
   const { me } = await ceroOpen(t, { testnet })
-  const joined = await open(me.team, await cero.invite(room))
+  const joined = await open(me.team, { invite: await cero.invite(room) })
   t.teardown(() => joined.close().catch(() => {}))
   for (const opts of [{}, { confirm: true }, { reuse: true }]) {
     const code = await cero.invite(room, opts)
-    const again = await open(me.team, code)
+    const again = await open(me.team, { invite: code })
     t.is(again, joined, `the same room, ${JSON.stringify(opts)}`)
   }
   t.is((await get(room.invites)).data.length, 3, 'none of the three is spent')
@@ -706,9 +706,9 @@ test('join: a second invite asked while the first join enters waits on it, and e
     await gate
     return enter.apply(this, args)
   }
-  const a = open(me.team, first)
+  const a = open(me.team, { invite: first })
   await waitUntil(() => entered === 1)
-  const b = open(me.team, second)
+  const b = open(me.team, { invite: second })
   // each open waits on a join task of its own
   await waitUntil(() => me.device.tasks._running.size === 2)
   release()
@@ -747,9 +747,9 @@ test('join: an invite asked once the older one heard its reply waits on it, and 
     entered++
     return enter.apply(this, args)
   }
-  const a = open(me.team, first)
+  const a = open(me.team, { invite: first })
   await waitUntil(() => replied)
-  const b = open(me.team, second)
+  const b = open(me.team, { invite: second })
   await waitUntil(() => me.device.tasks._running.size === 2)
   release()
   const [x, y] = await Promise.all([a, b])
@@ -760,7 +760,7 @@ test('join: an invite asked once the older one heard its reply waits on it, and 
 
 test('join: a cancel takes the request back from the room, and an approve after it lets nobody in', async (t) => {
   const { room, invite, a } = await twins(t)
-  const joining = open(a.me.team, invite).catch((e) => e)
+  const joining = open(a.me.team, { invite }).catch((e) => e)
   const request = await nextRequest(room)
   t.ok(await cero.cancel(a.me, invite))
   t.is((await joining).code, 'CANCELLED')
@@ -773,7 +773,11 @@ test('join: a cancel takes the request back from the room, and an approve after 
     'cancelled',
     'its row reads cancelled to a launch'
   )
-  t.is((await open(a.me.team, invite).catch((e) => e))?.code, 'CANCELLED', 'and refuses its invite')
+  t.is(
+    (await open(a.me.team, { invite }).catch((e) => e))?.code,
+    'CANCELLED',
+    'and refuses its invite'
+  )
 })
 
 test('join: an open that timed out completes later, and its row reaches in', async (t) => {
@@ -791,7 +795,7 @@ test('join: an app closed at asking and launched again completes the join', asyn
   const room = await open(host.me.team, { name: 'clinic' })
   const invite = await cero.invite(room, { confirm: true })
   const { me, dir } = await ceroOpen(t, { testnet })
-  const joining = open(me.team, invite).catch((e) => e)
+  const joining = open(me.team, { invite }).catch((e) => e)
   const request = await nextRequest(room)
   await me.close()
   t.is((await joining).code, 'CLOSED')
@@ -799,7 +803,7 @@ test('join: an app closed at asking and launched again completes the join', asyn
   const again = await cero(dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
   await waitUntil(async () => (await get(again.team, room.id)).data?.state === 'in')
-  const joined = await open(again.team, invite)
+  const joined = await open(again.team, { invite })
   t.is(joined.id, room.id, 'the launch carried it in')
 })
 
@@ -896,7 +900,7 @@ test('Handle: files rotate with the room — cross-member reads, epoch cutoff, l
   // the room's key (registering them under the root key serves garbage)
   const m = await openHandle(t, { testnet })
   await m.me.database.bootstrap({ name: 'member-root' })
-  const member = await open(m.me.team, await cero.invite(room))
+  const member = await open(m.me.team, { invite: await cero.invite(room) })
   t.teardown(() => member.close().catch(() => {}))
   await waitForConnection(m.net)
 
@@ -948,7 +952,7 @@ test('Handle: rotation works on nested child rooms — remove, late join, reopen
   const joinAsRoot = async () => {
     const peer = await openHandle(t, { testnet })
     await peer.me.database.bootstrap({ name: 'peer-root' })
-    const child = await open(peer.me.team, await cero.invite(room))
+    const child = await open(peer.me.team, { invite: await cero.invite(room) })
     t.teardown(() => child.close().catch(() => {}))
     return { ...peer, room: child }
   }
@@ -1028,7 +1032,7 @@ async function nestedRoom(t, testnet) {
   const joinAsRoot = async () => {
     const peer = await openHandle(t, { testnet })
     await peer.me.database.bootstrap({ name: 'peer-root' })
-    const child = await open(peer.me.team, await cero.invite(room))
+    const child = await open(peer.me.team, { invite: await cero.invite(room) })
     t.teardown(() => child.close().catch(() => {}))
     return { ...peer, room: child }
   }
@@ -1205,7 +1209,7 @@ test('Handle: subscriptions are rotation-transparent — watch, hooks, removed s
   t.teardown(() => changeStream.destroy())
 
   const hookRows = []
-  const offAfter = after(room.messages, ({ row }) => hookRows.push(row.text))
+  const offAfter = hook(room.messages, { after: ({ row }) => hookRows.push(row.text) })
   t.teardown(offAfter)
 
   const removedSeen = []
@@ -1313,7 +1317,11 @@ test('Handle: removal fires unwritable on the victim and apply on observers', as
   t.teardown(off)
   let afterFired = false
   t.teardown(
-    after(observer.room.members, () => (afterFired = true), { signal: observer.me.signal })
+    hook(
+      observer.room.members,
+      { after: () => (afterFired = true) },
+      { signal: observer.me.signal }
+    )
   )
 
   await del(room.members, victim.identity.id)
@@ -1356,7 +1364,7 @@ test('Handle: a re-invited removed member reads the gap era (documented semantic
   // dead membership, discards the revoked session, runs a real pairing, and
   // the join delivers every epoch secret — the re-admitted member reads the
   // era they were excluded from, by design
-  const bob2 = await open(bob.me.team, await cero.invite(room))
+  const bob2 = await open(bob.me.team, { invite: await cero.invite(room) })
   t.teardown(() => bob2.close().catch(() => {}))
   await waitUntil(async () => {
     const { data } = await get(bob2.messages)
@@ -1376,7 +1384,7 @@ test('Handle: an invite minted before a rotation still works after it', async (t
 
   const peer = await openHandle(t, { testnet })
   await peer.me.database.bootstrap({ name: 'late' })
-  const joined = await open(peer.me.team, invite) // redeemed at epoch 1
+  const joined = await open(peer.me.team, { invite }) // redeemed at epoch 1
   t.teardown(() => joined.close().catch(() => {}))
   await waitForConnection(a.net)
 
@@ -1791,7 +1799,7 @@ test('files: reading its own files adds nothing to the root registry', async (t)
 test('files: a first file put in a tx leaves the file server as its room closes', async (t) => {
   const { me } = await openHandle(t, { opts: { maxIdleOpen: 0 } })
   const room = await open(me.team, { name: 'T' })
-  const { url } = await cero.tx(
+  const { url } = await cero.transact(
     room,
     async (tx) => (await put(tx.files, { data: b4a.from('x'), type: 'text/plain' })).data
   )
@@ -1884,7 +1892,7 @@ test('Handle: an invite to a room this device is in opens it from its one row, n
     if (name === 'handles') reads.push(query)
     return read(name, query)
   }
-  const again = await open(me.team, invite)
+  const again = await open(me.team, { invite })
   t.is(again.id, room.id, 'the room it is in')
   t.ok(reads.includes(room.id), 'its row read by id')
   t.alike(
@@ -2152,7 +2160,7 @@ test('devices: a room below the version that brings revoke is told nothing, and 
 
 test('devices: a root update tells the rooms a device has open', async (t) => {
   const a = await ceroOpen(t)
-  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.phrase(a.me) })
+  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.reveal(a.me) })
   const phone = await linkTo(t, a)
   await seats(b.me, 3)
   const room = await open(b.me.team, { name: 'lab' })
@@ -2244,7 +2252,7 @@ test('devices: a room only the removed device and a closed one had opened is tol
 test('devices: two devices of the identity that tell a room at once leave the same row', async (t) => {
   const a = await ceroOpen(t)
   const room = await open(a.me.team, { name: 'clinic' })
-  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.phrase(a.me) })
+  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.reveal(a.me) })
   const mine = await open(b.me.team, { id: room.id })
   await waitUntil(() => mine.database.writable)
   const phone = await linkTo(t, a)
@@ -2266,7 +2274,7 @@ test('devices: two devices of the identity that tell a room at once leave the sa
 test('devices: two devices of the identity that tell a room at the same moment rotate it at most twice, and both read on', async (t) => {
   const a = await ceroOpen(t)
   const room = await open(a.me.team, { name: 'clinic' })
-  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.phrase(a.me) })
+  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.reveal(a.me) })
   const mine = await open(b.me.team, { id: room.id })
   await waitUntil(() => mine.database.writable)
   const phone = await linkTo(t, a)
@@ -2830,10 +2838,10 @@ const builds = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', '
 process.on('exit', () => rmSync(builds, { recursive: true, force: true }))
 
 test('Handle: a store written before the index of the handles by type lists its rooms by type', async (t) => {
-  const sch = schema({
+  const sch = {
     room: { notes: T.collection({ text: T.string }) },
     club: { notes: T.collection({ text: T.string }) }
-  })
+  }
   // the spec as a release with no such index built it
   const shipped = async (dir) => {
     rmSync(dir, { recursive: true, force: true })
@@ -2907,7 +2915,7 @@ test('handles: a join denied after its keys arrived keeps no key on its row and 
       extra: b4a.from('messages')
     })
   )
-  t.is(await receive(me, payload), null, 'a push about it is not verified')
+  t.is(await verify(me, payload), null, 'a push about it is not verified')
 })
 
 test('handles: a topics row is kept for a handle in or joining, and dropped once it leaves', async (t) => {
@@ -2929,7 +2937,7 @@ async function seatedTwins(t) {
   const a = await openHandle(t, { testnet })
   const b = await openHandle(t, { testnet, identity: a.identity, key: a.me.database.key })
   await b.me.database.bootstrap({ recovering: true })
-  const onA = await open(a.me.team, invite)
+  const onA = await open(a.me.team, { invite })
   await waitUntil(async () => (await get(b.me.team, room.id)).data?.encryptionKey)
   const onB = await open(b.me.team, { id: room.id })
   t.teardown(() => onB.close().catch(() => {}))
@@ -2969,7 +2977,7 @@ test('leave: with someone else in the room, the row waits for a device to hold t
   const { me: host, testnet } = await ceroOpen(t)
   const room = await open(host.team, { name: 'clinic' })
   const { me } = await ceroOpen(t, { testnet })
-  const joined = await open(me.team, await cero.invite(room))
+  const joined = await open(me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(room.members, me.identity.id)).data)
   await host.close()
   const held = joined.database.waitHeld.bind(joined.database)
@@ -2988,7 +2996,7 @@ test('leave: someone accepted who has yet to take her seat may still hold the le
   const { me, testnet } = await ceroOpen(t)
   const room = await open(me.team, { name: 'gated' })
   const peer = await ceroOpen(t, { testnet })
-  open(peer.me.team, await cero.invite(room, { confirm: true })).catch(() => {})
+  open(peer.me.team, { invite: await cero.invite(room, { confirm: true }) }).catch(() => {})
   const request = await nextRequest(room)
   await peer.me.close()
   await accept(room, request)
@@ -3011,7 +3019,7 @@ test('leave: a leaving nobody held is given up at a launch once it is over 2 day
   const rooms = []
   for (const days of [1, 3]) {
     const room = await open(host.team, { name: `clinic ${days}` })
-    const joined = await open(me.team, await cero.invite(room))
+    const joined = await open(me.team, { invite: await cero.invite(room) })
     await waitUntil(async () => (await get(room.members, me.identity.id)).data)
     rooms.push({ id: room.id, joined, days })
   }
@@ -3053,7 +3061,7 @@ test('leave: an app closed while leaving goes on at the next launch', async (t) 
   const { me: host, testnet } = await ceroOpen(t)
   const room = await open(host.team, { name: 'clinic' })
   const { me, dir } = await ceroOpen(t, { testnet })
-  const joined = await open(me.team, await cero.invite(room))
+  const joined = await open(me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(room.members, me.identity.id)).data)
   // the rest of the leave is held: nobody holds her removal while this app runs
   joined.database.waitHeld = () => new Promise(() => {})
@@ -3089,7 +3097,7 @@ test('removed: a device removed from a room opens it with a new invite: the open
   // its row, not the flag: the flag drops as the removal applies, before the view the open reads holds it
   await waitUntil(async () => !(await onB.database.get('devices', seat)).data || null)
 
-  const err = await open(b.me.team, await cero.invite(room)).catch((e) => e)
+  const err = await open(b.me.team, { invite: await cero.invite(room) }).catch((e) => e)
   t.is(err?.code, 'DENIED', 'the open is refused')
   t.is(err?.reason, 'removed')
   t.is((await get(a.me.team, room.id)).data.state, 'in', 'the row stays in on her other device')
@@ -3112,7 +3120,7 @@ test('leave: a room left is joined again with a new invite, and a row at removed
   await waitUntil(async () => !(await get(a.me.team, room.id)).data)
   // a code minted after she left, as the room holds it, brings her back
   await waitUntil(async () => !(await get(room.members, a.identity.id)).data)
-  const back = await open(a.me.team, await cero.invite(room))
+  const back = await open(a.me.team, { invite: await cero.invite(room) })
   t.teardown(() => back.close().catch(() => {}))
   t.is((await get(a.me.team, room.id)).data.state, 'in', 'in again')
   await waitUntil(async () => (await get(room.members, a.identity.id)).data)
@@ -3148,7 +3156,7 @@ test('devices: a room where the identity only reads is told by a device of hers 
   const errors = []
   const b = await ceroOpen(t, { testnet: a.testnet })
   const phone = await linkTo(t, b, { onerror: (err) => errors.push(err) })
-  const seen = await open(b.me.team, await cero.invite(room, { role: 'reader' }))
+  const seen = await open(b.me.team, { invite: await cero.invite(room, { role: 'reader' }) })
   await waitUntil(() => sits(room, b))
   const theirs = await open(phone.me.team, { id: seen.id })
   await waitUntil(async () => (await get(theirs.messages)).data.length === 1)
@@ -3171,7 +3179,7 @@ test('devices: a room where the identity only reads is told by the device of her
   const a = await ceroOpen(t)
   const room = await open(a.me.team, { name: 'clinic' })
   const b = await ceroOpen(t, { testnet: a.testnet })
-  const seen = await open(b.me.team, await cero.invite(room, { role: 'reader' }))
+  const seen = await open(b.me.team, { invite: await cero.invite(room, { role: 'reader' }) })
   const phone = await linkTo(t, b)
   await seats(b.me, 2)
 
@@ -3194,7 +3202,7 @@ test('devices: a room the identity reads only from the removed device is told by
   const phone = await linkTo(t, laptop)
   await seats(laptop.me, 2)
   await laptop.me.close()
-  const seen = await open(phone.me.team, await cero.invite(news, { role: 'reader' }))
+  const seen = await open(phone.me.team, { invite: await cero.invite(news, { role: 'reader' }) })
   await waitUntil(() => sits(news, phone))
   const me = await relaunch(t, laptop)
   const row = () => me.database.get('handles', seen.id).then((res) => res.data)
@@ -3223,7 +3231,7 @@ test('devices: a room the identity only reads, told by a pass as its host drops 
   const phone = await linkTo(t, laptop)
   await seats(laptop.me, 2)
   await laptop.me.close()
-  const seen = await open(phone.me.team, await cero.invite(news, { role: 'reader' }))
+  const seen = await open(phone.me.team, { invite: await cero.invite(news, { role: 'reader' }) })
   await waitUntil(() => sits(news, phone))
   const me = await relaunch(t, laptop)
   await waitUntil(async () => (await me.database.get('handles', seen.id)).data?.state === 'in')
@@ -3274,7 +3282,7 @@ test('devices: a room the identity only reads, told by a pass that only the remo
   const phone = await linkTo(t, laptop)
   await seats(laptop.me, 2)
   await laptop.me.close()
-  const seen = await open(phone.me.team, await cero.invite(news, { role: 'reader' }))
+  const seen = await open(phone.me.team, { invite: await cero.invite(news, { role: 'reader' }) })
   await waitUntil(() => sits(news, phone))
   const me = await relaunch(t, laptop)
   await waitUntil(async () => (await me.database.get('handles', seen.id)).data?.state === 'in')
@@ -3316,7 +3324,7 @@ test('devices: a room the identity only reads, open as its host and the removed 
   const phone = await linkTo(t, laptop)
   await seats(laptop.me, 2)
   await laptop.me.close()
-  const seen = await open(phone.me.team, await cero.invite(news, { role: 'reader' }))
+  const seen = await open(phone.me.team, { invite: await cero.invite(news, { role: 'reader' }) })
   await waitUntil(() => sits(news, phone))
   const me = await relaunch(t, laptop)
   await waitUntil(async () => (await me.database.get('handles', seen.id)).data?.state === 'in')
@@ -3361,7 +3369,7 @@ test('devices: a room whose view shows no device yet is not taken for one only t
   const phone = await linkTo(t, laptop)
   await seats(laptop.me, 2)
   await laptop.me.close()
-  const seen = await open(phone.me.team, await cero.invite(news, { role: 'reader' }))
+  const seen = await open(phone.me.team, { invite: await cero.invite(news, { role: 'reader' }) })
   await waitUntil(() => sits(news, phone))
   const me = await relaunch(t, laptop)
   await waitUntil(async () => (await me.database.get('handles', seen.id)).data?.state === 'in')
@@ -3402,7 +3410,7 @@ test('devices: a room no peer holds the telling of stays untold, and the next pa
   const phone = await linkTo(t, laptop)
   await seats(laptop.me, 2)
   await laptop.me.close()
-  const seen = await open(phone.me.team, await cero.invite(news, { role: 'reader' }))
+  const seen = await open(phone.me.team, { invite: await cero.invite(news, { role: 'reader' }) })
   await waitUntil(() => sits(news, phone))
   const me = await relaunch(t, laptop)
   await waitUntil(async () => (await me.database.get('handles', seen.id)).data?.state === 'in')
@@ -3482,7 +3490,7 @@ test('devices: a room below the version that brings revoke, where the identity o
   const linking = launch({ invite: await cero.invite(b.me) })
   await cero.accept(b.me, await asked(b.me))
   const phone = await linking
-  const seen = await open(b.me.team, await cero.invite(room, { role: 'reader' }))
+  const seen = await open(b.me.team, { invite: await cero.invite(room, { role: 'reader' }) })
   await waitUntil(() => sits(room, b))
   const theirs = await open(phone.me.team, { id: seen.id })
   await waitUntil(() => theirs.database.opened)
@@ -3522,7 +3530,7 @@ test('devices: a room that stays below the version that brings revoke is not ope
   const linking = launch({ invite: await cero.invite(b.me) })
   await cero.accept(b.me, await asked(b.me))
   const phone = await linking
-  const seen = await open(b.me.team, await cero.invite(room, { role: 'reader' }))
+  const seen = await open(b.me.team, { invite: await cero.invite(room, { role: 'reader' }) })
   await waitUntil(() => sits(room, b))
   const theirs = await open(phone.me.team, { id: seen.id })
   await waitUntil(() => theirs.database.opened)
@@ -3759,7 +3767,7 @@ test('devices: a launch with nothing changed since its rooms were told reads no 
 test('devices: a room this device holds no writer in is opened by its pass, which seats it there, and not again at the next pass', async (t) => {
   const a = await ceroOpen(t)
   const room = await open(a.me.team, { name: 'clinic' })
-  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.phrase(a.me) })
+  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.reveal(a.me) })
   const phone = await linkTo(t, a)
   await seats(b.me, 3)
   await waitUntil(async () => (await b.me.database.get('handles', room.id)).data)
@@ -3785,7 +3793,7 @@ test('devices: a room this device holds no writer in is opened by its pass, whic
 
 test('devices: a rename after a removal was told opens no room this device holds no writer in', async (t) => {
   const a = await ceroOpen(t)
-  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.phrase(a.me) })
+  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.reveal(a.me) })
   const phone = await linkTo(t, a)
   await seats(b.me, 3)
   await del(a.me.devices, phone.me.device.id)
@@ -3959,7 +3967,7 @@ test('profile: a rename reaches the member row of a room closed on this device, 
   await set(a.me.profile, { name: 'alice' })
   const room = await open(a.me.team, { name: 'clinic' })
   const { me: b } = await ceroOpen(t, { testnet: a.testnet })
-  const theirs = await open(b.team, await cero.invite(room, { role: 'member' }))
+  const theirs = await open(b.team, { invite: await cero.invite(room, { role: 'member' }) })
   const named = (want) =>
     waitUntil(async () => (await get(theirs.members, a.me.identity.id)).data?.name === want)
   await named('alice')
@@ -4003,7 +4011,7 @@ test('join: a cancel made just before the app closes takes the request back afte
   const room = await open(host.me.team, { name: 'clinic' })
   const invite = await cero.invite(room, { confirm: true })
   const { me, dir } = await ceroOpen(t, { testnet })
-  const joining = open(me.team, invite).catch((e) => e)
+  const joining = open(me.team, { invite }).catch((e) => e)
   const request = await nextRequest(room)
   await cero.suspend(host.me)
   t.ok(await cero.cancel(me, invite))
@@ -4029,7 +4037,7 @@ test('join: asked again under another invite before the room holds a cancel, a l
   const first = await cero.invite(room, { confirm: true })
   const second = await cero.invite(room, { confirm: true })
   const { me, dir } = await ceroOpen(t, { testnet })
-  const joining = open(me.team, first).catch((e) => e)
+  const joining = open(me.team, { invite: first }).catch((e) => e)
   await nextRequest(room)
   // no peer takes the cancel while the app runs
   const { cancel } = Pairing
@@ -4037,7 +4045,7 @@ test('join: asked again under another invite before the room holds a cancel, a l
   t.teardown(() => void (Pairing.cancel = cancel))
   t.ok(await cero.cancel(me, first))
   t.is((await joining).code, 'CANCELLED')
-  open(me.team, second).catch(() => {})
+  open(me.team, { invite: second }).catch(() => {})
   // the join under way keeps its writer and its invite on its row in the device's joins
   const asked = async (root) => (await root.device.storage.get('joins', room.id)).data
   await waitUntil(async () => (await asked(me))?.invite === second)

@@ -13,6 +13,6 @@
  * @param {{ topic?: string }} [opts]
  * @returns {Promise<void>}
  */
-export async function nearby(ctx, on, opts) {
+export async function discover(ctx, on, opts) {
   return ctx.entry.me.device.nearby(on, opts)
 }

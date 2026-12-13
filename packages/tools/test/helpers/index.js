@@ -3,7 +3,7 @@ import process from 'process'
 import { join, dirname } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { promises as fs, rmSync } from 'fs'
-import { cero, schema, t } from '@cero-base/cero'
+import { cero, t } from '@cero-base/cero'
 import { build } from '@cero-base/cero/build'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -12,11 +12,11 @@ process.on('exit', () => rmSync(buildRoot, { recursive: true, force: true }))
 
 // `t` here is the cero schema DSL; inside the helpers it is shadowed by the
 // brittle test object passed as the first arg (same pattern as cero's tests).
-export const appSchema = schema({
+export const appSchema = {
   profile: t.single({ name: t.string, avatar: t.string }),
   messages: t.collection({ text: t.string }),
   room: { messages: t.collection({ text: t.string }) }
-})
+}
 
 export async function makeTestnet(t, size = 3) {
   const net = await createTestnet(size)

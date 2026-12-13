@@ -8,7 +8,17 @@ import { Readable } from 'streamx'
 import b4a from 'b4a'
 
 import { Context } from '../../../src/contexts/context.js'
-import { put, set, get, del, watch, call, open, send, inbox } from '../../../src/operators/index.js'
+import {
+  put,
+  set,
+  get,
+  del,
+  watch,
+  call,
+  open,
+  send,
+  receive
+} from '../../../src/operators/index.js'
 import { onAbort } from '@cero-base/core/utils'
 import { cero } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
@@ -193,7 +203,7 @@ test('get: rooms list in the order they were added', async (t) => {
 async function twoTypes(t) {
   const dir = join(buildRoot, 'two-types')
   const notes = { notes: cero.t.collection({ text: cero.t.string }) }
-  await build(dir, cero.schema({ expo: notes, group: notes }), { extensions: [] })
+  await build(dir, { expo: notes, group: notes }, { extensions: [] })
   const { spec: two } = await import(pathToFileURL(join(dir, 'index.js')).href)
   const testnet = await makeTestnet(t)
   const me = await cero(await t.tmp(), two, { bootstrap: testnet.bootstrap, extensions: [] })
@@ -265,7 +275,7 @@ test('open: an argument it does not know is INVALID, never a new handle', async 
   }
   t.is((await get(me.team)).data.length, 0, 'nothing was created')
   t.ok((await open(me.team, { name: 'real' })).id, '{ name } creates')
-  t.ok((await open(me.team)).id, 'no argument creates too')
+  t.ok((await open(me.team, { name: null })).id, 'a null name creates an unnamed handle')
   t.is((await get(me.team)).data.length, 2)
 })
 
@@ -286,32 +296,32 @@ async function mailPair(t) {
   const { me: a, testnet, dir: dirA } = await ceroOpen(t)
   const { me: b, dir: dirB } = await ceroOpen(t, { testnet })
   const secret = Identity.randomBytes(32)
-  return { a, b, secret, address: cero.address(secret), testnet, dir: { a: dirA, b: dirB } }
+  return { a, b, secret, address: cero.derive(secret), testnet, dir: { a: dirA, b: dirB } }
 }
 
 function holds(me, key) {
   return me.device.network.store.storage.hasCore(crypto.discoveryKey(key))
 }
 
-test('cero.address: one secret, one address, as a string', (t) => {
+test('cero.derive: one secret, one address, as a string', (t) => {
   const secret = Identity.randomBytes(32)
-  t.is(typeof cero.address(secret), 'string')
-  t.is(cero.address(secret), cero.address(secret))
-  t.is(cero.address(secret), hid.encode(Mailbox.getAddress(secret)))
-  t.not(cero.address(Identity.randomBytes(32)), cero.address(secret))
+  t.is(typeof cero.derive(secret), 'string')
+  t.is(cero.derive(secret), cero.derive(secret))
+  t.is(cero.derive(secret), hid.encode(Mailbox.getAddress(secret)))
+  t.not(cero.derive(Identity.randomBytes(32)), cero.derive(secret))
 })
 
-test("inbox: a handler that throws reaches the app's onerror", async (t) => {
+test("receive: a handler that throws reaches the app's onerror", async (t) => {
   const { me: a, testnet } = await ceroOpen(t)
   const errors = []
   const { me: b } = await ceroOpen(t, { testnet, onerror: (err) => errors.push(err.message) })
   const secret = Identity.randomBytes(32)
-  const stop = inbox(b, secret, () => {
+  const stop = receive(b, secret, () => {
     throw new Error('handler broke')
   })
   t.teardown(stop)
 
-  await send(a, cero.address(secret), { kind: 'pass' })
+  await send(a, cero.derive(secret), { kind: 'pass' })
   await waitUntil(() => errors.length > 0, 10000).catch(() => {})
   t.alike(errors, ['handler broke'])
 })
@@ -319,7 +329,7 @@ test("inbox: a handler that throws reaches the app's onerror", async (t) => {
 test('send → inbox: any value arrives with its verified sender', async (t) => {
   const { a, b, secret, address } = await mailPair(t)
   const got = []
-  const stop = inbox(b, secret, (data, sender) => got.push({ data, sender }))
+  const stop = receive(b, secret, (data, sender) => got.push({ data, sender }))
   t.teardown(stop)
 
   await send(a, address, { kind: 'pass', unit: 5, at: [1, 2] })
@@ -344,10 +354,10 @@ test('seal: a message carries an id of its own, under the signature', async (t) 
   t.is(unseal(to, swapped), null, 'an id swapped under the proof is dropped')
 })
 
-test('inbox: a message signed for another address is dropped', async (t) => {
+test('receive: a message signed for another address is dropped', async (t) => {
   const { a, b, secret, address } = await mailPair(t)
   const got = []
-  t.teardown(inbox(b, secret, (data) => got.push(data)))
+  t.teardown(receive(b, secret, (data) => got.push(data)))
 
   // a valid envelope, but sealed for somewhere else and redirected here
   const elsewhere = Mailbox.getAddress(Identity.randomBytes(32))
@@ -358,10 +368,10 @@ test('inbox: a message signed for another address is dropped', async (t) => {
   t.alike(got, ['meant'])
 })
 
-test('inbox: bytes that are no envelope are dropped', async (t) => {
+test('receive: bytes that are no envelope are dropped', async (t) => {
   const { a, b, secret, address } = await mailPair(t)
   const got = []
-  t.teardown(inbox(b, secret, (data) => got.push(data)))
+  t.teardown(receive(b, secret, (data) => got.push(data)))
 
   await a.device.mailbox.send(hid.decode(address), b4a.from('not an envelope'))
   await send(a, address, 'signed')
@@ -372,10 +382,10 @@ test('inbox: bytes that are no envelope are dropped', async (t) => {
   t.pass('nothing kept to hand over again')
 })
 
-test('inbox: a message that is no envelope leaves no core behind', async (t) => {
+test('receive: a message that is no envelope leaves no core behind', async (t) => {
   const { a, b, secret, address } = await mailPair(t)
   const got = []
-  t.teardown(inbox(b, secret, (data) => got.push(data)))
+  t.teardown(receive(b, secret, (data) => got.push(data)))
 
   await a.device.mailbox.send(hid.decode(address), b4a.from('not an envelope'))
   const [{ name }] = await a.device.mailbox.outbox.list()
@@ -390,10 +400,10 @@ test('inbox: a message that is no envelope leaves no core behind', async (t) => 
   t.alike(got, [], 'nothing handed over')
 })
 
-test('inbox: a tampered message is dropped', async (t) => {
+test('receive: a tampered message is dropped', async (t) => {
   const { a, b, secret, address } = await mailPair(t)
   const got = []
-  t.teardown(inbox(b, secret, (data) => got.push(data)))
+  t.teardown(receive(b, secret, (data) => got.push(data)))
 
   // the same proof over different data
   const to = hid.decode(address)
@@ -406,14 +416,14 @@ test('inbox: a tampered message is dropped', async (t) => {
   t.alike(got, ['intact'])
 })
 
-test('inbox: what was sent while nobody listened arrives once it starts', async (t) => {
+test('receive: what was sent while nobody listened arrives once it starts', async (t) => {
   const { a, b, secret, address } = await mailPair(t)
-  const stop = inbox(b, secret, () => {})
+  const stop = receive(b, secret, () => {})
   await stop()
 
   await send(a, address, 'waited')
   const got = await new Promise((resolve) => {
-    t.teardown(inbox(b, secret, resolve))
+    t.teardown(receive(b, secret, resolve))
   })
   t.is(got, 'waited')
 })
@@ -421,13 +431,13 @@ test('inbox: what was sent while nobody listened arrives once it starts', async 
 test('send and inbox pass keep on to the mailbox', async (t) => {
   const { a, b, secret, address } = await mailPair(t)
   const seen = []
-  const receive = b.device.mailbox.receive.bind(b.device.mailbox)
-  b.device.mailbox.receive = (s, fn, opts) => seen.push(['receive', opts]) && receive(s, fn, opts)
+  const listen = b.device.mailbox.receive.bind(b.device.mailbox)
+  b.device.mailbox.receive = (s, fn, opts) => seen.push(['receive', opts]) && listen(s, fn, opts)
   const post = a.device.mailbox.send.bind(a.device.mailbox)
   a.device.mailbox.send = (to, m, opts) => seen.push(['send', opts]) && post(to, m, opts)
 
   const got = []
-  t.teardown(inbox(b, secret, (data) => got.push(data), { keep: false }))
+  t.teardown(receive(b, secret, (data) => got.push(data), { keep: false }))
   await send(a, address, 'x', { keep: false })
   await waitUntil(() => got.length > 0)
   t.alike(seen, [
@@ -439,13 +449,13 @@ test('send and inbox pass keep on to the mailbox', async (t) => {
 test('send and inbox keep by default', async (t) => {
   const { a, b, secret, address } = await mailPair(t)
   const seen = []
-  const receive = b.device.mailbox.receive.bind(b.device.mailbox)
-  b.device.mailbox.receive = (s, fn, opts) => seen.push(opts.keep) && receive(s, fn, opts)
+  const listen = b.device.mailbox.receive.bind(b.device.mailbox)
+  b.device.mailbox.receive = (s, fn, opts) => seen.push(opts.keep) && listen(s, fn, opts)
   const post = a.device.mailbox.send.bind(a.device.mailbox)
   a.device.mailbox.send = (to, m, opts) => seen.push(opts.keep) && post(to, m, opts)
 
   const got = []
-  t.teardown(inbox(b, secret, (data) => got.push(data)))
+  t.teardown(receive(b, secret, (data) => got.push(data)))
   await send(a, address, 'x')
   await waitUntil(() => got.length > 0)
   t.alike(seen, [true, true])
@@ -488,7 +498,7 @@ test('send and inbox: a message is in neither local store, history included', as
   const { a, b, secret, address, dir } = await mailPair(t)
   const text = 'words-that-stay-in-memory'
   const got = []
-  const stop = inbox(b, secret, (data) => got.push(data), { keep: false })
+  const stop = receive(b, secret, (data) => got.push(data), { keep: false })
   await send(a, address, { text }, { keep: false })
   await waitUntil(() => got.length > 0)
   await waitUntil(async () => (await a.device.mailbox.outbox.list()).length === 0)
@@ -512,7 +522,7 @@ test('send: an outbox row kept in the clear, as before rows said they are sealed
   const again = await cero(dir.a, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
   const got = await new Promise((resolve) => {
-    t.teardown(inbox(b, secret, resolve))
+    t.teardown(receive(b, secret, resolve))
   })
   t.is(got, 'from before')
   const core = again.device.network.store.get({ name })
@@ -540,12 +550,12 @@ test('send: an outbox row kept sealed, its core not written yet, goes out sealed
   const again = await cero(dir.a, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
   const got = await new Promise((resolve) => {
-    t.teardown(inbox(b, secret, resolve))
+    t.teardown(receive(b, secret, resolve))
   })
   t.is(got, 'sealed before')
 })
 
-test('inbox: keep false outlives a restart', async (t) => {
+test('receive: keep false outlives a restart', async (t) => {
   const { a, b, secret, address, testnet, dir } = await mailPair(t)
 
   // a message b starts handling and never finishes before it closes
@@ -554,7 +564,7 @@ test('inbox: keep false outlives a restart', async (t) => {
       resolve()
       return new Promise(() => {})
     }
-    inbox(b, secret, never, { keep: false })
+    receive(b, secret, never, { keep: false })
   })
   await send(a, address, 'again')
   await arrived
@@ -566,7 +576,7 @@ test('inbox: keep false outlives a restart', async (t) => {
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
   t.ok(await holds(again, key), 'held while unhandled')
   const got = await new Promise((resolve) => {
-    t.teardown(inbox(again, secret, resolve, { keep: false }))
+    t.teardown(receive(again, secret, resolve, { keep: false }))
   })
   t.is(got, 'again')
   await waitUntil(async () => !(await holds(again, key)))
@@ -576,7 +586,7 @@ test('inbox: keep false outlives a restart', async (t) => {
 test('send: a message its owner closes on as it goes out is handed over once it opens again', async (t) => {
   const { a, b, secret, address, testnet, dir } = await mailPair(t)
   const got = []
-  inbox(b, secret, (data) => got.push(data))
+  receive(b, secret, (data) => got.push(data))
   // the owner closes the moment its sender puts the block on the wire
   const get = a.device.network.store.get.bind(a.device.network.store)
   let closing = null
@@ -594,7 +604,7 @@ test('send: a message its owner closes on as it goes out is handed over once it 
   const again = await cero(dir.b, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
   const after = []
-  t.teardown(inbox(again, secret, (data) => after.push(data)))
+  t.teardown(receive(again, secret, (data) => after.push(data)))
   await waitUntil(() => after.length > 0, 10000).catch(() => {})
   t.alike(after, ['hello'], 'handed over once it opens again')
   await waitUntil(async () => (await a.device.mailbox.outbox.list()).length === 0)
@@ -616,7 +626,7 @@ test('send: a message sent before a restart goes once, on its core, erased once 
   const again = await cero(dir.a, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
   const got = []
-  t.teardown(inbox(b, secret, (data) => got.push(data)))
+  t.teardown(receive(b, secret, (data) => got.push(data)))
   await waitUntil(() => got.length > 0)
   await waitUntil(async () => (await again.device.mailbox.outbox.list()).length === 0)
   t.alike(got, ['later'], 'once')

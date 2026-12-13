@@ -1,3 +1,3 @@
-import { profileSync, handleSync, calls } from '@cero-base/cero/extensions'
+import { bundled, calls } from '@cero-base/cero/extensions'
 
-export const extensions = [profileSync(), handleSync(), calls()]
+export const extensions = [...bundled, calls()]

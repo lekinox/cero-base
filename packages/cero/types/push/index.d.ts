@@ -29,7 +29,7 @@ declare function receive(dir: string, spec: import('../lib/spec.js').Spec, paylo
  * encrypts its local store.
  *
  * @param {import('../lib/spec.js').Spec} spec
- * @param {(push: { id: string, type: string, name: string | null, newer: boolean, ref: string | null, row: object | null }) => { title: string, body: string } | null | undefined | Promise<{ title: string, body: string } | null | undefined>} show  The show handler: what to show for a verified push, as `cero.receive` would give it to the app.
+ * @param {(push: { id: string, type: string, name: string | null, newer: boolean, ref: string | null, row: object | null }) => { title: string, body: string } | null | undefined | Promise<{ title: string, body: string } | null | undefined>} show  The show handler: what to show for a verified push, as `verify` would give it to the app.
  * @returns {(ipc: import('streamx').Duplex) => void}  The worker's `start`.
  */
 declare function push(spec: import('../lib/spec.js').Spec, show: (push: {
@@ -47,3 +47,4 @@ declare function push(spec: import('../lib/spec.js').Spec, show: (push: {
     body: string;
 } | null | undefined>): (ipc: import('streamx').Duplex) => void;
 export { read, receive, push };
+export declare const verify: typeof import("../operators/verify.js").verify;

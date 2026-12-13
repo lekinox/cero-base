@@ -62,8 +62,11 @@ for (const file of files) {
         if (mod && name && !(name in mod)) problems.push(`${at}: '${from}' exports no '${name}'`)
       }
     }
-    for (const [, verb] of line.matchAll(/\bcero\.(\w+)\(/g)) {
-      if (!(verb in cero) && !(verb in client)) problems.push(`${at}: cero.${verb} does not exist`)
+    for (const [, group, verb] of line.matchAll(/\bcero\.(calls\.)?(\w+)\(/g)) {
+      const from = group ? [cero.calls, client.calls] : [cero, client]
+      if (!from.some((api) => typeof api[verb] === 'function')) {
+        problems.push(`${at}: cero.${group ?? ''}${verb} does not exist`)
+      }
     }
     for (const [, name, method] of line.matchAll(/(?<![\w.])(\w+)\.(\w+)\(/g)) {
       if (core && CORE[name] && !(method in CORE[name])) {

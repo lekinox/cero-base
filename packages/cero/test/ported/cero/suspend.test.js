@@ -14,7 +14,7 @@ async function pair(t) {
   const testnet = await makeTestnet(t)
   const { me: a } = await ceroOpen(t, { testnet })
   await put(a.messages, { text: 'first' })
-  const { me: b } = await ceroOpen(t, { testnet, phrase: await cero.phrase(a) })
+  const { me: b } = await ceroOpen(t, { testnet, phrase: await cero.reveal(a) })
   const writer = a.database.bee.local
   const replica = b.database.store.get({ key: writer.key })
   await replica.ready()

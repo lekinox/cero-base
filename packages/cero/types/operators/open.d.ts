@@ -1,14 +1,34 @@
 export type Context = import('../lib/types.js').Context;
 export type Ref = import('../lib/types.js').Ref;
+export type OpenOpts = {
+    name: string | null;
+    id?: never;
+    invite?: never;
+} | {
+    id: string;
+    name?: never;
+    invite?: never;
+} | {
+    invite: string;
+    id?: never;
+    name?: never;
+};
 /**
- * Open (or create / join / load) a child handle through a `handle`-kind ref.
+ * @typedef {import('../lib/types.js').Context} Context
+ * @typedef {import('../lib/types.js').Ref} Ref
+ * @typedef {{ name: string | null, id?: never, invite?: never } | { id: string, name?: never, invite?: never } | { invite: string, id?: never, name?: never }} OpenOpts
+ */
+export declare function selector(opts: any): {
+    name: any;
+} | {
+    [x: string]: string;
+    name?: undefined;
+};
+/**
+ * Create with a name, reopen by id, or join by invite. A null name creates an unnamed space.
  *
  * @param {Ref} ref
- * @param {string | { invite?: string, id?: string, name?: string } | undefined} [given]
- * @returns {Promise<Context>}  The resolved child handle.
+ * @param {OpenOpts} opts
+ * @returns {Promise<Context>}
  */
-export declare function open({ ctx, name: type }: Ref, given?: string | {
-    invite?: string;
-    id?: string;
-    name?: string;
-} | undefined): Promise<Context>;
+export declare function open({ ctx, name: type }: Ref, opts: OpenOpts): Promise<Context>;

@@ -38,5 +38,5 @@ npm start --workspace chat-desktop       # builds + launches Electron
   to `Bare.IPC`.
 - `electron/main.js` spawns the worker via Pear's `pear:startWorker` and
   proxies messages between it and the renderer over Electron IPC.
-- The renderer connects via `@cero-base/cero/client`'s `connect()` over a duplex
+- The renderer connects via `cero(ipc, spec)` from `@cero-base/cero/client` over a duplex
   stream that piggybacks on the Electron preload bridge.

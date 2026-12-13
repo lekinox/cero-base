@@ -2,7 +2,7 @@ import hid from 'hypercore-id-encoding'
 import { CeroError } from '@cero-base/core/errors'
 import { can, WRITE } from '@cero-base/core/utils'
 import { t } from '../lib/spec.js'
-import { after, before } from '../operators/hooks.js'
+import { hook } from '../operators/hooks.js'
 import { del, get, put, set } from '../operators/crud.js'
 import { CALL_LANES, CALL_FLAGS, CALL_DURATIONS } from '../lib/constants.js'
 import { Calls, ids } from '../calls/index.js'
@@ -76,13 +76,13 @@ function rules(type) {
   const refuse = () => {
     throw CeroError.INVALID('a call is written by its verbs')
   }
-  before(type.calls, refuse)
-  before(type.participants, refuse)
-  before(type.members, gone)
-  before(type.devices, gone)
+  hook(type.calls, { before: refuse })
+  hook(type.participants, { before: refuse })
+  hook(type.members, { before: gone })
+  hook(type.devices, { before: gone })
   const actions = { start, join, leave, end, deny, beat, lane }
   for (const [name, rule] of Object.entries(actions)) {
-    after(type['call' + name[0].toUpperCase() + name.slice(1)], rule)
+    hook(type['call' + name[0].toUpperCase() + name.slice(1)], { after: rule })
   }
 }
 

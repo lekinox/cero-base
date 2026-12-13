@@ -1,10 +1,11 @@
+import { verify } from '../../../src/push/index.js'
 import test from 'brittle'
 import b4a from 'b4a'
 import crypto from 'hypercore-crypto'
 import hid from 'hypercore-id-encoding'
 import { encode, createNotification } from 'blind-push'
 
-import { cero, open, put, get, receive } from '../../../src/index.js'
+import { cero, open, put, get } from '../../../src/index.js'
 import { SharedContext } from '../../../src/contexts/shared.js'
 import { spec } from '../fixtures/spec/index.js'
 import { Database } from '@cero-base/core/database'
@@ -140,7 +141,7 @@ test('capacity: a join reads one handles row, its own', async (t) => {
     const { me } = await root(t, testnet, size)
     let joined = null
     const { lists, rows } = await counted(async () => {
-      joined = await open(me.team, invite)
+      joined = await open(me.team, { invite })
     })
     t.is(joined.id, room.id, 'the room joined')
     return { lists, rows }
@@ -165,7 +166,7 @@ test("capacity: a push is verified with one topics row read, its handle's", asyn
     )
     let hit = null
     const { lists, topics, opened } = await counted(async () => {
-      hit = await receive(me, payload)
+      hit = await verify(me, payload)
     })
     t.is(hit?.id, room.id, 'verified')
     return { lists, topics, opened }

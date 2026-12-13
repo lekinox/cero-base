@@ -5,16 +5,26 @@ Shared cero schema + `serve` / `connect` helpers used by every chat example (`ch
 ## Schema
 
 ```js
-import { schema, t } from '@cero-base/cero'
+import { t } from '@cero-base/cero'
 
-export default schema({
-  profile: t.single({ name: t.string }),
+export const schema = {
+  profile: t.single({
+    name: t.string,
+    avatar: t.file
+  }),
 
   room: {
     profile: t.single({ name: t.string }),
-    messages: t.collection({ text: t.string })
+    messages: t.collection({ text: t.string }, { push: true })
+  },
+
+  local: {
+    settings: t.collection({
+      key: t.string,
+      value: t.string
+    })
   }
-})
+}
 ```
 
 `room` is a child handle (its own autobee). Members + invites come from cero's builtins (`room.members`, `room.invites`). `text` is the only user field — the apply layer stamps `memberId` automatically.
@@ -57,7 +67,7 @@ await cero.put(room.messages, { text: 'hello' })
 const inv = await cero.invite(room)
 ```
 
-Every verb works on the client as it does in the worker. `before`, `after` and `tx` take functions, so they stay in the worker.
+The UI uses the same verbs as the worker. Keep `hook`, `transact`, `peek`, `derive` and `receive` in the worker.
 
 ## Tests
 

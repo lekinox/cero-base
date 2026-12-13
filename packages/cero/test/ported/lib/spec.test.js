@@ -1,6 +1,6 @@
 import test from 'brittle'
 
-import { t, schema } from '../../../src/index.js'
+import { t } from '../../../src/index.js'
 
 // ─── primitive markers ────────────────────────────────────────────────────
 
@@ -50,39 +50,4 @@ test('t.extend(fields) → { kind, fields }', (t_) => {
     kind: 'extend',
     fields: { avatar: { prim: 'bytes' } }
   })
-})
-
-// ─── schema() ─────────────────────────────────────────────────────────────
-
-test('schema(defs) preserves the declarations', (t_) => {
-  const defs = {
-    profile: t.single({ name: t.string }),
-    messages: t.collection({ text: t.string })
-  }
-  t_.alike(schema(defs), { defs })
-})
-
-test('schema(defs) rejects non-objects', (t_) => {
-  t_.exception.all(() => schema(), /object/)
-  t_.exception.all(() => schema(null), /object/)
-  t_.exception.all(() => schema('nope'), /object/)
-})
-
-test('schema() accepts nested handle types', (t_) => {
-  const defs = {
-    messages: t.collection({ text: t.string }),
-    team: {
-      messages: t.collection({ text: t.string }),
-      promote: t.action({ memberId: t.string })
-    }
-  }
-  t_.alike(schema(defs), { defs })
-})
-
-test('schema() accepts a local block', (t_) => {
-  const defs = {
-    profile: t.single({ name: t.string }),
-    local: { drafts: t.collection({ text: t.string }) }
-  }
-  t_.alike(schema(defs), { defs })
 })

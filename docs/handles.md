@@ -10,7 +10,7 @@ const room = await cero.open(me.room, { name: 'general' })
 const invite = await cero.invite(room) // a string: send it any way you like
 
 // on a friend's device, with their own me
-const joined = await cero.open(me.room, invite)
+const joined = await cero.open(me.room, { invite })
 await cero.put(joined.messages, { text: 'hi, I am in' })
 ```
 
@@ -27,8 +27,8 @@ const again = await cero.open(me.room, { id: room.id }) // reopen one from your 
 const joined = await cero.open(me.room, { invite }) // join: invite is a string someone sent you
 ```
 
-`{ name }`, or nothing, creates a handle. `{ id }` reopens one: an id not in your list throws
-`UNKNOWN`, the id of another type's handle `INVALID`. An invite string, bare or as `{ invite }`, joins.
+Use exactly one option. `{ name }` creates a handle. Pass `{ name: null }` to leave it unnamed. `{ id }` reopens one: an id not in your list throws
+`UNKNOWN`, the id of another type's handle `INVALID`. Use `{ invite }` to join. Blank IDs and invites are invalid.
 Anything else, such as a misspelt key or `{ id: undefined }`, is `INVALID`, never a new handle.
 Handles are isolated: `me.messages` and `room.messages` are different collections, and one handle's key
 never opens another.
@@ -126,7 +126,7 @@ back, with the remove permission. It lets in only Ben: a join by anyone else wit
 
 ```js
 try {
-  const room = await cero.open(me.room, invite)
+  const room = await cero.open(me.room, { invite })
   await cero.put(room.messages, { text: 'hi, I am in' })
 } catch (err) {
   // tell is your UI
@@ -179,7 +179,7 @@ for await (const { data: requests } of cero.watch(room.requests, { admitted: fal
 ```js
 // the joiner; tell is your UI
 try {
-  const room = await cero.open(me.room, invite) // resolves once a member accepts
+  const room = await cero.open(me.room, { invite }) // resolves once a member accepts
   await cero.put(room.messages, { text: 'thanks' })
 } catch (err) {
   if (err.code === 'DENIED') tell(err.reason || 'the room said no')
@@ -219,9 +219,9 @@ The ranks run owner, admin, member, reader. Changing a role needs assign, a new 
 and a rank above the member's current one, `REFUSED` otherwise. `can(role, 'invite')` from
 `@cero-base/core/utils` checks a rank in your UI; it knows the four names in the table, and any
 other is `INVALID`. Every member sets the `name` and `avatar` of her own row in `room.members`, a
-reader too, which is how `profileSync` shows her profile; a reader sets nothing else of it. In a
+reader too, which is how `sync('profile')` shows her profile; a reader sets nothing else of it. In a
 handle at a version from before readers wrote, a reader's write to her row is `REFUSED`, and
-`profileSync` leaves her row as it is.
+`sync('profile')` leaves her row as it is.
 
 ## Remove a member
 

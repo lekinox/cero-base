@@ -6,24 +6,11 @@ import { promises as fs, rmSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 
-import {
-  cero,
-  put,
-  set,
-  get,
-  del,
-  open,
-  watch,
-  before,
-  after,
-  restore,
-  schema,
-  t
-} from '../../../src/index.js'
+import { cero, put, set, get, del, open, watch, hook, t } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
 import { decodeId } from '@cero-base/core/blobs/codec'
 import { WAITS } from '../../../src/lib/constants.js'
-import { profileSync, handleSync, bundled } from '../../../src/extensions/index.js'
+import { sync, bundled } from '../../../src/extensions/index.js'
 import { makeTestnet, waitUntil, waitForConnection, fetch } from '../helpers/index.js'
 
 test.configure({ timeout: 45000 })
@@ -32,7 +19,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const buildRoot = join(here, '..', 'fixtures', '.build-extensions')
 process.on('exit', () => rmSync(buildRoot, { recursive: true, force: true }))
 
-const base = schema({
+const base = {
   profile: t.single({ name: t.string, avatar: t.string }),
   notes: t.collection({ text: t.string }),
   room: {
@@ -40,58 +27,58 @@ const base = schema({
     audits: t.collection({ text: t.string }),
     banned: t.collection({ reason: t.string })
   }
-})
+}
 
 // Defined at module level — inside a brittle `(t) =>` callback, `t` is the test
 // object, not the schema DSL.
 const tagExtension = { schema: { members: t.extend({ tag: t.string }) } }
 
-const appExtendSchema = schema({
+const appExtendSchema = {
   profile: t.single({ name: t.string, avatar: t.string }),
   members: t.extend({ tag: t.string }),
   room: { messages: t.collection({ text: t.string }) }
-})
+}
 
-const customSchema = schema({
+const customSchema = {
   profile: t.single({ name: t.string, status: t.string }),
   room: { messages: t.collection({ text: t.string }) }
-})
-const statusSync = profileSync({ fields: { status: t.string } })
+}
+const statusSync = sync('profile', { fields: { status: t.string } })
 
-const noProfileSchema = schema({
+const noProfileSchema = {
   notes: t.collection({ text: t.string }),
   room: { messages: t.collection({ text: t.string }) }
-})
+}
 
-const roomOnly = schema({ room: { messages: t.collection({ text: t.string }) } })
+const roomOnly = { room: { messages: t.collection({ text: t.string }) } }
 
 // a handle type that has its own profile — what handleSync mirrors
-const handleSchema = schema({
+const handleSchema = {
   room: {
     messages: t.collection({ text: t.string }),
     profile: t.single({ name: t.string, avatar: t.string })
   }
-})
+}
 
-const handleStatusSchema = schema({
+const handleStatusSchema = {
   room: {
     messages: t.collection({ text: t.string }),
     profile: t.single({ name: t.string, status: t.string })
   }
-})
-const handleStatus = handleSync({ fields: { status: t.string } })
+}
+const handleStatus = sync('handles', { fields: { status: t.string } })
 
 // avatars as files, on the profile and on a room's own profile
-const fileSchema = schema({
+const fileSchema = {
   profile: t.single({ name: t.string, avatar: t.file }),
   room: {
     messages: t.collection({ text: t.string }),
     profile: t.single({ name: t.string, avatar: t.file })
   }
-})
+}
 const fileSync = [
-  profileSync({ fields: { avatar: t.file } }),
-  handleSync({ fields: { avatar: t.file } })
+  sync('profile', { fields: { avatar: t.file } }),
+  sync('handles', { fields: { avatar: t.file } })
 ]
 
 // the bytes behind a resolved file, read through its url
@@ -102,12 +89,12 @@ async function bytesOf(file) {
 
 // a profile WIDER than the mirrored field set — reflect must not push the
 // extra fields onto the handles row (they would fail its schema)
-const handleWideSchema = schema({
+const handleWideSchema = {
   room: {
     messages: t.collection({ text: t.string }),
     profile: t.single({ name: t.string, status: t.string, motto: t.string })
   }
-})
+}
 
 // a list build gets in memory reaches cero() through its options
 async function buildSpec(t, sub, sch = base, extensions = []) {
@@ -143,24 +130,26 @@ async function memberType(dir) {
   return types.find((x) => x.name === 'member')
 }
 
-// ─── after(ref): write events ───────────────────────────────────────────────
+// ─── after hook: write events ───────────────────────────────────────────────
 
-test('after(ref): fires on a single set with ctx { op, name, row }', async (t) => {
+test('after hook: fires on a single set with ctx { op, name, row }', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'after-single'))
   let ctx = null
-  after(me.profile, (c) => (ctx = c))
+  hook(me.profile, { after: (c) => (ctx = c) })
   await set(me.profile, { name: 'a' })
   t.is(ctx?.op, 'set')
   t.is(ctx?.name, 'profile')
   t.is(ctx?.row.name, 'a')
 })
 
-test('before(ref): a single is guarded on del as well as set', async (t) => {
+test('before hook: a single is guarded on del as well as set', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'before-single-del'))
   const seen = []
-  before(me.profile, ({ op, existing }) => {
-    seen.push([op, existing?.name ?? null])
-    return op !== 'del'
+  hook(me.profile, {
+    before: ({ op, existing }) => {
+      seen.push([op, existing?.name ?? null])
+      return op !== 'del'
+    }
   })
   await set(me.profile, { name: 'kept' })
   await t.exception(del(me.profile), /REFUSED/, 'the wipe is refused')
@@ -169,10 +158,10 @@ test('before(ref): a single is guarded on del as well as set', async (t) => {
 })
 
 // a hook runs twice on the writer: once in its dry run, once at apply
-test('after(ref): fires on collection put / set / del', async (t) => {
+test('after hook: fires on collection put / set / del', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'after-coll'))
   const ops = []
-  after(me.notes, (c) => ops.push(c.op))
+  hook(me.notes, { after: (c) => ops.push(c.op) })
   const { data } = await put(me.notes, { text: 'x' })
   await set(me.notes, { id: data.id, text: 'y' })
   await del(me.notes, data.id)
@@ -180,10 +169,10 @@ test('after(ref): fires on collection put / set / del', async (t) => {
   t.alike(ops, ['put', 'put', 'put', 'put', 'del', 'del'], 'fired on each write op')
 })
 
-test('after(ref): only the named ref, and unsubscribes', async (t) => {
+test('after hook: only the named ref, and unsubscribes', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'after-filter'))
   let hits = 0
-  const off = after(me.profile, () => hits++)
+  const off = hook(me.profile, { after: () => hits++ })
   await put(me.notes, { text: 'x' })
   t.is(hits, 0, 'a different ref does not fire')
   await set(me.profile, { name: 'a' })
@@ -193,23 +182,23 @@ test('after(ref): only the named ref, and unsubscribes', async (t) => {
   t.is(hits, 2, 'stops after unsubscribe')
 })
 
-test('after(ref): multiple subscribers all fire', async (t) => {
+test('after hook: multiple subscribers all fire', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'after-multi'))
   let a = 0
   let b = 0
-  after(me.profile, () => a++)
-  after(me.profile, () => b++)
+  hook(me.profile, { after: () => a++ })
+  hook(me.profile, { after: () => b++ })
   await set(me.profile, { name: 'x' })
   t.is(a, 2)
   t.is(b, 2)
 })
 
-test('after(ref): a derived row written through ctx.put lands on every peer', async (t) => {
+test('after hook: a derived row written through ctx.put lands on every peer', async (t) => {
   const { host, joiner } = await openTwo(t, await buildSpec(t, 'hook-tx'))
 
-  const room = await open(host.room)
+  const room = await open(host.room, { name: null })
   const invite = await cero.invite(room, { role: 'member', ttl: 60_000 })
-  const joined = await open(joiner.room, invite)
+  const joined = await open(joiner.room, { invite })
   await waitForConnection(host.device.network)
   await waitForConnection(joiner.device.network)
   await waitUntil(() => joined.database.writable)
@@ -218,8 +207,8 @@ test('after(ref): a derived row written through ctx.put lands on every peer', as
     c.op === 'del'
       ? c.set('audits', { id: `a-${c.id}`, text: 'deleted' })
       : c.put('audits', { id: `a-${c.row.id}`, text: c.row.text })
-  after(room.messages, audit)
-  after(joined.messages, audit)
+  hook(room.messages, { after: audit })
+  hook(joined.messages, { after: audit })
 
   const { data: row } = await put(room.messages, { text: 'hello' })
   const onHost = await waitUntil(async () => (await get(room.audits, `a-${row.id}`)).data)
@@ -235,12 +224,14 @@ test('after(ref): a derived row written through ctx.put lands on every peer', as
   t.is(edited.createdAt, onHost.createdAt, 'ctx.set merged over the row it found')
 })
 
-test('before(ref): ctx.get reads the room as it stands at this op', async (t) => {
+test('before hook: ctx.get reads the room as it stands at this op', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'hook-read'))
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
 
-  before(room.messages, async ({ memberId, get: read }) => {
-    if ((await read(room.banned, memberId)).data) return false
+  hook(room.messages, {
+    before: async ({ memberId, get: read }) => {
+      if ((await read(room.banned, memberId)).data) return false
+    }
   })
 
   await put(room.messages, { text: 'fine' })
@@ -251,11 +242,11 @@ test('before(ref): ctx.get reads the room as it stands at this op', async (t) =>
   t.is((await get(room.messages)).data.length, 1)
 })
 
-// ─── before(ref): write hooks ───────────────────────────────────────────────
+// ─── before hook: write hooks ───────────────────────────────────────────────
 
-test('before(ref): returning false refuses the write', async (t) => {
+test('before hook: returning false refuses the write', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'before-cancel'))
-  before(me.notes, (c) => (c.row.text === 'no' ? false : undefined))
+  hook(me.notes, { before: (c) => (c.row.text === 'no' ? false : undefined) })
   const err = await put(me.notes, { text: 'no' }).catch((e) => e)
   t.is(err.code, 'REFUSED', 'the writer learns at its own dry run')
   await put(me.notes, { text: 'yes' })
@@ -264,10 +255,12 @@ test('before(ref): returning false refuses the write', async (t) => {
   t.is(data[0].text, 'yes')
 })
 
-test('before(ref): mutating ctx.row rewrites the stored row', async (t) => {
+test('before hook: mutating ctx.row rewrites the stored row', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'before-mutate'))
-  before(me.notes, (c) => {
-    c.row.text = c.row.text.toUpperCase()
+  hook(me.notes, {
+    before: (c) => {
+      c.row.text = c.row.text.toUpperCase()
+    }
   })
   const { data: submitted } = await put(me.notes, { text: 'hi' })
   t.is(submitted.text, 'hi', 'the call returns the row it submitted')
@@ -275,12 +268,12 @@ test('before(ref): mutating ctx.row rewrites the stored row', async (t) => {
   t.is(data.text, 'HI', 'the hook decides what lands')
 })
 
-test('before(ref): a mutated row lands identically on every peer', async (t) => {
+test('before hook: a mutated row lands identically on every peer', async (t) => {
   const { host, joiner } = await openTwo(t, await buildSpec(t, 'hook-mutate-two'))
 
-  const room = await open(host.room)
+  const room = await open(host.room, { name: null })
   const invite = await cero.invite(room, { role: 'member', ttl: 60_000 })
-  const joined = await open(joiner.room, invite)
+  const joined = await open(joiner.room, { invite })
   await waitForConnection(host.device.network)
   await waitForConnection(joiner.device.network)
   await waitUntil(() => joined.database.writable)
@@ -288,8 +281,8 @@ test('before(ref): a mutated row lands identically on every peer', async (t) => 
   const shout = (c) => {
     c.row.text = c.row.text.toUpperCase()
   }
-  before(room.messages, shout)
-  before(joined.messages, shout)
+  hook(room.messages, { before: shout })
+  hook(joined.messages, { before: shout })
 
   const { data: submitted } = await put(room.messages, { text: 'shout' })
   const onHost = await waitUntil(async () => (await get(room.messages, submitted.id)).data)
@@ -298,11 +291,13 @@ test('before(ref): a mutated row lands identically on every peer', async (t) => 
   t.alike(onJoiner, onHost, 'and every peer derived the same row')
 })
 
-test('before(ref): only the named ref, and unsubscribes', async (t) => {
+test('before hook: only the named ref, and unsubscribes', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'before-filter'))
   let hits = 0
-  const off = before(me.notes, () => {
-    hits++
+  const off = hook(me.notes, {
+    before: () => {
+      hits++
+    }
   })
   await set(me.profile, { name: 'a' })
   t.is(hits, 0, 'a different ref does not fire')
@@ -313,10 +308,10 @@ test('before(ref): only the named ref, and unsubscribes', async (t) => {
   t.is(hits, 2, 'stops after unsubscribe')
 })
 
-test('before(ref): refusing a del keeps the row', async (t) => {
+test('before hook: refusing a del keeps the row', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'before-del'))
   const { data: row } = await put(me.notes, { text: 'keep' })
-  before(me.notes, (c) => (c.op === 'del' ? false : undefined))
+  hook(me.notes, { before: (c) => (c.op === 'del' ? false : undefined) })
   const err = await del(me.notes, row.id).catch((e) => e)
   t.is(err.code, 'REFUSED')
   const { data } = await get(me.notes)
@@ -324,14 +319,16 @@ test('before(ref): refusing a del keeps the row', async (t) => {
   t.is(data[0].id, row.id)
 })
 
-test('before(ref): an operator called inside a hook throws INVALID', async (t) => {
+test('before hook: an operator called inside a hook throws INVALID', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'before-nested'))
   let err = null
-  before(me.notes, async () => {
-    try {
-      await put(me.notes, { text: 'nested' })
-    } catch (e) {
-      err = e
+  hook(me.notes, {
+    before: async () => {
+      try {
+        await put(me.notes, { text: 'nested' })
+      } catch (e) {
+        err = e
+      }
     }
   })
   await put(me.notes, { text: 'outer' })
@@ -349,7 +346,7 @@ test('me.on("handle"): fires on create and on re-open', async (t) => {
     extensions: [{ open: (room) => seen.push(room) }]
   })
 
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   t.is(seen.length, 1, 'fired on create')
   t.is(seen[0], room)
 
@@ -366,7 +363,7 @@ test('me.on("handle"): re-loading an already-open handle is idempotent — no re
     extensions: [{ open: () => fired++ }]
   })
 
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   t.is(fired, 1, 'fired once on create')
 
   const { id } = room
@@ -384,7 +381,7 @@ test('me.on("handle"): concurrent open() of the same id loads once', async (t) =
     maxIdleOpen: 0,
     extensions: [{ open: () => fired++ }]
   })
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   const { id } = room
   await room.close() // drop it from me.children so the reopen goes through _load
 
@@ -405,7 +402,7 @@ test('me.on("handle"): concurrent open() of the same id loads once', async (t) =
 // an extension nests by handle type like the app schema
 const notes = {
   schema: { room: { todos: t.collection({ text: t.string }) } },
-  setup: (me) => before(me.room.todos, ({ row }) => !!row.text.trim())
+  setup: (me) => hook(me.room.todos, { before: ({ row }) => !!row.text.trim() })
 }
 
 test('extensions: a nested schema folds into the handle type', async (t) => {
@@ -433,7 +430,7 @@ test('extensions: a setup hook on a type guards every room', async (t) => {
 test('hooks: a hook on a type ref covers rooms already open, and off() lifts it', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'type-hook-late', base, [notes]))
   const room = await open(me.room, { name: 'early' })
-  const off = before(me.room.messages, ({ row }) => row.text !== 'nope')
+  const off = hook(me.room.messages, { before: ({ row }) => row.text !== 'nope' })
   await t.exception(put(room.messages, { text: 'nope' }), /REFUSED/, 'the open room got the hook')
   const later = await open(me.room, { name: 'later' })
   await t.exception(put(later.messages, { text: 'nope' }), /REFUSED/, 'so did the next one')
@@ -450,7 +447,7 @@ test('hooks: a type hook registered while a handle opens runs on its ops', async
 
   const opening = open(me.room, { id })
   await waitUntil(() => me.shared._contexts.size > 0, 10000, 1)
-  const off = before(me.room.messages, ({ row }) => row.text !== 'nope')
+  const off = hook(me.room.messages, { before: ({ row }) => row.text !== 'nope' })
   const room = await opening
   await t.exception(
     put(room.messages, { text: 'nope' }),
@@ -469,7 +466,7 @@ test('hooks: a type hook lifted while a handle opens never runs on it', async (t
 
   const opening = open(me.room, { id })
   await waitUntil(() => me.shared._contexts.size > 0, 10000, 1)
-  const off = before(me.room.messages, ({ row }) => row.text !== 'nope')
+  const off = hook(me.room.messages, { before: ({ row }) => row.text !== 'nope' })
   off()
   const room = await opening
   t.ok((await put(room.messages, { text: 'nope' })).data, 'the write lands')
@@ -587,7 +584,7 @@ test('extensions: a throwing setup rejects cero() without leaking', async (t) =>
 // ─── build: schema merge ────────────────────────────────────────────────────
 
 test('build: app extend + extension extend combine on the same builtin', async (t) => {
-  const exts = [profileSync()]
+  const exts = [sync('profile')]
   const { dir } = await buildSpec(t, 'combine', appExtendSchema, exts)
   const member = await memberType(dir)
   t.ok(
@@ -604,7 +601,7 @@ test('build: app extend + extension extend combine on the same builtin', async (
 
 test('cero(): works with a spec that has no profile', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'no-profile', noProfileSchema))
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   await put(room.messages, { text: 'ok' })
   const { data } = await get(room.messages)
   t.is(data.length, 1, 'create + write work without a profile')
@@ -613,12 +610,12 @@ test('cero(): works with a spec that has no profile', async (t) => {
 // ─── profileSync ────────────────────────────────────────────────────────────
 
 test('profileSync: declares its own profile when the app has none', async (t) => {
-  const exts = [profileSync()]
+  const exts = [sync('profile')]
   const me = await openCero(t, await buildSpec(t, 'ps-byo', roomOnly, exts))
   t.ok(me.profile, 'profile ref exists — declared by the extension')
 
   await set(me.profile, { name: 'jb', avatar: 'a.png' })
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   const m = await waitUntil(async () => {
     const { data } = await get(room.members, me.identity.id)
     return data?.avatar === 'a.png' ? data : null
@@ -627,11 +624,11 @@ test('profileSync: declares its own profile when the app has none', async (t) =>
 })
 
 test('profileSync: mirrors profile onto your member row (open + edit)', async (t) => {
-  const exts = [profileSync()]
+  const exts = [sync('profile')]
   const me = await openCero(t, await buildSpec(t, 'ps-solo', base, exts))
 
   await set(me.profile, { name: 'jb', avatar: 'a.png' })
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   const m1 = await waitUntil(async () => {
     const { data } = await get(room.members, me.identity.id)
     return data?.avatar === 'a.png' ? data : null
@@ -651,7 +648,7 @@ test('profileSync: syncs custom fields', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'ps-custom', customSchema, exts))
 
   await set(me.profile, { name: 'x', status: 'busy' })
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   const m = await waitUntil(async () => {
     const { data } = await get(room.members, me.identity.id)
     return data?.status === 'busy' ? data : null
@@ -662,7 +659,7 @@ test('profileSync: syncs custom fields', async (t) => {
 // an extension that writes on every open grows the log without bound and
 // broadcasts to the whole room each time
 test('extensions: reopening a handle with an unchanged profile writes zero new ops', async (t) => {
-  const exts = [profileSync(), handleSync()]
+  const exts = [sync('profile'), sync('handles')]
   const me = await openCero(t, await buildSpec(t, 'ext-noop', base, exts))
 
   await set(me.profile, { name: 'jb', avatar: 'a.png' })
@@ -691,7 +688,7 @@ test('extensions: reopening a handle with an unchanged file avatar writes zero n
   const me = await openCero(t, await buildSpec(t, 'ext-noop-file', fileSchema, fileSync))
   const { data: file } = await put(me.files, { data: b4a.from('av'), type: 'image/png' })
   await set(me.profile, { name: 'jb', avatar: file.id })
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   await waitUntil(async () => (await get(room.members, me.identity.id)).data?.avatar)
 
   const length = await settled(() => room.database.length)
@@ -721,7 +718,7 @@ test('bundled extensions: the default build equals naming the two by hand', asyn
   const a = await t.tmp()
   await build(a, base)
   const b = await t.tmp()
-  await build(b, base, { extensions: [profileSync(), handleSync()] })
+  await build(b, base, { extensions: [sync('profile'), sync('handles')] })
   t.alike(await readSchema(a), await readSchema(b), 'same spec')
 
   const c = await t.tmp()
@@ -762,19 +759,19 @@ test('extensions: a spec built from a list in memory opens only with that list',
   const { spec, extensions } = await buildSpec(t, 'ext-memory', base, [notes])
   await t.exception(openCero(t, { spec }), /INVALID/, 'no silent fallback to the bundled two')
   const me = await openCero(t, { spec, extensions })
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   await t.exception(put(room.todos, { text: ' ' }), /REFUSED/, 'the list it was built with runs')
 })
 
 test('profileSync: a joiner profile is visible on the host member list', async (t) => {
-  const exts = [profileSync()]
+  const exts = [sync('profile')]
   const { host, joiner } = await openTwo(t, await buildSpec(t, 'ps-two', base, exts))
 
-  const room = await open(host.room)
+  const room = await open(host.room, { name: null })
   const invite = await cero.invite(room, { role: 'member', ttl: 60_000 })
 
   await set(joiner.profile, { name: 'guest', avatar: 'g.png' })
-  const joined = await open(joiner.room, invite)
+  const joined = await open(joiner.room, { invite })
   await waitForConnection(host.device.network)
   await waitForConnection(joiner.device.network)
   await waitUntil(() => joined.database.writable)
@@ -788,13 +785,13 @@ test('profileSync: a joiner profile is visible on the host member list', async (
 })
 
 test("profileSync: a reader's name and avatar reach the room, though she writes nothing else", async (t) => {
-  const exts = [profileSync()]
+  const exts = [sync('profile')]
   const { host, joiner } = await openTwo(t, await buildSpec(t, 'ps-reader', appExtendSchema, exts))
 
-  const room = await open(host.room)
+  const room = await open(host.room, { name: null })
   const invite = await cero.invite(room, { role: 'reader', ttl: 60_000 })
 
-  const joined = await open(joiner.room, invite)
+  const joined = await open(joiner.room, { invite })
   await waitForConnection(host.device.network)
   await waitForConnection(joiner.device.network)
   t.absent(joined.database.writable, 'a reader has no seat')
@@ -811,10 +808,10 @@ test("profileSync: a reader's name and avatar reach the room, though she writes 
 })
 
 test('profileSync: a room opened before the profile syncs once it is set', async (t) => {
-  const exts = [profileSync()]
+  const exts = [sync('profile')]
   const me = await openCero(t, await buildSpec(t, 'ps-late', base, exts))
 
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   const { data: before } = await get(room.members, me.identity.id)
   t.absent(before?.avatar, 'no profile yet — member row not populated')
 
@@ -827,16 +824,16 @@ test('profileSync: a room opened before the profile syncs once it is set', async
 })
 
 test('profileSync: a profile set on another device republishes here', async (t) => {
-  const exts = [profileSync()]
+  const exts = [sync('profile')]
   const testnet = await makeTestnet(t)
   const { spec } = await buildSpec(t, 'ps-device', base, exts)
 
   const a = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, extensions: exts })
   t.teardown(() => a.close().catch(() => {}), { order: 5 })
-  const room = await open(a.room)
+  const room = await open(a.room, { name: null })
 
   let b = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, extensions: exts })
-  b = await restore(b, await cero.phrase(a))
+  b = await cero.switch(b, { phrase: await cero.reveal(a) })
   t.teardown(() => b.close().catch(() => {}), { order: 5 })
   await waitForConnection(a.device.network)
   await waitForConnection(b.device.network)
@@ -852,7 +849,7 @@ test('profileSync: a profile set on another device republishes here', async (t) 
 })
 
 test('profileSync: a profile edit propagates to every open room', async (t) => {
-  const exts = [profileSync()]
+  const exts = [sync('profile')]
   const me = await openCero(t, await buildSpec(t, 'ps-multi', base, exts))
 
   const avatarOf = (room, want) =>
@@ -862,8 +859,8 @@ test('profileSync: a profile edit propagates to every open room', async (t) => {
     })
 
   await set(me.profile, { name: 'jb', avatar: 'a.png' })
-  const roomA = await open(me.room)
-  const roomB = await open(me.room)
+  const roomA = await open(me.room, { name: null })
+  const roomB = await open(me.room, { name: null })
   await avatarOf(roomA, 'a.png')
   await avatarOf(roomB, 'a.png')
 
@@ -875,13 +872,13 @@ test('profileSync: a profile edit propagates to every open room', async (t) => {
 })
 
 test('profileSync: a room closing as it publishes is not an error', async (t) => {
-  const exts = [profileSync()]
+  const exts = [sync('profile')]
   const errors = []
   const me = await openCero(t, await buildSpec(t, 'ps-closing', base, exts), {
     onerror: (err) => errors.push(err)
   })
   await set(me.profile, { name: 'jb', avatar: 'a.png' })
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   await waitUntil(async () => (await get(room.members, me.identity.id)).data?.avatar === 'a.png')
 
   let entered, release, settled
@@ -910,8 +907,8 @@ test('profileSync: a room closing as it publishes is not an error', async (t) =>
 
 test('profileSync: a t.file avatar lands in the room and resolves there for every member', async (t) => {
   const { host, joiner } = await openTwo(t, await buildSpec(t, 'ps-file', fileSchema, fileSync))
-  const room = await open(host.room)
-  const joined = await open(joiner.room, await cero.invite(room, { role: 'member' }))
+  const room = await open(host.room, { name: null })
+  const joined = await open(joiner.room, { invite: await cero.invite(room, { role: 'member' }) })
 
   const avatar = b4a.from('host-avatar')
   const { data: file } = await put(host.files, { data: avatar, type: 'image/png' })
@@ -933,8 +930,8 @@ test("profileSync: a reader's name reaches the room when her avatar is a file", 
     t,
     await buildSpec(t, 'ps-reader-file', fileSchema, fileSync)
   )
-  const room = await open(host.room)
-  await open(joiner.room, await cero.invite(room, { role: 'reader', ttl: 60_000 }))
+  const room = await open(host.room, { name: null })
+  await open(joiner.room, { invite: await cero.invite(room, { role: 'reader', ttl: 60_000 }) })
   await waitForConnection(host.device.network)
   await waitForConnection(joiner.device.network)
 
@@ -952,7 +949,7 @@ test('profileSync: a room closed here opens again when no device online holds th
   const errors = []
   const built = await buildSpec(t, 'ps-unserved', fileSchema, fileSync)
   const me = await openCero(t, built, { maxIdleOpen: 0, onerror: (err) => errors.push(err.code) })
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   await cero.close(room)
   const { data: file } = await put(me.files, { data: b4a.from('avatar'), type: 'image/png' })
   const { blobId } = decodeId(file.id)
@@ -973,8 +970,8 @@ test('profileSync: a room closed here opens again when no device online holds th
 
 test('profileSync: a file avatar set to null is cleared in the room for every member', async (t) => {
   const { host, joiner } = await openTwo(t, await buildSpec(t, 'ps-clear', fileSchema, fileSync))
-  const room = await open(host.room)
-  const joined = await open(joiner.room, await cero.invite(room, { role: 'member' }))
+  const room = await open(host.room, { name: null })
+  const joined = await open(joiner.room, { invite: await cero.invite(room, { role: 'member' }) })
   const { data: file } = await put(host.files, { data: b4a.from('avatar'), type: 'image/png' })
   await set(host.profile, { name: 'jb', avatar: file.id })
   await waitUntil(async () => (await get(joined.members, host.identity.id)).data?.avatar)
@@ -991,7 +988,7 @@ test('profileSync: a file avatar set to null is cleared in the room for every me
 // ─── handleSync ─────────────────────────────────────────────────────────
 
 test('handleSync: extends the handle builtin with avatar', async (t) => {
-  const exts = [handleSync()]
+  const exts = [sync('handles')]
   const { dir } = await buildSpec(t, 'his-schema', handleSchema, exts)
   const { schema: types } = JSON.parse(
     await fs.readFile(join(dir, 'main/schema/schema.json'), 'utf-8')
@@ -1004,10 +1001,10 @@ test('handleSync: extends the handle builtin with avatar', async (t) => {
 })
 
 test('handleSync: mirrors a handle profile onto its handles row', async (t) => {
-  const exts = [handleSync()]
+  const exts = [sync('handles')]
   const me = await openCero(t, await buildSpec(t, 'his-solo', handleSchema, exts))
 
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   await set(room.profile, { name: 'general', avatar: 'pic.png' })
 
   const row = await waitUntil(async () => {
@@ -1020,13 +1017,13 @@ test('handleSync: mirrors a handle profile onto its handles row', async (t) => {
 })
 
 test('handleSync: a joiner handles row gets named from the handle profile', async (t) => {
-  const exts = [handleSync()]
+  const exts = [sync('handles')]
   const { host, joiner } = await openTwo(t, await buildSpec(t, 'his-join', handleSchema, exts))
 
-  const room = await open(host.room)
+  const room = await open(host.room, { name: null })
   await set(room.profile, { name: 'general' })
   const invite = await cero.invite(room, { role: 'member', ttl: 60_000 })
-  await open(joiner.room, invite)
+  await open(joiner.room, { invite })
   await waitForConnection(host.device.network)
   await waitForConnection(joiner.device.network)
 
@@ -1041,7 +1038,7 @@ test('handleSync: a profile wider than the mirrored set still mirrors', async (t
   const exts = [handleStatus]
   const me = await openCero(t, await buildSpec(t, 'his-wide', handleWideSchema, exts))
 
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   await set(room.profile, { name: 'general', status: 'open', motto: 'be kind' })
 
   const row = await waitUntil(async () => {
@@ -1055,7 +1052,7 @@ test('handleSync: a profile wider than the mirrored set still mirrors', async (t
 })
 
 test('handleSync: a handle without a profile is left untouched', async (t) => {
-  const exts = [handleSync()]
+  const exts = [sync('handles')]
   // `base.room` declares no profile — there is nothing to mirror.
   const me = await openCero(t, await buildSpec(t, 'his-no-profile', base, exts))
 
@@ -1070,7 +1067,7 @@ test('handleSync: a handle without a profile is left untouched', async (t) => {
 })
 
 test('handleSync: seeds the handle name from the open name', async (t) => {
-  const exts = [handleSync()]
+  const exts = [sync('handles')]
   const me = await openCero(t, await buildSpec(t, 'his-seed', handleSchema, exts))
 
   const room = await open(me.room, { name: 'general' })
@@ -1084,10 +1081,10 @@ test('handleSync: seeds the handle name from the open name', async (t) => {
 })
 
 test('handleSync: an avatar edit re-syncs onto the handles row', async (t) => {
-  const exts = [handleSync()]
+  const exts = [sync('handles')]
   const me = await openCero(t, await buildSpec(t, 'his-avatar', handleSchema, exts))
 
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   const avatarOf = (want) =>
     waitUntil(async () => {
       const { data } = await get(me.room)
@@ -1104,10 +1101,10 @@ test('handleSync: an avatar edit re-syncs onto the handles row', async (t) => {
 })
 
 test('handleSync: a handle closed and opened again still syncs onto the handles row', async (t) => {
-  const exts = [handleSync()]
+  const exts = [sync('handles')]
   const me = await openCero(t, await buildSpec(t, 'his-reopen', handleSchema, exts))
 
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   const avatarOf = (want) =>
     waitUntil(async () => {
       const { data } = await get(me.room)
@@ -1128,7 +1125,7 @@ test('handleSync: a handle closed and opened again still syncs onto the handles 
 
 test('handleSync: a t.file room avatar lands in the handles list and resolves there', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'his-file', fileSchema, fileSync))
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   const avatar = b4a.from('room-avatar')
   const { data: file } = await put(room.files, { data: avatar, type: 'image/png' })
   await set(room.profile, { name: 'general', avatar: file.id })
@@ -1144,11 +1141,11 @@ test('handleSync: a t.file room avatar lands in the handles list and resolves th
 // Minimal repro filed against autobee (test/concurrent-append-crash.js). Re-enable
 // once autobee ships a fix.
 test.skip('handleSync: multiple handles are named independently', async (t) => {
-  const exts = [handleSync()]
+  const exts = [sync('handles')]
   const me = await openCero(t, await buildSpec(t, 'his-many', handleSchema, exts))
 
-  const roomA = await open(me.room)
-  const roomB = await open(me.room)
+  const roomA = await open(me.room, { name: null })
+  const roomB = await open(me.room, { name: null })
   await set(roomA.profile, { name: 'alpha' })
   await set(roomB.profile, { name: 'beta' })
 
@@ -1166,7 +1163,7 @@ test('handleSync: syncs custom fields', async (t) => {
   const exts = [handleStatus]
   const me = await openCero(t, await buildSpec(t, 'his-custom', handleStatusSchema, exts))
 
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   await set(room.profile, { name: 'general', status: 'open' })
 
   const row = await waitUntil(async () => {
@@ -1210,7 +1207,7 @@ test('watch: a handle-ref stream is destroyed when its handle closes', async (t)
 
 test('watch: a child stream dies with the child, not the root', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'own-child'))
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   const stream = watch(room.messages)
   t.absent(stream.destroyed)
   await room.close()
@@ -1219,7 +1216,7 @@ test('watch: a child stream dies with the child, not the root', async (t) => {
 
 test('watch: closing the root cascades and destroys child streams', async (t) => {
   const me = await openManual(t, await buildSpec(t, 'own-cascade'))
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   const stream = watch(room.messages)
   await me.close()
   t.ok(await waitUntil(() => stream.destroyed), 'root close → child close → watch destroyed')
@@ -1241,7 +1238,7 @@ test('watch: open/close churn does not accumulate owned streams', async (t) => {
   const owned = me._owned.size
   const streams = []
   for (let i = 0; i < 20; i++) {
-    const room = await open(me.room)
+    const room = await open(me.room, { name: null })
     streams.push(watch(room.messages))
     await room.close()
   }
@@ -1292,7 +1289,7 @@ test('signal: after(ref, fn, { signal }) stops firing on abort', async (t) => {
   const me = await openManual(t, await buildSpec(t, 'sig-after'))
   const ctrl = new AbortController()
   let hits = 0
-  after(me.profile, () => hits++, { signal: ctrl.signal })
+  hook(me.profile, { after: () => hits++ }, { signal: ctrl.signal })
 
   await set(me.profile, { name: 'a' })
   t.is(hits, 2)
@@ -1304,7 +1301,11 @@ test('signal: after(ref, fn, { signal }) stops firing on abort', async (t) => {
 test('signal: before(ref, fn, { signal }) stops refusing on abort', async (t) => {
   const me = await openManual(t, await buildSpec(t, 'sig-before'))
   const ctrl = new AbortController()
-  before(me.notes, (c) => (c.row.text === 'no' ? false : undefined), { signal: ctrl.signal })
+  hook(
+    me.notes,
+    { before: (c) => (c.row.text === 'no' ? false : undefined) },
+    { signal: ctrl.signal }
+  )
 
   await t.exception(() => put(me.notes, { text: 'no' }), /refused by hook/)
   let { data } = await get(me.notes)
@@ -1343,11 +1344,11 @@ test('signal: a pre-aborted signal tears down after/before immediately', async (
   const ctrl = new AbortController()
   ctrl.abort()
 
-  after(me.profile, () => t.fail('after fired'), { signal: ctrl.signal })
+  hook(me.profile, { after: () => t.fail('after fired') }, { signal: ctrl.signal })
   await set(me.profile, { name: 'x' })
   t.pass('after never fired')
 
-  before(me.notes, () => false, { signal: ctrl.signal })
+  hook(me.notes, { before: () => false }, { signal: ctrl.signal })
   await put(me.notes, { text: 'kept' })
   const { data } = await get(me.notes)
   t.is(data.length, 1, 'before rule never applied')

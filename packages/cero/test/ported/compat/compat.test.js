@@ -8,13 +8,13 @@ import { Duplex } from 'streamx'
 import { encode, createNotification } from 'blind-push'
 import { Invite } from '@cero-base/core/invite'
 
-import { cero, open, put, set, get, invite, receive, schema, t } from '../../../src/index.js'
-import { receive as cold } from '../../../src/push/index.js'
+import { cero, open, put, set, get, invite, t } from '../../../src/index.js'
+import { verify, receive as cold } from '../../../src/push/index.js'
 import { build } from '../../../src/build/index.js'
 import { contract } from '../../../src/build/schemas.js'
-import { calls, handleSync, profileSync } from '../../../src/extensions/index.js'
+import { calls, sync } from '../../../src/extensions/index.js'
 import { serve } from '../../../src/rpc/server.js'
-import { connect } from '../../../src/rpc/client.js'
+import * as ui from '../../../src/rpc/client.js'
 import { makeMirror, makeTestnet, waitUntil } from '../helpers/index.js'
 
 test.configure({ timeout: 45000 })
@@ -34,13 +34,12 @@ const [major, minor] = prior.split('.').map(Number)
 const seated = { skip: major < 3 || (major === 3 && minor < 1) }
 
 // the same schema, declared with each release's own builders
-const define = ({ schema, t }) =>
-  schema({
-    profile: t.single({ name: t.string }),
-    members: t.extend({ alias: t.string }),
-    notes: t.collection({ text: t.string }),
-    room: { messages: t.collection({ text: t.string }) }
-  })
+const define = ({ t }) => ({
+  profile: t.single({ name: t.string }),
+  members: t.extend({ alias: t.string }),
+  notes: t.collection({ text: t.string }),
+  room: { messages: t.collection({ text: t.string }) }
+})
 
 // a spec resolves @cero-base/cero from where it is built: the old one inside the old install
 let loaded = null
@@ -58,7 +57,7 @@ async function previous() {
   const newSpec = join(built, 'compat-ported-spec')
   for (const dir of [oldSpec, newSpec]) await fs.rm(dir, { recursive: true, force: true })
   await oldBuild(oldSpec, define(old))
-  await build(newSpec, define({ schema, t }))
+  await build(newSpec, define({ t }))
   const { spec: before } = await import(pathToFileURL(join(oldSpec, 'index.js')).href)
   const { spec: now } = await import(pathToFileURL(join(newSpec, 'index.js')).href)
   loaded = { version, old, before, now }
@@ -126,8 +125,8 @@ test(
     const was = await old.cero(dir, before, { bootstrap: testnet.bootstrap })
     const theirs = await old.open(was.room, { name: 'r' })
     await old.put(theirs.messages, { text: 'first' })
-    const notification = await createNotification(theirs.store.bee.local, {
-      roomKey: theirs.store.key,
+    const notification = await createNotification(theirs.database.bee.local, {
+      roomKey: theirs.database.key,
       extra: b4a.from('messages')
     })
     const payload = encode(notification)
@@ -136,9 +135,9 @@ test(
     t.is(await cold(dir, now, payload), null, 'its topics row names no writer')
     const me = await cero(dir, now, { bootstrap: testnet.bootstrap })
     t.teardown(() => me.close().catch(() => {}), { order: 5 })
-    t.is(await receive(me, payload), null, 'nor once the app opened')
+    t.is(await verify(me, payload), null, 'nor once the app opened')
     const room = await open(me.room, { id: theirs.id })
-    await waitUntil(async () => (await receive(me, payload))?.id === room.id)
+    await waitUntil(async () => (await verify(me, payload))?.id === room.id)
     t.pass('the handle opened here: its writers are kept')
     await me.close()
     t.is((await cold(dir, now, payload))?.row?.text, 'first', 'and read cold')
@@ -156,8 +155,8 @@ test(
     const was = await old.cero(dir, before, { bootstrap: testnet.bootstrap })
     const theirs = await old.open(was.room, { name: 'r' })
     await old.put(theirs.messages, { text: 'first' })
-    const notification = await createNotification(theirs.store.bee.local, {
-      roomKey: theirs.store.key,
+    const notification = await createNotification(theirs.database.bee.local, {
+      roomKey: theirs.database.key,
       extra: b4a.from('messages')
     })
     const payload = encode(notification)
@@ -200,7 +199,7 @@ test('compat: this release and the previous one write to one room, then one upgr
   const me = await cero(await t.tmp(), now, { bootstrap: testnet.bootstrap })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
   const theirs = await old.open(them.room, { name: 'shared' })
-  const mine = await open(me.room, await old.invite(theirs))
+  const mine = await open(me.room, { invite: await old.invite(theirs) })
 
   await old.put(theirs.messages, { text: 'from before' })
   await put(mine.messages, { text: 'from now' })
@@ -259,7 +258,7 @@ test(
     t.teardown(() => them.close().catch(() => {}), { order: 5 })
 
     const room = await old.open(owner.room, { name: 'shared' })
-    const mine = await open(me.room, await old.invite(room))
+    const mine = await open(me.room, { invite: await old.invite(room) })
     const code = await invite(mine)
     t.absent(Invite.parse(code).own, "today's invite: the room's version keeps no secret")
     const theirs = await old.open(them.room, code)
@@ -279,7 +278,7 @@ async function shippedSpec() {
   const dir = join(built, 'compat-ported-shipped-spec')
   await fs.rm(dir, { recursive: true, force: true })
   await fs.cp(join(root, 'spec-ported'), dir, { recursive: true })
-  await build(dir, define({ schema, t }))
+  await build(dir, define({ t }))
   return (await import(pathToFileURL(join(dir, 'index.js')).href)).spec
 }
 
@@ -329,9 +328,9 @@ test(
     const me = await launch({ cero }, shipped)
     const other = await launch({ cero }, shipped)
     const shared = await old.open(them.room, { name: 'shared' })
-    const theirs = await open(me.room, await old.invite(shared))
+    const theirs = await open(me.room, { invite: await old.invite(shared) })
     const mine = await open(me.room, { name: 'mine' })
-    await open(other.room, await invite(mine))
+    await open(other.room, { invite: await invite(mine) })
     const known = (room, id) =>
       waitUntil(async () => (await get(room.devices)).data.some((d) => d.memberId === id) || null)
     await known(theirs, them.id)
@@ -365,9 +364,9 @@ test(
     t.teardown(() => joiner.close().catch(() => {}), { order: 5 })
 
     const theirs = await old.open(owner.room, { name: 'shared' })
-    const mine = await open(me.room, await old.invite(theirs))
+    const mine = await open(me.room, { invite: await old.invite(theirs) })
     const code = await old.invite(theirs, { confirm: true })
-    const joining = open(joiner.room, code).catch((e) => e)
+    const joining = open(joiner.room, { invite: code }).catch((e) => e)
     const waiting = async (rows) => rows.data.find((r) => !r.admitted) || null
     const request = await waitUntil(async () => waiting(await old.get(theirs.requests)))
     await waitUntil(async () => waiting(await get(mine.requests)))
@@ -406,7 +405,7 @@ test(
     t.teardown(() => me.close().catch(() => {}), { order: 5 })
 
     const theirs = await old.open(owner.room, { name: 'shared' })
-    const mine = await open(me.room, await old.invite(theirs, { role: 'reader' }))
+    const mine = await open(me.room, { invite: await old.invite(theirs, { role: 'reader' }) })
     const { length } = mine.database
     const err = await set(mine.members, { id: me.id, name: 'Ana', alias: 'A' }).catch((e) => e)
     t.is(err?.code, 'REFUSED', 'the previous release would take every field of it')
@@ -437,7 +436,7 @@ test(
     await set(me.profile, { name: 'Ana' })
 
     const theirs = await old.open(owner.room, { name: 'shared' })
-    const mine = await open(me.room, await old.invite(theirs, { role: 'reader' }))
+    const mine = await open(me.room, { invite: await old.invite(theirs, { role: 'reader' }) })
     await old.put(theirs.messages, { text: 'after' })
     await waitUntil(async () => (await get(mine.messages)).data.length === 1)
     await set(me.profile, { name: 'Ana B' })
@@ -462,13 +461,13 @@ async function withCalls() {
   const { build: oldBuild } = await import(pathToFileURL(join(pkg, 'build', 'index.js')).href)
   const extensions = {
     old: [was.profileSync(), was.handleSync(), ...(was.calls ? [was.calls()] : [])],
-    now: [profileSync(), handleSync(), calls()]
+    now: [sync('profile'), sync('handles'), calls()]
   }
   const [from, to] = [join(root, 'spec-ported-calls'), join(built, 'compat-ported-calls-spec')]
   for (const dir of [from, to]) await fs.rm(dir, { recursive: true, force: true })
   await oldBuild(from, define(old), { extensions: extensions.old })
   await fs.cp(from, to, { recursive: true })
-  await build(to, define({ schema, t }), { extensions: extensions.now })
+  await build(to, define({ t }), { extensions: extensions.now })
   const spec = async (dir) => (await import(pathToFileURL(join(dir, 'index.js')).href)).spec
   return { calling: !!was.calls, extensions, before: await spec(from), shipped: await spec(to) }
 }
@@ -492,13 +491,13 @@ test('compat: a device on this release dials in a room the previous release host
   })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
   const theirs = await old.open(them.room, { name: 'shared' })
-  const mine = await open(me.room, await old.invite(theirs))
+  const mine = await open(me.room, { invite: await old.invite(theirs) })
   await waitUntil(() => mine.database.writable)
   await old.put(theirs.messages, { text: 'before' })
   await waitUntil(async () => (await get(mine.messages)).data.length === 1)
 
   if (calling) {
-    const one = await cero.dial(mine)
+    const one = await cero.calls.dial(mine)
     const two = await old.dial(theirs)
     const [seen] = await waitUntil(async () => {
       const { data } = await get(one.peers)
@@ -517,7 +516,7 @@ test('compat: a device on this release dials in a room the previous release host
     t.is(new Set(rows.map((row) => row.call)).size, 1, 'both on one call')
   } else {
     // the room is at the version its host is at, from before calls
-    const err = await cero.dial(mine).catch((e) => e)
+    const err = await cero.calls.dial(mine).catch((e) => e)
     t.is(err?.code, 'UNSUPPORTED', 'a room at a version without calls has no call to dial')
     t.is(me.device.calls.lines.size, 0, 'and no line is left')
     t.alike((await get(mine.participants)).data, [], 'nobody is on a call')
@@ -556,7 +555,7 @@ test('compat: a store the previous release wrote joins a room as soon as this re
   const code = await invite(await open(host.room, { name: 'shared' }))
   const me = await cero(dir, shipped, opts)
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
-  const err = await open(me.room, code).then(
+  const err = await open(me.room, { invite: code }).then(
     () => null,
     (e) => e
   )
@@ -591,12 +590,12 @@ test('compat: a store the previous release wrote joins a room as soon as a worke
   await (await old.cero(storage, before, opts)).close()
 
   const code = await invite(await open(host.room, { name: 'shared' }))
-  const [worker, ui] = pair()
+  const [worker, ipc] = pair()
   const server = await serve(worker, shipped, { storage, ...opts })
   t.teardown(() => server.close().catch(() => {}), { order: 5 })
-  const client = await connect(ui, shipped)
+  const client = await ui.cero(ipc, shipped)
   t.teardown(() => cero.close(client).catch(() => {}), { order: 4 })
-  const err = await open(client.room, code).then(
+  const err = await open(client.room, { invite: code }).then(
     () => null,
     (e) => e
   )

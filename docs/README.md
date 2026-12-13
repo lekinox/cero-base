@@ -6,11 +6,11 @@ Cero is a local-first, peer-to-peer SDK: describe your data, and Cero stores it 
 
 ```js
 // schema.js
-import { cero, t } from '@cero-base/cero'
+import { t } from '@cero-base/cero'
 
-export const schema = cero.schema({
+export const schema = {
   room: { messages: t.collection({ text: t.string }) }
-})
+}
 ```
 
 Build it into `spec/`, and again after every schema change:

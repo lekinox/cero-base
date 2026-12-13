@@ -51,20 +51,27 @@ function removeYou(ctx) {
   return running
 }
 
+// A copied descriptor or a row from me.devices cannot authorize a local erase.
+export const owners = new WeakMap()
+
+export async function erase(ctx, id) {
+  if (ctx !== ctx.entry.me || ctx.device.id !== id || ctx.closing) {
+    throw CeroError.INVALID('wrong device')
+  }
+  await leaving(ctx)
+  await ctx.close({ all: true })
+  return ctx.device.remove()
+}
+
 /**
  * Quit a handle for good: its row reads `leaving`, then `left` once the handle holds it, and it closes.
- * On `me`, this device leaves you: it is out of your devices and its data is deleted; your last device cannot.
  *
  * @param {Context} ctx
  * @returns {Promise<void>}
  */
 export async function leave(ctx) {
   const { me } = ctx.entry
-  if (ctx === me) {
-    await leaving(ctx)
-    await ctx.close({ all: true })
-    return me.device.remove()
-  }
+  if (ctx === me) throw CeroError.INVALID('leave takes a handle')
   const you = ctx.identity.id
   const { data: members } = await get(ctx.members)
   const others = members.filter((member) => member.id !== you)

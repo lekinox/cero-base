@@ -15,13 +15,13 @@ You need Node 22 or newer. The app is three files: a schema, a build script and 
 
 ```js
 // schema.js
-import { cero, t } from '@cero-base/cero'
+import { t } from '@cero-base/cero'
 
-export const schema = cero.schema({
+export const schema = {
   room: {
     messages: t.collection({ from: t.string, text: t.string })
   }
-})
+}
 ```
 
 `room` declares a kind of handle: a space you open and share by invite, encrypted with its own key. `messages` is a collection, a table of rows. Cero adds `id`, `memberId`, `index`, `createdAt` and `updatedAt` to every row.
@@ -137,7 +137,7 @@ Your phrase is twelve words Cero generated with your identity on the first run. 
 
 ```js
 // chat.js, after the cero() line
-console.log('phrase:', await cero.phrase(me))
+console.log('phrase:', await cero.reveal(me))
 ```
 
 Restart alice: she prints her phrase, and one of her devices is online. Then, in a third terminal, open her from the phrase in a fresh directory:

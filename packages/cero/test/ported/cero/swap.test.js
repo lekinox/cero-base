@@ -3,7 +3,7 @@
 import test from 'brittle'
 import fs from 'fs'
 import FDLock from 'fd-lock'
-import { cero, put, get, restore } from '../../../src/index.js'
+import { cero, put, get } from '../../../src/index.js'
 import { receive } from '../../../src/push/index.js'
 import { spec } from '../fixtures/spec/index.js'
 import { makeTestnet, waitUntil, ceroOpen } from '../helpers/index.js'
@@ -24,7 +24,7 @@ async function mine(t, opts = {}) {
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
   await put(me.messages, { text: 'mine' })
   const other = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
-  const phrase = await cero.phrase(other)
+  const phrase = await cero.reveal(other)
   await other.close()
   return { me, dir, testnet, phrase }
 }
@@ -49,17 +49,17 @@ async function kept(t, me, id) {
   await put(me.messages, { text: 'and writable' })
 }
 
-test('restore: a phrase no device answers for keeps this identity open, with its data', async (t) => {
+test('switch with a phrase: a phrase no device answers for keeps this identity open, with its data', async (t) => {
   const { me, phrase } = await mine(t, SOON)
   const id = me.id
-  await t.exception(restore(me, phrase), /TIMEOUT/)
+  await t.exception(cero.switch(me, { phrase }), /TIMEOUT/)
   await kept(t, me, id)
 })
 
-test('restore: the launch after a failed recovery opens this identity, nothing left to retry', async (t) => {
+test('switch with a phrase: the launch after a failed recovery opens this identity, nothing left to retry', async (t) => {
   const { me, dir, testnet, phrase } = await mine(t, SOON)
   const id = me.id
-  await t.exception(restore(me, phrase), /TIMEOUT/)
+  await t.exception(cero.switch(me, { phrase }), /TIMEOUT/)
   await me.close()
   const again = await cero(dir, spec, { bootstrap: testnet.bootstrap, pairingTimeout: 1000 })
   t.teardown(() => again.close().catch(() => {}), { order: 4 })
@@ -67,19 +67,19 @@ test('restore: the launch after a failed recovery opens this identity, nothing l
   t.absent(fs.existsSync(`${dir}/main.next`), 'no half-made identity on disk')
 })
 
-test('restore: a bad phrase changes nothing', async (t) => {
+test('switch with a phrase: a bad phrase changes nothing', async (t) => {
   const { me } = await mine(t)
   const id = me.id
-  await t.exception(restore(me, 'not a phrase at all'), /BIP-39/)
+  await t.exception(cero.switch(me, { phrase: 'not a phrase at all' }), /BIP-39/)
   await kept(t, me, id)
 })
 
-test('restore: a phrase a device answers for swaps, and the old data goes', async (t) => {
+test('switch with a phrase: a phrase a device answers for swaps, and the old data goes', async (t) => {
   const testnet = await makeTestnet(t)
   const a = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => a.close().catch(() => {}), { order: 5 })
   const { me } = await mine(t, { bootstrap: testnet.bootstrap })
-  const restored = await restore(me, await cero.phrase(a))
+  const restored = await cero.switch(me, { phrase: await cero.reveal(a) })
   t.teardown(() => restored.close().catch(() => {}), { order: 4 })
   t.is(restored.id, a.id, 'the phrase’s identity')
   t.ok(me.closed, 'the old one closed')
@@ -87,27 +87,27 @@ test('restore: a phrase a device answers for swaps, and the old data goes', asyn
   t.absent(fs.existsSync(`${restored._dir}/main.next`), 'nothing left beside it')
 })
 
-test('link: a mistyped code changes nothing', async (t) => {
+test('switch with an invite: a mistyped code changes nothing', async (t) => {
   const { me } = await mine(t)
   const id = me.id
-  await t.exception(cero.link(me, 'nothing like a code'), /INVALID_INVITE/)
+  await t.exception(cero.switch(me, { invite: 'nothing like a code' }), /INVALID_INVITE/)
   await kept(t, me, id)
 })
 
-test('link: a code that is no device invite changes nothing', async (t) => {
+test('switch with an invite: a code that is no device invite changes nothing', async (t) => {
   const { me } = await mine(t)
   const id = me.id
   const room = await cero.open(me.team, { name: 'clinic' })
   const roomCode = await cero.invite(room)
-  await t.exception(cero.link(me, roomCode), /INVALID_INVITE/)
+  await t.exception(cero.switch(me, { invite: roomCode }), /INVALID_INVITE/)
   await kept(t, me, id)
 })
 
-test('link: a denied link keeps this identity open, and the next launch opens it', async (t) => {
+test('switch with an invite: a denied link keeps this identity open, and the next launch opens it', async (t) => {
   const a = await ceroOpen(t)
   const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap })
   const id = me.id
-  const linking = cero.link(me, await cero.invite(a.me))
+  const linking = cero.switch(me, { invite: await cero.invite(a.me) })
   linking.catch(() => {})
   await cero.deny(a.me, await asked(a.me), 'not mine')
   await t.exception(linking, /DENIED/)
@@ -118,14 +118,14 @@ test('link: a denied link keeps this identity open, and the next launch opens it
   t.is(again.id, id, 'this identity, not the one it asked for')
 })
 
-test('link: a second link while one waits replaces it, and the second goes through', async (t) => {
+test('switch with an invite: a second link while one waits replaces it, and the second goes through', async (t) => {
   const a = await ceroOpen(t)
   const { me } = await mine(t, { bootstrap: a.testnet.bootstrap })
-  const first = cero.link(me, await cero.invite(a.me))
+  const first = cero.switch(me, { invite: await cero.invite(a.me) })
   first.catch(() => {})
   await asked(a.me)
   let id = null
-  const second = cero.link(me, await cero.invite(a.me), { onpairing: (r) => (id = r) })
+  const second = cero.switch(me, { invite: await cero.invite(a.me), onpairing: (r) => (id = r) })
   second.catch(() => {})
   await t.exception(first, /CLOSED/, 'the first ends')
   // the one the second link shows; the first's request stays listed there until it expires
@@ -140,12 +140,15 @@ test('link: a second link while one waits replaces it, and the second goes throu
   t.is(linked.id, a.me.id, 'linked')
 })
 
-test('link: a close while it waits ends it CLOSED, and the next launch opens this identity', async (t) => {
+test('switch with an invite: a close while it waits ends it CLOSED, and the next launch opens this identity', async (t) => {
   const a = await ceroOpen(t)
   const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap })
   const id = me.id
   let request = null
-  const linking = cero.link(me, await cero.invite(a.me), { onpairing: (r) => (request = r) })
+  const linking = cero.switch(me, {
+    invite: await cero.invite(a.me),
+    onpairing: (r) => (request = r)
+  })
   linking.catch(() => {})
   await waitUntil(() => request)
   await me.close()
@@ -156,15 +159,18 @@ test('link: a close while it waits ends it CLOSED, and the next launch opens thi
   await kept(t, again, id)
 })
 
-test('link: a close with a second link taking over from the first ends both CLOSED', async (t) => {
+test('switch with an invite: a close with a second link taking over from the first ends both CLOSED', async (t) => {
   const a = await ceroOpen(t)
   const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap })
   const id = me.id
   let request = null
-  const first = cero.link(me, await cero.invite(a.me), { onpairing: (r) => (request = r) })
+  const first = cero.switch(me, {
+    invite: await cero.invite(a.me),
+    onpairing: (r) => (request = r)
+  })
   first.catch(() => {})
   await waitUntil(() => request)
-  const second = cero.link(me, await cero.invite(a.me))
+  const second = cero.switch(me, { invite: await cero.invite(a.me) })
   second.catch(() => {})
   await me.close()
   await t.exception(first, /CLOSED/, 'the first')
@@ -175,22 +181,25 @@ test('link: a close with a second link taking over from the first ends both CLOS
   await kept(t, again, id)
 })
 
-test('link: a close with two links waiting behind the first ends all three CLOSED', async (t) => {
+test('switch with an invite: a close with two links waiting behind the first ends all three CLOSED', async (t) => {
   const a = await ceroOpen(t)
   const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap })
   let request = null
-  const first = cero.link(me, await cero.invite(a.me), { onpairing: (r) => (request = r) })
+  const first = cero.switch(me, {
+    invite: await cero.invite(a.me),
+    onpairing: (r) => (request = r)
+  })
   first.catch(() => {})
   await waitUntil(() => request)
   const invites = [await cero.invite(a.me), await cero.invite(a.me)]
-  const behind = invites.map((invite) => cero.link(me, invite))
+  const behind = invites.map((invite) => cero.switch(me, { invite }))
   for (const link of behind) link.catch(() => {})
   await me.close()
   for (const link of [first, ...behind]) await t.exception(link, /CLOSED/)
   t.absent(fs.existsSync(`${dir}/main.next`), 'nothing left beside it')
 })
 
-test('link: a close while the new device waits for its seat, the accepting one gone, ends it CLOSED', async (t) => {
+test('switch with an invite: a close while the new device waits for its seat, the accepting one gone, ends it CLOSED', async (t) => {
   const a = await ceroOpen(t)
   let accepting = null
   let incoming = null
@@ -209,7 +218,7 @@ test('link: a close while the new device waits for its seat, the accepting one g
   const opts = { bootstrap: a.testnet.bootstrap, extensions: [hook], pairingTimeout: 0 }
   const { me, dir } = await mine(t, opts)
   const id = me.id
-  const linking = cero.link(me, await cero.invite(a.me))
+  const linking = cero.switch(me, { invite: await cero.invite(a.me) })
   linking.catch(() => {})
   accepting = cero.accept(a.me, await asked(a.me))
   await waitUntil(() => incoming?.opened)
@@ -221,7 +230,7 @@ test('link: a close while the new device waits for its seat, the accepting one g
   await kept(t, again, id)
 })
 
-test('link: the accepting device gone before the new one has its seat ends it TIMEOUT, and this identity stays', async (t) => {
+test('switch with an invite: the accepting device gone before the new one has its seat ends it TIMEOUT, and this identity stays', async (t) => {
   const a = await ceroOpen(t)
   let accepting = null
   // the accepting device gone before the incoming identity's database opens: no device is left to seat it
@@ -236,7 +245,7 @@ test('link: the accepting device gone before the new one has its seat ends it TI
   }
   const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap, extensions: [hook], ...SOON })
   const id = me.id
-  const linking = cero.link(me, await cero.invite(a.me))
+  const linking = cero.switch(me, { invite: await cero.invite(a.me) })
   linking.catch(() => {})
   accepting = cero.accept(a.me, await asked(a.me))
   await t.exception(linking, /TIMEOUT/)
@@ -248,7 +257,7 @@ test('link: the accepting device gone before the new one has its seat ends it TI
   t.is(again.id, id, 'this identity, not the one it asked for')
 })
 
-test('link: a close once the new device has its seat ends it CLOSED, the incoming identity closed whole', async (t) => {
+test('switch with an invite: a close once the new device has its seat ends it CLOSED, the incoming identity closed whole', async (t) => {
   const a = await ceroOpen(t)
   let accepting = null
   let incoming = null
@@ -265,7 +274,7 @@ test('link: a close once the new device has its seat ends it CLOSED, the incomin
     }
   }
   const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap, extensions: [hook] })
-  const linking = cero.link(me, await cero.invite(a.me))
+  const linking = cero.switch(me, { invite: await cero.invite(a.me) })
   linking.catch(() => {})
   accepting = cero.accept(a.me, await asked(a.me))
   await t.exception(linking, /CLOSED/)
@@ -274,11 +283,11 @@ test('link: a close once the new device has its seat ends it CLOSED, the incomin
   t.absent(fs.existsSync(`${dir}/main.next`), 'nothing left beside it')
 })
 
-test('restore: a close while it looks for a device ends it CLOSED, and the next launch opens this identity', async (t) => {
+test('switch with a phrase: a close while it looks for a device ends it CLOSED, and the next launch opens this identity', async (t) => {
   // no timeout: only the close ends the wait
   const { me, dir, testnet, phrase } = await mine(t, { pairingTimeout: 0 })
   const id = me.id
-  const restoring = restore(me, phrase)
+  const restoring = cero.switch(me, { phrase })
   restoring.catch(() => {})
   await waitUntil(() => fs.existsSync(`${dir}/main.next/main`))
   await me.close()
@@ -289,7 +298,7 @@ test('restore: a close while it looks for a device ends it CLOSED, and the next 
   await kept(t, again, id)
 })
 
-test('link: a close as the incoming identity closes ends it CLOSED, and this identity stays', async (t) => {
+test('switch with an invite: a close as the incoming identity closes ends it CLOSED, and this identity stays', async (t) => {
   const a = await ceroOpen(t)
   let closing = null
   // the incoming identity starting to close: the swap is one step from its commit
@@ -299,7 +308,7 @@ test('link: a close as the incoming identity closes ends it CLOSED, and this ide
   }
   const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap, extensions: [hook] })
   const id = me.id
-  const linking = cero.link(me, await cero.invite(a.me))
+  const linking = cero.switch(me, { invite: await cero.invite(a.me) })
   linking.catch(() => {})
   await cero.accept(a.me, await asked(a.me))
   await t.exception(linking, /CLOSED/)
@@ -310,7 +319,7 @@ test('link: a close as the incoming identity closes ends it CLOSED, and this ide
   await kept(t, again, id)
 })
 
-test('link: a close once the swap commits lets it finish, and the next launch opens the new identity', async (t) => {
+test('switch with an invite: a close once the swap commits lets it finish, and the next launch opens the new identity', async (t) => {
   const a = await ceroOpen(t)
   const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap })
   let closing = null
@@ -321,7 +330,7 @@ test('link: a close once the swap commits lets it finish, and the next launch op
     closing = me.close()
   }
   me.own(under)
-  const linking = cero.link(me, await cero.invite(a.me))
+  const linking = cero.switch(me, { invite: await cero.invite(a.me) })
   await cero.accept(a.me, await asked(a.me))
   const linked = await linking
   t.ok(closing, 'closed under the commit')
@@ -407,7 +416,7 @@ async function failAt(t, which) {
   t.teardown(() => {
     fs.promises.rename = rename
   })
-  await t.exception(restore(me, await cero.phrase(a)), /killed/)
+  await t.exception(cero.switch(me, { phrase: await cero.reveal(a) }), /killed/)
   fs.promises.rename = rename
   const again = await cero(dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 4 })
@@ -431,7 +440,7 @@ test('swap: another launch of the dir while a link waits leaves the incoming ide
   const a = await ceroOpen(t)
   const { me, dir } = await mine(t, { bootstrap: a.testnet.bootstrap })
   let id = null
-  const linking = cero.link(me, await cero.invite(a.me), { onpairing: (r) => (id = r) })
+  const linking = cero.switch(me, { invite: await cero.invite(a.me), onpairing: (r) => (id = r) })
   linking.catch(() => {})
   await waitUntil(() => id)
   // the dir is in use: it opens nowhere, and the link it would have dropped goes on
@@ -479,7 +488,7 @@ test('swap: a launch of the dir as the swap takes its place waits for it, and ne
   t.teardown(() => {
     fs.promises.rename = rename
   })
-  const restoring = restore(me, await cero.phrase(a))
+  const restoring = cero.switch(me, { phrase: await cero.reveal(a) })
   await waitUntil(() => resume)
   await meanwhile(t, testnet.bootstrap)
   t.absent(settled, 'the launch waits')

@@ -4,7 +4,7 @@ import { CeroError } from '@cero-base/core'
 import { RPCServer } from '@cero-base/core/rpc'
 import { Context } from '../contexts/context.js'
 import { PrivateContext } from '../contexts/private.js'
-import * as operators from '../operators/index.js'
+import * as operators from '../operators/worker.js'
 import { peek } from '../operators/peek.js'
 import { Lanes } from '../calls/lanes.js'
 import { BRIDGE } from '../operators/calls.js'
@@ -41,7 +41,7 @@ class Server extends RPCServer {
     this.stop = new AbortController()
     const { rpc } = this
     rpc.onInit(() => this._asked(() => this._letGo().then(() => this._as())))
-    rpc.onRestore(({ phrase }) => this._asked(() => this._as({ phrase })))
+    rpc.onRestore(({ phrase, from }) => this._asked(() => this._as({ phrase }, from)))
     rpc.onLink((stream) => this._link(stream))
     rpc.onVerb((asked) => this._asked(() => this._verb(asked)))
     rpc.onWatch((stream) => this._watch(stream))
@@ -80,13 +80,20 @@ class Server extends RPCServer {
     return (this._starting = starting)
   }
 
-  async _as({ phrase, invite, onpairing } = {}) {
+  async _as({ phrase, invite, onpairing } = {}, from) {
     const held = this._starting
-    const how = { phrase, invite, onpairing, ...(invite && { replyTimeout: 0 }) }
-    await (held ?? this._start(how))
-    if (held && phrase != null) this._becoming = operators.restore(this.me, phrase)
-    if (held && invite) this._becoming = operators.link(this.me, invite, { onpairing })
-    if (held && (phrase != null || invite)) this._adopt(await this._becoming)
+    if (from && !held) throw CeroError.INVALID('no current device')
+    await (held ?? this._start({ phrase, invite, onpairing, ...(invite && { replyTimeout: 0 }) }))
+    if (from) {
+      if (from !== this.me.device.id) throw CeroError.INVALID('wrong device')
+      this._becoming = operators.switch(this.me, { phrase, invite, onpairing })
+      this._adopt(await this._becoming)
+    } else if (
+      held &&
+      (invite != null || (phrase != null && phrase !== this.me.identity.toPhrase()))
+    ) {
+      throw CeroError.INVALID('set up already')
+    }
     const { id, device } = this.me
     return { id, deviceId: device.id, deviceName: device.options.name ?? '' }
   }
@@ -125,6 +132,11 @@ class Server extends RPCServer {
       if (!CeroError.isCeroError(err)) this._report(err)
       if (err.code !== 'DENIED') throw err
       reply = { denied: err.reason ?? null }
+    }
+    if (verb === 'erase') {
+      this.me = this._starting = null
+      this.contexts.clear()
+      this.held.clear()
     }
     if (verb === 'close' || verb === 'leave') this._release(handle)
     return { data: c.encode(c.any, reply) }
@@ -197,7 +209,7 @@ class Server extends RPCServer {
       stream.end()
     }
     const linking = this._asked(() =>
-      this._as({ invite: stream.data.invite, onpairing: onPairing })
+      this._as({ invite: stream.data.invite, onpairing: onPairing }, stream.data.from)
     )
     linking.then(linked, (err) => fail(stream, err))
   }

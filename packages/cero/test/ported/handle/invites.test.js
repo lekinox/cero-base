@@ -25,7 +25,7 @@ test.configure({ timeout: 45000 })
 async function joinAsRoot(t, testnet, inviteStr, opts = {}) {
   const peer = await openHandle(t, { testnet, ...opts })
   await peer.me.database.bootstrap({ name: 'peer-root' })
-  const child = await open(peer.me.team, inviteStr)
+  const child = await open(peer.me.team, { invite: inviteStr })
   t.teardown(() => child.close().catch(() => {}))
   return { ...peer, room: child }
 }
@@ -171,13 +171,13 @@ test('invites: a removed member comes back only through an invite minted after i
   await del(room.members, b.identity.id)
   await memberCount(room, 1)
   await waitUntil(async () => ((await get(b.room.members, b.identity.id)).data ? null : true))
-  const err = await open(b.me.team, before).catch((e) => e)
+  const err = await open(b.me.team, { invite: before }).catch((e) => e)
   t.is(err.code, 'DENIED', 'the old invite admits nobody')
   t.is(err.reason, 'removed', 'and says why')
   t.is((await get(b.me.team, room.id)).data.state, 'removed', 'and its row reads removed')
   t.absent((await get(room.members, b.identity.id)).data)
 
-  const back = await open(b.me.team, await cero.invite(room))
+  const back = await open(b.me.team, { invite: await cero.invite(room) })
   t.teardown(() => back.close().catch(() => {}))
   await memberCount(room, 2)
   t.pass('an invite minted after the removal brings them back')
@@ -207,7 +207,7 @@ test('invites: after a removal and a rotation, an invite minted before is turned
   // the removal spent the invite she could have seen
   const late = await openHandle(t, { testnet })
   await late.me.database.bootstrap({ name: 'peer-root' })
-  const err = await open(late.me.team, before).catch((e) => e)
+  const err = await open(late.me.team, { invite: before }).catch((e) => e)
   t.is(err.code, 'DENIED', 'the invite minted before the removal admits nobody')
   t.is(err.reason, 'removed', 'and says why')
 
@@ -263,10 +263,10 @@ test('invites: a code made to a member lets her in by hand and nobody else', asy
   const code = await cero.invite(plans, { to: b.identity.id })
 
   const stranger = await openHandle(t, { testnet })
-  const err = await open(stranger.me.team, code).catch((e) => e)
+  const err = await open(stranger.me.team, { invite: code }).catch((e) => e)
   t.is(err.code, 'DENIED', 'anyone else is turned away')
 
-  const room = await open(b.me.team, code)
+  const room = await open(b.me.team, { invite: code })
   t.teardown(() => room.close().catch(() => {}))
   t.is((await get(room.status)).data.role, 'member')
   await memberCount(plans, 2)
@@ -276,7 +276,7 @@ test('seat: its code joined by hand as her device finds it in the room both are 
   const { b, general, plans } = await sharing(t)
   const code = await cero.invite(plans, { to: b.identity.id, from: general })
 
-  const room = await open(b.me.team, code)
+  const room = await open(b.me.team, { invite: code })
   t.teardown(() => room.close().catch(() => {}))
   t.is((await get(room.status)).data.role, 'member')
   await memberCount(plans, 2)
@@ -330,8 +330,8 @@ test('seat: a reader, a rank above your own or a room you cannot write in is DEN
   const b = await joinAsRoot(t, testnet, await cero.invite(general))
   const c = await joinAsRoot(t, testnet, await cero.invite(general))
   const d = await joinAsRoot(t, testnet, await cero.invite(general, { role: 'reader' }))
-  const reader = await open(b.me.team, await cero.invite(plans, { role: 'reader' }))
-  const member = await open(c.me.team, await cero.invite(plans))
+  const reader = await open(b.me.team, { invite: await cero.invite(plans, { role: 'reader' }) })
+  const member = await open(c.me.team, { invite: await cero.invite(plans) })
   const dee = await open(d.me.team, { name: 'dee' })
   t.teardown(() => Promise.all([reader, member, dee].map((room) => room.close().catch(() => {}))))
   for (const room of [general, b.room, c.room]) {
@@ -446,7 +446,7 @@ async function apart(t, opts = {}) {
   const a = await ceroOpen(t, { ...opts, testnet })
   const general = await open(a.me.team, { name: 'general' })
   const b = await ceroOpen(t, { ...opts, testnet })
-  await open(b.me.team, await cero.invite(general))
+  await open(b.me.team, { invite: await cero.invite(general) })
   await waitUntil(async () => (await devicesOf(general, b.me.id)).length > 0 || null)
   const plans = await open(a.me.team, { name: 'plans' })
   return { testnet, a, b, general, plans }
@@ -547,7 +547,7 @@ test('seat: past its ttl before she comes, she is let into nothing and the pass 
 test('seat: spent by a removal of someone else before she comes, she is turned away as removed', async (t) => {
   const { testnet, b, general, plans } = await apart(t)
   const c = await ceroOpen(t, { testnet })
-  await open(c.me.team, await cero.invite(plans))
+  await open(c.me.team, { invite: await cero.invite(plans) })
   await memberCount(plans, 2)
   await b.me.close()
   await cero.invite(plans, { to: b.me.id, from: general })
@@ -682,7 +682,7 @@ test('seat: her other device took the seat and stopped before her root moved on,
   const linked = async (dir, root) => {
     const fresh = await cero(dir, spec, { bootstrap: testnet.bootstrap })
     t.teardown(() => fresh.close().catch(() => {}), { order: 5 })
-    const linking = cero.link(fresh, await cero.invite(root))
+    const linking = cero.switch(fresh, { invite: await cero.invite(root) })
     const asked = async () => (await get(root.requests)).data.find((r) => !r.admitted) || null
     await cero.accept(root, await waitUntil(asked))
     const me = await linking
@@ -731,7 +731,7 @@ test('seat: her other device took the seat and stopped before her root moved on,
 test('seat: the room out of reach, nothing is on her root; in reach, she is in with nothing opened again', async (t) => {
   const { testnet, a, b, general, plans } = await apart(t)
   const c = await ceroOpen(t, { testnet })
-  const relay = await open(c.me.team, await cero.invite(general))
+  const relay = await open(c.me.team, { invite: await cero.invite(general) })
   await b.me.close()
   await cero.invite(plans, { to: b.me.id, from: general })
   await waitUntil(async () => (await passesOf(relay)).length === 1 || null)
@@ -821,7 +821,7 @@ test('seat: revoked and seated again before she comes, she takes the new seat wh
   const general = await open(a.me.team, { name: 'general' })
   const b = await ceroOpen(t, { testnet })
   // a reader where the passes wait: her device cannot take one away
-  await open(b.me.team, await cero.invite(general, { role: 'reader' }))
+  await open(b.me.team, { invite: await cero.invite(general, { role: 'reader' }) })
   await waitUntil(async () => (await get(general.members)).data.length === 2 || null)
   const plans = await open(a.me.team, { name: 'plans' })
   await b.me.close()
@@ -940,7 +940,7 @@ test('seat: a pass whose invite ended waits while a newer one for the room has n
 test('seat: of the passes one member leaves her, a device looks at the newest 16, and one from another member is held up by none', async (t) => {
   const { testnet, b, general, plans } = await apart(t)
   const c = await ceroOpen(t, { testnet })
-  const theirs = await open(c.me.team, await cero.invite(general))
+  const theirs = await open(c.me.team, { invite: await cero.invite(general) })
   await waitUntil(async () => (await devicesOf(general, c.me.id)).length > 0 || null)
   await b.me.close()
   const hers = [{ key: b.me.identity.device.publicKey }]

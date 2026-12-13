@@ -98,12 +98,12 @@ Declare `push` on the refs that should notify, in the
 [schema](schema.md#push-a-notification-on-a-write):
 
 ```js
-const schema = cero.schema({
+const schema = {
   room: {
     profile: t.single({ name: t.string }),
     messages: t.collection({ text: t.string }, { push: true })
   }
-})
+}
 ```
 
 Every write to such a ref pushes to every member's device, with their app running or dead:
@@ -121,13 +121,14 @@ encrypted, and Firebase only sees which devices listen for which handle.
 
 ### The app while it runs
 
-Hand `connect` the platform's messaging service:
+Pass the platform's messaging service to the UI client.
 
 ```js
+import { cero } from '@cero-base/cero/client'
 import messaging from '@react-native-firebase/messaging'
 import { firebase } from '@cero-base/cero/push/firebase'
 
-const me = await connect(ipc, spec, { push: firebase(messaging()) })
+const me = await cero(ipc, spec, { push: firebase(messaging()) })
 ```
 
 That is the app's whole part while it runs. Cero subscribes the device to pushes for each handle it
@@ -157,7 +158,7 @@ message it hands the worker: `storage`, the directory `cero()` opened, and `stor
 when the app encrypts its local store. On iOS that directory is in the app group the app and its
 extension share.
 
-The show handler gets `{ id, type, name, newer, ref, row }`, what `cero.receive` gives the running
+The show handler gets `{ id, type, name, newer, ref, row }`, what `verify` from `@cero-base/cero/push` gives the running
 app: the handle, its name, the ref the write hit and `row`, the row the write put, `null` when it
 was too big to ride along. It answers one of three ways:
 
@@ -178,7 +179,7 @@ until the user has opened it once on the upgraded app. The handler is the app's:
 with the app's other strings and translate with them. Without a handler `push` throws `INVALID`.
 
 For a push flow of your own: `status.topic` on a handle is the string to subscribe, `me.topics`
-lists them all, `cero.receive(me, payload)` verifies a push's bytes into
+lists them all, `verify(me, payload)` from `@cero-base/cero/push` verifies a push's bytes into
 `{ id, type, name, newer, ref, row }` or `null`, and `receive(dir, spec, payload)` from
 `@cero-base/cero/push` does the same from a closed app's storage. A messaging service is any object
 with `subscribe(topic)`, `unsubscribe(topic)` and `on('push', fn)`.
@@ -229,9 +230,9 @@ in the background, with no open by the app. Run the service, then add the `pulse
 
 ```js
 // extensions.js; pulseKey from your service below
-import { profileSync, handleSync, pulse } from '@cero-base/cero/extensions'
+import { bundled, pulse } from '@cero-base/cero/extensions'
 
-export const extensions = [profileSync(), handleSync(), pulse(pulseKey)]
+export const extensions = [...bundled, pulse(pulseKey)]
 ```
 
 ```js
@@ -244,10 +245,10 @@ without it throws `INVALID`. The build needs no key, so a list in memory works t
 extensions at build and at open:
 
 ```js
-await build('./spec', schema, { extensions: [profileSync(), handleSync(), pulse()] })
+await build('./spec', schema, { extensions: [...bundled, pulse()] })
 
 const me = await cero('./data', spec, {
-  extensions: [profileSync(), handleSync(), pulse(pulseKey)]
+  extensions: [...bundled, pulse(pulseKey)]
 })
 ```
 
@@ -294,7 +295,7 @@ in a container; its README has the setup.
 ```js
 const me = await cero('./data', spec, { channel: 'my-app' })
 
-await cero.nearby(me, true) // the app's Bluetooth setting
+await cero.discover(me, true) // the app's Bluetooth setting
 const { data: status } = await cero.get(me.status)
 status.nearby // see the table
 const { data: peers } = await cero.get(me.nearby) // [{ id, device, name, isMobile }]
@@ -315,15 +316,15 @@ it is. `cero.watch` follows both refs, renames included.
 | `'starting'`     | the radio is coming up        |                                     |
 | `'waiting'`      | the OS Bluetooth is off       | ask the user to turn it on          |
 | `'unauthorized'` | no Bluetooth permission       | send the user to the app's settings |
-| `'off'`          | stopped                       | `cero.nearby(me, true)`             |
+| `'off'`          | stopped                       | `cero.discover(me, true)`           |
 | `'unsupported'`  | no Bluetooth on this platform |                                     |
 
 Every `cero()` has Bluetooth, with the radio off. The app turns it on and off from its own setting,
-`cero.nearby(me, true)` and `cero.nearby(me, false)`, at every start: Cero stores neither the radio
+`cero.discover(me, true)` and `cero.discover(me, false)`, at every start: Cero stores neither the radio
 nor the topic.
 
 The radio links with the devices in range on the same channel and topic. The default topic is the
-channel's own; `cero.nearby(me, true, { topic: 'hall-1' })` moves to another, such as one hall of an
+channel's own; `cero.discover(me, true, { topic: 'hall-1' })` moves to another, such as one hall of an
 event, and a call without a topic goes back to the default. A new topic drops the links on the old
 one. The channel still bounds it: the same topic on another channel is another topic, so a preview
 build never meets production.
@@ -338,7 +339,7 @@ over Bluetooth only with the radio on at start, since the recovery runs inside `
 `maxOutbound` and `maxInbound` cap the links.
 
 An invite works over Bluetooth too, with no internet: the joiner runs the same
-`cero.open(me.room, invite)` as online, and the join travels over the link to a member's device in
+`cero.open(me.room, { invite })` as online, and the join travels over the link to a member's device in
 range.
 
 ## Mixed app versions
@@ -353,7 +354,7 @@ version of the app, `status.version`, and every device writes as that version: a
 release leaves out what the handle has not turned on, and an owner's or an admin's device moves the handle to the
 version its release asks for ([Schema](schema.md#a-handles-version)). A device on a release below
 that version is behind: it reads and syncs, `status.behind` holds the version, and `put`, `set`,
-`del`, `call`, `tx`, `invite`, `accept`, `deny`, `revoke` and `rotate` throw `BEHIND` until the
+`del`, `call`, `transact`, `invite`, `accept`, `deny`, `revoke` and `rotate` throw `BEHIND` until the
 update, since a write from a view missing the newer rows would overwrite them for everyone. Only
 `leave` goes through, unless the root is behind. Once the app upgrades, the next open applies what
 it skipped. A device behind in its root is behind in every handle, so watch `me.status` as well as

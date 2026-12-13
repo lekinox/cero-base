@@ -1,3 +1,5 @@
+import { CeroError } from '@cero-base/core/errors'
+
 /**
  * @typedef {import('../lib/types.js').Context} Context
  */
@@ -8,7 +10,7 @@
  * this device's copy once a device or a mirror stored it.
  *
  * @param {Context} ctx
- * @param {string} to  As `cero.address(secret)` gives it.
+ * @param {string} to  As `cero.derive(secret)` gives it.
  * @param {unknown} value
  * @param {{ keep?: boolean }} [opts]
  * @returns {Promise<void>}
@@ -29,8 +31,9 @@ function send(ctx, to, value, opts) {
  * @param {{ keep?: boolean }} [opts]
  * @returns {() => Promise<void>}  Stops receiving.
  */
-function inbox(ctx, secret, fn, opts) {
+function receive(ctx, secret, fn, opts) {
+  if (typeof fn !== 'function') throw CeroError.INVALID('receive takes a mail handler')
   return ctx.device.mail.inbox(secret, fn, opts)
 }
 
-export { send, inbox }
+export { send, receive }

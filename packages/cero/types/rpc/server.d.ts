@@ -31,7 +31,7 @@ declare class Server extends RPCServer {
     streams: Set<any>;
     errors: Set<any>;
     stop: AbortController;
-    _becoming: Promise<import("../lib/types.js").Context>;
+    _becoming: Promise<import("../lib/types.js").Root>;
     constructor(ipc: any, spec: any, { storage, onerror, ...options }?: {
         onerror?: (...data: any[]) => void;
     });
@@ -40,7 +40,7 @@ declare class Server extends RPCServer {
     _open(): Promise<void>;
     _close(): Promise<void>;
     _start(how: any): Promise<void>;
-    _as({ phrase, invite, onpairing }?: {}): Promise<{
+    _as({ phrase, invite, onpairing }: {}, from: any): Promise<{
         id: any;
         deviceId: any;
         deviceName: any;

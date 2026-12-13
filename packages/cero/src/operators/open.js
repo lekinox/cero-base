@@ -1,26 +1,32 @@
 import { CeroError } from '@cero-base/core/errors'
+import { isOptions } from '@cero-base/core/utils'
 
 /**
  * @typedef {import('../lib/types.js').Context} Context
  * @typedef {import('../lib/types.js').Ref} Ref
+ * @typedef {{ name: string | null, id?: never, invite?: never } | { id: string, name?: never, invite?: never } | { invite: string, id?: never, name?: never }} OpenOpts
  */
 
-function asked(given = {}) {
-  const opts = typeof given === 'string' ? { invite: given } : given
-  const keys = opts && typeof opts === 'object' ? Object.keys(opts) : null
-  const [key = 'name'] = keys ?? []
-  const known = keys?.length <= 1 && ['id', 'name', 'invite'].includes(key)
-  if (known && (!(key in opts) || typeof opts[key] === 'string')) return opts
+export function selector(opts) {
+  const keys = isOptions(opts) ? Object.keys(opts) : []
+  if (keys.length === 1) {
+    const [key] = keys
+    const value = opts[key]
+    if (key === 'name' && (value === null || typeof value === 'string')) return { name: value }
+    if ((key === 'id' || key === 'invite') && typeof value === 'string' && value.trim()) {
+      return { [key]: value }
+    }
+  }
   throw CeroError.INVALID('open: id, name or invite')
 }
 
 /**
- * Open (or create / join / load) a child handle through a `handle`-kind ref.
+ * Create with a name, reopen by id, or join by invite. A null name creates an unnamed space.
  *
  * @param {Ref} ref
- * @param {string | { invite?: string, id?: string, name?: string } | undefined} [given]
- * @returns {Promise<Context>}  The resolved child handle.
+ * @param {OpenOpts} opts
+ * @returns {Promise<Context>}
  */
-export async function open({ ctx, name: type }, given) {
-  return ctx.shared.enter(type, asked(given))
+export async function open({ ctx, name: type }, opts) {
+  return ctx.shared.enter(type, selector(opts))
 }

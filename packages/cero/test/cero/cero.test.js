@@ -3,7 +3,7 @@ import b4a from 'b4a'
 import fs from 'fs'
 import path from 'path'
 import FDLock from 'fd-lock'
-import { cero, peek, address, link, restore } from '../../src/index.js'
+import { cero, peek, derive } from '../../src/index.js'
 import { Device } from '../../src/lib/device.js'
 import {
   put,
@@ -17,10 +17,10 @@ import {
   open,
   rotate,
   activate,
-  phrase,
+  reveal,
   send,
-  inbox,
-  nearby
+  receive,
+  discover
 } from '../../src/operators/index.js'
 import { Storage, Identity, Invite, Mailbox, Pairing } from '@cero-base/core'
 import { makeTestnet, waitFor, spec, second } from '../utils.js'
@@ -77,7 +77,7 @@ test('watched reads, a commit and an aborted transaction leave exactly the expec
   const page = await get(me.messages, { reverse: true, limit: 2, total: true })
   page.data[0].text = 'only in memory'
   page.data.pop()
-  await cero.tx(me, async (tx) => {
+  await cero.transact(me, async (tx) => {
     await cero.set(tx.messages, { id: 'a', text: 'saved edit' })
     await cero.del(tx.messages, 'b')
     await put(tx.messages, { id: 'd', text: 'saved d' })
@@ -90,7 +90,7 @@ test('watched reads, a commit and an aborted transaction leave exactly the expec
     ['b', undefined]
   ])
   await t.exception(
-    cero.tx(me, async (tx) => {
+    cero.transact(me, async (tx) => {
       await cero.del(tx.messages, 'c')
       await put(tx.messages, { id: 'e', text: 'never committed' })
       throw new Error('abort')
@@ -151,7 +151,7 @@ test('a phrase on a new device recovers you: the same you, your root, and your d
   const phone = await cero(phoneDir, spec, opts)
   await put(phone.messages, { text: 'from the phone' })
 
-  const words = await phrase(phone)
+  const words = await reveal(phone)
   const laptop = await cero(await t.tmp(), spec, { ...opts, phrase: words })
   t.is(laptop.identity.id, phone.identity.id, 'the same you')
   t.alike(laptop.database.key, phone.database.key, 'your root')
@@ -243,11 +243,11 @@ test('a folder is opened in turns: a launch frees it once its storage is open; l
   await close(next)
 })
 
-test('restore holds the folder as the new identity takes its place: a launch meanwhile waits; one that fails frees it', async (t) => {
+test('switch with a phrase holds the folder as the new identity takes its place: a launch meanwhile waits; one that fails frees it', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
-  const words = await phrase(phone)
+  const words = await reveal(phone)
   const dir = await t.tmp()
   const me = await cero(dir, spec, opts)
   const rename = fs.promises.rename
@@ -259,7 +259,7 @@ test('restore holds the folder as the new identity takes its place: a launch mea
     fs.promises.rename = rename
     throw new Error('cut')
   }
-  await t.exception(restore(me, words), /cut/)
+  await t.exception(cero.switch(me, { phrase: words }), /cut/)
   const back = await cero(dir, spec, opts)
   t.is(back.identity.id, me.identity.id, 'one that fails frees it: the identity there opens again')
 
@@ -274,7 +274,7 @@ test('restore holds the folder as the new identity takes its place: a launch mea
     await new Promise((resolve) => (go = resolve))
     return rename(...args)
   }
-  const restoring = restore(back, words)
+  const restoring = cero.switch(back, { phrase: words })
   await waitFor(() => go)
   await meanwhile(t, opts)
   t.absent(done, 'a launch as it takes its place waits')
@@ -352,7 +352,7 @@ test('suspend and resume: Bluetooth, the network then the storage sleep, and wak
   const testnet = await makeTestnet(t)
   const bluetooth = { backend: makeMockBluetooth() }
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, bluetooth })
-  await nearby(me, true)
+  await discover(me, true)
 
   const said = []
   const parts = {
@@ -390,11 +390,11 @@ test('the one-call operators: phrase, address, rotate, activate', async (t) => {
   const testnet = await makeTestnet(t)
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
 
-  t.is((await phrase(me)).split(' ').length, 12, 'your phrase: twelve words')
+  t.is((await reveal(me)).split(' ').length, 12, 'your phrase: twelve words')
 
   const secret = Buffer.alloc(32, 1)
-  t.is(address(secret), address(secret), 'an address: the same for the same secret')
-  t.not(address(secret), address(Buffer.alloc(32, 2)), 'and another for another')
+  t.is(derive(secret), derive(secret), 'an address: the same for the same secret')
+  t.not(derive(secret), derive(Buffer.alloc(32, 2)), 'and another for another')
 
   const room = await open(me.team, { name: 'Builders' })
   t.is((await rotate(room)).epoch, 1, 'a rotation gives the room a new epoch')
@@ -415,9 +415,11 @@ test("mail: Alice sends to the address of Bob's secret, and he receives it, sign
   const bob = await cero(await t.tmp(), spec, opts)
 
   const secret = Buffer.alloc(32, 7)
-  const got = new Promise((resolve) => inbox(bob, secret, (data, from) => resolve({ data, from })))
+  const got = new Promise((resolve) =>
+    receive(bob, secret, (data, from) => resolve({ data, from }))
+  )
   await alice.device.mailbox.send(Mailbox.getAddress(secret), Buffer.from('not sealed by anyone'))
-  await send(alice, address(secret), { text: 'hi Bob' })
+  await send(alice, derive(secret), { text: 'hi Bob' })
 
   const { data, from } = await got
   t.alike(data, { text: 'hi Bob' })
@@ -515,7 +517,7 @@ test('name and isMobile reach your device row; phraseWords sets the length of a 
   const [row] = (await get(me.devices)).data
   t.is(row.name, 'Laptop')
   t.is(row.isMobile, true)
-  t.is((await phrase(me)).split(' ').length, 24)
+  t.is((await reveal(me)).split(' ').length, 24)
   t.is(me.id, me.identity.id, 'me.id is your identity id')
   t.alike([me.device.id, me.device.name], [row.id, 'Laptop'], 'me.device is this one, as listed')
   await close(me)
@@ -560,7 +562,7 @@ test('a recovery a kill cut never gives you a second root: it goes on as you, or
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap, pairingTimeout: 5000 }
   const phone = await cero(await t.tmp(), spec, opts)
-  const words = await phrase(phone)
+  const words = await reveal(phone)
   const set = Storage.prototype.set
   t.teardown(() => (Storage.prototype.set = set))
 
@@ -593,14 +595,14 @@ test('mail: a message your function did not finish comes again at the next start
   const bob = await cero(dir, spec, opts)
   const secret = b4a.alloc(32, 8)
   const unfinished = () => new Promise(() => {})
-  const arrived = new Promise((resolve) => inbox(bob, secret, () => resolve() || unfinished()))
-  await send(alice, address(secret), { text: 'hold on' })
+  const arrived = new Promise((resolve) => receive(bob, secret, () => resolve() || unfinished()))
+  await send(alice, derive(secret), { text: 'hold on' })
   await arrived
   await close(bob)
   await close(alice)
 
   const again = await cero(dir, spec, opts)
-  const data = await new Promise((resolve) => inbox(again, secret, resolve))
+  const data = await new Promise((resolve) => receive(again, secret, resolve))
   t.alike(data, { text: 'hold on' }, 'kept on his device, with its sender gone')
   await close(again)
 })
@@ -611,11 +613,11 @@ test('mail: a send is tried again after a restart', async (t) => {
   const secret = b4a.alloc(32, 9)
   const dir = await t.tmp()
   const alice = await cero(dir, spec, opts)
-  await send(alice, address(secret), { text: 'while you were away' })
+  await send(alice, derive(secret), { text: 'while you were away' })
   await close(alice)
 
   const bob = await cero(await t.tmp(), spec, opts)
-  const got = new Promise((resolve) => inbox(bob, secret, resolve))
+  const got = new Promise((resolve) => receive(bob, secret, resolve))
   const again = await cero(dir, spec, opts)
   t.alike(await got, { text: 'while you were away' }, 'kept on her device across the restart')
   await close(again)
@@ -641,7 +643,7 @@ test('a folder set up keeps its identity: another phrase is INVALID, its own ope
   const opts = { bootstrap: testnet.bootstrap }
   const me = await cero(dir, spec, opts)
   const { id } = me.identity
-  const words = await phrase(me)
+  const words = await reveal(me)
   await close(me)
 
   const other = Identity.toPhrase(Identity.randomBytes(16))
@@ -682,15 +684,15 @@ test('a first launch killed between its seed and its device row goes on as the o
   await close(again)
 })
 
-test('restore with no phrase, and link with no device invite, change nothing', async (t) => {
+test('switch with a phrase with no phrase, and link with no device invite, change nothing', async (t) => {
   const testnet = await makeTestnet(t)
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   const { id } = me.identity
   const room = await open(me.team, { name: 'Builders' })
 
-  await t.exception(restore(me, 'not a phrase at all'), /BIP-39/)
-  await t.exception(link(me, 'nothing like a code'), /INVALID_INVITE/)
-  await t.exception(link(me, await invite(room)), /INVALID_INVITE/)
+  await t.exception(cero.switch(me, { phrase: 'not a phrase at all' }), /BIP-39/)
+  await t.exception(cero.switch(me, { invite: 'nothing like a code' }), /INVALID_INVITE/)
+  await t.exception(cero.switch(me, { invite: await invite(room) }), /INVALID_INVITE/)
   t.absent(me.closing, 'still open')
   await put(me.messages, { text: 'still me' })
   t.is(me.identity.id, id)
@@ -709,18 +711,18 @@ test('after a suspend: writes work once resumed, and a close needs no resume', a
   t.ok(me.closed, 'closed while suspended')
 })
 
-test('restore: a phrase no device of yours answers for leaves you as you were, now and at the next launch', async (t) => {
+test('switch with a phrase: a phrase no device of yours answers for leaves you as you were, now and at the next launch', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap, pairingTimeout: 1000 }
   const other = await cero(await t.tmp(), spec, opts)
-  const words = await phrase(other)
+  const words = await reveal(other)
   await close(other)
   const dir = await t.tmp()
   const me = await cero(dir, spec, opts)
   const { id } = me.identity
   await put(me.messages, { text: 'mine' })
 
-  await t.exception(restore(me, words), /TIMEOUT/)
+  await t.exception(cero.switch(me, { phrase: words }), /TIMEOUT/)
   t.absent(me.closing, 'still open')
   t.is((await get(me.messages)).data[0].text, 'mine', 'with its data')
   await close(me)
@@ -730,7 +732,7 @@ test('restore: a phrase no device of yours answers for leaves you as you were, n
   await close(again)
 })
 
-test('link: a second link while one waits takes its place, and goes through', async (t) => {
+test('switch with an invite: a second link while one waits takes its place, and goes through', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
@@ -741,11 +743,14 @@ test('link: a second link while one waits takes its place, and goes through', as
       return data.find((row) => !id || row.id === id)
     })
 
-  const first = link(laptop, await invite(phone))
+  const first = cero.switch(laptop, { invite: await invite(phone) })
   first.catch(() => {})
   await asked()
   let shown = null
-  const second = link(laptop, await invite(phone), { onpairing: (id) => (shown = id) })
+  const second = cero.switch(laptop, {
+    invite: await invite(phone),
+    onpairing: (id) => (shown = id)
+  })
   await t.exception(first, /CLOSED/, 'the first ends')
   await waitFor(() => shown)
   await accept(phone, await asked(shown))
@@ -755,7 +760,7 @@ test('link: a second link while one waits takes its place, and goes through', as
   await close(phone)
 })
 
-test('link: your close while it waits ends it CLOSED, and the next launch opens you as you were', async (t) => {
+test('switch with an invite: your close while it waits ends it CLOSED, and the next launch opens you as you were', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
@@ -764,7 +769,10 @@ test('link: your close while it waits ends it CLOSED, and the next launch opens 
   const { id } = laptop.identity
 
   let shown = null
-  const linking = link(laptop, await invite(phone), { onpairing: (asking) => (shown = asking) })
+  const linking = cero.switch(laptop, {
+    invite: await invite(phone),
+    onpairing: (asking) => (shown = asking)
+  })
   linking.catch(() => {})
   await waitFor(() => shown)
   await close(laptop)
@@ -776,17 +784,23 @@ test('link: your close while it waits ends it CLOSED, and the next launch opens 
   await close(phone)
 })
 
-test('link: your close with two links waiting behind the first ends all three CLOSED', async (t) => {
+test('switch with an invite: your close with two links waiting behind the first ends all three CLOSED', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
   const dir = await t.tmp()
   const laptop = await cero(dir, spec, opts)
   let shown = null
-  const first = link(laptop, await invite(phone), { onpairing: (id) => (shown = id) })
+  const first = cero.switch(laptop, {
+    invite: await invite(phone),
+    onpairing: (id) => (shown = id)
+  })
   first.catch(() => {})
   await waitFor(() => shown)
-  const behind = [link(laptop, await invite(phone)), link(laptop, await invite(phone))]
+  const behind = [
+    cero.switch(laptop, { invite: await invite(phone) }),
+    cero.switch(laptop, { invite: await invite(phone) })
+  ]
   for (const waiting of behind) waiting.catch(() => {})
   await close(laptop)
   for (const waiting of [first, ...behind]) await t.exception(waiting, /CLOSED/)
@@ -794,17 +808,17 @@ test('link: your close with two links waiting behind the first ends all three CL
   await close(phone)
 })
 
-test('restore: your close while it looks for a device of yours ends it CLOSED, and the next launch opens you', async (t) => {
+test('switch with a phrase: your close while it looks for a device of yours ends it CLOSED, and the next launch opens you', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap, pairingTimeout: 0 }
   const other = await cero(await t.tmp(), spec, opts)
-  const words = await phrase(other)
+  const words = await reveal(other)
   await close(other)
   const dir = await t.tmp()
   const me = await cero(dir, spec, opts)
   const { id } = me.identity
 
-  const restoring = restore(me, words)
+  const restoring = cero.switch(me, { phrase: words })
   restoring.catch(() => {})
   await waitFor(() => fs.existsSync(path.join(dir, 'main.next', 'main')))
   await close(me)
@@ -850,7 +864,7 @@ for (const which of [1, 2]) {
     }
     t.teardown(() => (fs.promises.rename = rename))
 
-    await t.exception(restore(me, await phrase(phone)), /killed/)
+    await t.exception(cero.switch(me, { phrase: await reveal(phone) }), /killed/)
     fs.promises.rename = rename
     const again = await cero(dir, spec, opts)
     t.is(again.identity.id, id, 'you')
@@ -867,7 +881,10 @@ test('another launch of the folder while a link waits leaves the incoming identi
   const dir = await t.tmp()
   const laptop = await cero(dir, spec, opts)
   let shown = null
-  const linking = link(laptop, await invite(phone), { onpairing: (id) => (shown = id) })
+  const linking = cero.switch(laptop, {
+    invite: await invite(phone),
+    onpairing: (id) => (shown = id)
+  })
   await waitFor(() => shown)
 
   await t.exception(cero(dir, spec, opts), /lock/, 'in use, the folder opens nowhere else')
@@ -919,7 +936,7 @@ test('link waits for the accept as long as the invite lasts, whatever the pairin
     return join.call(Pairing, mailbox, code, options)
   }
   t.teardown(() => (Pairing.join = join))
-  const linking = link(laptop, await invite(phone))
+  const linking = cero.switch(laptop, { invite: await invite(phone) })
   linking.catch(() => {})
   const asked = async () => (await get(phone.requests, { admitted: false })).data[0]
   await accept(phone, await waitFor(asked))
@@ -940,7 +957,7 @@ test("your identity's secret key is not on disk: the device that made you relaun
   const opts = { bootstrap: testnet.bootstrap, storageKey: b4a.alloc(32, 5) }
   const me = await cero(dir, spec, opts)
   const { secretKey } = await Identity.keyPair(me.identity.seed)
-  const words = await phrase(me)
+  const words = await reveal(me)
   const root = me.database.key
   await close(me)
   // a secret key is its seed then its public key: the first half is the secret
@@ -958,11 +975,11 @@ test('the phrase shows on the device that made you and on one recovered with it;
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
-  const words = await phrase(phone)
+  const words = await reveal(phone)
   const recovered = await cero(await t.tmp(), spec, { ...opts, phrase: words })
-  t.is(await phrase(recovered), words, 'a device recovered by the phrase holds it too')
+  t.is(await reveal(recovered), words, 'a device recovered by the phrase holds it too')
   const linked = await second(phone, await t.tmp(), opts)
-  await t.exception(phrase(linked), /INVALID/, 'a linked device was never given it')
+  await t.exception(reveal(linked), /INVALID/, 'a linked device was never given it')
   await close(linked)
   await close(recovered)
   await close(phone)
@@ -1001,16 +1018,16 @@ test('mail: what was sent while nobody listened arrives once someone does; a fun
   })
   const secret = Buffer.alloc(32, 9)
 
-  await send(alice, address(secret), 'waited')
+  await send(alice, derive(secret), 'waited')
   const got = await new Promise((resolve) => {
-    const stop = inbox(bob, secret, (data) => resolve(data) || stop())
+    const stop = receive(bob, secret, (data) => resolve(data) || stop())
   })
   t.is(got, 'waited', 'it arrives once he listens')
 
-  inbox(bob, secret, () => {
+  receive(bob, secret, () => {
     throw new Error('handler broke')
   })
-  await send(alice, address(secret), 'breaks')
+  await send(alice, derive(secret), 'breaks')
   await waitFor(() => errors.length)
   t.alike(errors.slice(0, 1), ['handler broke'], 'his onerror hears it')
   await close(bob)

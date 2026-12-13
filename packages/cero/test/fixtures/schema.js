@@ -1,9 +1,9 @@
-import { schema, t } from '../../src/index.js'
+import { t } from '../../src/index.js'
 
 // an app may name a table tasks, wherever it keeps one
 const tasks = t.collection({ text: t.string })
 
-export const fixture = schema({
+export const fixture = {
   tasks,
   local: { tasks },
   messages: t.collection({ text: t.string }),
@@ -16,4 +16,4 @@ export const fixture = schema({
     tasks
   },
   group: { notes: t.collection({ text: t.string }) }
-})
+}

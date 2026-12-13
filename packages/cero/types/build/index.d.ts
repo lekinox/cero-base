@@ -1,8 +1,7 @@
-export type Schema = import('@cero-base/core/schema').Schema;
 export type SchemaDefs = import('@cero-base/core/schema').SchemaDefs;
-export type SchemaInput = Schema | (SchemaDefs & {
+export type SchemaInput = SchemaDefs & {
     local?: SchemaDefs;
-});
+};
 export type BuildOpts = {
     /**
      * Namespace prefix for emitted schema ids. Defaults to `'cero'`.
@@ -14,9 +13,8 @@ export type BuildOpts = {
     extensions?: string | import('../extensions/index.js').Extension[];
 };
 /**
- * @typedef {import('@cero-base/core/schema').Schema} Schema
  * @typedef {import('@cero-base/core/schema').SchemaDefs} SchemaDefs
- * @typedef {Schema | (SchemaDefs & { local?: SchemaDefs })} SchemaInput
+ * @typedef {SchemaDefs & { local?: SchemaDefs }} SchemaInput
  *
  * @typedef {object} BuildOpts
  * @property {string} [ns]  Namespace prefix for emitted schema ids. Defaults to `'cero'`.
@@ -26,7 +24,7 @@ export type BuildOpts = {
  * Compile a cero schema into wire-level artifacts and write them to disk.
  *
  * @param {string} specDir          Output directory.
- * @param {SchemaInput} schema      Either a `schema(...)` wrapper or its raw defs object.
+ * @param {SchemaInput} schema      The app's declarations.
  * @param {BuildOpts} [opts]
  * @returns {Promise<void>}
  */

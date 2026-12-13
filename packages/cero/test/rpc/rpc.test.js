@@ -6,12 +6,12 @@ import * as client from '../../src/rpc/client.js'
 import * as verbs from '../../src/operators/index.js'
 import { makeTestnet, spec, waitFor } from '../utils.js'
 
-const { connect, put, get, set, del, watch, open, close, invite, phrase, restore, link } = client
+const { put, get, set, del, watch, open, close, invite, reveal } = client
 const { accept, leave, suspend, resume } = client
 const { send } = client.cero
-import { cero, peek, address } from '../../src/index.js'
+import { cero, peek, derive } from '../../src/index.js'
 
-const real = { ...verbs, peek, address }
+const real = { ...verbs, peek, derive }
 import { RPC_VERBS } from '../../src/lib/constants.js'
 
 // a pipe: what one end writes the other reads, and an end that goes takes the other with it
@@ -41,7 +41,7 @@ async function served(t, opts = {}, how = {}) {
   const storage = await t.tmp()
   const server = await serve(theirs, spec, { storage, bootstrap: testnet.bootstrap, ...opts })
   const errors = []
-  const me = await connect(mine, spec, { onerror: (err) => errors.push(err), ...how })
+  const me = await client.cero(mine, spec, { onerror: (err) => errors.push(err), ...how })
   t.teardown(() => server.close())
   return { server, me, errors, mine, testnet }
 }
@@ -61,8 +61,8 @@ test('the UI is you, as the worker has you: your id, this device, your tables by
   const here = Object.keys(real).filter((name) => !client.cero[name])
   t.alike(
     here.sort(),
-    ['address', 'after', 'before', 'peek', 'tx'],
-    'every operator but these: a folder and its keys, and the three that take a function to run in a write'
+    ['derive', 'hook', 'peek', 'receive', 'transact'],
+    'every operator but these: local storage, address derivation and worker callbacks'
   )
   const shared = Object.keys(client.cero).filter((name) => name in real)
   t.alike(
@@ -76,7 +76,7 @@ test('the UI is you, as the worker has you: your id, this device, your tables by
     [],
     'each is on cero too, as cero.put'
   )
-  const calls = ['dial', 'end', 'lane', 'signal', 'level']
+  const calls = ['dial', 'decline', 'end', 'lane', 'signal', 'level', 'verify']
   t.ok(
     RPC_VERBS.every((verb) => typeof real[verb] === 'function' || calls.includes(verb)),
     'and each it asks for by name is one, or one of the calls'
@@ -96,11 +96,14 @@ test('one operator serves both sides: given what the UI holds it asks the worker
   await client.cero.put(server.me.messages, { text: 'from the worker' })
   t.is((await get(me.messages)).data.length, 2, 'both wrote the same table')
   // what takes a function runs where the data is
-  t.exception(() => cero.tx(me, async () => {}), /INVALID: tx runs in the worker/)
-  t.exception(() => cero.before(me.messages, () => {}), /INVALID: before runs in the worker/)
+  t.exception(() => cero.transact(me, async () => {}), /INVALID: transact runs in the worker/)
   t.exception(
-    () => client.cero.inbox(me, Buffer.alloc(32), () => {}),
-    /INVALID: inbox runs in the worker/
+    () => cero.hook(me.messages, { before: () => {} }),
+    /INVALID: hook runs in the worker/
+  )
+  t.exception(
+    () => cero.receive(me, Buffer.alloc(32), () => {}),
+    /INVALID: receive runs in the worker/
   )
   await cero.close(ctx)
 })
@@ -175,7 +178,7 @@ test('a page that reloads lets go of what the old page held and watched', async 
     maxIdleOpen: 0
   })
   t.teardown(() => server.close())
-  const me = await connect(mine, spec)
+  const me = await client.cero(mine, spec)
   const room = await open(me.team, { name: 'Builders' })
   await open(me.team, { id: room.id })
   const stream = watch(room.messages)
@@ -200,22 +203,24 @@ test('a new folder holds nobody until the UI says who: nothing makes you new, a 
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
-  const words = await real.phrase(phone)
+  const words = await real.reveal(phone)
 
   const first = await worker(t, testnet, await t.tmp())
   t.absent(first.server.me, 'nobody yet')
-  const refused = await connect(first.mine, spec, { phrase: 'not a phrase' }).catch((err) => err)
+  const refused = await client
+    .cero(first.mine, spec, { phrase: 'not a phrase' })
+    .catch((err) => err)
   t.ok(
     refused instanceof Error && !first.server.me,
     'a phrase that is none is refused, and still nobody'
   )
-  const made = await connect(first.mine, spec)
+  const made = await client.cero(first.mine, spec)
   t.is(made.id, first.server.me.id, 'new, as the UI connected')
 
   const again = await worker(t, testnet, await t.tmp())
-  const back = await connect(again.mine, spec, { phrase: words })
+  const back = await client.cero(again.mine, spec, { phrase: words })
   t.is(back.id, phone.id, 'you, by your phrase')
-  t.is(await phrase(back), words, 'and your phrase reads the same from the UI')
+  t.is(await reveal(back), words, 'and your phrase reads the same from the UI')
   await real.close(phone)
 })
 
@@ -230,7 +235,7 @@ test('a folder that holds you opens as the worker starts, and the UI that connec
   const onerror = (err) => t.fail(err.message)
   const server = new Server(theirs, spec, { storage, bootstrap: testnet.bootstrap, onerror })
   t.teardown(() => server.close())
-  const connecting = connect(mine, spec, { onerror })
+  const connecting = client.cero(mine, spec, { onerror })
   await server.ready()
   await waitFor(() => server.me)
   t.pass('open with no UI to say so, started once')
@@ -247,7 +252,7 @@ test('linked from the UI: the request is shown as it is sent, and the UI is then
   const phone = await cero(await t.tmp(), spec, opts)
   const { server, mine } = await worker(t, testnet, await t.tmp())
   let shown = null
-  const linking = connect(mine, spec, {
+  const linking = client.cero(mine, spec, {
     invite: await real.invite(phone),
     onpairing: (id) => (shown = id)
   })
@@ -266,24 +271,24 @@ test('from a UI that is someone: a phrase or an invite makes it another you, and
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
   const { server, mine } = await worker(t, testnet, await t.tmp())
-  const me = await connect(mine, spec)
+  const me = await client.cero(mine, spec)
   const room = await open(me.team, { name: 'held by the page' })
 
-  t.is((await restore(me, await phrase(me))).id, me.id, 'your own phrase is you')
+  t.is((await cero.switch(me, { phrase: await reveal(me) })).id, me.id, 'your own phrase is you')
   t.is((await get(room.messages)).data.length, 0, 'and what the page held is still held')
 
-  const refused = await link(me, 'not an invite').catch((err) => err)
+  const refused = await cero.switch(me, { invite: 'not an invite' }).catch((err) => err)
   t.ok(refused.code, 'a refusal crosses with its code')
-  await t.exception(restore(me, ''), /REQUIRED/, 'no phrase is no restore')
+  await t.exception(cero.switch(me, { phrase: '' }), /REQUIRED/, 'no phrase is no restore')
   t.is(server.me.id, me.id, 'and you are who you were')
 
-  const [was, words] = [me.id, await real.phrase(phone)]
-  const other = await restore(me, words)
+  const [was, words] = [me.id, await real.reveal(phone)]
+  const other = await cero.switch(me, { phrase: words })
   t.is(other, me, 'the you the page holds, changed in place')
   t.not(me.id, was)
   t.is(me.id, phone.id, 'another phrase is another you')
   t.is(server.me.id, phone.id, 'in the worker too')
-  t.is(await phrase(me), words, 'and what the page held of you still answers, as the new you')
+  t.is(await reveal(me), words, 'and what the page held of you still answers, as the new you')
   await real.close(phone)
 })
 
@@ -294,7 +299,7 @@ test('what goes wrong in the background is heard by the UI while one is connecte
     onerror: (err) => heard.push(err)
   })
   const errors = []
-  const me = await connect(mine, spec, { onerror: (err) => errors.push(err) })
+  const me = await client.cero(mine, spec, { onerror: (err) => errors.push(err) })
   await waitFor(() => server.errors.size === 1)
 
   server.me.onerror(Object.assign(new Error('boom'), { code: 'BOOM' }))
@@ -348,7 +353,7 @@ test('a worker closed while a link waits for a device of yours: it closes, the U
   const storage = await t.tmp()
   const { server, mine } = await worker(t, testnet, storage)
   let shown = null
-  const linking = connect(mine, spec, {
+  const linking = client.cero(mine, spec, {
     invite: await real.invite(phone),
     onpairing: (id) => (shown = id)
   })
@@ -388,8 +393,8 @@ test('from the UI: someone asks to join and is let in, and what you read is what
 
   const got = []
   const secret = Buffer.alloc(32, 7)
-  real.inbox(bob, secret, (value) => got.push(value))
-  await send(me, address(secret), { hi: 1 })
+  real.receive(bob, secret, (value) => got.push(value))
+  await send(me, derive(secret), { hi: 1 })
   await waitFor(() => got.length === 1)
   t.alike(got[0], { hi: 1 }, 'mail sent from the UI arrives')
   await real.close(bob)
@@ -480,7 +485,7 @@ test('with a messaging service, a UI that becomes another you follows your topic
   await waitFor(() => push.topics.has(topic))
   t.pass('followed')
   const phone = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
-  const linking = link(me, await real.invite(phone))
+  const linking = cero.switch(me, { invite: await real.invite(phone) })
   const asked = async () => (await real.get(phone.requests, { admitted: false })).data[0]
   await real.accept(phone, await waitFor(asked))
   const you = await linking

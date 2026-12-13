@@ -2,7 +2,7 @@ import { CeroError } from '@cero-base/core/errors'
 import { profileSync, handleSync } from './sync.js'
 import { pulse } from './pulse.js'
 import { calls } from './calls.js'
-import { t, schema } from '../lib/spec.js'
+import { t } from '../lib/spec.js'
 import * as operators from '../operators/shared.js'
 
 /**
@@ -13,6 +13,18 @@ import * as operators from '../operators/shared.js'
  * @property {(ctx: import('../lib/types.js').Context) => void | (() => void)} [open]  Runs for each handle as it opens here; a returned function runs as it closes.
  */
 const bundled = [profileSync(), handleSync()]
+
+/**
+ * Mirror the profile to memberships, or room profiles to the list of handles.
+ * @param {'profile' | 'handles'} target
+ * @param {{ fields?: Record<string, object> }} [opts]
+ * @returns {Extension}
+ */
+function sync(target, opts) {
+  if (target === 'profile') return profileSync(opts)
+  if (target === 'handles') return handleSync(opts)
+  throw CeroError.INVALID('sync takes profile or handles')
+}
 
 /**
  * The list given, else the list the spec carries, else the bundled two. A bare function is `{ setup }`.
@@ -27,7 +39,7 @@ function extensionsOf(spec, given) {
   return (list ?? bundled).map((e) => (typeof e === 'function' ? { setup: e } : e))
 }
 
-const cero = { t, schema, ...operators }
+const cero = { t, ...operators }
 
 export * from '../operators/shared.js'
-export { bundled, extensionsOf, profileSync, handleSync, pulse, calls, t, schema, cero }
+export { bundled, extensionsOf, sync, pulse, calls, t, cero }

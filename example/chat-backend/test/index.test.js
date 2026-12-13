@@ -4,7 +4,7 @@ import createTestnet from '@hyperswarm/testnet'
 
 import { cero, put, set, get, watch, open } from '@cero-base/cero'
 import { serve } from '../server.js'
-import { connect, restore } from '../client.js'
+import { connect } from '../client.js'
 import { spec } from '../index.js'
 
 function streamPair() {
@@ -243,7 +243,7 @@ test('two separate ceros: host with multiple handles, guest joins specific room'
   // Guest joins roomB specifically — host has 3 pairings (root + roomA + roomB)
   // all listening on the same identity topic in current cero2 design.
   const guestMe = await makeChat(t, { bootstrap: net.bootstrap })
-  const joined = await open(guestMe.room, inviteB)
+  const joined = await open(guestMe.room, { invite: inviteB })
   t.is(joined.id, roomB.id, 'joined into roomB (not roomA or root)')
 })
 
@@ -283,7 +283,7 @@ test('serve() + connect(): full pairing flow with both sides over RPC', async (t
   t.ok(invite, 'invite created via RPC')
 
   // Guest joins via RPC
-  const guestRoom = await open(guestClient.room, invite)
+  const guestRoom = await open(guestClient.room, { invite })
   t.is(guestRoom.id, hostRoom.id, 'guest joined same room')
 
   // Guest sees host's existing messages
@@ -320,7 +320,7 @@ test('serve() + connect(): joined room persists in handles list across reopen', 
 
   // First boot: guest joins
   const guest1 = await cero(storage, spec, { bootstrap: net.bootstrap })
-  await open(guest1.room, invite)
+  await open(guest1.room, { invite })
   await guest1.close()
 
   // Second boot: guest should still see the room in its handles list
@@ -351,7 +351,7 @@ test('serve() + connect(): open(client.room, invite) joins via RPC', async (t) =
     } catch {}
   })
 
-  const joined = await open(guestClient.room, invite)
+  const joined = await open(guestClient.room, { invite })
   t.is(typeof joined.id, 'string', 'joined room has id')
   const stream = watch(joined.messages)
   let msgs = []
@@ -433,13 +433,13 @@ test('serve() + connect(): open(me.room, { id }) loads existing room over the wi
 
 // ─── restore over RPC ─────────────────────────────────────────────────────
 
-test('restore() over RPC: swaps client identity to the given phrase', async (t) => {
+test('switch with a phrase over RPC: swaps client identity to the given phrase', async (t) => {
   const net = await makeTestnet(t)
 
   // peer device A holds the identity; its phrase recovers it elsewhere
   const a = await cero(await t.tmp(), spec, { bootstrap: net.bootstrap })
   t.teardown(() => a.close())
-  const phrase = await cero.phrase(a)
+  const phrase = await cero.reveal(a)
 
   // device B: serve over RPC, fresh identity, then restore via the wire
   const [s, c] = streamPair()
@@ -456,20 +456,20 @@ test('restore() over RPC: swaps client identity to the given phrase', async (t) 
   })
 
   const before = client.id
-  await restore(client, phrase)
+  await cero.switch(client, { phrase })
 
   t.not(client.id, before, 'client identity changed')
   t.is(client.id, a.id, 'client matches peer with same phrase')
   t.is(server.id, client.id, 'server identity updated alongside client')
-  t.is(await cero.phrase(client), phrase, 'phrase round-trips')
+  t.is(await cero.reveal(client), phrase, 'phrase round-trips')
 })
 
-test('restore() over RPC: client sees data from the peer after recovery', async (t) => {
+test('switch with a phrase over RPC: client sees data from the peer after recovery', async (t) => {
   const net = await makeTestnet(t)
 
   const a = await cero(await t.tmp(), spec, { bootstrap: net.bootstrap })
   t.teardown(() => a.close())
-  const phrase = await cero.phrase(a)
+  const phrase = await cero.reveal(a)
   await set(a.profile, { name: 'jb' })
 
   const [s, c] = streamPair()
@@ -485,7 +485,7 @@ test('restore() over RPC: client sees data from the peer after recovery', async 
     } catch {}
   })
 
-  await restore(client, phrase)
+  await cero.switch(client, { phrase })
 
   // wait for profile to replicate, then read via RPC
   let profile = null
@@ -496,7 +496,7 @@ test('restore() over RPC: client sees data from the peer after recovery', async 
   t.is(profile?.name, 'jb', 'profile replicated from peer over RPC')
 })
 
-test('restore() over RPC: rejects empty phrase', async (t) => {
+test('switch with a phrase over RPC: rejects empty phrase', async (t) => {
   const [s, c] = streamPair()
   const server = await serve(s, { storage: await t.tmp() })
   t.teardown(() => server.close())
@@ -510,7 +510,7 @@ test('restore() over RPC: rejects empty phrase', async (t) => {
     } catch {}
   })
 
-  await t.exception.all(() => restore(client, ''), /phrase|REQUIRED|INVALID/)
+  await t.exception.all(() => cero.switch(client, { phrase: '' }), /phrase|REQUIRED|INVALID/)
 })
 
 // ─── Phrase lifecycle ───────────────────────────────────────────────────────
@@ -519,7 +519,7 @@ test('phrase: data persists across boots when the same phrase is supplied', asyn
   const storage = await t.tmp()
 
   const first = await cero(storage, spec)
-  const phrase = await cero.phrase(first)
+  const phrase = await cero.reveal(first)
   await set(first.profile, { name: 'jb' })
   await first.close()
 
@@ -536,12 +536,12 @@ test('phrase: recovery yields that identity on a fresh dir', async (t) => {
 
   const a = await cero(await t.tmp(), spec, { bootstrap: net.bootstrap })
   t.teardown(() => a.close())
-  const phrase = await cero.phrase(a)
+  const phrase = await cero.reveal(a)
   const b = await cero(await t.tmp(), spec, { bootstrap: net.bootstrap, phrase })
   t.teardown(() => b.close())
 
   t.is(a.id, b.id, 'same identity from same phrase across storages')
-  t.is(await cero.phrase(b), phrase, 'phrase round-trips')
+  t.is(await cero.reveal(b), phrase, 'phrase round-trips')
 })
 
 // ─── handle leave() — drops the room from the joiner's handles list ──────
