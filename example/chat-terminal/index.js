@@ -5,7 +5,8 @@ import readline from 'readline'
 import { mkdtempSync } from 'fs'
 import { join } from 'path'
 import { cero } from '@cero-base/cero'
-import { spec, isInitialized } from 'chat-backend'
+import { spec } from 'chat-backend'
+import { errorMessage } from 'chat-backend/errors'
 
 const HELP = `chat-terminal — a tiny p2p chat over cero
 
@@ -27,7 +28,7 @@ Options:
 `
 
 main().catch((err) => {
-  console.error(err?.stack || err?.message || err)
+  console.error(errorMessage(err, 'Chat could not start. Check your options and storage.'))
   process.exit(1)
 })
 
@@ -54,7 +55,7 @@ async function main() {
     if (!opts.phrase) throw new Error('--phrase: no phrase on stdin')
   }
 
-  const fresh = !opts.phrase && !opts.link && !(await isInitialized(storage))
+  const fresh = !opts.phrase && !opts.link && !(await cero.peek(storage, spec))
   const me = await cero(storage, spec, {
     name,
     bootstrap,
@@ -147,7 +148,7 @@ async function main() {
       const { data } = await cero.get(me.requests, { status: cero.STATUS.ASKING })
       const request = data.find((r) => r.id === id)
       if (!request) {
-        console.error(`! no pending device request ${id}`)
+        console.error('! No matching device request.')
         continue
       }
       if (command === '/approve') await cero.accept(me, request)
@@ -158,7 +159,7 @@ async function main() {
     try {
       await cero.put(room.messages, { text })
     } catch (err) {
-      console.error(`! ${err?.code || err?.message || err}`)
+      console.error(`! ${errorMessage(err)}`)
     }
   }
   await shutdown()

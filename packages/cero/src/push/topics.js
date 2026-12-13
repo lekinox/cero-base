@@ -5,20 +5,20 @@ import crypto from 'hypercore-crypto'
 import { CeroError } from '@cero-base/core'
 import { verify, decrypt, topic } from '@cero-base/core/push'
 import { epochEntries } from '@cero-base/core/database/encryption'
-import { subscribe, can, inTurn, WRITE } from '@cero-base/core/utils'
-import { TOPICS_TABLE } from '../lib/constants.js'
-import { keysIn, sameBytes } from '../lib/keys.js'
+import { Live } from '../lib/changes.js'
+import { can, inTurn, WRITE, keysOf, sameBytes } from '@cero-base/core/utils'
+import { TOPICS_TABLE, STATUS } from '../lib/constants.js'
 
 const heardBy = (me) => (err) => void (me.closing || me.onerror(err))
-const topical = (row) => !!row?.encryptionKey && ['in', 'joining'].includes(row.state ?? 'in')
+const topical = (row) => !!row?.encryptionKey && [STATUS.IN, STATUS.JOINING].includes(row.status)
 const topicOf = ({ key }) => b4a.toHex(crypto.discoveryKey(key))
 const shown = (row) => row && { id: row.id, handle: row.handle, type: row.type, name: row.name }
 
-class Topics {
+class Topics extends Live {
   constructor(me) {
+    super()
     this.me = me
     this.refs = { topics: { kind: 'collection', fields: ['id', 'handle', 'type', 'name'] } }
-    this._watching = new Set()
     this._turn = null
     this._queued = null
   }
@@ -26,11 +26,6 @@ class Topics {
   async get(name, query) {
     const found = await this.me.device.storage.get(TOPICS_TABLE, query)
     return { ...found, data: Array.isArray(found.data) ? found.data.map(shown) : shown(found.data) }
-  }
-
-  watch(name, query) {
-    const watch = (fn) => this._watching.add(fn) && (() => this._watching.delete(fn))
-    return subscribe({ get: () => this.get(name, query), watch })
   }
 
   async read(payload) {
@@ -103,7 +98,7 @@ class Topics {
 
   async _write(op, row) {
     await this.me.device.storage[op](TOPICS_TABLE, row)
-    for (const fn of this._watching) fn()
+    this._changed()
   }
 
   async _writers(ctx, sealing = false) {
@@ -144,7 +139,7 @@ async function read(storage, spec, payload, local) {
   const kept = id && (await local.get(TOPICS_TABLE, id)).data
   if (!kept) return null
   const { handle, type, name, key } = kept
-  const about = { id: handle, type, name, key, writers: keysIn(kept.writers) }
+  const about = { id: handle, type, name, key, writers: keysOf(kept.writers) }
   const hit = await verify(storage, payload, [about])
   if (!hit) return null
   const row = await rowOf(storage, spec, hit, kept).catch(() => null)

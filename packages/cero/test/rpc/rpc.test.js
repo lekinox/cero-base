@@ -61,10 +61,10 @@ test('the UI is you, as the worker has you: your id, this device, your tables by
   const here = Object.keys(real).filter((name) => !client.cero[name])
   t.alike(
     here.sort(),
-    ['derive', 'hook', 'peek', 'receive', 'transact'],
+    ['derive', 'hook', 'receive', 'transact'],
     'every operator but these: local storage, address derivation and worker callbacks'
   )
-  const shared = Object.keys(client.cero).filter((name) => name in real)
+  const shared = Object.keys(client.cero).filter((name) => name !== 'peek' && name in real)
   t.alike(
     shared.filter((name) => client.cero[name] !== cero[name]),
     [],
@@ -151,6 +151,7 @@ test('a shared context from the UI: made, written in, an invite given, closed; a
 
 test('only what the spec lists is reached: no table the device keeps for itself, no member of a context, no operator kept in the worker', async (t) => {
   const { server, me } = await served(t)
+  t.absent(me.local['pending-tasks'], 'the client exposes no ref for private tasks')
   t.is(await raw(me, 'get', ['master', true]), 'UNKNOWN', 'not your seed')
   t.is(
     await raw(me, 'get', ['pending-tasks', true]),
@@ -496,4 +497,153 @@ test('with a messaging service, a UI that becomes another you follows your topic
   await waitFor(() => push.topics.has(next))
   t.alike([...push.topics], [next], 'and the ones of the one it is now are')
   await real.close(phone)
+})
+
+test('peek and retries share a single pipe and never create a device', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { server, mine } = await worker(t, testnet, await t.tmp())
+  const wrong = { ...spec, meta: { ...spec.meta, signature: 'other' } }
+  await t.exception(client.cero.peek(mine, wrong), /spec mismatch/)
+  await t.exception(client.cero(mine, wrong), /spec mismatch/)
+  t.is(await client.cero.peek(mine, spec), null)
+  const listeners = mine.listenerCount('data')
+  for (let i = 0; i < 3; i++) {
+    await t.exception(client.cero(mine, spec, { phrase: 'not a phrase' }))
+    t.is(await client.peek(mine, spec), null)
+    t.is(mine.listenerCount('data'), listeners)
+  }
+  t.absent(server.me)
+  const me = await client.cero(mine, spec)
+  t.is(await client.cero.peek(mine, spec), 'ready')
+  t.is(mine.listenerCount('data'), listeners)
+  await close(me)
+})
+
+test('worker logging preserves background errors for the UI', async (t) => {
+  const logs = []
+  const { server, me, errors } = await served(t, { onlog: (entry) => logs.push(entry) })
+  await waitFor(() => server.errors.size)
+  server.me.onerror(Object.assign(new Error('private detail'), { code: 'TIMEOUT' }))
+  await waitFor(() => errors.length)
+  t.is(errors[0].message, 'private detail')
+  t.is(errors[0].code, 'TIMEOUT')
+  await t.exception(put(me.messages, { typo: 'private detail' }), /INVALID/)
+  await close(me)
+  t.alike(
+    logs.filter((e) => e.level === 'warn').map((e) => e.code),
+    ['TIMEOUT', 'INVALID']
+  )
+  t.absent(JSON.stringify(logs).includes('private detail'))
+})
+
+test('worker diagnostics reach the UI from startup and stay out of other handles', async (t) => {
+  const errors = []
+  const initial = Object.assign(new Error('startup warning'), { code: 'TIMEOUT' })
+  const opts = {
+    logs: 8,
+    extensions: [
+      {
+        setup(me) {
+          me.onerror(initial)
+        }
+      }
+    ]
+  }
+  const { me, server } = await served(t, opts, { onerror: (err) => errors.push(err) })
+  await waitFor(() => errors.length)
+  t.alike(
+    [errors[0].level, errors[0].code, errors[0].message],
+    ['warn', 'TIMEOUT', 'startup warning']
+  )
+  const room = await open(me.team, { name: 'test' })
+  t.absent(room.logs)
+  const seen = []
+  const stream = watch(me.logs, { level: 'critical', changes: true })
+  stream.on('data', (item) => seen.push(item))
+  await waitFor(() => seen.length)
+  t.is(seen[0].size, 0)
+  server.me.onerror(Object.assign(new Error('private'), { fatal: true, code: 'SECRET' }))
+  await waitFor(() => seen.length === 2 && errors.length === 2)
+  t.alike([errors[1].level, errors[1].message, errors[1].fatal], ['critical', 'private', true])
+  t.alike(seen[1].changes, [{ prev: null, next: seen[1].data[0] }])
+  t.alike(seen[1].data, (await get(me.logs, { level: 'critical' })).data)
+  t.absent(JSON.stringify(seen).includes('private'))
+  t.is(seen[1].data[0].code, 'UNKNOWN')
+  const denied = await put(room.notes, { typo: 'sensitive' }).catch((err) => err)
+  t.alike([denied.code, denied.level], ['INVALID', 'warn'])
+  const off = cero.hook(server.me.messages, { before: () => false })
+  const refused = await put(me.messages, { text: 'blocked' }).catch((err) => err)
+  off()
+  t.alike([refused.code, refused.level, refused.rule], ['REFUSED', 'warn', 'hook'])
+  t.is(errors.length, 2, 'an expected rejection only rejects the call')
+  const invalid = watch(me.logs, { typo: true })
+  const err = await new Promise((resolve) => invalid.on('error', resolve))
+  t.alike([err.code, err.level], ['INVALID', 'warn'])
+  stream.destroy()
+  await close(me)
+})
+
+test('worker stacks stay on errors and never enter log events or history', async (t) => {
+  const { LOGS } = client.cero
+  t.is(LOGS, cero.LOGS)
+  t.ok(Object.isFrozen(LOGS))
+  const logs = []
+  const secret = 'phrase invite=secret-token /users/private/store secret-key'
+  const fault = Object.assign(new Error(secret), {
+    code: secret,
+    stack: 'worker at ' + secret,
+    fatal: true
+  })
+  const extensions = [
+    {
+      setup() {
+        throw fault
+      }
+    }
+  ]
+  const testnet = await makeTestnet(t)
+  const options = { extensions, logs: 10, onlog: (entry) => logs.push(entry) }
+  const { server, mine } = await worker(t, testnet, await t.tmp(), options)
+  const errors = []
+  const onerror = (err) => errors.push(err)
+  const boot = await client.cero(mine, spec, { onerror }).catch((err) => err)
+  t.is(boot.stack, fault.stack)
+  t.is(boot.level, LOGS.CRITICAL)
+  extensions.length = 0
+  const me = await client.cero(mine, spec, { onerror })
+  t.alike(errors, [], 'a failed boot only rejects its caller')
+  const getRow = server.me.database.get
+  server.me.database.get = () => {
+    throw fault
+  }
+  const read = await get(me.messages).catch((err) => err)
+  server.me.database.get = getRow
+  t.is(read.stack, fault.stack)
+  t.is(read.level, LOGS.CRITICAL)
+  await waitFor(() => errors.length)
+  t.is(errors[0].stack, fault.stack)
+  const store = server.me.logs.store
+  const watchLogs = store.watch
+  store.watch = () => {
+    throw fault
+  }
+  const failed = watch(me.logs)
+  const seen = await new Promise((resolve) => failed.on('error', resolve))
+  store.watch = watchLogs
+  t.is(seen.stack, fault.stack)
+  t.is(seen.level, LOGS.CRITICAL)
+  server.me.onerror(fault)
+  const history = (await get(me.logs, { level: LOGS.CRITICAL })).data
+  t.ok(history.length)
+  for (const row of [...logs, ...history]) {
+    t.absent('stack' in row || 'message' in row || JSON.stringify(row).includes(secret))
+  }
+  await close(me)
+})
+
+test('peek fails when the worker exits before answering', async (t) => {
+  const [worker, ui] = pair()
+  const opening = client.cero.peek(ui, spec)
+  worker.destroy()
+  await t.exception(opening)
 })

@@ -253,7 +253,37 @@ await cero.set(room.messages, { id: saved.id, photo: null }) // clears the refer
 
 A `t.file` accepts an id or a resolved file object. Cero stores its id. Editing a row does
 not upload bytes again or modify the object you passed. Keep per-message details such as
-captions in the message schema. Uploads accept `data`, `type` and an optional `name`.
+captions in the message schema.
+
+### File metadata
+
+Declare extra fields on `files` once at the top level. They apply to the root and each handle.
+
+```js
+export const schema = {
+  files: t.extend({ metadata: t.json }),
+  room: { messages: t.collection({ photo: t.file, caption: t.string }) }
+}
+```
+
+```js
+const { data: photo } = await cero.put(room.files, {
+  data: bytes,
+  type: 'image/jpeg',
+  metadata: { width: 1200, height: 800 }
+})
+const { data: edited } = await cero.set(room.files, {
+  id: photo.id,
+  metadata: { ...photo.metadata, alt: 'A red bus' }
+})
+await cero.put(room.messages, { photo: edited, caption: 'Our ride' })
+```
+
+`set` updates the file row without uploading new bytes. The id, uploader, encryption epoch
+and creation time stay the same. Omitting `metadata` preserves it, passing a value replaces
+the whole JSON field and `null` clears it. A missing id is an error. An unknown id returns
+`{ data: null }`. Use `get(room.files, id)` or `watch(room.files, id)` for the full row.
+A photo in a message still resolves to just `{ id, type, size, url }`.
 
 - A `url` works on this device, for this run: it changes on every start. Store the id and read
   the row again for a fresh url.

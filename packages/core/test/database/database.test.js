@@ -1784,12 +1784,13 @@ test('the genesis device row is keyed by the writer, bound to the identity', asy
   t.absent(ghost, 'no ghost device row keyed by identity.id')
 })
 
-test('put on a collection stamps memberId from the writer→member backlink', async (t) => {
+test('put on a collection stamps the creator and editor from the writer→member backlink', async (t) => {
   const { db, identity } = await bootstrapped(t)
   const { data: row } = await db.put('messages', { text: 'hello' })
-  // memberId is stamped by the apply handler, so read it back from the view.
+  // Authorship is stamped by the apply handler, so read it back from the view.
   const { data: stored } = await db.get('messages', row.id)
-  t.is(stored.memberId, identity.id)
+  t.is(stored.createdBy, identity.id)
+  t.is(stored.updatedBy, identity.id)
 })
 
 // ─── addWriter / removeWriter ─────────────────────────────────────────────
@@ -2629,7 +2630,8 @@ test('replication: a join fires put on members, its after hook writes as the joi
   await admit(a.db, b.db, 'member')
   const { data } = await a.db.get('messages', { text: `joined ${b.identity.id}` })
   t.is(data.length, 1, 'the join ran the hook')
-  t.is(data[0]?.memberId, b.identity.id, 'written as the joiner, a member once its join landed')
+  t.is(data[0]?.createdBy, b.identity.id, 'the joiner created the row once its join landed')
+  t.is(data[0]?.updatedBy, b.identity.id, 'the initial edit belongs to the same member')
 })
 
 test('replication: a reader leaves on its own, without a writer seat', async (t) => {

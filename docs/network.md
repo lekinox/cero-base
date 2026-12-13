@@ -71,7 +71,7 @@ yet up to 2 s to reach a connected one before it pauses, and a `resume` ends tha
 are safe to repeat.
 
 ```js
-// React Native; me from cero(ipc, spec)
+// React Native; me from cero(ipc)
 import { AppState } from 'react-native'
 
 AppState.addEventListener('change', (state) => {
@@ -87,7 +87,7 @@ import { powerMonitor } from 'electron'
 powerMonitor.on('suspend', () => win.webContents.send('lifecycle', 'suspend'))
 powerMonitor.on('resume', () => win.webContents.send('lifecycle', 'resume'))
 
-// renderer; bridge is what your preload exposes, me from cero(ipc, spec)
+// renderer; bridge is what your preload exposes, me from cero(ipc)
 window.bridge.onLifecycle((event) => (event === 'suspend' ? cero.suspend(me) : cero.resume(me)))
 ```
 
@@ -126,11 +126,11 @@ encrypted, and Firebase only sees which devices listen for which handle.
 Pass the platform's messaging service to the UI client.
 
 ```js
-import { cero } from '@cero-base/cero/client'
+import { cero } from './spec/client.js'
 import messaging from '@react-native-firebase/messaging'
 import { firebase } from '@cero-base/cero/push/firebase'
 
-const me = await cero(ipc, spec, { push: firebase(messaging()) })
+const me = await cero(ipc, { push: firebase(messaging()) })
 ```
 
 That is the app's whole part while it runs. Cero subscribes the device to pushes for each handle it

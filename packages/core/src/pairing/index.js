@@ -30,7 +30,7 @@ import { keyId } from '../lib/keys.js'
 import { tryDecode } from '../lib/encoding.js'
 import { keyedTurn } from '../lib/wait.js'
 import { can, grants, isRank, isOptions, joining, INVITE, REMOVE } from '../lib/utils.js'
-import { NAMESPACE, MEMBER, REFUSALS, SPENT, ASKS, MAX_PASS } from '../lib/constants.js'
+import { STATUS, NAMESPACE, MEMBER, REFUSALS, SPENT, ASKS, MAX_PASS } from '../lib/constants.js'
 
 const Join = getEncoding('@cero/join')
 const PassEncoding = getEncoding('@cero/pass')
@@ -40,18 +40,18 @@ const cancels = new Map()
 const writing = new Map()
 
 /**
- * @param {{ expires: number }} row
+ * @param {{ expiresAt: number }} row
  * @param {number} [now]
  * @returns {boolean}
  */
-function expired({ expires }, now = Date.now()) {
-  return expires > 0 && now > expires
+function expired({ expiresAt }, now = Date.now()) {
+  return expiresAt > 0 && now > expiresAt
 }
 
 /**
  * A join's answer is over once its invite expired, or 30 days after the join: its joiner is gone.
  *
- * @param {{ expires: number, createdAt?: number }} row
+ * @param {{ expiresAt: number, createdAt?: number }} row
  * @param {number} [now]
  * @returns {boolean}
  */
@@ -362,7 +362,7 @@ export class Pairing extends ReadyResource {
           role,
           reuse,
           confirm,
-          expires: invite.expires,
+          expiresAt: invite.expires,
           createdAt: Date.now(),
           secret,
           to,
@@ -438,7 +438,8 @@ export class Pairing extends ReadyResource {
   /** @private */
   async _waiting(id) {
     const { data: row } = await this.db.get('requests', id)
-    const invite = row && !row.admitted && (await this.db.get('invites', row.invite)).data
+    const invite =
+      row && row.status === STATUS.ASKING && (await this.db.get('invites', row.invite)).data
     if (!invite) throw CeroError.UNKNOWN('request', id)
     return invite
   }
@@ -476,7 +477,9 @@ export class Pairing extends ReadyResource {
     this._arm([...invitesAndSpent, ...requests], now)
     const settled = new Set(done)
     const over = (row) => row.promised && (settled.has(row) || lapsed(row))
-    const owed = inviter ? requests.filter((row) => row.admitted && !over(row)) : []
+    const owed = inviter
+      ? requests.filter((row) => row.status === STATUS.ADMITTED && !over(row))
+      : []
     const refused = inviter ? refusals : []
     const secrets = new Map(invitesAndSpent.map((row) => [row.id, row.secret]))
     await this._answer(owed, refused, role, secrets)
@@ -513,7 +516,7 @@ export class Pairing extends ReadyResource {
     if (this.closing || this.closed) return
     let next = Infinity
     for (const row of rows) {
-      if (row.expires > 0 && !expired(row, now) && row.expires < next) next = row.expires
+      if (row.expiresAt > 0 && !expired(row, now) && row.expiresAt < next) next = row.expiresAt
     }
     if (!Number.isFinite(next)) return
     this._expiry = setTimeout(
@@ -594,7 +597,7 @@ export class Pairing extends ReadyResource {
     const sends = epochs.length > 0 && seats.has(me)
     const rows = asks
       .filter((row) => sends && row.id !== me && seats.has(row.id))
-      .map(({ id, reply }) => ({ id, reply, invite: heldStamps, promised: true, expires: 0 }))
+      .map(({ id, reply }) => ({ id, reply, invite: heldStamps, promised: true, expiresAt: 0 }))
     const answer = c.encode(Response, {
       status: STATUS_ACCEPTED,
       reason: '',

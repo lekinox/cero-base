@@ -304,10 +304,12 @@ A join resumed with the same `writer` still hears its reply. `Pairing.join` take
 A plain invite admits the joiner by itself: the invite is the approval. An invite minted with `confirm: true` holds each join as a request until a member answers it:
 
 ```js
-// pairing and room from above; approve is your own check
+import { STATUS } from '@cero-base/core/utils'
+
+// The app decides which requests to approve.
 const invite = await pairing.invite({ confirm: true })
 
-for await (const { data: requests } of room.watch('requests', { admitted: false })) {
+for await (const { data: requests } of room.watch('requests', { status: STATUS.ASKING })) {
   for (const request of requests) {
     // request.identity: who is asking. request.role: what for, the invite's role
     if (await approve(request)) await pairing.accept(request.id)
@@ -316,7 +318,7 @@ for await (const { data: requests } of room.watch('requests', { admitted: false 
 }
 ```
 
-- Requests are rows of `requests`, by the joiner's writer id, with the `role` they ask for: they survive a restart and the first member to answer settles it for all. The rows also hold admitted joins until their keys are read (`admitted: true`), hence the filter.
+- Requests are rows of `requests`, by the joiner's writer id, with the `role` they ask for: they survive a restart and the first member to answer settles it for all. The rows also hold admitted joins until their keys are read (`status: STATUS.ADMITTED`), hence the filter.
 - `pairing.accept(id)` admits the joiner at the invite's role. `pairing.accept(id, { role })` can grant a lower one: `INVALID` for a role that is not a rank or is above the invite's, `REFUSED` above your own. It throws `EXPIRED` once the invite has expired.
 - `pairing.accept(id, { proof })` admits the joiner as a device of your own identity, not as a member: `proof` is `identity.link(request.key)`, your device attesting theirs. Apply checks the chain ends at the request's key under your identity (`REFUSED` otherwise), seats the writer under your member with the proof on its device row, and the reply carries that `proof`. A joiner with no identity yet joins as `new Identity({ device, bare: true })` and becomes `new Identity({ publicKey, encryptionKey, device, proof })` from the reply.
 - `pairing.deny(id, reason)` turns the joiner away; their `Pairing.join` rejects with `DENIED` and your reason.

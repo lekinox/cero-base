@@ -4,23 +4,33 @@
 
 Run Cero in a worker that owns the storage and the network, and drive it from an Electron or Expo UI with the same verbs.
 
+`build` generates two entry points. Use one at each end of a duplex stream.
+
 ```js
-// the worker: storage and network live here
-import { serve } from '@cero-base/cero/server'
-import { spec } from './spec/index.js' // the quickstart's spec, the same on both sides
+// Worker
+import { serve } from './spec/worker.js'
 
-await serve(ipc, spec, { storage: './data' }) // ipc: a duplex stream to the UI
+const server = await serve(ipc, { storage: './data' })
+```
 
-// the UI: the screen lives here
-import { cero } from '@cero-base/cero/client'
+```js
+// UI
+import { cero } from './spec/client.js'
 
-const me = await cero(ipc, spec) // the same stream, from the UI's end
+const held = await cero.peek(ipc)
+const me = await cero(ipc)
 await cero.put(me.notes, { title: 'from the UI' })
 ```
 
+`peek` is optional. It returns `null` for a new store, `cero.SETUP.READY` for an existing identity,
+or `cero.SETUP.RECOVERING` or `cero.SETUP.LINKING` during an unfinished setup. A setup screen can wait for
+the user to choose how to continue before calling `cero(ipc)`. Reuse the same pipe.
+
 ## Why two processes
 
-Cero needs native modules and a storage directory, which a renderer or a React Native bundle does not have. So a worker opens Cero, in a Node process or a Bare worker or worklet, and serves it over one duplex stream; the UI holds a client with the same refs and `cero.` verbs. The client never reaches a native module, so Vite and Metro bundle it: UI code imports `@cero-base/cero/client`, never `@cero-base/cero`.
+The worker owns storage, native modules and extensions. The generated client imports only the
+UI API, RPC bindings and the ref names and kinds. Vite and Metro can bundle it without loading
+the app's extension module or database code.
 
 ## Try it in one file
 
@@ -28,9 +38,8 @@ Any duplex works, so two streams that push into each other put both halves in on
 
 ```js
 import { Duplex } from 'streamx'
-import { serve } from '@cero-base/cero/server'
-import { cero } from '@cero-base/cero/client'
-import { spec } from './spec/index.js' // the quickstart's spec
+import { serve } from './spec/worker.js'
+import { cero } from './spec/client.js'
 
 const worker = new Duplex({
   write(data, cb) {
@@ -45,8 +54,8 @@ const ui = new Duplex({
   }
 })
 
-const server = await serve(worker, spec, { storage: './data' })
-const me = await cero(ui, spec)
+const server = await serve(worker, { storage: './data' })
+const me = await cero(ui)
 
 await cero.put(me.notes, { title: 'from the UI' })
 console.log((await cero.get(me.notes)).data)
@@ -58,16 +67,18 @@ await server.close()
 ## Run the worker
 
 ```js
-const server = await serve(ipc, spec, {
+const server = await serve(ipc, {
   storage: './data', // required: the worker owns the directory
   name: 'laptop', // this device's name
-  onerror: (err) => console.error('worker', err.code) // while no UI is connected
+  logs: 100,
+  onlog: (entry) => logger.write(entry)
 })
 ```
 
-Every other option goes to `cero()` as is: `channel`, `mirrors`, `bluetooth`, `storageKey`, `extensions`. Background errors reach `onerror` while no UI is connected, and the UI's `onerror` once one is.
+See [Structured logs](errors.md#structured-logs) for the fields in `onlog`. Other worker options include `channel`, `mirrors`, `bluetooth`, `storageKey`, `extensions`. Background errors reach `onerror` while no UI is connected, and the UI's `onerror` once one is.
 
-`serve` resolves before Cero opens, so the network comes up while the UI still loads. A failure opening Cero, `CHANNEL_MISMATCH` for one, rejects the UI's connect with its code. What throws before the server exists needs the worker's own `try`:
+`serve` inspects the store and starts opening an existing identity. Catch failures in the
+worker and signal the UI through the worker exit. The app owns [boot recovery](errors.md#background-errors).
 
 ```js
 // workers/main.js in example/chat-desktop, a Bare worker
@@ -78,22 +89,26 @@ import { serve } from 'chat-backend/server'
 let server
 try {
   server = await serve(Bare.IPC, { storage: Bare.argv[2] })
-} catch (err) {
-  console.error(`__BOOT_ERROR__${err.message}`)
+} catch {
   Bare.exit(1)
 }
 
 goodbye(() => server.close())
 ```
 
-The UI side turns that stderr line into the stream's error, so its connect rejects instead of hanging.
+The UI closes the pipe on worker exit so pending calls reject. It can show a recovery
+screen without copying worker output into the window.
 
 ## Connect the UI
 
 ```js
-import { cero } from '@cero-base/cero/client'
+import { cero } from './spec/client.js'
 
-const me = await cero(ipc, spec, { onerror: (err) => console.error(err.code) })
+const me = await cero(ipc, {
+  onerror(err) {
+    if (err.level === cero.LOGS.CRITICAL) showRecovery()
+  }
+})
 const room = await cero.open(me.room, { name: 'team' })
 cero.watch(room.notes).on('data', ({ data }) => render(data)) // render: your UI's
 ```
@@ -104,10 +119,10 @@ Reconnecting keeps the identity already in the store. To replace it, use
 [`cero.switch`](identity.md#switch-to-another-identity) explicitly.
 
 The UI has the same app refs and builtins as the worker. Refs under `me.local` stay
-on this device. The UI can use all app verbs except `hook`, `transact`, `peek`,
+on this device. The UI can use all app verbs except `hook`, `transact`,
 `derive` and `receive`, which run where the store is open.
 
-`cero(ipc, spec, { push: firebase(messaging()) })` subscribes the device to pushes for its handles and acts on each push, with the platform's messaging service: see [Push while the app is dead](network.md#push-while-the-app-is-dead).
+`cero(ipc, { push: firebase(messaging()) })` subscribes the device to pushes for its handles and acts on each push, with the platform's messaging service: see [Push while the app is dead](network.md#push-while-the-app-is-dead).
 
 Each watch item is a full result, and with `changes: true` the client diffs them itself, so a slow link skips items, never changes. A reloaded UI is a new client on the same worker: its old streams end.
 
@@ -115,24 +130,30 @@ Each watch item is a full result, and with `changes: true` the client diffs them
 
 `example/chat-desktop` runs the worker above through four files:
 
-- `electron/main.js` spawns `workers/main.js` with `pear-runtime`, passing its storage directory, and relays the worker's IPC, stdout and stderr to the window over `ipcMain` channels.
+- `electron/main.js` spawns `workers/main.js` with `pear-runtime`, passing its storage directory, and relays IPC and exit events to the window over `ipcMain` channels.
 - `electron/preload.js` exposes that relay as `window.bridge`.
-- `src/lib/ipc.js` wraps the bridge in a duplex and turns a `__BOOT_ERROR__` line into the stream's error.
-- `src/hooks/use-chat.js` connects: `await connect(getIPC('/workers/main.js'), opts)`.
+- `src/lib/ipc.js` wraps the bridge in a duplex and destroys it on worker exit.
+- `src/hooks/use-chat.js` calls `cero.peek(ipc)` and then `cero(ipc, opts)` on the same stream.
 
 ```js
 // src/lib/ipc.js, trimmed
 import { Duplex } from 'streamx'
 
 export function getIPC(path) {
-  window.bridge.startWorker(path)
   const stream = new Duplex({
+    open(cb) {
+      window.bridge.startWorker(path).then(() => cb(null), cb)
+    },
     write(data, cb) {
-      window.bridge.writeWorkerIPC(path, data)
-      cb()
+      window.bridge.writeWorkerIPC(path, data).then(() => cb(null), cb)
     }
   })
-  window.bridge.onWorkerIPC(path, (data) => stream.push(data))
+  const off = window.bridge.onWorkerIPC(path, (data) => stream.push(data))
+  const stop = window.bridge.onWorkerExit(path, () => stream.destroy())
+  stream.once('close', () => {
+    off()
+    stop()
+  })
   return stream
 }
 ```
@@ -154,14 +175,15 @@ module.exports = withBareKit(config)
 ```
 
 ```js
-// src/lib/ipc.js and src/hooks/use-chat.js, in short
-import worker from 'expo-bare-kit/workers/worklets/main'
+import { cero } from 'chat-backend/client'
+import { getIPC } from '../lib/ipc'
 
-const { ipc } = await worker.start()
-const me = await connect(ipc) // connect from chat-backend/client
+const ipc = await getIPC()
+const held = await cero.peek(ipc)
+const me = await cero(ipc)
 ```
 
-The worker, `worklets/main.js`, exports `start({ ipc })` and ends in `await serve(ipc, { storage })`.
+The worker, `worklets/main.js`, exports `start({ ipc }, ready)` and closes its server on shutdown.
 The app's first message names `storage`, a folder in its documents. Metro packs the worker as it
 starts and again when one of its modules changes; run `npx expo prebuild` again when the worker
 gains a native addon. The app depends on `bare-stow-runtime`, which the packed worker imports.
@@ -191,45 +213,38 @@ document.addEventListener('visibilitychange', () => {
 ## What runs in the worker
 
 - `hook`, `receive` and `transact` take functions, so they run in the worker and the client has none. Register hooks in an extension's `setup`, which runs there.
-- `peek` reads a local directory, so it runs in a process that has one: chat-desktop's Electron main calls it, through `isInitialized`, before it starts the worker. A store still `'recovering'` or `'linking'` opens to the waiting screen, and the worker goes on with it.
+- `cero.peek(ipc)` asks the worker what its store holds. A pending recovery or link can show a waiting screen while the worker continues.
 - Errors cross as `code` and `message`, and a denied join with its `reason`, so match `err.code`. A hook that refuses a UI's write arrives as `REFUSED`.
 
 ## Ship one spec to both sides
 
-Both halves must run the same built spec, so the schema, the build and two thin wrappers live in one package both depend on. Keep its `spec/` in git: each build reads the last one to number new fields and raise the app version, so a shipped app must keep it. The examples have no users to stay compatible with, so they leave it out of git and rebuild it from scratch.
+Ship the generated client and worker from the same build. A mismatched spec signature
+rejects startup with `INVALID`. Rebuild once and update both bundles together.
+
+Keep the generated `spec/` in version control for an app with existing users. Each build reads
+the previous one to keep field positions and version history. The chat examples regenerate
+theirs because they have no shipped stores to support.
+
+When the app chooses a spec at runtime, use the lower-level entry points directly.
 
 ```js
-// example/chat-backend/server.js
-import os from 'os'
-import { serve as rpcServe } from '@cero-base/cero/server'
-
-import { spec } from './spec/index.js'
-
-export async function serve(ipc, { storage, name = os.hostname(), ...opts } = {}) {
-  if (!ipc) throw new Error('ipc is required')
-  return rpcServe(ipc, spec, { storage, name, ...opts })
-}
+// Worker
+import { serve } from '@cero-base/cero/server'
+const server = await serve(ipc, spec, { storage })
 ```
 
 ```js
-// example/chat-backend/client.js
+// UI
 import { cero } from '@cero-base/cero/client'
-import { spec } from './spec/index.js'
-
-export async function connect(ipc, { name, phrase, invite, onpairing } = {}) {
-  const me = await cero(ipc, spec, { phrase, invite, onpairing })
-  if (name) await cero.set(me.profile, { name })
-  return me
-}
+const held = await cero.peek(ipc, spec)
+const me = await cero(ipc, spec, options)
 ```
-
-`connect(ipc, { phrase })` is how the desktop setup screen recovers, `{ invite }` how it links, and `{ name }` how it creates.
 
 ## Run the examples
 
 Four npm workspaces under `example/` share one chat schema. Run `npm install` at the repository root, then `npm run build -w chat-backend` builds the spec; the dev scripts below run it for you.
 
-**chat-backend** is the shared package: `schema.js`, `build.js`, `spec/`, the two wrappers above, and `isInitialized(storage)`. `npm test -w chat-backend` runs its tests.
+**chat-backend** supplies the shared schema, build and generated entry points. The UI calls `cero(ipc)` directly and sets a profile name only on fresh setup. `npm test -w chat-backend` runs its tests.
 
 **chat-terminal** opens Cero in process, no worker, in one file. The first run prints an invite and your phrase.
 

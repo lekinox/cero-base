@@ -1,5 +1,83 @@
 # Changelog
 
+## 4.0.0 (Unreleased)
+
+### Upgrading from 3.x
+
+This major release changes the app API, encoded rows, replication contract and worker protocol.
+Keep a backup of the old store and generated spec. Export any data you need with the 3.x app.
+Build into a **new spec directory** and open a **separate data directory** for 4.x. Upgrade
+the UI, worker and peers together. There is no automatic import of 3.x stores or support for
+mixed 3.x and 4.x peers. For future builds of the same 4.x app, keep its generated spec and
+contract history. See the [migration table](docs/api.md#upgrading-from-311) and the
+[runnable example](packages/cero/example/verbs.js).
+
+### Public API
+
+- Pass a plain object of `t` declarations to `build`. Remove the `schema()` wrapper.
+  An extension can have `schema`, `setup` and `open`. A function alone registers setup.
+  Use `sync('profile')` and `sync('handles')` for the bundled synchronization rules.
+  Supply `{ extensions }` to both build and runtime for an array of live objects, or use
+  `{ extensions: '../extensions.js' }` to have the worker load a module exporting `extensions`.
+- Use `cero.open(me.room, { name })` to create, `{ id }` to reopen and `{ invite }` to join.
+  Use `{ name: null }` for an unnamed room. Use `invite(room, { to, from })` to deliver a
+  room invite through a shared room. Repeating an equivalent delivery returns `null`.
+- Use `accept(room, request)` or `decline(room, request, { reason })` on a pending request.
+  `cancel` withdraws your own pending join. `revoke` invalidates an invite you issued.
+- Use `reveal(me)` for the recovery phrase and `switch(me, { phrase })` or `switch(me, { invite })`
+  to replace the local identity. Keep the returned root. `close(me)` preserves the store,
+  `leave(room)` leaves a room and `erase(me.device)` removes this device and its local data.
+  A leave closes the old room before its id becomes available to a new join.
+- Replace `tx` with `transact`, combine `before` and `after` in `hook(ref, { before, after })`,
+  and use `discover(me, true)` for Bluetooth. Read devices through `me.nearby`.
+  Mail uses `derive`, `send` and `receive`. Import live push verification as `verify` from
+  `@cero-base/cero/push`. Its closed-app `receive` still takes the data directory.
+- Use `cero.calls.dial`, `mute`, `share`, `decline`, `leave` and `end`. Pass `null` to `share`
+  to stop sharing. `leave(line)` disconnects only this device. `end(line)` ends the call
+  for everyone. Read `line.call` and `line.peers` with `get` or `watch`. WebRTC media stays
+  where it is captured. The worker forwards signaling and flags.
+
+### Data and queries
+
+- Single reads and row writes return `{ data }`. Missing rows give `{ data: null }`.
+  Lists return `{ data, size, limit, offset, total }`. `total` can be `null` when a full
+  page skips counting. Pass `total: true` for an exact count. `get` and `watch` share the
+  same filters, pagination and ordering. Unknown filter names on declared rows reject.
+  With `changes: true`, a watch also sends `reset` and `{ prev, next }` changes.
+- Use numeric `status` values and `STATUS` for handles, join requests, calls and call peers.
+  Query one status or a list. `STATUS.CONNECTING` is zero. App rows opt in with `status: t.uint`.
+  `me.status` and `room.status` still report the device's current capabilities.
+- Shared app collections store `createdBy` and `updatedBy` from the authenticated writer.
+  Creation time, creator and index survive edits and overwrites. Local collections omit the
+  actors. Timestamps use milliseconds. Use `removedBy` on handles, `expiresAt` on invites
+  and requests, `endedAt` on calls, `callId`, `memberId` and `seenAt` on participants,
+  and `rungBy`, `rungAt` and `expiresAt` on incoming rings.
+- Files keep `memberId` as uploader. Declare extra fields with `t.extend` on `files` or
+  `metadata: t.json` on an app row. Passing a resolved file back to `set` preserves its
+  reference. Editing file metadata preserves the uploader, id and bytes.
+- Read stored fields directly. Status queries on call history use an index ordered by
+  `status` and insertion order. A rename keeps the handle's current lifecycle status.
+  Ringing and local call state share a participant snapshot. Push notifications subscribe
+  to network resume only while a write is waiting. Multiple queued writes send the latest
+  block once. Device sync and push verification reject incomplete lists of writer keys.
+
+### Worker and diagnostics
+
+- Import `serve` from `./spec/worker.js` and `cero` from `./spec/client.js`. Replace
+  `connect` with `cero(ipc, options)`. Reuse one pipe for `cero.peek(ipc)`, startup and
+  retries. `peek` returns `null` for an empty store, otherwise a `SETUP` value.
+  The worker checks the client's spec before setup. Pending tasks are private device data,
+  hidden from the UI like the other internal tables.
+- Failed calls reject in the UI. Watch failures reach the stream and background errors
+  reach `onerror`. IPC preserves `message`, `stack`, `level` and available `code`, `reason`,
+  `rule` and `fatal` fields. Keep these details private. Catch startup failures in the
+  app and monitor worker exits even before IPC is available.
+- Use `LOGS.INFO`, `LOGS.WARN`, `LOGS.ERROR` and `LOGS.CRITICAL` with the optional `onlog` callback.
+  Set `logs` to a positive count to enable `get(me.logs, query)` and `watch(me.logs, query)`,
+  including over IPC. History is bounded, memory-only and disabled by default.
+  Structured events omit raw messages, stacks, keys, identifiers and row contents.
+  Apps choose where to send or persist them. See [Errors](docs/errors.md).
+
 ## 3.11.1 (2026-12-12)
 
 ### Performance

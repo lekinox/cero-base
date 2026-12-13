@@ -1,7 +1,7 @@
 import { onAbort } from '@cero-base/core/utils'
 import { CeroError } from '@cero-base/core/errors'
 import { Snapshots } from '../lib/changes.js'
-import { reading, stored, written } from '../lib/rows.js'
+import { reading, stored } from '../lib/rows.js'
 import { HANDLE_ENDED } from '../lib/constants.js'
 
 /**
@@ -48,7 +48,7 @@ function watch(ref, query, { signal } = {}) {
   const stream = new Snapshots({ changes })
   const start = () => {
     if (stream.destroying) return
-    const view = reading(ref, byId ? query : rows, true)
+    const view = reading(ref, byId ? query : rows)
     const source = ref.store.watch(view.name, view.query)
     const fill = ref.ctx?.files?.store.resolving?.(ref)
     stream.follow(source, fill ? (found) => fill(view.show(found)) : view.show)
@@ -118,6 +118,7 @@ async function write(op, ref, ...args) {
   const { ctx, name, store } = ref
   try {
     if (ctx.opened === false) await ctx.opening
+    if (!store[op]) throw CeroError.INVALID('read-only ref')
     const row = op === 'put' || op === 'set'
     const meta = store.refs[name]
     if (row) args[0] = stored(meta, args[0])
@@ -127,10 +128,10 @@ async function write(op, ref, ...args) {
     if (result?.data && ctx.opened && store === ctx.database) {
       return get(ref, meta.kind === 'single' ? undefined : result.data.id)
     }
-    const found = written(meta, result)
+    const found = result ?? { data: null }
     return ctx.files?.store.fill?.(ref, found) ?? found
   } catch (err) {
-    ctx.trace('failed', { ref: name, code: err.code })
+    ctx.trace('failed', { ref: name, code: err.code, fatal: err.fatal })
     throw err
   }
 }

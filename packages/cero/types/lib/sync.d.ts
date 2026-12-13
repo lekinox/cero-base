@@ -16,7 +16,7 @@ declare class Sync {
     constructor(me: any);
     run(ctx: any): Promise<void> | Promise<boolean>;
     _all(): Promise<void>;
-    _update(ctx: any): Promise<import("@cero-base/core").SingleResult>;
+    _update(ctx: any): Promise<void>;
     _keep({ id }: {
         id: any;
     }, fields: any): Promise<import("@cero-base/core").SingleResult>;

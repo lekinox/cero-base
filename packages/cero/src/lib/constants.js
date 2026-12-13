@@ -1,31 +1,15 @@
 import b4a from 'b4a'
+import { STATUS } from '@cero-base/core/utils'
 
-/** Stable public codes for row filters and snapshots. Zero is a valid status. */
-export const STATUS = Object.freeze({
-  CONNECTING: 0,
-  CONNECTED: 1,
-  RECONNECTING: 2,
-  RINGING: 3,
-  ANSWERED: 4,
-  ENDED: 5,
-  MISSED: 6,
-  ASKING: 7,
-  ADMITTED: 8,
-  JOINING: 9,
-  IN: 10,
-  LEAVING: 11,
-  LEFT: 12,
-  REMOVED: 13,
-  DENIED: 14,
-  EXPIRED: 15,
-  CANCELLED: 16,
-  OFF: 17,
-  ON: 18,
-  WAITING: 19,
-  STARTING: 20,
-  UNAUTHORIZED: 21,
-  UNSUPPORTED: 22
+export { STATUS }
+
+export const LOGS = Object.freeze({
+  INFO: 'info',
+  WARN: 'warn',
+  ERROR: 'error',
+  CRITICAL: 'critical'
 })
+export const SETUP = Object.freeze({ READY: 'ready', RECOVERING: 'recovering', LINKING: 'linking' })
 
 export const NS = 'cero'
 export const COUNTERS = 'counters'
@@ -42,7 +26,6 @@ export const TASKS_TABLE = 'pending-tasks'
 export const TOPICS_TABLE = 'topics'
 
 export const ACTION_REVOKE = 'revoke'
-export const ACTION_ADD_FILE = 'add-file'
 
 export const MAIL_PROOF = b4a.from('cero/mail')
 export const DEVICE_PROOF = b4a.from('cero/device')

@@ -23,7 +23,6 @@ export async function inviteFrom(ctx, { from, ...opts }) {
   const devices = seats.filter((seat) => seat.memberId === to && seat.key)
   if (!devices.length) throw CeroError.UNKNOWN('member', to)
   if (await invited(ctx, from.database, opts)) return null
-  if (!(await supports(from.database, ADD))) throw CeroError.UNSUPPORTED(ADD)
   const { key, encryptionKey, keyring } = ctx.database
   const fields = { key, encryptionKey, epochs: keyring.all(), data: b4a.from(ctx.type) }
   if (!Pass.fits(devices, fields)) throw CeroError.INVALID('too many keys to seal')
@@ -87,9 +86,4 @@ async function invited(ctx, db, { to, role = 'member', confirm, reuse }) {
   const pass = await sent(db, passId(db, pending))
   if (pass?.to !== to) throw CeroError.INVALID('invite delivery unconfirmed')
   return true
-}
-
-export async function supports(database, action) {
-  const at = Math.min(database.version, await database.dispatcher.version(database.view))
-  return (database.meta.since?.routes[`@${database.ns}/${action}`] ?? 0) <= at
 }

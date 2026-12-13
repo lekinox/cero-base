@@ -39,7 +39,7 @@ async function counted(act) {
   const ready = SharedContext.prototype._open
   Database.prototype.get = function (name, query) {
     // the rows of one state are read through their index: no list of the handles
-    if (name === 'handles' && !query?.state) {
+    if (name === 'handles' && !query?.status) {
       typeof query === 'string' ? seen.rows.add(query) : seen.lists++
     }
     return main.call(this, name, query)

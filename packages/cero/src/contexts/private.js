@@ -38,7 +38,7 @@ class PrivateContext extends Context {
         return listed?.encryptionKey ? this.shared.open(listed.type, { id }) : null
       },
       release: (ctx) => ctx !== this && ctx.close(),
-      onerror: device.options.onerror
+      onerror: this.onerror
     })
   }
 
@@ -89,16 +89,13 @@ class PrivateContext extends Context {
   }
 
   _begin() {
-    const setups = this.device.options.extensions.map(async (extension) => {
-      this._stopWith(await extension.setup?.(this))
-    })
-    this._setups = Promise.allSettled(setups)
+    this._setups = this._install(this.device.options.extensions, 'setup')
   }
 
   async _ready() {
     this.device.id = hid.encode(this.database.writerKey)
     await this.shared.serve()
-    const report = (err) => this.closing || this.onerror(err)
+    const report = (err) => !this.closing && this.onerror(err)
     const onDevices = () => this.sync().catch(report)
     this._stopWith(this.database.onUpdate('devices', onDevices))
     const onHandles = () => {
@@ -125,8 +122,8 @@ class PrivateContext extends Context {
       await set(me.local.keypair, { setup: null })
       await del(me.local.joins, ME)
     }
-    await sweep(me).catch((err) => me.closing || me.onerror(err))
-    const failed = (await me._setups).find((setup) => setup.status === 'rejected')
+    await sweep(me).catch((err) => !me.closing && me.onerror(err))
+    const failed = await me._setups
     if (!failed) return me
     await me.close()
     throw failed.reason

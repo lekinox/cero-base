@@ -7,7 +7,6 @@ import { readFileSync, promises as fs } from 'fs'
 import PearRuntime from 'pear-runtime'
 import { isLinux, isMac } from 'which-runtime'
 import { command, flag } from 'paparam'
-import { isInitialized } from 'chat-backend'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -109,16 +108,6 @@ function getWorker(specifier) {
   const args = bootstrap ? [runtime.storage, bootstrap] : [runtime.storage]
   const worker = runtime.run(path.resolve(__dirname, '..' + specifier), args)
 
-  function sendWorkerStdout(data) {
-    process.stdout.write(data)
-    sendToAll('pear:worker:stdout:' + specifier, data)
-  }
-
-  function sendWorkerStderr(data) {
-    process.stderr.write(data)
-    sendToAll('pear:worker:stderr:' + specifier, data)
-  }
-
   function sendWorkerIPC(data) {
     sendToAll('pear:worker:ipc:' + specifier, data)
   }
@@ -134,16 +123,15 @@ function getWorker(specifier) {
   workers.set(specifier, worker)
 
   worker.on('data', sendWorkerIPC)
-  worker.stdout.on('data', sendWorkerStdout)
-  worker.stderr.on('data', sendWorkerStderr)
+  // Drain the worker without forwarding private stderr or stdout to the window.
+  worker.stdout.resume()
+  worker.stderr.resume()
 
   worker.once('exit', (code) => {
     console.log('worker exited:', specifier, 'code:', code)
     app.removeListener('before-quit', onBeforeQuit)
     ipcMain.removeHandler('pear:worker:writeIPC:' + specifier)
     worker.removeListener('data', sendWorkerIPC)
-    worker.stdout.removeListener('data', sendWorkerStdout)
-    worker.stderr.removeListener('data', sendWorkerStderr)
     sendToAll('pear:worker:exit:' + specifier, code)
     workers.delete(specifier)
   })
@@ -206,8 +194,6 @@ ipcMain.handle('pear:startWorker', (event, filename) => {
   // a compromised renderer must not choose the code main runs
   if (filename !== WORKER) throw new Error(`unknown worker: ${filename}`)
   getWorker(WORKER)
-  // set up now: a reloaded page must not offer setup again
-  state ??= 'ready'
   return true
 })
 // a cancelled recovery ends with its worker and leaves nothing: the identity it waited for never opens behind the
@@ -221,23 +207,11 @@ ipcMain.handle('pear:stopWorker', async (event, filename) => {
     await exited
   }
   await fs.rm(getPear().storage, { recursive: true, force: true })
-  state = null
 })
-// what the store holds: undefined until read, null when new
-let state
-async function checkInitialized() {
-  if (state === undefined) state = await isInitialized(getPear().storage)
-  return state
-}
-
-ipcMain.handle('pear:isInitialized', checkInitialized)
 
 app.setAsDefaultProtocolClient(protocol)
 
-app.on('open-url', (event, url) => {
-  event.preventDefault()
-  console.log('deep link:', url)
-})
+app.on('open-url', (event) => event.preventDefault())
 
 app.whenReady().then(async () => {
   // getDisplayMedia in a window: the first screen, with no picker
@@ -246,7 +220,6 @@ app.whenReady().then(async () => {
       .getSources({ types: ['screen'] })
       .then(([screen]) => callback({ video: screen }))
   })
-  if (await checkInitialized()) getWorker(WORKER)
 
   createWindow().catch((error) => {
     console.error('Failed to create window:', error)

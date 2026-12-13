@@ -358,11 +358,9 @@ export declare class Database extends ReadyResource {
     /** @private */
     _pushing;
     /** @private */
-    _pushAgain;
-    /** @private */
     _pushed;
     /** @private */
-    _pushRef;
+    _pendingPush;
     /** @private */
     _onResume;
     /** @private */

@@ -1,4 +1,22 @@
 import { Readable } from 'streamx'
+import { subscribe } from '@cero-base/core/utils'
+
+// Local views share the same subscription lifetime and supply their own get().
+export class Live {
+  _told = new Set()
+
+  watch(name, query) {
+    const watch = (fn) => {
+      this._told.add(fn)
+      return () => this._told.delete(fn)
+    }
+    return subscribe({ get: () => this.get(name, query), watch })
+  }
+
+  _changed() {
+    for (const fn of this._told) fn()
+  }
+}
 
 class Snapshots extends Readable {
   constructor({ changes = false } = {}) {

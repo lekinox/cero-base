@@ -207,3 +207,42 @@ test('files: a read looks a file row up only until its file is served; a table w
   await close(bob)
   await close(alice)
 })
+
+test('file edits keep the upload, author and earlier snapshots across peers', async (t) => {
+  const { alice, bob, room, theirs } = await joined(t)
+  t.teardown(() => Promise.all([close(bob), close(alice)]))
+  const data = b4a.from('original')
+  const type = 'text/plain'
+  await t.exception(put(room.files, { data, type, typo: true }), /INVALID/)
+  t.is(room.files.store._stores.size, 0, 'invalid fields never start an upload')
+  const metadata = Object.freeze({ alt: 'before', size: 7 })
+  const { data: first } = await put(room.files, Object.freeze({ data, type, metadata }))
+  const { id, stamp, memberId, createdAt } = first
+  t.is(memberId, alice.id)
+  t.alike(first, (await get(room.files, id)).data)
+  const seen = []
+  const stream = watch(theirs.files, id)
+  stream.on('data', ({ data }) => seen.push(data))
+  await waitFor(() => seen.at(-1)?.metadata?.alt === 'before')
+  const input = Object.freeze({
+    ...first,
+    metadata: { alt: 'after' },
+    stamp: 123,
+    memberId: bob.id
+  })
+  const { data: next } = await set(room.files, input)
+  t.alike([next.id, next.stamp, next.memberId, next.createdAt], [id, stamp, memberId, createdAt])
+  t.alike(next.metadata, { alt: 'after' })
+  t.alike(first.metadata, metadata)
+  await waitFor(() => seen.at(-1)?.metadata?.alt === 'after')
+  t.alike(await bytes(seen.at(-1).url), data)
+  t.alike(seen.find(Boolean).metadata, metadata)
+  stream.destroy()
+  t.alike((await set(room.files, { id, name: 'renamed' })).data.metadata, next.metadata)
+  await t.exception(set(room.files, { id, data }), /INVALID/)
+  await t.exception(set(room.files, { metadata }), /REQUIRED/)
+  t.absent((await set(room.files, { id, metadata: null })).data.metadata)
+  await del(room.files, id)
+  t.alike(await set(room.files, { id, metadata }), { data: null })
+  t.is((await get(room.files)).size, 0)
+})

@@ -1397,7 +1397,7 @@ test('line.call follows the call, and a connected page follows media in the UI a
   }
   watching.destroy()
   await cero.calls.end(one)
-  const past = await cero.get(a.room.calls, { status: STATUS.ENDED, limit: 1 })
+  const past = await cero.get(a.room.calls, { status: STATUS.ENDED, limit: 1, total: true })
   t.is(past.data[0].id, first.id)
   t.is(past.total, 1)
   const next = await cero.calls.dial(a.room)
@@ -1413,6 +1413,16 @@ test('an answered watch reports entry and exit, while ongoing includes ringing',
   const { people } = await ward(t, ['rpc', 'local'])
   const [a, b] = people
   const ref = a.room.calls
+  const { database } = b.room
+  const paths = []
+  const view = {
+    find(path, range) {
+      paths.push(path)
+      return database.view.find(path, range)
+    }
+  }
+  await database._read(view, 'calls', { status: STATUS.ANSWERED })
+  t.alike(paths, ['@cero/calls-status'], 'selects the call status index')
   const history = []
   const stream = cero.watch(ref, { status: STATUS.ANSWERED, changes: true })
   stream.on('data', (page) => history.push(page))

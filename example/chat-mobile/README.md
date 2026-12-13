@@ -15,7 +15,7 @@ React Native / Expo chat reference app built on top of [cero](../../packages/cer
 ```
 
 - The Bare worklet owns the real cero instance: storage, hyperjoin, autobees.
-- The JS thread connects via `cero(ipc, spec)` from `@cero-base/cero/client` over `BareKit.IPC`.
+- The JS thread connects via `cero(ipc)` from the generated client over `BareKit.IPC`.
   Every verb (`put`, `get`, `watch`, `open`, `invite`, `leave` and the rest) proxies through HRPC.
 
 ## Run
@@ -41,9 +41,9 @@ native addon. `npm run ios` and `npm run android` first apply `patches/`, the on
 
 - `index.js` — Expo entry; registers the root component.
 - `worklets/main.js` — the Bare worker: `start({ ipc })` boots `chat-backend` and
-  attaches `serve()` to the stream.
-- `src/lib/ipc.js` — starts the worker, and asks what its store holds before `connect()`.
-- `src/hooks/use-chat.js` — boots the worker, returns the connected handle.
+  attaches `serve()` to the stream. The example writes structured errors to `error.log` without messages or stacks.
+- `src/lib/ipc.js` — starts the worker and sends the storage directory.
+- `src/hooks/use-chat.js` — calls `cero.peek(ipc)` before connecting on the same stream.
 - `src/components/call.js` — a call's tiles and buttons, over `react-native-webrtc`.
 - `src/hooks/use-query.js` — `watch(ref)` as a React hook.
 - `src/components/` — UI: router, setup, rooms list, room view, settings.

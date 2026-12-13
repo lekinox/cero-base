@@ -65,7 +65,7 @@ yourself:
 | Field       | Is                                                                   |
 | ----------- | -------------------------------------------------------------------- |
 | `id`        | a string, generated unless you pass one                              |
-| `createdBy` | the original member on a shared row, or `null` when unknown          |
+| `createdBy` | the member who created the shared row                                |
 | `updatedBy` | the member who last wrote the shared row                             |
 | `index`     | a number per collection, rising as rows are added; kept on overwrite |
 | `createdAt` | milliseconds, the first write of the row                             |
@@ -165,7 +165,9 @@ const schema = { members: t.extend({ bio: t.string }) }
 Every scope, the root and each handle, has the builtins `members`, `devices`, `invites`,
 `requests`, `handles` and `files`. `t.extend` adds fields to one. Put it at the top level: it
 extends that builtin in every scope, and inside a handle type it is ignored. Redeclaring a
-builtin's own field fails the build.
+builtin's own field fails the build. On `files`, `data`, `type`, `size` and `url` are
+reserved for the upload and its resolved values. Use `files: t.extend({ metadata: t.json })`
+for [file metadata](data.md#file-metadata).
 
 The bundled extensions add fields too. `sync('profile')` declares `profile: t.single({ name, avatar })`
 and copies `name` and its `fields` onto your row in `members`. To add a profile field, list it in
@@ -176,14 +178,14 @@ it. A `t.file` field is copied with its file, so it resolves in every handle. Se
 
 ## Reserved names
 
-The build throws `INVALID` on a name Cero takes, and says which one to rename:
+A name reserved by Cero causes `build` to reject with `INVALID`. The error identifies the name to change.
 
-- A collection field named `id`, `index`, `memberId`, `createdAt`, `createdBy`, `updatedAt` or
-  `updatedBy`. Local collections omit actor fields. Singles and builtin extensions reserve
-  `memberId`. Extensions of `handles` reserve `status` and `removedBy`, `requests` reserves `status`
+- A collection field named `id`, `index`, `createdAt`, `createdBy`, `updatedAt` or
+  `updatedBy`. Local collections omit actor fields. App collections may define `memberId`
+  to identify the member the row describes. Singles and builtin extensions reserve `memberId`. Extensions of `handles` reserve `status` and `removedBy`, `requests` reserves `status`
   and `expiresAt`, and `invites` reserves `expiresAt`.
 - A ref named like a builtin of its scope: `members`, `devices`, `invites`, `requests`,
-  `handles`, `files` and `status` at the root and in a handle type, and `nearby` and `topics`
+  `handles`, `files` and `status` at the root and in a handle type, and `nearby`, `topics` and `logs`
   at the root. In `local`, the names listed [above](#keep-data-on-this-device).
 - A ref named like something Cero stores or sends under that name, such as `member`, `invite`,
   `epochs` or `counters`.
@@ -221,7 +223,8 @@ import { schema } from './schema.js'
 await build('./spec', schema)
 ```
 
-`spec/index.js` exports `spec`, which you pass to `cero()`. The build fails on an unknown field
+`spec/index.js` exports `spec` for an in-process app. A split app can import
+`serve` from `./spec/worker.js` and `cero` from `./spec/client.js`. See [Apps](apps.md). The build fails on an unknown field
 type, a bad `t.extend`, a [reserved name](#reserved-names), or a change that would break stored
 rows.
 
@@ -245,7 +248,9 @@ off for a collection that shipped: a new rule needs a new collection. A collecti
 action that shipped stays in the schema: removing one, or declaring it as another kind, fails the
 build, because every log holds writes to it. Reordering two fields of the same type builds, and
 swaps their data on every row. A build that fails leaves `spec/` as it was. Keep
-`spec/` in git and rebuild over it after every change: it records what shipped.
+`spec/` in git and rebuild over it for later versions of the same 4.x app.
+When moving from 3.x, start with a separate spec and store as described in the
+[upgrade guide](api.md#upgrading-from-311).
 
 The build keeps one version for the app, its contract, in `spec/contract.json`. It rises by one in
 a build that changes what is stored, a type, a collection or an action, at the root or in any handle

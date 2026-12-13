@@ -21,7 +21,7 @@ import {
   SINGLE,
   WRITE
 } from '../lib/constants.js'
-import { keyId } from '../lib/keys.js'
+import { keyId, keysOf, hasKey } from '../lib/keys.js'
 import { bounded, awaitEvent } from '../lib/wait.js'
 import { tryDecode, struct } from '../lib/encoding.js'
 import { buildRefs, prepareRow, resolveRef } from '../lib/refs.js'
@@ -33,7 +33,7 @@ import { EpochAutobee, Keyring, loadEpochs, plainId } from './encryption.js'
 import { CeroError } from '../lib/errors.js'
 import { Identity } from '../identity/index.js'
 import { Rotation, removes } from './rotation.js'
-import { makeDispatcher, BESPOKE, leftId, toldId, keysOf } from './dispatch.js'
+import { makeDispatcher, BESPOKE, leftId, toldId } from './dispatch.js'
 import { keyPair } from '../mailbox/inbox.js'
 
 const recovery = []
@@ -120,7 +120,7 @@ export class Database extends ReadyResource {
     this.identity = opts.identity
     this.network = opts.network || null
     for (const key of this.network?.mirrors || []) {
-      if (!recovery.some((k) => b4a.equals(k, key))) recovery.push(key)
+      if (!hasKey(recovery, key)) recovery.push(key)
     }
     this.spec = opts.spec
     this.meta = opts.spec.meta || { ns: NAMESPACE, refs: {} }
@@ -207,16 +207,14 @@ export class Database extends ReadyResource {
     /** @private */
     this._pushing = null
     /** @private */
-    this._pushAgain = false
-    /** @private */
     this._pushed = -1
     /** @private */
-    this._pushRef = null
+    this._pendingPush = null
     /** @private */
     this._onResume = () => {
-      if (!this._pushAgain) return
-      this._pushAgain = false
-      this._push(this._pushRef)
+      const name = this._pendingPush
+      this._pendingPush = null
+      if (name) this._push(name)
     }
     /** @private */
     this._txChain = null
@@ -592,24 +590,24 @@ export class Database extends ReadyResource {
 
   /** @private */
   _push(name) {
-    this._pushRef = name
     if (!this.network?.mirrors.length || this.closing) return
     if (this._pushing || this.network.suspended) {
-      this._pushAgain = true
+      if (!this._pushing && !this._pendingPush) this.network.once('resume', this._onResume)
+      this._pendingPush = name
       return
     }
-    this._pushing = this._send().finally(() => {
+    this._pushing = this._send(name).finally(() => {
       this._pushing = null
       this._onResume()
     })
   }
 
   /** @private */
-  async _send() {
+  async _send(name) {
     for (let tries = 0; ; tries++) {
       if (this.closing || !this.bee) return
       if (this.network.suspended) {
-        this._pushAgain = true
+        this._pendingPush ??= name
         return
       }
       const core = this.bee.local
@@ -620,7 +618,7 @@ export class Database extends ReadyResource {
           roomKey: this.key,
           index,
           target: this.key,
-          extra: b4a.from(this._pushRef)
+          extra: b4a.from(this._pendingPush ?? name)
         })
         this._pushed = index
         return
@@ -732,7 +730,7 @@ export class Database extends ReadyResource {
     const floor = (await this.bee.readOplog(local, length)).op.timestamp
     const stack = []
     for (const row of (await this.get('devices')).data) {
-      if (row.id === this._writerId || !row.key || removed.some((k) => b4a.equals(k, row.key))) {
+      if (row.id === this._writerId || !row.key || hasKey(removed, row.key)) {
         continue
       }
       const key = hid.decode(row.id)
@@ -1044,14 +1042,13 @@ export class Database extends ReadyResource {
    */
   async getStatus() {
     this.guard()
+    const [version, request] = await Promise.all([
+      this.dispatcher.version(this.view),
+      this._vget(ASKS, this._writerId)
+    ])
     const { current, seqs } = this.keyring
-    return {
-      writable: this.writable,
-      behind: this.behind || 0,
-      version: await this.dispatcher.version(this.view),
-      epoch: (current && seqs.get(current)) || 0,
-      owed: !!(await this._vget(ASKS, this._writerId))
-    }
+    const epoch = (current && seqs.get(current)) || 0
+    return { writable: this.writable, behind: this.behind || 0, version, epoch, owed: !!request }
   }
 
   /**
@@ -1262,7 +1259,6 @@ export class Database extends ReadyResource {
   /** @private */
   _joinSwarm(bee, discoveryKey) {
     this.network.attach(bee)
-    if (this.push && !this._discovery) this.network.on('resume', this._onResume)
     this._discovery ??= this.network.join(discoveryKey, { pin: this.pinned })
   }
 
@@ -1274,7 +1270,7 @@ export class Database extends ReadyResource {
       for (const { stream } of peers) {
         const remoteKey = stream.remotePublicKey
         if (!this.network.replicator?.hasConnection(remoteKey)) continue
-        if (this.network.mirrors.some((mirror) => b4a.equals(mirror, remoteKey))) continue
+        if (hasKey(this.network.mirrors, remoteKey)) continue
         known = [remoteKey, ...known.filter((k) => !b4a.equals(k, remoteKey))]
       }
       this._keep(known.slice(0, this.network.presence.known))
@@ -1400,14 +1396,14 @@ export class Database extends ReadyResource {
     let payload = stored
     if (merge && ref.verb === 'member' && !('role' in row)) {
       payload = { ...stored, role: '' }
-    } else if (merge && ref.verb === 'handle' && !('state' in row)) {
-      payload = { ...stored, state: null }
+    } else if (merge && ref.verb === 'handle' && !('status' in row)) {
+      payload = { ...stored, status: null }
     }
     await this.write([[op, payload]])
     if (!ref.meta.authored || !this.txQueue) return stored
     stored.index = existing?.index ?? null
-    stored.createdBy = existing ? (existing.createdBy ?? null) : this.identity.id
-    stored.memberId = this.identity.id
+    stored.createdBy = existing?.createdBy ?? this.identity.id
+    stored.updatedBy = this.identity.id
     return stored
   }
 

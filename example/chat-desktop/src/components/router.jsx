@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero } from '../hooks/use-cero'
 import { RoomContext } from '../context'
 import { Page, Header } from './ui'
@@ -27,10 +27,7 @@ export function Router() {
       .then((r) => {
         if (!cancelled) setRoom(r)
       })
-      .catch((err) => {
-        console.error('[router] failed to open room', roomId)
-        console.error('error:', err)
-        console.error('stack:', err?.stack)
+      .catch(() => {
         if (!cancelled) setRoomId(null)
       })
     return () => {

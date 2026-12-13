@@ -13,14 +13,27 @@ declare class Files {
     _fill(fields: any, row: any): any;
     watch(name: any, query: any): any;
     resolving(ref: any): (found: any) => any;
-    put(name: any, { data, type, name: called, from }: {
+    put(name: any, { data, type, ...fields }: {
+        [x: string]: any;
         data: any;
-        from?: any;
-        name?: any;
         type: any;
-    }): Promise<{
+    }): Promise<any>;
+    set(name: any, { id, type, size, url, stamp, from, memberId, index, createdAt, updatedAt, ...fields }: {
+        [x: string]: any;
+        createdAt: any;
+        from: any;
+        id: any;
+        index: any;
+        memberId: any;
+        size: any;
+        stamp: any;
+        type: any;
+        updatedAt: any;
+        url: any;
+    }): Promise<any>;
+    _saved(name: any, saved: any): Promise<any> | {
         data: any;
-    }>;
+    };
     del(name: any, id: any): any;
     close(): Promise<void>;
     _writing(): Promise<any>;

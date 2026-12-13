@@ -31,7 +31,7 @@ file for each task.
   or `{ status: [cero.STATUS.ASKING, cero.STATUS.JOINING] }` for both stages. An id reads any stage.
 - `me` and every handle are contexts: plain state, no methods. Refs hang off them: `me.notes`,
   `room.messages`, and the builtins `members`, `devices`, `invites`, `requests`, `handles`,
-  `files`, `status` on every context, `topics` and `nearby` on `me`.
+  `files`, `status` on every context, `topics`, `nearby` and `logs` on `me`.
 - Call verbs on `cero`. Read data with `cero.get(ref)` and follow updates with `cero.watch(ref)`.
   `cero.set(ref, row)` edits the supplied fields. `cero.put(ref, row)` replaces the entire row,
   dropping omitted optional fields. `cero.del(ref, id)` deletes one row.
@@ -93,12 +93,12 @@ A friend with the same `spec/` joins with `cero.open(me.room, { invite })`. Anot
    importing `cero` from `@cero-base/cero/extensions` so the same file runs in the worker and the UI:
    `guest.create(expo, data)`. Use hooks and actions for a rule every device must enforce. See
    [operators](references/operators.md).
-3. **Name extensions at build time, by module path**:
-   `build('./spec', schema, { extensions: '../extensions.js' })`, so the spec carries them:
-   `spec.extensions` is the list `cero()` runs. A list of objects passed to `build` cannot be
-   written into the spec: pass the same list to `cero(dir, spec, { extensions })`, or it throws
-   `INVALID`. `setup(me)` runs before the root opens and may write, so hooks registered there see
-   every op; a hook on a type ref (`me.room.notes`) reaches every handle of the type.
+3. **Register extensions once.** Use `build('./spec', schema, { extensions: '../extensions.js' })`
+   for automatic worker registration. With `build('./spec', schema, { extensions })`, repeat a
+   nonempty inline list in `cero(dir, spec, { extensions })` or `serve(ipc, { storage, extensions })`.
+   Omit the option for the bundled defaults or use `[]` to disable them. Give named extensions
+   unique names. Both `setup(me)` and `open(handle)` may be async and return cleanup functions.
+   A hook on a type ref (`me.room.notes`) reaches every handle of the type.
 4. **Add fields at the end.** Removing a field or changing its type fails the build; reordering two
    fields of the same type swaps their data. To ship something before handles use it, mark it
    `t.later(...)`: handles stay at the previous version, so older devices keep writing, until a
@@ -107,7 +107,10 @@ A friend with the same `spec/` joins with `cero.open(me.room, { invite })`. Anot
 5. **`put` writes a whole row, `set` merges.** `put` creates a row, or replaces it whole when you
    pass an existing `id`. `set` merges your fields over the stored row on this device and writes it:
    of two devices setting one row at once, the one applied last wins. On a single, always `set`.
-6. **Use the facade.** `import { cero } from '@cero-base/cero'` (or `/client` in a UI) and call
+   Add `files: t.extend({ metadata: t.json })` at the root for file metadata. Upload with `put`
+   and edit with `set(room.files, { id, metadata })`. Read the full row for metadata. A `t.file`
+   reference contains only `id`, `type`, `size` and `url`.
+6. **Use the facade.** `import { cero } from '@cero-base/cero'` (or `./spec/client.js` in a UI) and call
    `cero.put`, `cero.get`, `cero.open`. Never alias named imports. Contexts have no methods.
 7. **Cleanup follows the context.** `watch` streams end with their context, or pass
    `cero.watch(ref, query, { signal })`; `await cero.close(me)` on shutdown.
@@ -152,7 +155,7 @@ A friend with the same `spec/` joins with `cero.open(me.room, { invite })`. Anot
   `cero.calls.share(line.screen, null)` stops sharing. Leaving is local. Ending closes every line.
   `cero.get(line.call)` reads the call row. Use `{ status: cero.STATUS.CONNECTED }` on `line.peers`,
   `{ endedAt: 0 }` on `room.calls`, or `{ status: cero.STATUS.ANSWERED }` for ongoing answered calls.
-  Peer rows use `memberId`. Incoming rings have `rungBy`, `rungAt` and `expiresAt`.
+  Peer rows use `memberId`. Participant rows have `callId`, `memberId` and `seenAt`. Incoming rings have `rungBy`, `rungAt` and `expiresAt`.
 
 ## Reading
 
@@ -180,21 +183,28 @@ const { data: status } = await cero.get(room.status) // { role, writable, epoch,
 ## Apps with a UI
 
 ```js
-// the worker (Node, a Bare worker or worklet)
-import { serve } from '@cero-base/cero/server'
-const server = await serve(ipc, spec, { storage: './data' })
+// Worker
+import { serve } from './spec/worker.js'
+const server = await serve(ipc, { storage: './data', onlog: (entry) => logger[entry.level](entry) })
 ```
 
 ```js
-// the UI
-import { cero } from '@cero-base/cero/client'
-const me = await cero(ipc, spec, { onerror: console.error })
+// UI
+import { cero } from './spec/client.js'
+const held = await cero.peek(ipc)
+const me = await cero(ipc, { onerror: handleError })
 ```
 
-On a new store the worker opens nothing until the UI connects: `cero(ipc, spec, { phrase })` recovers,
-`{ invite, onpairing }` links, neither creates, as `cero(dir, spec, opts)` does for a new device.
-Keep `hook`, `transact`, `peek`, `derive` and `receive` in the worker. Match errors on `err.code`: the code and message cross, and a denied join's reason. Electron uses a
-Bare worker, Expo a Bare worklet, tests a duplex pair.
+`peek` returns `null` on a new store without creating an identity. Reuse the same pipe.
+Pass `{ phrase }` to recover, `{ invite, onpairing }` to link or neither to create.
+Both generated entry points come from the same build. With a runtime spec use
+`@cero-base/cero/client` and `@cero-base/cero/server` and pass `spec` after `ipc`.
+Keep `hook`, `transact`, `derive` and `receive` in the worker. Match errors on `err.code`.
+The optional `onlog` receives structured events. With `logs: 100` on the worker, read or watch
+`me.logs` using `{ level: cero.LOGS.WARN }`. The bounded history lives in memory, including
+when read over IPC. Use `cero.LOGS.CRITICAL` for fatal failures. Catch startup failures in the
+app and monitor worker exits. Keep private messages, reasons and `stack` from `onerror` out
+of telemetry. Check `cero.SETUP.READY`, `RECOVERING` and `LINKING` when reopening.
 
 ## Where to read
 

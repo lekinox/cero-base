@@ -3,14 +3,14 @@ import b4a from 'b4a'
 import { CeroError } from '@cero-base/core/errors'
 import { inTurn } from '@cero-base/core/utils'
 import { Call } from '@cero-base/core/call'
-import { Media, bindings, LOUDEST, DURATIONS as sampling } from './media.js'
+import { LOUDEST, DURATIONS as sampling } from './media.js'
 import { Lanes } from './lanes.js'
 import { page } from '../lib/rows.js'
 import { call, get } from '../operators/crud.js'
 import { close } from '../operators/close.js'
 import { STATUS, CALL_DURATIONS } from '../lib/constants.js'
 
-const ghost = (row, now) => now - row.lastSeenAt >= CALL_DURATIONS.ghost
+const ghost = (row, now) => now - row.seenAt >= CALL_DURATIONS.ghost
 const hex = (key) => b4a.toString(hid.decode(key), 'hex')
 const lanes = ({ id, audio, video, screen }) => ({ id, audio, video, screen })
 let dials = 0
@@ -49,7 +49,11 @@ class Line extends Lanes {
     this._call.on('signal', (key, data) => this._heard(key, data))
     this._call.on('level', (key, level) => this._voice(key, level))
     this._call.ready().catch((err) => this._report(err))
-    this._media = this._wired(bindings(me.device.options.webrtc), stream)
+    this._wire(me.device.options.webrtc, stream, {
+      send: (id, port, data) => this.send(id, port, data),
+      onerror: (err) => this._report(err),
+      onlevel: (level) => this.say(level)
+    })
     const turned = () => {
       const step = () => (me.suspended ? this._call.suspend() : this._call.resume())
       this._sleeping = inTurn(this._sleeping, step).catch((err) => this._report(err))
@@ -61,18 +65,6 @@ class Line extends Lanes {
     this._offs.push(shared.database.onUpdate('calls', () => this._changed()))
     this._schedule()
     this._update()
-  }
-
-  _wired(webrtc, stream) {
-    if (!webrtc) return null
-    const media = new Media(webrtc, {
-      send: (id, port, data) => this.send(id, port, data),
-      onchange: () => this._changed(),
-      onerror: (err) => this._report(err),
-      onlevel: (level) => this.say(level)
-    })
-    media.share(stream)
-    return media
   }
 
   async get(name, query) {
@@ -218,9 +210,9 @@ class Line extends Lanes {
       this._hold(others.filter((row) => !ghost(row, now) && row.key))
       this._mine = lanes(mine)
       this._tell()
-      if (now - mine.lastSeenAt >= CALL_DURATIONS.beat) this._pulse()
+      if (now - mine.seenAt >= CALL_DURATIONS.beat) this._pulse()
       clearTimeout(this._ghost)
-      const due = others.filter((row) => !ghost(row, now)).map((row) => row.lastSeenAt - now)
+      const due = others.filter((row) => !ghost(row, now)).map((row) => row.seenAt - now)
       const next = Math.min(...due) + CALL_DURATIONS.ghost
       if (due.length) this._ghost = setTimeout(() => this._update(), next)
     }

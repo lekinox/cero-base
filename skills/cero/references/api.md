@@ -16,6 +16,9 @@ const { data } = await cero.get(room.messages, { limit: 20 })
 
 Import `{ cero, t }` from `@cero-base/cero`. Start with `cero(dir, spec, opts)` and use
 `cero.get`, `cero.set` and the other verbs below. Each is also a named export.
+`STATUS` contains numeric row and connection states, `SETUP` gives the possible results of `peek`
+for an existing store, and `LOGS` gives the four event levels. Import them by name or read
+`cero.STATUS`, `cero.SETUP` and `cero.LOGS` in the worker and UI.
 
 | Task                         | Verbs on `cero`                                                                       |
 | ---------------------------- | ------------------------------------------------------------------------------------- |
@@ -32,18 +35,21 @@ exercises all 29 verbs and all six call controls on a private test network.
 
 ### Upgrading from 3.11
 
-Rebuild your spec in its existing directory and update the worker and UI together.
-The new RPC fields distinguish switching identities from reconnecting to a store.
-Single reads and writes resolve to `{ data }`, including `{ data: null }` on a miss.
+Cero 4 changes the stored format, replication contract and IPC protocol. Keep a backup of
+the 3.x store and spec. Build the 4.x spec in a new folder, start with a separate data directory
+and upgrade the worker, UI and cooperating peers together. There is no automatic migration
+of 3.x data. Use the old app to export anything you need before switching.
+For later builds of the same 4.x app, keep the generated directory so the builder can track its contract.
+
+Single reads and row writes resolve to `{ data }`, including `{ data: null }` on a miss.
 Lists include `size`, `limit`, `offset` and `total`. Unknown filters on declared rows reject with `INVALID`.
-Shared collection rows expose `createdBy` and `updatedBy`. Rebuild in place to preserve field
-positions and contract history. If a stored row has no creator, `createdBy` reads `null`.
+Shared app collections store `createdBy` and `updatedBy`. Files keep `memberId` for the uploader.
 Use `cero.decline(room, request, { reason })` for join requests and `cero.calls.decline(room, ring, { reason })` for calls.
 
 | In 3.11                                                 | Use now                                                                                                          |
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `schema(defs)`                                          | Pass the plain object `defs` to `build`. Use `t` for the field types.                                            |
-| `connect(ipc, spec, opts)`                              | Import `cero` from `@cero-base/cero/client` and call `cero(ipc, spec, opts)`.                                    |
+| `connect(ipc, spec, opts)`                              | Import `cero` from `./spec/client.js` and call `cero(ipc, opts)`.                                                |
 | `open(ref, code)` or `open(ref)`                        | Use `cero.open(ref, { invite: code })` to join or `cero.open(ref, { name: null })` to create an unnamed room.    |
 | `phrase(me)`, `restore(me, phrase)`, `link(me, invite)` | Use `cero.reveal(me)`, `cero.switch(me, { phrase })` or `cero.switch(me, { invite })`.                           |
 | `leave(me)`                                             | Use `cero.erase(me.device)` to remove this device and delete local data. Use `cero.leave(room)` to leave a room. |
@@ -84,6 +90,8 @@ Opens the data under `dir/main`, creating it on the first run, and resolves `me`
 | `bluetooth`      | `{}`                                                    | Bluetooth at start: `on` (`false`), `topic` (the default one, else the channel's own), `pipe` (`'l2cap'` or `'gatt'`, both peers must match), `maxOutbound`, `maxInbound`. The radio is always there; the app turns it on and off with `cero.discover`.                                                                                                               |
 | `extensions`     | the spec's                                              | The extensions this instance runs, in place of the ones the spec carries. See [Extensions](#extensions).                                                                                                                                                                                                                                                              |
 | `webrtc`         | a window's own                                          | Where Cero runs in the UI itself: the WebRTC calls run their media on, `require('react-native-webrtc')` on a phone. A worker has none, and joins calls without media. See [Calls](calls.md).                                                                                                                                                                          |
+| `onlog`          | off                                                     | Receives [structured lifecycle and error events](errors.md#structured-logs) in process or in the worker.                                                                                                                                                                                                                                                              |
+| `logs`           | `0`                                                     | Maximum number of recent events to retain in memory. Read or watch `me.logs` locally or over IPC.                                                                                                                                                                                                                                                                     |
 | `onerror`        | the console                                             | Where background errors go. See [Errors](errors.md).                                                                                                                                                                                                                                                                                                                  |
 
 ## Contexts
@@ -123,12 +131,14 @@ Every context carries these, undeclared. `t.extend` adds fields to the first six
 | `invites`  | every | `{ id, role, expiresAt, reuse, confirm, to, createdAt, index }`. The id is public hex. An expiry of `0` means never. A directed invite names its recipient in `to`.                                                                                                                                                                                        |
 | `requests` | every | `{ id, identity, key, invite, role, status, expiresAt, reply, createdAt, index }`. The id names the writer. `identity` and `key` hold the joiner's identity and device keys. `invite` is the invite id in hex. Filter with `{ status: cero.STATUS.ASKING }` for requests awaiting an answer.                                                               |
 | `handles`  | every | `{ id, type, key, encryptionKey, name, createdAt, updatedAt, index, status, reason, removedBy, invite, writer }`. Lists default to `cero.STATUS.IN`. A lookup by id returns any status. `writer` identifies the pending request.                                                                                                                           |
-| `files`    | every | `{ id, name, memberId, type, size, url, index }`, and `from` on a copy of another context's file: files put into the context. `url` is served on this device.                                                                                                                                                                                              |
+| `files`    | every | The file row includes `id`, `name`, `memberId` (uploader), `type`, `size`, `url`, `index`, `createdAt`, `updatedAt` and any [declared fields](data.md#file-metadata). A copy records its source in `from`.                                                                                                                                                 |
 | `status`   | every | One row, [below](#status). Read-only.                                                                                                                                                                                                                                                                                                                      |
 | `nearby`   | root  | `{ id, device, name, isMobile }`: the devices linked over Bluetooth, one row each: `id` is the person's identity (your own other devices carry yours), `device` a key that stays the same for that device. `name` is their `profile`'s, else theirs in a handle you share and have open here, else `null`; `isMobile` is their device's option. Read-only. |
 | `topics`   | root  | `{ id, handle, type, name }`: the push topic of each handle, `id` the string a device subscribes to. Read-only.                                                                                                                                                                                                                                            |
+| `logs`     | root  | Read-only [recent events](errors.md#structured-logs). Each has `id`, `createdAt`, `level`, `event` and an optional `code`.                                                                                                                                                                                                                                 |
 
-`status`, `nearby` and `topics` are computed on the device and never stored. A schema cannot declare `status` anywhere, nor `nearby` or `topics` at the root.
+Cero reserves `status` on every context and `nearby`, `topics` and `logs` on the root.
+The app controls how many events Cero retains in memory and whether to persist them elsewhere.
 
 A shared app collection adds `id`, `index`, `createdAt`, `createdBy`, `updatedAt` and `updatedBy`.
 `put` and `set` preserve the original id, position, creation time and creator. The latest
@@ -168,18 +178,19 @@ A message with only a `text` field has no status.
 
 ## Data
 
-| Call                                        | Resolves                                                                | Notes                                                                                                                                                                                                                                                         |
-| ------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cero.put(ref, row)`                        | `{ data }`                                                              | Insert a collection row or replace its app fields by id. Omitted optional fields clear. Use `set` for singles.                                                                                                                                                |
-| `cero.put(ctx.files, { data, type, name })` | `{ data }`: the file's `{ id, type, size, url }`, and `name` when given | `data` is the bytes, `type` a MIME type.                                                                                                                                                                                                                      |
-| `cero.set(ref, row, { upsert })`            | `{ data }`                                                              | Merge supplied fields. A new id inserts a row. With `upsert: false` a miss returns `{ data: null }`. A `t.file` accepts a file id, the resolved file object or `null` to clear it.                                                                            |
-| `cero.get(ref)` on a single                 | `{ data }`, the row or `null`                                           |                                                                                                                                                                                                                                                               |
-| `cero.get(ref, id)`                         | `{ data }`, the row or `null`                                           | On a handle ref, that handle's row in your list.                                                                                                                                                                                                              |
-| `cero.get(ref, query)`                      | `{ data, size, limit, offset, total }`                                  | `size` counts rows returned. `limit` defaults to `null` and `offset` to `0`. `total` counts all matches or is `null` if the count was skipped. Ask for `total: true` to force a count.                                                                        |
-| `cero.del(ref, id)`                         | `undefined`                                                             | Delete by id. `cero.del(ref)` clears a single.                                                                                                                                                                                                                |
-| `cero.watch(ref, query, { signal })`        | a `Readable`                                                            | Each item is what `get` returns at that moment; `query` may be an id. [Below](#watch).                                                                                                                                                                        |
-| `cero.call(ref, data)`                      | `undefined`                                                             | Run an action: its `after` hooks are what it does. `INVALID` when it has none on this device.                                                                                                                                                                 |
-| `cero.supports(ref, field)`                 | `true` or `false`                                                       | Whether the handle has turned on a collection, a single or an action held back with `t.later`, or with `field` one of its fields. A write naming one it has not throws `UNSUPPORTED`. `ref` is on `me` or an open handle; a field the ref lacks is `UNKNOWN`. |
+| Call                                        | Resolves                               | Notes                                                                                                                                                                                                                                                         |
+| ------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cero.put(ref, row)`                        | `{ data }`                             | Insert a collection row or replace its app fields by id. Omitted optional fields clear. Use `set` for singles.                                                                                                                                                |
+| `cero.put(ctx.files, { data, type, name })` | `{ data }` with the full file row      | Upload bytes and any fields declared with `files: t.extend(...)`.                                                                                                                                                                                             |
+| `cero.set(ctx.files, { id, ...fields })`    | `{ data }`                             | Edit the name or declared fields. The bytes and uploader stay the same. A missing row returns `{ data: null }`.                                                                                                                                               |
+| `cero.set(ref, row, { upsert })`            | `{ data }`                             | Merge supplied fields. A new id inserts a row. With `upsert: false` a miss returns `{ data: null }`. A `t.file` accepts a file id, the resolved file object or `null` to clear it.                                                                            |
+| `cero.get(ref)` on a single                 | `{ data }`, the row or `null`          |                                                                                                                                                                                                                                                               |
+| `cero.get(ref, id)`                         | `{ data }`, the row or `null`          | On a handle ref, that handle's row in your list.                                                                                                                                                                                                              |
+| `cero.get(ref, query)`                      | `{ data, size, limit, offset, total }` | `size` counts rows returned. `limit` defaults to `null` and `offset` to `0`. `total` counts all matches or is `null` if the count was skipped. Ask for `total: true` to force a count.                                                                        |
+| `cero.del(ref, id)`                         | `undefined`                            | Delete by id. `cero.del(ref)` clears a single.                                                                                                                                                                                                                |
+| `cero.watch(ref, query, { signal })`        | a `Readable`                           | Each item is what `get` returns at that moment; `query` may be an id. [Below](#watch).                                                                                                                                                                        |
+| `cero.call(ref, data)`                      | `undefined`                            | Run an action: its `after` hooks are what it does. `INVALID` when it has none on this device.                                                                                                                                                                 |
+| `cero.supports(ref, field)`                 | `true` or `false`                      | Whether the handle has turned on a collection, a single or an action held back with `t.later`, or with `field` one of its fields. A write naming one it has not throws `UNSUPPORTED`. `ref` is on `me` or an open handle; a field the ref lacks is `UNKNOWN`. |
 
 A write with a field the schema does not declare, or a row missing a `t.required` field, throws `INVALID` naming the field. Through an index, rows come back ordered by the index fields, then `id`; a range (`gt`, `gte`, `lt`, `lte`) in `id` order, reading only the page; otherwise in insertion order. `me.local` lists in `id` order.
 
@@ -452,6 +463,18 @@ await build('./spec', schema, { extensions: '../extensions.js' })
 
 `build(specDir, schema, { ns, extensions })` compiles a schema into `specDir` and writes an `index.js` there exporting `spec` and `meta`. `schema` is a plain object of declarations. `ns` prefixes the schema ids, `'cero'` by default. It throws `INVALID` on a builtin name (`status` anywhere, `nearby` or `topics` at the root), on `t.extend` of anything but a builtin, and on a redeclared base field. Run it again after every schema change.
 
+### Generated entry points
+
+| Module             | Use                                                                     |
+| ------------------ | ----------------------------------------------------------------------- |
+| `./spec/index.js`  | Import `spec` for `cero(dir, spec, opts)` in process.                   |
+| `./spec/worker.js` | Import `serve` and call `serve(ipc, { storage, onlog })`.               |
+| `./spec/client.js` | Import `cero` and call `cero.peek(ipc)` or `cero(ipc, opts)` in the UI. |
+
+Build both sides together. The worker checks the generated spec signature during startup.
+A mismatch rejects with `INVALID`. For a spec selected at runtime, the following two
+package entry points also accept it explicitly.
+
 ## @cero-base/cero/server
 
 ```js
@@ -468,16 +491,18 @@ const server = await serve(ipc, spec, { storage: './data', name: 'laptop' })
 ```js
 import { cero } from '@cero-base/cero/client'
 
-// ipc: the UI's end of the pipe to the worker; spec from build()
+// The UI can check the store before starting a new identity.
+const held = await cero.peek(ipc, spec)
 const me = await cero(ipc, spec, { onerror: (err) => console.error(err.code) })
 ```
 
-Use `cero(ipc, spec, opts)` to connect the UI to a worker. On first launch, provide `phrase` to recover, `invite` and optionally `onpairing` to link, or neither to create an identity. Connecting to an existing store cannot switch identities. Call `cero.switch` explicitly to replace one. `onerror` handles background errors and `webrtc` supplies the UI's WebRTC implementation. The client also exports `t`, `Client` and the supported verbs.
+`cero.peek(ipc, spec)` returns the same value as a directory check without creating an identity.
+Use `cero(ipc, spec, opts)` on the same pipe to connect the UI to a worker. On first launch, provide `phrase` to recover, `invite` and optionally `onpairing` to link, or neither to create an identity. Connecting to an existing store cannot switch identities. Call `cero.switch` explicitly to replace one. `onerror` handles background errors and `webrtc` supplies the UI's WebRTC implementation. The client also exports `t`, `Client` and the supported verbs.
 
-- A client root has `id`, `device`, its refs and `local`. A handle has `id`, `type`, `name` and its refs. A line has `id`, `signal` and its refs. Its media runs in the UI: a `MediaStream` never crosses to the worker, and `share`, `unshare` and `mute` act on the UI's tracks at once.
-- `hook`, `transact`, `peek`, `derive` and `receive` stay in the worker. `status`, `nearby`, `requests` and `cero.reveal(me)` read as in process.
+- A client root has `id`, `device`, its refs and `local`. A handle has `id`, `type`, `name` and its refs. A line has `id`, `signal` and its refs. Its media runs in the UI: a `MediaStream` never crosses to the worker, and `share` and `mute` act on the UI's tracks at once.
+- `hook`, `transact`, `derive` and `receive` stay in the worker. `status`, `nearby`, `requests` and `cero.reveal(me)` read as in process.
 - Every other verb runs in the worker as the same operator, on the context it is given: the same result, the same refusal. The worker runs only the operators, so nothing else on a context is reachable from the UI.
-- An error crosses with its `code` and `message`, and a denied join with its `reason`: match `err.code`, `err.rule` stays in the worker. The worker's background errors reach `onerror` with `code`, `message`, `stack` and `reason`.
+- Failed operations reject in the UI. Background failures reach `onerror`. Both carry the worker's `message` and `stack` when available, a `level` and any `code`, `reason`, `rule` and `fatal` flag. Treat these as private. Use [structured logs](errors.md#structured-logs) for diagnostics.
 - Opening or joining a handle from inside a handle is `UNSUPPORTED`.
 
 ## @cero-base/cero/extensions

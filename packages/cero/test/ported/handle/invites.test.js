@@ -285,7 +285,7 @@ test('seat: its code joined by hand as her device finds it in the room both are 
   t.is((await get(plans.invites)).data.length, 0, 'its invite spent')
 })
 
-test('seat: a pass the room both are in cannot keep, or that room below the version that brings passes, is refused before any invite is minted', async (t) => {
+test('seat: a pass too large for the source room is refused before any invite is minted', async (t) => {
   const { b, general, plans } = await sharing(t)
   const { keyring } = plans.database
   const { all } = keyring
@@ -295,13 +295,6 @@ test('seat: a pass the room both are in cannot keep, or that room below the vers
   const big = await cero.invite(plans, { to: b.identity.id, from: general }).catch((e) => e)
   keyring.all = all
   t.is(big?.code, 'INVALID', 'too many keys for her devices')
-
-  const { meta } = general.database
-  const routes = { ...meta.since.routes, [`@${general.database.ns}/add-pass`]: meta.version + 1 }
-  general.database.meta = { ...meta, since: { ...meta.since, routes } }
-  const low = await cero.invite(plans, { to: b.identity.id, from: general }).catch((e) => e)
-  general.database.meta = meta
-  t.is(low?.code, 'UNSUPPORTED', 'a room with no passes yet')
 
   t.is((await get(plans.invites)).data.length, 0, 'no invite was minted')
   t.is((await passesOf(general)).length, 0, 'nor a pass written')
@@ -894,7 +887,7 @@ test('seat: a pass whose invite ended, read while she holds the room under anoth
     name: null,
     createdAt: ts,
     updatedAt: ts,
-    state: 'in',
+    status: STATUS.IN,
     invite
   })
   const { _drop } = Members.prototype
@@ -1023,7 +1016,7 @@ test('seat: a seat she took on her device that never counted in the room does no
     name: null,
     createdAt: ts,
     updatedAt: ts,
-    state: 'in',
+    status: STATUS.IN,
     invite
   })
   await open(me.team, { id: general.id })

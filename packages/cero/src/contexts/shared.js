@@ -71,6 +71,15 @@ class SharedContext extends Context {
     this._stopWith(this.pair.takeInvites())
   }
 
+  _arrive() {
+    const { me } = this.entry
+    if (!this._arrived) {
+      this._stopWith(me.topics.store.track(this))
+      this._arrived = this._extend(me.device.options.extensions)
+    }
+    return this._arrived
+  }
+
   async _seat(served = 0) {
     const { database } = this
     if (this._joining && !database.writable) await this._carry()
@@ -83,14 +92,6 @@ class SharedContext extends Context {
     const peopled = async () => (await get(this.members, { limit: 1 })).data.length > 0
     if (served) await within(until([database], peopled, this.signal), served, 'nobody serves it')
     await database.claim({ own: true })
-  }
-
-  _arrive() {
-    if (this._arrived) return
-    this._arrived = this._arriving = true
-    this._stopWith(this.entry.me.topics.store.track(this))
-    for (const ext of this.entry.me.device.options.extensions) this._stopWith(ext.open?.(this))
-    this._arriving = false
   }
 
   async _carry() {
@@ -141,7 +142,7 @@ async function refused(ctx) {
 }
 
 function trackRemoved(ctx) {
-  const check = () => markRemoved(ctx).catch((err) => ctx.closing || ctx.onerror(err))
+  const check = () => markRemoved(ctx).catch((err) => !ctx.closing && ctx.onerror(err))
   const offs = ['members', REFUSALS].map((name) => ctx.database.onUpdate(name, check))
   return () => offs.forEach((off) => off())
 }
@@ -245,7 +246,7 @@ class SharedContexts {
         else if (err.code !== 'CLOSED') throw err
       }
     }
-    const report = (err) => me.closing || me.onerror(err)
+    const report = (err) => !me.closing && me.onerror(err)
     for (const row of (await get(me.local.serving)).data) serve(row).catch(report)
   }
 
@@ -296,13 +297,12 @@ class SharedContexts {
     return this.arrive(await this.hold(type, opts))
   }
 
-  cancel(invite) {
-    return cancelAsk(this.me, invite)
+  arrive(context) {
+    return context._arrive()
   }
 
-  arrive(context) {
-    context._arrive()
-    return context
+  cancel(invite) {
+    return cancelAsk(this.me, invite)
   }
 
   read(type, keys) {

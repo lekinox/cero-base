@@ -27,7 +27,7 @@ class Members extends Pairing {
       if (on === listed) return
       listed = on
       const list = () => (on ? put(serving, { id: ctx.id, type: ctx.type }) : del(serving, ctx.id))
-      this._listing = this._listing.then(list).catch((err) => ctx.closing || ctx.onerror(err))
+      this._listing = this._listing.then(list).catch((err) => !ctx.closing && ctx.onerror(err))
     })
   }
 
@@ -42,7 +42,7 @@ class Members extends Pairing {
 
   takeInvites() {
     const ctx = this.context
-    const look = () => this._takeAll(look).catch((err) => ctx.closing || ctx.onerror(err))
+    const look = () => this._takeAll(look).catch((err) => !ctx.closing && ctx.onerror(err))
     look()
     const off = ctx.database.onUpdate(PASSES, look)
     return () => {
@@ -87,7 +87,7 @@ class Members extends Pairing {
     was?.stop.abort()
     const stop = new AbortController()
     this._looks.set(id, { rows, stop })
-    const report = (err) => ctx.closing || ctx.onerror(err)
+    const report = (err) => !ctx.closing && ctx.onerror(err)
     const watching = this._watch(id, passes, stop.signal, look).catch(report)
     this._watching.add(watching)
     watching.then(() => this._watching.delete(watching))

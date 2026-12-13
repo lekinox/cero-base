@@ -492,21 +492,14 @@ test('bee: storageKey encrypts rows at rest', async (t) => {
   t.is(back.data?.text, marker, 'same key reopens and reads back')
 })
 
-test('bee: rows a release wrote before the store moved to Hyperbee2 are read, and written beside', async (t) => {
+test('bee: encrypted rows survive restarts, deletes and new writes', async (t) => {
   const dir = await t.tmp()
   const key = b4a.alloc(32, 7)
-  const root = new HypercoreStorage(dir, { columnFamilies: ['cero/local'] })
-  const store = new Corestore(root, { manifestVersion: 2 })
-  const core = store.get({ name: 'local', encryptionKey: key })
-  // the blocks the engine before Hyperbee2 wrote for two tasks: its header, then a row each
-  const old = [
-    '0a086879706572626565',
-    '0a050a030a010112050e006100011a0c00010c0202067461736b2061',
-    '0a060a040a02010212050e006200011a0c00010c0202067461736b2062'
-  ]
-  for (const block of old) await core.append(b4a.from(block, 'hex'))
-  await store.close()
-  await root.close()
+  const first = new Storage({ dir, spec, storageKey: key, backend: 'bee' })
+  await first.ready()
+  await first.put('tasks', { id: 'a', title: 'task a' })
+  await first.put('tasks', { id: 'b', title: 'task b' })
+  await first.close()
 
   const titles = async (storage) => (await storage.get('tasks')).data.map((row) => row.title)
   const storage = new Storage({ dir, spec, storageKey: key, backend: 'bee' })

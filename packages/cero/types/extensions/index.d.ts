@@ -1,6 +1,10 @@
 import { pulse } from './pulse.js';
 import { calls } from './calls.js';
 import { t } from '../lib/spec.js';
+export type Cleanup = void | (() => void | Promise<void>) | {
+    close: () => void | Promise<void>;
+};
+export type Start = (ctx: import('../lib/types.js').Context) => Cleanup | Promise<Cleanup>;
 export type Extension = {
     name?: string;
     /**
@@ -8,20 +12,22 @@ export type Extension = {
      */
     schema?: Record<string, object> | ((types: string[]) => Record<string, object>);
     /**
-     * Runs before you open; a returned function runs on close.
+     * Runs once for the identity. Its cleanup runs on close.
      */
-    setup?: (me: import('../lib/types.js').Context) => void | (() => void) | Promise<void | (() => void)>;
+    setup?: Start;
     /**
-     * Runs for each handle as it opens here; a returned function runs as it closes.
+     * Runs for each handle. Its cleanup runs when the handle closes.
      */
-    open?: (ctx: import('../lib/types.js').Context) => void | (() => void);
+    open?: Start;
 };
 /**
+ * @typedef {void | (() => void | Promise<void>) | { close: () => void | Promise<void> }} Cleanup
+ * @typedef {(ctx: import('../lib/types.js').Context) => Cleanup | Promise<Cleanup>} Start
  * @typedef {object} Extension
  * @property {string} [name]
  * @property {Record<string, object> | ((types: string[]) => Record<string, object>)} [schema]  Refs to add, or `t.extend` on a builtin, nested by handle type like the app schema; a function gets the app's handle types and returns them.
- * @property {(me: import('../lib/types.js').Context) => void | (() => void) | Promise<void | (() => void)>} [setup]  Runs before you open; a returned function runs on close.
- * @property {(ctx: import('../lib/types.js').Context) => void | (() => void)} [open]  Runs for each handle as it opens here; a returned function runs as it closes.
+ * @property {Start} [setup] Runs once for the identity. Its cleanup runs on close.
+ * @property {Start} [open] Runs for each handle. Its cleanup runs when the handle closes.
  */
 declare const bundled: Extension[];
 /**
@@ -99,6 +105,17 @@ declare const cero: {
         STARTING: 20;
         UNAUTHORIZED: 21;
         UNSUPPORTED: 22;
+    }>;
+    LOGS: Readonly<{
+        INFO: "info";
+        WARN: "warn";
+        ERROR: "error";
+        CRITICAL: "critical";
+    }>;
+    SETUP: Readonly<{
+        READY: "ready";
+        RECOVERING: "recovering";
+        LINKING: "linking";
     }>;
     t: {
         string: import("@cero-base/core").Prim;

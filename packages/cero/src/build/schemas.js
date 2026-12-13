@@ -3,6 +3,8 @@ import { t } from '../lib/spec.js'
 
 const { string, bytes, int, uint, bool, required } = t
 
+const timestamps = { createdAt: int, updatedAt: int, index: uint }
+
 export const main = {
   'del-by-id': {
     id: required(string)
@@ -27,18 +29,14 @@ export const main = {
     key: required(bytes),
     role: required(string),
     name: string,
-    createdAt: int,
-    updatedAt: int,
-    index: uint
+    ...timestamps
   },
   device: {
     id: required(string),
     memberId: string,
     name: string,
     isMobile: bool,
-    createdAt: int,
-    updatedAt: int,
-    index: uint,
+    ...timestamps,
     // the device key its admission proved: rotation seals to it
     key: bytes,
     // the chain to the identity, when a device of the member linked it here
@@ -49,7 +47,7 @@ export const main = {
   invite: {
     id: required(string),
     role: required(string),
-    expires: int,
+    expiresAt: int,
     reuse: bool,
     createdAt: int,
     index: uint,
@@ -69,16 +67,12 @@ export const main = {
     key: required(bytes),
     encryptionKey: bytes,
     name: string,
-    createdAt: int,
-    updatedAt: int,
-    index: uint,
+    ...timestamps,
     // its rotation epochs, for a device of the identity opening it later
     epochs: bytes,
-    // where the identity stands in it, none for `in`, why and by whom once it is over, and the
-    // invite it asked with
-    state: string,
+    status: uint,
     reason: string,
-    by: string,
+    removedBy: string,
     invite: string,
     // the writer of the latest ask, the one request of the identity that stands
     writer: string
@@ -87,9 +81,7 @@ export const main = {
     id: required(string),
     memberId: string,
     name: string,
-    createdAt: int,
-    updatedAt: int,
-    index: uint,
+    ...timestamps,
     stamp: uint,
     // the file this one was copied from, so a sync copies it once
     from: string
@@ -125,8 +117,8 @@ export const main = {
     reply: required(bytes),
     createdAt: int,
     index: uint,
-    admitted: bool,
-    expires: int,
+    status: uint,
+    expiresAt: int,
     // what the join asks for, the invite's role; once admitted, the role granted
     role: string,
     // the device key the join's proof ends at
@@ -163,8 +155,8 @@ export const main = {
     behind: uint,
     // the app version the context's data is at, what `supports` answers from
     version: uint,
-    // the Bluetooth radio: 'on', 'off', 'waiting', 'unauthorized', 'unsupported', null without it
-    nearby: string,
+    // Bluetooth radio code from STATUS.
+    nearby: uint,
     // this device asked for keys it lacks, and waits for them
     owed: bool
   },
@@ -181,7 +173,7 @@ export const main = {
     id: required(string),
     reply: required(bytes),
     reason: required(string),
-    expires: int,
+    expiresAt: int,
     // the invite it joined with, whose secret proves the answer
     invite: string,
     // turned away by a spent invite, which keeps one: its next join takes this one's place
@@ -193,7 +185,7 @@ export const main = {
   spent: {
     id: required(string),
     reason: required(string),
-    expires: int,
+    expiresAt: int,
     // kept from its invite, so a join with it is still opened and answered
     secret: bytes,
     // its invite waited for an accept: a promise made under it is one a member let in
@@ -236,35 +228,23 @@ export const main = {
     pass: required(bytes),
     createdAt: uint
   },
-  // another device on a call, as a line's `peers` gives it: computed on read, never stored
-  'line-peer': {
+  log: {
     id: required(string),
-    member: string,
-    audio: bool,
-    video: bool,
-    sharing: bool,
-    connected: bool,
-    reconnecting: bool,
-    level: uint
-  },
-  // this device's microphone, camera and screen as its row shows them
-  'line-lanes': {
-    id: required(string),
-    audio: bool,
-    video: bool,
-    screen: bool
-  },
-  // for the UI's WebRTC: the local port a device's media crosses, and the description it sent last
-  'line-port': {
-    id: required(string),
-    port: required(uint),
-    seq: uint,
-    type: string,
-    sdp: string
+    createdAt: required(int),
+    level: required(string),
+    event: required(string),
+    code: string
   }
 }
 
 export const local = {
+  'pending-task': {
+    id: required(string),
+    op: required(string),
+    scope: required(string),
+    args: bytes,
+    ...timestamps
+  },
   master: {
     seed: required(bytes)
   },
@@ -376,34 +356,21 @@ export const local = {
 
 // what a write means to apply. A release that changes it without changing what is stored bumps
 // this, so an app's next build raises its contract and devices on the old release skip the new writes
-export const contract = { version: 9 }
+export const contract = { version: 10 }
 
 export const rpc = {
   'req-empty': {
-    ok: bool
+    signature: string
   },
   'req-restore': {
     phrase: required(string),
-    from: string
+    from: string,
+    signature: string
   },
   'req-link': {
     invite: required(string),
-    from: string
-  },
-  'req-row': {
-    handle: required(string),
-    ref: required(string),
-    data: required(bytes),
-    local: bool,
-    noUpsert: bool,
-    // the indexes of the fields a set sends: the typed row decodes the others as defaults
-    fields: { ...uint, array: true }
-  },
-  'req-id': {
-    handle: required(string),
-    ref: required(string),
-    id: required(string),
-    local: bool
+    from: string,
+    signature: string
   },
   'req-query': {
     handle: required(string),
@@ -411,78 +378,41 @@ export const rpc = {
     query: bytes,
     local: bool
   },
-  'req-call': {
-    handle: required(string),
-    op: required(string),
-    data: bytes
-  },
   // an operator by name, run on the handle as in the worker: the args and the result are c.any
   'req-verb': {
     handle: required(string),
     verb: required(string),
     args: required(bytes)
   },
-  'req-join': {
-    parent: required(string),
-    ref: required(string),
-    invite: required(string)
-  },
-  'req-open': {
-    parent: required(string),
-    row: required(string),
-    type: string
-  },
-  'req-handle': {
-    handle: required(string)
-  },
   'res-data': {
     data: bytes
   },
   'res-rows': {
-    data: required(bytes),
-    total: required(int),
-    size: required(int),
+    data: bytes,
     // a watch answers with the part of its list that changed: `drop` rows go at `start`, `data` takes their place
     start: int,
-    drop: int
+    drop: int,
+    error: t.json
   },
-  'res-handle': {
-    id: required(string),
-    type: required(string),
-    name: string,
-    // a join turned away: an error crosses as code and message, without its reason
-    denied: bool,
-    reason: string
-  },
-  'req-add-file': {
-    handle: required(string),
-    data: required(bytes),
-    name: string,
-    type: string
-  },
+  // Linking sends a request id first. Every setup path ends with an identity or an error.
   'res-identity': {
-    id: required(string),
-    deviceId: string,
-    fileBase: string,
-    fileToken: string,
-    deviceName: string
-  },
-  // a link's frames: the request's id as it is sent, then the identity once linked
-  'res-link': {
     request: string,
     id: string,
     deviceId: string,
     deviceName: string,
-    fileBase: string,
-    fileToken: string
-  },
-  'res-ok': {
-    ok: bool
+    error: t.json
   },
   'res-error': {
     message: required(string),
     code: string,
     stack: string,
-    reason: string
+    reason: string,
+    level: string,
+    fatal: bool,
+    rule: string
+  },
+  'res-peek': {
+    state: string,
+    error: t.json
   }
 }

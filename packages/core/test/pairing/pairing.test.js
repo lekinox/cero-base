@@ -1,3 +1,4 @@
+import { STATUS } from '../../src/lib/constants.js'
 import test from 'brittle'
 import AbortController from 'bare-abort-controller'
 import b4a from 'b4a'
@@ -110,7 +111,7 @@ const member = async (db, identity) =>
   (await db.get('members', hid.encode(identity.publicKey))).data
 const refusals = (db) => db.view.find(`@${db.ns}/refusals`, {}).toArray()
 const spent = (db) => db.view.find(`@${db.ns}/spent`, {}).toArray()
-const waiting = async (db) => (await db.get('requests', { admitted: false })).data
+const waiting = async (db) => (await db.get('requests', { status: STATUS.ASKING })).data
 // the first join waiting on a confirm invite, once the database holds it
 const asked = (db) => waitFor(async () => (await waiting(db))[0])
 const code = async (answer) => (await answer.catch((e) => e))?.code
@@ -1524,7 +1525,7 @@ test('expiry: an invite that runs out between the check that drops it and the ar
   const testnet = await makeTestnet(t)
   const host = await makeHost(t, testnet)
   await host.pairing.invite({ ttl: 1000 })
-  const [{ expires }] = await invites(host.db)
+  const [{ expiresAt: expires }] = await invites(host.db)
   // the clock reads the expiry while the sync checks, and past it once it arms
   const now = Date.now
   const arm = host.pairing._arm.bind(host.pairing)
@@ -1585,7 +1586,7 @@ test('expiry: an invite reaching its expiry this very millisecond is still watch
   const before = host.pairing._expiry
   // the expiry timer fired on the millisecond itself: not expired yet, so it must wake again
   const now = Date.now
-  Date.now = () => record.expires
+  Date.now = () => record.expiresAt
   try {
     host.pairing._arm([record])
   } finally {
@@ -2314,7 +2315,7 @@ test('link: a device told as standing links another once the device that linked 
   const signed = phone.link(late.request.key)
   await t.exception(host.pairing.accept(late.request.id, { proof: signed }), /REFUSED/)
   const { data: row } = await host.db.get('requests', late.request.id)
-  t.absent(row.admitted, 'a link the removed device signs lets nobody in')
+  t.absent(row.status === STATUS.ADMITTED, 'a link the removed device signs lets nobody in')
   await host.pairing.deny(late.request.id)
   t.is(await code(late.joining), 'DENIED', 'and its join is turned away like any other')
 
@@ -2450,7 +2451,7 @@ test("withdrawn: past its invite, a promise nobody kept is denied 'expired' by a
   await joiner.join(invite)
   const [owed] = await promises(member.db)
   t.ok(member.pairing._replies.has(owed.id), 'offered its keys while the invite lasts')
-  await waitFor(() => Date.now() > owed.expires && !member.pairing._replies.has(owed.id))
+  await waitFor(() => Date.now() > owed.expiresAt && !member.pairing._replies.has(owed.id))
   await waitFor(() => !member.pairing.serving)
   t.is((await promises(member.db)).length, 1, 'past it, one who may not remove only stops offering')
   t.is(denies.length, 0, 'and denies nothing')

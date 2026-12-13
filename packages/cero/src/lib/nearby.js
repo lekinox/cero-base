@@ -15,7 +15,7 @@ class Nearby {
     this._heard = new Map()
     this._links = new Map()
     this._senders = new Set()
-    const report = (err) => me.closing || me.onerror(err)
+    const report = (err) => !me.closing && me.onerror(err)
     const tell = () => me.opening.then(() => this._tell()).catch(report)
     me.device.on('link', (conn) => this._attach(conn) ?? tell())
     for (const conn of me.device.links) this._attach(conn)

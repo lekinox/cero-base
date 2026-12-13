@@ -23,6 +23,7 @@ import {
   REMOVE,
   SINGLE,
   SPENT,
+  STATUS,
   VERSION,
   WRITE
 } from '../lib/constants.js'
@@ -38,7 +39,7 @@ import {
   stamp
 } from '../lib/utils.js'
 import { CeroError } from '../lib/errors.js'
-import { keyId } from '../lib/keys.js'
+import { keyId, keysOf, hasKey } from '../lib/keys.js'
 import { getEncoding } from '../lib/spec/index.js'
 import { decodeId } from '../blobs/codec.js'
 import { Identity } from '../identity/index.js'
@@ -49,7 +50,7 @@ import { wraps } from './encryption.js'
 const Join = getEncoding('@cero/join')
 const isKey = (b) => b?.byteLength === 32
 const MAX_REMOVED = 64
-const UNSETTLED = new Set(['asking', 'joining'])
+const UNSETTLED = new Set([STATUS.ASKING, STATUS.JOINING])
 export const BESPOKE = new Set(['member', 'device'])
 
 const REQUESTS = {
@@ -64,16 +65,17 @@ const REQUESTS = {
   'add-pass': 'pass'
 }
 
-const STATES = {
-  asking: ['joining', 'denied', 'expired', 'cancelled'],
-  joining: ['in', 'denied', 'cancelled'],
-  in: ['leaving', 'removed'],
-  leaving: ['left', 'removed'],
-  left: [],
-  removed: [],
-  denied: [],
-  expired: [],
-  cancelled: []
+const { ASKING, JOINING, IN, LEAVING, LEFT, REMOVED, DENIED, EXPIRED, CANCELLED } = STATUS
+const MOVES = {
+  [ASKING]: [JOINING, DENIED, EXPIRED, CANCELLED],
+  [JOINING]: [IN, DENIED, CANCELLED],
+  [IN]: [LEAVING, REMOVED],
+  [LEAVING]: [LEFT, REMOVED],
+  [LEFT]: [],
+  [REMOVED]: [],
+  [DENIED]: [],
+  [EXPIRED]: [],
+  [CANCELLED]: []
 }
 
 const AUTH_OPS = new Set([
@@ -101,23 +103,6 @@ export const seatChain = (device) => [
 ]
 
 /**
- * 32-byte keys back to back, or none when they are not that.
- *
- * @param {Uint8Array | null} [bytes]
- * @returns {Uint8Array[]}
- */
-export function keysOf(bytes) {
-  if (!bytes?.byteLength || bytes.byteLength % 32) return []
-  const keys = new Array(bytes.byteLength >> 5)
-  for (let i = 0; i < keys.length; i++) {
-    keys[i] = bytes.subarray(i << 5, (i + 1) << 5)
-  }
-  return keys
-}
-
-const has = (keys, key) => keys.some((k) => b4a.equals(k, key))
-
-/**
  * Refuses the op unless `ok`: a refusal discards the writer's batch on every peer.
  *
  * @param {unknown} allowed
@@ -133,15 +118,12 @@ async function together(read, ...others) {
   return read
 }
 
-function moves(was, row) {
-  const to = row.state || 'in'
-  if (!STATES[to]) return false
-  if (!was) return true
-  const from = was.state || 'in'
-  if (from === to || STATES[from].includes(to)) return true
-  if (STATES[from].length || !row.invite) return false
-  if (to === 'asking') return row.invite !== was.invite
-  return from === 'denied' && to === 'joining' && row.invite === was.invite
+function moves(was, { status, invite }) {
+  if (!MOVES[status]) return false
+  if (!was || was.status === status || MOVES[was.status].includes(status)) return true
+  if (MOVES[was.status].length || !invite) return false
+  if (status === ASKING) return invite !== was.invite
+  return was.status === DENIED && status === JOINING && invite === was.invite
 }
 
 function isIdentity(id) {
@@ -231,7 +213,9 @@ export function makeDispatcher({
     })
   }
   for (const [name, info] of Object.entries(refs)) {
-    if (info.files?.length) fileFields.set(name, info.files)
+    if (info.files?.length) {
+      fileFields.set(name, name === 'files' ? ['id', ...info.files] : info.files)
+    }
     if (info.kind === ACTION) {
       addMeta(`@${ns}/${name}`, !info.live ? info.schema : null, null, name)
       continue
@@ -324,8 +308,8 @@ export function makeDispatcher({
   }
 
   function attribute(row, existing, who) {
-    row.memberId = who.memberId
-    row.createdBy = existing ? (existing.createdBy ?? null) : who.memberId
+    row.updatedBy = who.memberId
+    row.createdBy = existing?.createdBy ?? who.memberId
   }
 
   async function insert(view, name, op, stored, who) {
@@ -334,7 +318,14 @@ export function makeDispatcher({
       const existing = await (stored ?? (op.id != null ? view.get(col(name), op) : null))
       if (existing?.createdAt != null) op.createdAt = existing.createdAt
       // A before hook can replace a row. Only the signed writer may supply its authors.
-      if (!stored && refs[name]?.authored) attribute(op, existing, who)
+      if (refs[name]?.authored) attribute(op, existing, who)
+      if (name === 'files') {
+        op.memberId = existing?.memberId ?? who.memberId
+        if (existing) {
+          op.stamp = existing.stamp
+          op.from = existing.from
+        }
+      }
       op.index = existing?.index ?? (await bump(view, name))
     }
     await view.insert(col(name), op)
@@ -546,11 +537,10 @@ export function makeDispatcher({
     must(can(who.role, WRITE), 'write')
     return who
   }
-  const requireOwn = (who, existing) =>
-    must(
-      existing?.memberId == null || existing.memberId === who.memberId || can(who.role, REMOVE),
-      'own'
-    )
+  function requireOwn(name, who, existing) {
+    const owner = refs[name].authored ? 'createdBy' : 'memberId'
+    must(!existing || existing[owner] === who.memberId || can(who.role, REMOVE), 'own')
+  }
 
   const load = async (ctx, name, id, needed = true) => {
     const stored = needed ? storedOf(ctx.view, name, id) : null
@@ -573,7 +563,7 @@ export function makeDispatcher({
   const writeRow = (name, verb, own) => async (op, ctx) => {
     const { who, stored, existing } = await load(ctx, name, op.id)
     if (verb === 'set' && !existing) return
-    if (own) requireOwn(who, existing)
+    if (own) requireOwn(name, who, existing)
     const row = verb === 'set' ? { ...existing, ...op } : op
     if (refs[name].authored) attribute(row, existing, who)
     else row.memberId = who.memberId
@@ -583,7 +573,7 @@ export function makeDispatcher({
   const remove = (name, own) => async (op, ctx) => {
     const registered = pick('del', ctx)
     const { who, existing } = await load(ctx, name, op.id, own || registered)
-    if (own) requireOwn(who, existing)
+    if (own) requireOwn(name, who, existing)
     const single = isSingle(name)
     const meta = single ? { op: 'del', name, existing } : { op: 'del', name, id: op.id, existing }
     const write = () => ctx.view.delete(col(name), single ? {} : op)
@@ -616,13 +606,13 @@ export function makeDispatcher({
     for (let i = 0; i < keys.length; i++) {
       const removal = await rowOf(view, removals, keyId(keys[i]))
       if (removal && removal.by !== memberId) return false
-      if (removal || has(removed, keys[i])) cutAt = i
+      if (removal || hasKey(removed, keys[i])) cutAt = i
     }
     if (cutAt < 0) return true
     const standing = root
       ? (await memberDevices(view, memberId)).filter((d) => d.key).map((d) => d.key)
       : keysOf(telling ? telling.standing : told?.standing)
-    return keys.slice(cutAt + 1).some((k) => has(standing, k))
+    return keys.slice(cutAt + 1).some((k) => hasKey(standing, k))
   }
 
   const requestStands = (view, row) => stands(view, [row.identity, ...chainOf(row)])
@@ -646,7 +636,7 @@ export function makeDispatcher({
 
   async function refuse(
     ctx,
-    { id, reply, expires, invite, identity = null },
+    { id, reply, expiresAt, invite, identity = null },
     reason,
     last = false
   ) {
@@ -661,7 +651,7 @@ export function makeDispatcher({
       id,
       reply,
       reason,
-      expires,
+      expiresAt,
       invite,
       spent: last && !identity,
       identity
@@ -676,7 +666,7 @@ export function makeDispatcher({
 
   async function withdrawMatching(ctx, matches) {
     for (const row of await allRows(ctx.view, requests)) {
-      if ((!row.admitted || row.promised) && (await matches(row))) await withdraw(ctx, row)
+      if ((row.status === ASKING || row.promised) && (await matches(row))) await withdraw(ctx, row)
     }
   }
 
@@ -698,7 +688,7 @@ export function makeDispatcher({
     await ctx.view.insert(spent, {
       id: invite.id,
       reason,
-      expires: invite.expires || 0,
+      expiresAt: invite.expiresAt || 0,
       secret: invite.secret,
       confirm: invite.confirm
     })
@@ -706,7 +696,7 @@ export function makeDispatcher({
     for (const request of await allRows(ctx.view, requests)) {
       if (request.invite !== invite.id) continue
       const kept =
-        request.admitted &&
+        request.status === STATUS.ADMITTED &&
         (!request.promised ||
           reason === 'spent' ||
           (reason === 'removed' && (request.accepted || (await sat(ctx.view, request)))))
@@ -746,7 +736,7 @@ export function makeDispatcher({
     if (device?.key) await recordRemoval(ctx, keyId(device.key), by, { spent: mayRemove })
     if (device) {
       await evictDevice(ctx, id)
-      if (device.key) await withdrawMatching(ctx, (row) => has(chainOf(row), device.key))
+      if (device.key) await withdrawMatching(ctx, (row) => hasKey(chainOf(row), device.key))
       if (mayRemove) await shut(ctx)
     } else {
       await clearSeat(ctx, id)
@@ -807,12 +797,12 @@ export function makeDispatcher({
     const id = toldId(memberId)
     const told = await rowOf(ctx.view, removals, id)
     const before = keysOf(told?.removed)
-    const added = keysOf(op.removed).filter((key) => !has(before, key))
+    const added = keysOf(op.removed).filter((key) => !hasKey(before, key))
     const removed = [...before, ...added]
     const mine = (await memberDevices(ctx.view, memberId)).filter((d) => d.key)
     const own = chain[chain.length - 1]
     must(
-      mine.some((d) => b4a.equals(d.key, own)) || has(keysOf(op.standing), own),
+      mine.some((d) => b4a.equals(d.key, own)) || hasKey(keysOf(op.standing), own),
       'revoke',
       'a device tells itself standing'
     )
@@ -1115,7 +1105,9 @@ export function makeDispatcher({
     const record = await rowOf(ctx.view, spent, op.id)
     if (!record) return
     must(can(role, REMOVE), 'invite')
-    if (record.expires && record.expires <= (ctx.ts || 0)) await deleteRow(ctx.view, spent, op.id)
+    if (record.expiresAt && record.expiresAt <= (ctx.ts || 0)) {
+      await deleteRow(ctx.view, spent, op.id)
+    }
   })
 
   const requestRow = (invite, identity, deviceKey, writer, reply, ts) => ({
@@ -1124,8 +1116,9 @@ export function makeDispatcher({
     key: deviceKey,
     invite: invite.id,
     role: invite.role,
+    status: ASKING,
     reply,
-    expires: invite.expires || 0,
+    expiresAt: invite.expiresAt || 0,
     createdAt: ts
   })
 
@@ -1151,7 +1144,7 @@ export function makeDispatcher({
     await save(ctx, 'put', 'requests', {
       ...requestRow(invite, identity, deviceKey, writer, reply, ts),
       role: link ? member.role : role,
-      admitted: true,
+      status: STATUS.ADMITTED,
       ...extra
     })
     if (!invite.reuse) await spend(ctx, invite, 'spent')
@@ -1160,7 +1153,7 @@ export function makeDispatcher({
   const turnAway = (ctx, id, join, invite, reason, last, identity = null) =>
     refuse(
       ctx,
-      { id, reply: join.reply, expires: invite.expires || 0, invite: invite.id, identity },
+      { id, reply: join.reply, expiresAt: invite.expiresAt || 0, invite: invite.id, identity },
       reason,
       last
     )
@@ -1230,7 +1223,7 @@ export function makeDispatcher({
 
   add('accept', async (op, ctx) => {
     const waiting = await rowOf(ctx.view, requests, op.id)
-    if (!waiting || waiting.admitted) return
+    if (!waiting || waiting.status === STATUS.ADMITTED) return
     const live = await rowOf(ctx.view, invites, waiting.invite)
     const invite =
       live && (await hasSince(ctx.view, 'request', 'accepted')) ? { ...live, confirm: true } : live
@@ -1263,7 +1256,7 @@ export function makeDispatcher({
 
   add('deny', async (op, ctx) => {
     const row = await rowOf(ctx.view, requests, op.id)
-    if (!row || (row.admitted && !row.promised)) return
+    if (!row || (row.status === STATUS.ADMITTED && !row.promised)) return
     const [permission, rule] = row.promised ? [REMOVE, 'remove'] : [INVITE, 'invite']
     must(can(await roleOf(ctx), permission), rule)
     if (row.promised && (await sat(ctx.view, row))) return drop(ctx, 'requests', row.id)
@@ -1274,7 +1267,7 @@ export function makeDispatcher({
   add('cancel-join', async (op, ctx) => {
     selfOnly(op, ctx)
     const row = await rowOf(ctx.view, requests, op.id)
-    if (row && !row.admitted) await drop(ctx, 'requests', row.id)
+    if (row && row.status === ASKING) await drop(ctx, 'requests', row.id)
   })
 
   const joinsOnly = () => must(false, 'request')
@@ -1297,28 +1290,26 @@ export function makeDispatcher({
     await deleteRow(ctx.view, refusals, op.id)
   })
 
-  const putFile = writeRow('files', 'put', true)
-  add('add-file', (op, ctx) =>
-    putFile({ id: op.id, name: op.name ?? null, stamp: op.stamp ?? 0, from: op.from ?? null }, ctx)
-  )
+  add('add-file', writeRow('files', 'put', true))
   add('set-file', writeRow('files', 'set', true))
   add('del-file', remove('files', true))
 
   const heldHandle = (write) => async (op, ctx) => {
     const was = await rowOf(ctx.view, col('handles'), op.id)
-    if (!op.state) {
+    // Optional uints decode as zero. Zero is never a handle status.
+    if (!op.status) {
       if (was) {
-        for (const field of ['reason', 'by', 'invite', 'writer']) op[field] = was[field]
+        for (const field of ['reason', 'removedBy', 'invite', 'writer']) op[field] = was[field]
       }
-      op.state = was?.state || 'in'
+      op.status = was?.status ?? IN
     }
-    must(moves(was, op), 'state')
+    must(moves(was, op), 'status')
     return write(op, ctx)
   }
   add('add-handle', heldHandle(writeRow('handles', 'put', false)))
   add('set-handle', heldHandle(writeRow('handles', 'set', false)))
   add('del-handle', async (op, ctx) => {
-    must(!UNSETTLED.has((await rowOf(ctx.view, col('handles'), op.id))?.state), 'state')
+    must(!UNSETTLED.has((await rowOf(ctx.view, col('handles'), op.id))?.status), 'status')
     return remove('handles', false)(op, ctx)
   })
 

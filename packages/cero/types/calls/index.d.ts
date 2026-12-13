@@ -31,8 +31,8 @@ declare class Calls {
         mine: any;
     }>;
     _queue(fn: any): void;
-    _ring(ctx: any): Promise<void>;
-    _rang(ctx: any): Promise<any>;
+    _ring(ctx: any, rows: any): Promise<void>;
+    _rang(ctx: any, rows: any): Promise<any>;
     _expire(): void;
 }
 declare function ids(to: any): string[];

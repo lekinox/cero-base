@@ -39,9 +39,10 @@ reopened, before it opens. The rules every hook follows are in
 it waits for the open, so `setup` may read and write, on a fresh identity too. `setup` may be
 async, a function it returns runs on close, and a throw makes `cero()` reject.
 
-`open(handle)` is the same for one handle: it runs each time a handle opens on this device,
-created, joined or loaded, before it opens, so a watch it starts misses nothing. A function it
-returns runs when that handle closes. Keep `open` synchronous. Cero does not await its result.
+`open(handle)` runs once per live handle. Concurrent opens wait for the same setup.
+Both `setup` and `open` can be async. Return a cleanup function or a resource with
+`close()`. Cero awaits cleanup when the context closes. If a hook fails during setup,
+the open rejects and Cero releases the resources the other extensions returned.
 
 ```js
 // typing.js
@@ -74,12 +75,13 @@ import { schema } from './schema.js'
 await build('./spec', schema, { extensions: '../extensions.js' })
 ```
 
-The path is resolved from the spec directory. The build folds each extension's schema in and
-writes an import of the module into `spec/index.js`, so `cero('./data', spec)` runs every setup,
-and a UI that loads the spec runs none. Because the spec imports it, `extensions.js` and every
-extension module import from `@cero-base/cero/extensions`, never `@cero-base/cero`, and a setup
-that needs something heavy imports it inside the function. A bare function in the list is
-shorthand for `{ setup }`.
+The path is relative to the spec directory. The build reads the module's `extensions`
+export. Both `cero('./data', spec)` and the generated worker import that list automatically.
+The generated UI client never imports it. A bare function is shorthand for `{ setup }`.
+
+Give each named extension a unique name. The build rejects conflicting ref kinds and
+incompatible field declarations with `INVALID`. An app can still override the bundled
+profile defaults. Use `sync('profile', { fields })` to customize what gets mirrored.
 
 ### Use an inline list
 
@@ -103,7 +105,16 @@ const me = await cero('./data', spec, { extensions })
 
 A nonempty inline list contributes its schema at build time. Its functions live in the app, so
 `spec.extensions` is `null` and omitting the list at startup gives `INVALID`. For a worker,
-pass that list to `serve(ipc, spec, { storage, extensions })`. The UI never registers it.
+import `serve` from `./spec/worker.js` and pass the same list.
+
+```js
+import { serve } from './spec/worker.js'
+import { extensions } from './extensions.js'
+
+const server = await serve(ipc, { storage, extensions })
+```
+
+The UI never registers extensions.
 
 Omit `extensions` for the two default extensions. Supply `[]` at build time to disable them
 without repeating the empty list at startup. An explicit list replaces the defaults.

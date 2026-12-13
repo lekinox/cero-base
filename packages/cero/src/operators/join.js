@@ -181,6 +181,6 @@ async function claim(ctx, row, signal) {
   } finally {
     signal?.removeEventListener('abort', stop)
   }
-  ctx.shared.arrive(joined)
+  await ctx.shared.arrive(joined)
   await joined.close()
 }

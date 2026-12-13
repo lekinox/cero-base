@@ -1,5 +1,6 @@
+import { errorMessage } from 'chat-backend/errors'
 import { useState, useEffect, useRef } from 'react'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero, useRoom } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { Button, Input } from './ui'
@@ -119,7 +120,7 @@ export function Room({ join, onClose }) {
 
   const sorted = [...messages].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
   const groups = groupMessages(sorted, me.id)
-  const fail = (err) => toast.show(err.message)
+  const fail = (err) => toast.show(errorMessage(err))
   // a member row holds its avatar as the id of a file in the room
   const avatar = (member) => files.find((f) => f.id === member?.avatar)?.url
   const send = (text) => cero.put(room.messages, { text }).catch(fail)

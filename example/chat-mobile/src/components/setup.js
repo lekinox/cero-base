@@ -1,3 +1,4 @@
+import { errorMessage } from 'chat-backend/errors'
 import { useEffect, useState } from 'react'
 import { Text, View, TextInput, Linking } from 'react-native'
 import { Button, Input, Page, ErrorBox } from './ui'
@@ -25,7 +26,7 @@ export function Setup({ onCreate, onRecover, onLink }) {
     setBusy(true)
     setError(null)
     Promise.resolve(fn())
-      .catch((err) => setError(err.message || String(err)))
+      .catch((err) => setError(errorMessage(err)))
       .finally(() => setBusy(false))
   }
 

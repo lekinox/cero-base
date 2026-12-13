@@ -13,14 +13,18 @@ import { get } from '../operators/crud.js'
 const RESOURCES = ['device', 'identity', 'database', 'pair', 'shared', 'entry']
 
 class Context extends ReadyResource {
-  constructor(id, resources = {}, { ontrace = () => {}, onerror = () => {} } = {}) {
+  constructor(id, resources = {}, { ontrace, onerror = () => {} } = {}) {
     super()
     this.id = id
-    this.onerror = onerror
+    const logs = (resources.device ?? resources.entry?.me?.device)?.logs
+    this.onerror = logs?.onerror ?? onerror
     this.suspended = false
     this._resources = {}
     this._owned = new Set()
-    this.trace = (what, fields) => ontrace({ what, context: this.id, ...fields })
+    this.trace = (what, fields) => {
+      logs?.trace(what, fields)
+      ontrace?.({ what, context: this.id, ...fields })
+    }
     this._hold(resources)
   }
 
@@ -36,6 +40,7 @@ class Context extends ReadyResource {
       if (name === 'status' && this._resources.entry) ref.store = status(this)
       if (name === 'files' && this._resources.entry) this._stopWith((ref.store = new Files(this)))
       if (name === 'topics') ref.store = new Topics(this)
+      if (name === 'logs' && this._resources.device) ref.store = this.device.logs
       if (name === 'nearby' && this._resources.entry) ref.store = new Nearby(this)
       Object.defineProperty(this, name, { value: ref })
     }
@@ -129,7 +134,26 @@ class Context extends ReadyResource {
 
   _stopWith(part) {
     if (typeof part === 'function') part = { close: part }
-    if (part && part !== this && typeof part.close === 'function') this._owned.add(part)
+    if (!part || part === this || typeof part.close !== 'function') return
+    if (this.closing) return part.close()
+    this._owned.add(part)
+  }
+
+  async _install(extensions, method) {
+    const starts = extensions.map(async (ext) => this._stopWith(await ext[method]?.(this)))
+    return (await Promise.allSettled(starts)).find((result) => result.status === 'rejected')
+  }
+
+  async _extend(extensions) {
+    this._arriving = true
+    const failed = await this._install(extensions, 'open')
+    this._arriving = false
+    if (failed) {
+      await this.close({ all: true }).catch(this.onerror)
+      throw failed.reason
+    }
+    if (this.closing) throw CeroError.CLOSED('shared context')
+    return this
   }
 
   async _reach(moment) {
@@ -153,18 +177,15 @@ for (const name of RESOURCES) {
 function status(ctx) {
   const read = async () => {
     const { database, entry } = ctx
-    const { writable, epoch, behind, version, owed } = await database.getStatus()
-    const data = {
-      role: (await get(ctx.members, ctx.identity.id)).data?.role ?? null,
-      writable,
-      epoch,
-      suspended: entry.me.suspended,
-      behind,
-      version,
-      nearby: STATUS[entry.me.device.bluetooth?.state.toUpperCase()] ?? null,
-      owed
-    }
-    return { data: ctx === entry.me ? data : { ...data, topic: b4a.toHex(database.discoveryKey) } }
+    const [status, member] = await Promise.all([
+      database.getStatus(),
+      get(ctx.members, ctx.identity.id)
+    ])
+    const { me } = entry
+    const nearby = STATUS[me.device.bluetooth?.state.toUpperCase()] ?? null
+    const data = { ...status, role: member.data?.role ?? null, suspended: me.suspended, nearby }
+    if (ctx !== me) data.topic = b4a.toHex(database.discoveryKey)
+    return { data }
   }
   const watch = () => subscribe({ get: read, watch: (fn) => heard(ctx, fn) })
   return { refs: { status: { kind: 'single' } }, get: read, watch }

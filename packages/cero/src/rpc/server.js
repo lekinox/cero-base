@@ -3,30 +3,23 @@ import AbortController from 'bare-abort-controller'
 import { CeroError } from '@cero-base/core'
 import { RPCServer } from '@cero-base/core/rpc'
 import { Context } from '../contexts/context.js'
-import { PrivateContext } from '../contexts/private.js'
+import { cero } from '../index.js'
+import { startup, onerror as report } from '../lib/log.js'
+import { details } from './session.js'
 import * as operators from '../operators/worker.js'
-import { peek } from '../operators/peek.js'
 import { Lanes } from '../calls/lanes.js'
 import { BRIDGE } from '../operators/calls.js'
-import { TASKS_TABLE, RPC_VERBS } from '../lib/constants.js'
+import { RPC_VERBS, SETUP } from '../lib/constants.js'
 import { changedPart } from '../lib/changes.js'
 
 /**
  * @typedef {import('../lib/spec.js').Spec} Spec
- */
-
-/**
- * @typedef {object} ServerOpts
- * @property {string} storage   Directory passed to `cero()` for the local store.
- * @property {string} [name]    Optional display name forwarded to `cero()`.
- * @property {Array<{ host: string, port: number }>} [bootstrap]  Custom DHT bootstrap.
- * @property {boolean} [isMobile]
- * @property {(err: Error) => void} [onerror]
+ * @typedef {Omit<import('../index.js').CeroOpts, 'phrase' | 'invite' | 'onpairing'> & { storage: string }} ServerOpts
  */
 const RUN = { ...operators, ...BRIDGE }
 
 class Server extends RPCServer {
-  constructor(ipc, spec, { storage, onerror = console.error, ...options } = {}) {
+  constructor(ipc, spec, { storage, onerror = report, ...options } = {}) {
     if (!storage) throw CeroError.REQUIRED('storage')
     super({ ipc, spec })
     this.storage = storage
@@ -40,8 +33,9 @@ class Server extends RPCServer {
     this.errors = new Set()
     this.stop = new AbortController()
     const { rpc } = this
-    rpc.onInit(() => this._asked(() => this._letGo().then(() => this._as())))
-    rpc.onRestore(({ phrase, from }) => this._asked(() => this._as({ phrase }, from)))
+    rpc.onPeek((req) => this._asked(() => ({ state: this.me ? SETUP.READY : this._state }), req))
+    rpc.onInit((req) => this._asked(() => this._letGo().then(() => this._as()), req))
+    rpc.onRestore((req) => this._asked(() => this._as(req, req.from), req))
     rpc.onLink((stream) => this._link(stream))
     rpc.onVerb((asked) => this._asked(() => this._verb(asked)))
     rpc.onWatch((stream) => this._watch(stream))
@@ -59,8 +53,10 @@ class Server extends RPCServer {
 
   async _open() {
     await super._open()
-    const held = await peek(this.storage, this.spec, this.options)
-    if (held) this._start().catch((err) => this.closing || this._report(err))
+    this._state = await cero
+      .peek(this.storage, this.spec, this.options)
+      .catch((err) => startup(this.options.onlog, err))
+    if (this._state) this._start().catch((err) => !this.closing && this._report(err))
   }
 
   async _close() {
@@ -74,8 +70,7 @@ class Server extends RPCServer {
   _start(how) {
     const onError = (err) => this._report(err)
     const options = { ...this.options, ...how, onerror: onError, signal: this.stop.signal }
-    const launched = PrivateContext.launch(this.storage, this.spec, options)
-    const starting = launched.then((me) => this._adopt(me))
+    const starting = cero(this.storage, this.spec, options).then((me) => this._adopt(me))
     starting.catch(() => this._starting === starting && (this._starting = null))
     return (this._starting = starting)
   }
@@ -105,36 +100,39 @@ class Server extends RPCServer {
     this.held.clear()
   }
 
-  async _asked(fn) {
+  async _asked(fn, request) {
     try {
       await this.ready()
+      if (request?.signature && request.signature !== this.spec.meta.signature) {
+        throw CeroError.INVALID('worker spec mismatch')
+      }
       return await fn()
     } catch (err) {
-      throw Object.assign(new Error(err.message), { code: err.code })
+      if (request) return { error: details(err) }
+      throw err
     }
   }
 
   _report(err) {
     if (!this.errors.size) return this.onerror(err)
-    const { message = String(err), code, stack, reason } = err ?? {}
-    for (const stream of this.errors) stream.write({ message, code, stack, reason })
+    const error = details(err)
+    for (const stream of this.errors) stream.write(error)
   }
 
   async _verb({ handle, verb, args }) {
     const [ref, local, ...rest] = c.decode(c.any, args)
     if (!RPC_VERBS.includes(verb)) throw CeroError.UNKNOWN('verb', verb)
     if (verb === 'close' && handle === this.me?.id) return { data: c.encode(c.any, {}) }
+    const target = this._target(handle, ref, local)
     let reply
     try {
-      const target = this._target(handle, ref, local)
       reply = this._crossing(await RUN[verb](target, ...rest))
     } catch (err) {
       if (!CeroError.isCeroError(err)) this._report(err)
-      if (err.code !== 'DENIED') throw err
-      reply = { denied: err.reason ?? null }
+      return { data: c.encode(c.any, { error: details(err) }) }
     }
     if (verb === 'erase') {
-      this.me = this._starting = null
+      this._state = this.me = this._starting = null
       this.contexts.clear()
       this.held.clear()
     }
@@ -149,8 +147,7 @@ class Server extends RPCServer {
     if (ctx instanceof Lanes) return lane(ctx, ref)
     const { meta } = ctx === this.me ? this.spec : this.spec.handles[ctx.type]
     const listed = (local ? meta.local?.refs : meta.refs)?.[ref]
-    const kept = local && (listed?.internal || ref === TASKS_TABLE)
-    if (!listed || kept) throw CeroError.UNKNOWN('ref', ref)
+    if (!listed || (local && listed.internal)) throw CeroError.UNKNOWN('ref', ref)
     return local ? ctx.local[ref] : ctx[ref]
   }
 
@@ -190,13 +187,15 @@ class Server extends RPCServer {
         const rows = Array.isArray(item.data) ? item.data : null
         const { start, drop, rows: data } = rows ? changedPart(held, rows) : { rows: item.data }
         held = rows ?? []
-        const frame = { data: c.encode(c.any, { ...item, data }), total: 0, size: 0, start, drop }
+        const frame = { data: c.encode(c.any, { ...item, data }), start, drop }
         if (stream.write(frame) !== false) return
         live.pause()
         stream.once('drain', () => live.resume())
       })
-      live.once('error', (err) => fail(stream, err))
-      live.once('close', () => stream.destroy())
+      live.once('error', (err) => {
+        stream.write({ error: details(err) })
+      })
+      live.once('close', () => stream.end())
       stream.on('close', () => live.destroy())
     }
     this._asked(start).catch((err) => fail(stream, err))
@@ -204,15 +203,13 @@ class Server extends RPCServer {
 
   _link(stream) {
     this._follow(stream, this.streams)
-    const onPairing = (request) => stream.write({ request })
-    const linked = (identity) => {
-      stream.write({ request: '', ...identity })
-      stream.end()
-    }
-    const linking = this._asked(() =>
-      this._as({ invite: stream.data.invite, onpairing: onPairing }, stream.data.from)
+    const { invite, from } = stream.data
+    const onpairing = (request) => stream.write({ request })
+    const linking = this._asked(() => this._as({ invite, onpairing }, from), stream.data)
+    linking.then(
+      (reply) => stream.end(reply),
+      (err) => fail(stream, err)
     )
-    linking.then(linked, (err) => fail(stream, err))
   }
 
   _follow(stream, set) {

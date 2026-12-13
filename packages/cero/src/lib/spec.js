@@ -9,10 +9,9 @@ export { t } from '@cero-base/core/schema'
  * @property {'single' | 'collection' | 'action' | 'handle'} [kind]
  * @property {string} [schema]
  * @property {string} [type]      The handle type a `handle` ref opens.
- * @property {string} [view] The public row format supplied by an extension.
  * @property {boolean} [authored] A shared collection whose writers are recorded at apply.
  * @property {boolean} [internal] A builtin: members, devices, files and the like.
- * @property {boolean} [live]     Computed on the device, never stored: status, nearby, topics.
+ * @property {boolean} [live]     Computed on the device, never stored: status, nearby, logs, topics.
  * @property {string[]} [fields]  The declared fields, in schema order.
  * @property {Record<string, string>} [required]  The required fields and their types.
  * @property {string[]} [files]   The fields holding file ids.
@@ -21,6 +20,7 @@ export { t } from '@cero-base/core/schema'
  * @property {number} [since]     The contract that brought it, 0 for one the spec had when its history began.
  *
  * @typedef {object} SpecMeta
+ * @property {string} [signature] Identifies the spec shared by a UI and its worker.
  * @property {string} [ns]
  * @property {string} [type]     The handle type, on a handle's spec.
  * @property {number} [version]

@@ -12,10 +12,8 @@ import HRPCBuilder from 'hrpc'
 import { CeroError } from '@cero-base/core/errors'
 
 import { NS } from '../lib/constants.js'
-import { extensionsOf } from '../extensions/index.js'
+import { bundled, extensionsOf } from '../extensions/index.js'
 import { RESERVED } from '../lib/reserved.js'
-import { column } from '../lib/rows.js'
-import { t } from '../lib/spec.js'
 import * as internal from './internal.js'
 
 /**
@@ -24,7 +22,7 @@ import * as internal from './internal.js'
  *
  * @typedef {object} BuildOpts
  * @property {string} [ns]  Namespace prefix for emitted schema ids. Defaults to `'cero'`.
- * @property {string | import('../extensions/index.js').Extension[]} [extensions]  The extensions to fold in. A module specifier, relative to `specDir`, is imported here for its `extensions` export and written into the spec, so every process runs the same list. A list is folded in only, and `cero()` then needs it in its options. The bundled two by default, `[]` for none.
+ * @property {string | import('../extensions/index.js').Extension[]} [extensions] A module exporting `extensions`, resolved from `specDir`, or an array to also pass at runtime. Defaults to the bundled extensions. Use [] to disable them.
  */
 
 /**
@@ -39,40 +37,17 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
     throw CeroError.REQUIRED('schema')
   }
-  const from = str(extensions)
+  const from = typeof extensions === 'string' ? extensions : null
   const exts = extensionsOf(null, from ? await load(from, specDir) : extensions)
 
-  // t.extend entries by internal type: the app schema first, then each extension at its scope
   const extend = {}
   const defs = {}
-  const fold = (entries, target, fromExt) => {
-    for (const [k, v] of Object.entries(entries)) {
-      if (v && v.kind === 'extend') {
-        if (v.later) throw CeroError.INVALID(`'${k}' extends a builtin: ${LATER_HINT}`)
-        const type = internal.DEFS.main[k]?.type
-        if (!type) throw CeroError.INVALID(`'${k}' is not an extendable builtin`)
-        for (const field of Object.keys(v.fields)) {
-          if (field === 'memberId' || column({ verb: type }, field) !== field) {
-            throw CeroError.INVALID(written(field, k))
-          }
-        }
-        // app schema wins on field conflicts, extensions only add new fields
-        extend[type] = fromExt ? { ...v.fields, ...extend[type] } : { ...extend[type], ...v.fields }
-      } else if (fromExt && isPlainHandle(v)) {
-        fold(v, (target[k] = { ...target[k] }), true) // into the handle type, the app's refs kept
-      } else if (!fromExt || !(k in target)) {
-        target[k] = v // app schema wins over an extension's default
-      }
-    }
-  }
-  fold(schema, defs, false)
+  fold(schema, defs, extend)
   for (const ext of exts) {
-    // a schema that is a function reaches the handle types the app has
     const types = Object.keys(defs).filter((k) => k !== 'local' && isPlainHandle(defs[k]))
-    const schema = typeof ext.schema === 'function' ? ext.schema(types) : ext.schema
-    if (schema) fold(schema, defs, true)
+    const entries = typeof ext.schema === 'function' ? ext.schema(types) : ext.schema
+    if (entries) fold(entries, defs, extend, bundled.includes(ext))
   }
-  fold(TASKS, defs, true)
 
   const { local: own, ...root } = defs
   const handles = {}
@@ -100,47 +75,27 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
     }
 
     const dirs = ['main', ...Object.keys(handles).map((n) => join('handles', n))]
-    const { version, start, target, dated } = await contract(next, specDir, dirs, compiled, extend)
+    const { version, start, target, dated, shape } = await contract(next, dirs, compiled, extend)
     // what a write means to Cero: a view applied under older rules applies its log again
     const rules = internal.contract.version
     const app = { version, rules, start, target }
-    const meta = {
-      ...main.meta,
-      ...app,
-      ...dated[0],
-      local: local.meta,
-      handles: Object.fromEntries(
-        Object.entries(handles).map(([n, h], i) => [
-          n,
-          { ...h.meta, type: n, ...app, ...dated[i + 1] }
-        ])
-      )
+    const meta = { ...main.meta, ...app, ...dated[0], local: local.meta, handles: {} }
+    for (const [i, type] of Object.keys(handles).entries()) {
+      meta.handles[type] = { ...handles[type].meta, type, ...app, ...dated[i + 1] }
     }
 
-    await fs.writeFile(
-      join(next, 'index.js'),
-      wireModule(meta, Object.keys(handles), from, extensions),
-      'utf-8'
-    )
+    const rpc = [internal.types('rpc'), internal.commands(ns)]
+    meta.signature = digest([shape, local.types, rpc, meta])
+    await fs.writeFile(join(next, 'client.js'), clientModule(meta))
+    await fs.writeFile(join(next, 'worker.js'), workerModule)
+    const entry = wireModule(meta, Object.keys(handles), from, extensions)
+    await fs.writeFile(join(next, 'index.js'), entry)
   } catch (err) {
     await fs.rm(next, { recursive: true, force: true })
     throw err
   }
   await fs.rm(specDir, { recursive: true, force: true })
   await fs.rename(next, specDir)
-}
-
-const str = (v) => (typeof v === 'string' ? v : null)
-
-// what this device has still to finish: folded in last, as an extension's table, so no other is renumbered
-const TASKS = {
-  local: {
-    'pending-tasks': t.collection({
-      op: t.required(t.string),
-      scope: t.required(t.string),
-      args: t.bytes
-    })
-  }
 }
 
 async function load(specifier, specDir) {
@@ -152,6 +107,47 @@ async function load(specifier, specDir) {
     throw CeroError.INVALID(`'${specifier}' must export an extensions array`)
   }
   return extensions
+}
+
+const FILE_FIELDS = ['data', 'type', 'size', 'url']
+
+function fold(entries, target, extend, defaults = false) {
+  for (const [name, ref] of Object.entries(entries)) {
+    const held = target[name]
+    if (ref?.kind === 'extend') {
+      if (ref.later) throw CeroError.INVALID(`'${name}' extends a builtin: ${LATER_HINT}`)
+      const type = internal.DEFS.main[name]?.type
+      if (!type) throw CeroError.INVALID(`'${name}' is not an extendable builtin`)
+      for (const field of Object.keys(ref.fields)) {
+        const file = type === 'file' && FILE_FIELDS.includes(field)
+        if (file || field === 'memberId') {
+          throw CeroError.INVALID(written(field, name))
+        }
+      }
+      // Keep the field order the builder assigned to extensions in existing stores.
+      extend[type] = { ...ref.fields, ...combine(name, extend[type], ref.fields, defaults) }
+    } else if (!held) {
+      target[name] = ref
+    } else if (isPlainHandle(ref)) {
+      if (!isPlainHandle(held)) throw CeroError.INVALID('conflicting ref ' + name)
+      fold(ref, (target[name] = { ...held }), extend, defaults)
+    } else if (!defaults) {
+      if (held.kind !== ref.kind) throw CeroError.INVALID('conflicting ref ' + name)
+      target[name] = { ...held, fields: combine(name, held.fields, ref.fields) }
+    }
+  }
+}
+
+function combine(name, held = {}, fields, defaults) {
+  const out = { ...held }
+  for (const [key, field] of Object.entries(fields)) {
+    const was = held[key]
+    if (!was) out[key] = field
+    else if (!defaults && ['prim', 'array', 'required', 'later'].some((k) => was[k] !== field[k])) {
+      throw CeroError.INVALID(`conflicting field ${name}.${key}`)
+    }
+  }
+  return out
 }
 
 function isPlainHandle(v) {
@@ -224,14 +220,10 @@ function register(name, node, ctx) {
   if (!collection && kind !== 'single' && kind !== 'action') return
   const fields = internal.fields(node.fields)
   if (collection) {
-    const field = internal.BASE.find((f) => f.name in node.fields)
+    const field = [...internal.BASE, ...internal.ACTORS].find((f) => f.name in node.fields)
     if (field) throw CeroError.INVALID(written(field.name, name))
-    for (const key of ['createdBy', 'updatedBy']) {
-      if (key in node.fields) throw CeroError.INVALID(written(key, name))
-    }
+    if (authored) fields.unshift(...internal.ACTORS)
     fields.unshift(...internal.BASE)
-    // Append after app fields so old operations keep the same binary layout.
-    if (authored) fields.push({ name: 'createdBy', type: 'string', required: false })
   } else if (kind === 'single' && 'memberId' in node.fields) {
     throw CeroError.INVALID(written('memberId', name))
   }
@@ -245,9 +237,11 @@ function register(name, node, ctx) {
   }
 
   internal.declare(ref, node.fields)
-  if (collection) ref.authored = authored
-  if (node.view) ref.view = node.view
-  if (collection && node.own) ref.own = true
+  if (collection) {
+    ref.fields = fields.map((field) => field.name)
+    ref.authored = authored
+    if (node.own) ref.own = true
+  }
   if (node.push) ref.push = true
   ctx.collections.push({ name, schema: fqn, key: collection ? ['id'] : [] })
   if (collection) ctx.dispatches.push({ name: `add-${name}`, requestType: fqn })
@@ -266,13 +260,10 @@ function register(name, node, ctx) {
   }
 }
 
-// one contract for the app, kept in contract.json: it rises once per build that changes what is
-// stored, at the root or in any handle type, or what a write means to Cero, never for RPC alone.
-// A spec without one starts from its builders' versions, so a shipped app's number never goes down.
-// Its history keeps what each builder was at for every contract, which dates each field, ref and route
-async function contract(specDir, prior, dirs, compiled, extend) {
+// Only stored data and write rules change the app's contract. RPC has its own signature.
+async function contract(specDir, dirs, compiled, extend) {
   const file = join(specDir, 'contract.json')
-  const kept = await fs.readFile(file, 'utf-8').then(JSON.parse, () => null)
+  const kept = existsSync(file) ? JSON.parse(await fs.readFile(file, 'utf-8')) : null
   // apply reads own from the reader's spec, so a collection keeps the one it shipped with
   const own = { ...kept?.own }
   dirs.forEach((dir, i) => {
@@ -288,14 +279,12 @@ async function contract(specDir, prior, dirs, compiled, extend) {
     own[dir] = { ...was, ...now }
   })
   const shapes = await Promise.all(dirs.map((dir) => shapeOf(join(specDir, dir))))
-  const shape = hash(shapes)
-  const version = kept
-    ? kept.version + (kept.shape === shape ? 0 : 1)
-    : Math.max(...shapes.flatMap((s) => s.versions))
-
+  const shape = digest([internal.contract.version, ...shapes.map((s) => s.stored)])
+  const version = kept ? kept.version + Number(kept.shape !== shape) : 1
   const rules = internal.contract.version
-  const start = kept?.history ? kept.start : (kept?.version ?? version)
-  const { floor, history } = await past(kept, prior, dirs, version, start)
+  const start = 1
+  const floor = kept?.rules === rules ? kept.floor : version
+  const history = kept?.history ?? {}
   history[version] = Object.fromEntries(dirs.map((dir, i) => [dir, shapes[i].builders]))
 
   const contracts = Object.keys(history).map(Number)
@@ -336,29 +325,11 @@ async function contract(specDir, prior, dirs, compiled, extend) {
     file,
     JSON.stringify({ version, shape, own, rules, start, floor, target, history }, null, 2) + '\n'
   )
-  return { version, start, target, dated }
+  return { version, start, target, dated, shape }
 }
 
-function hash(shapes) {
-  const json = JSON.stringify([internal.contract.version, ...shapes.map((s) => s.stored)])
-  return b4a.toString(crypto.hash(b4a.from(json)), 'hex')
-}
-
-// a spec with no history starts one at its contract, from the builders its own spec was at. It
-// kept no rules: hashed under today's, its spec gives the shape it kept only when Cero's rules did
-// not change since
-async function past(kept, prior, dirs, version, start) {
-  if (kept?.history) {
-    const floor = kept.rules === internal.contract.version ? kept.floor : version
-    return { floor, history: { ...kept.history } }
-  }
-  const had = dirs.filter((dir) => existsSync(join(prior, dir)))
-  const shapes = await Promise.all(had.map((dir) => shapeOf(join(prior, dir))))
-  const floor = !kept || hash(shapes) === kept.shape ? start : version
-  return {
-    floor,
-    history: { [start]: Object.fromEntries(had.map((d, i) => [d, shapes[i].builders])) }
-  }
+function digest(value) {
+  return b4a.toHex(crypto.hash(b4a.from(JSON.stringify(value))))
 }
 
 function routeOf({ kind, path, verb }, ns) {
@@ -438,7 +409,6 @@ async function shapeOf(dir) {
   schema.schema = schema.schema.filter((type) => named.has(`@${type.namespace}/${type.name}`))
   return {
     stored: [schema, collections, routes],
-    versions: [types || 1, db || 1, dispatch || 1],
     builders: [types || 1, dispatch || 1]
   }
 }
@@ -448,9 +418,8 @@ function emit(dir, { ns, scope, types, collections, dispatches, indexes }, { rpc
   const dbDir = join(dir, 'db')
   const main = scope === 'main'
   const tables = [...internal.collections(ns, scope), ...collections]
-  const added = main ? internal.added(ns) : []
-  const routes = main ? [...internal.dispatches(ns), ...dispatches, ...internal.appended(ns)] : []
-  const stored = new Set([...tables, ...added].map((table) => table.schema))
+  const routes = main ? [...internal.dispatches(ns), ...dispatches] : []
+  const stored = new Set(tables.map((table) => table.schema))
   for (const route of routes) stored.add(route.requestType)
 
   const s = Hyperschema.from(schemaDir)
@@ -465,9 +434,7 @@ function emit(dir, { ns, scope, types, collections, dispatches, indexes }, { rpc
   const dns = db.namespace(ns)
   for (const desc of tables) dns.collections.register(desc)
   for (const desc of indexes) dns.indexes.register(desc)
-  // Indexes are numbered by position. Keep the app's indexes before later additions.
-  if (main) for (const desc of internal.indexes(ns, scope)) dns.indexes.register(desc)
-  for (const desc of added) dns.collections.register(desc)
+  for (const desc of internal.indexes(ns, scope)) dns.indexes.register(desc)
   HyperdbBuilder.toDisk(db, dbDir, { esm: true })
   if (!main) return
 
@@ -566,9 +533,45 @@ function handleEntries(names, kinds) {
 // the spec carries the list cero() runs, so every process runs the same one; a list of objects
 // given to build cannot be written, so cero() asks for it
 function named(from, list) {
-  if (from) return `import { extensions } from '${from}'`
+  if (from) return `import { extensions } from ${JSON.stringify(from)}`
   if (!list) return "import { bundled as extensions } from '@cero-base/cero/extensions'"
   return `const extensions = ${list.length === 0 ? '[]' : 'null'}`
+}
+
+const workerModule = `// autogenerated by cero/build
+import * as worker from '@cero-base/cero/server'
+import { spec } from './index.js'
+export { LOGS, STATUS, SETUP } from '@cero-base/cero'
+
+export function serve(ipc, opts) {
+  return worker.serve(ipc, spec, opts)
+}
+`
+
+function clientModule(meta) {
+  const refs = ({ refs }) =>
+    Object.fromEntries(
+      Object.entries(refs).map(([name, { kind, internal }]) => [name, { kind, internal }])
+    )
+  const handles = Object.fromEntries(
+    Object.entries(meta.handles).map(([name, handle]) => [name, { refs: refs(handle) }])
+  )
+  const lite = {
+    signature: meta.signature,
+    refs: refs(meta),
+    local: { refs: refs(meta.local) },
+    handles
+  }
+  return `// autogenerated by cero/build
+import * as client from '@cero-base/cero/client'
+import rpc from './main/rpc/index.js'
+import * as schema from './main/rpc/messages.js'
+export { LOGS, STATUS, SETUP } from '@cero-base/cero/client'
+
+const spec = { rpc, schema, meta: ${JSON.stringify(lite)} }
+const launch = (ipc, opts) => client.cero(ipc, spec, opts)
+export const cero = Object.assign(launch, client.cero, { peek: (ipc) => client.cero.peek(ipc, spec) })
+`
 }
 
 function wireModule(meta, names, from, list) {

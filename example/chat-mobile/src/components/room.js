@@ -1,7 +1,8 @@
+import { errorMessage } from 'chat-backend/errors'
 import { useState, useEffect, useRef } from 'react'
 import { View, Text, ScrollView, Alert } from 'react-native'
 import { mediaDevices } from 'react-native-webrtc'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero, useRoom } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { Button, Input } from './ui'
@@ -109,7 +110,7 @@ export function Room({ join, onClose }) {
 
   const names = Object.fromEntries(members.map((m) => [m.id, m.name]))
   useEffect(() => {
-    if (join) dial().catch((err) => toast.show(err.message))
+    if (join) dial().catch((err) => toast.show(errorMessage(err)))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const dial = async () => {
@@ -127,11 +128,11 @@ export function Room({ join, onClose }) {
   }
 
   const canRemove = status.role === 'owner' || status.role === 'admin'
-  const remove = (id) => cero.del(room.members, id).catch((err) => toast.show(err.message))
+  const remove = (id) => cero.del(room.members, id).catch((err) => toast.show(errorMessage(err)))
   const rename = (name) =>
     cero.set(room.profile, { name }).then(
       () => setNaming(false),
-      (err) => toast.show(err.message)
+      (err) => toast.show(errorMessage(err))
     )
 
   return (
@@ -165,7 +166,7 @@ export function Room({ join, onClose }) {
         {status.writable && !call && (
           <Button
             title='Call'
-            onPress={() => dial().catch((err) => toast.show(err.message))}
+            onPress={() => dial().catch((err) => toast.show(errorMessage(err)))}
             variant='ghost'
           />
         )}
@@ -219,7 +220,7 @@ export function Room({ join, onClose }) {
           line={call.line}
           camera={call.camera}
           names={names}
-          onEnd={() => cero.calls.leave(call.line).catch((err) => toast.show(err.message))}
+          onEnd={() => cero.calls.leave(call.line).catch((err) => toast.show(errorMessage(err)))}
         />
       )}
 
