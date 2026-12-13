@@ -54,8 +54,9 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
 - Use numeric `status` values and `STATUS` for handles, join requests, calls and call peers.
   Query one status or a list. `STATUS.CONNECTING` is zero. App rows opt in with `status: t.uint`.
   One distinct status uses the same index, order and totals whether passed alone or in
-  a list. Multiple statuses filter before pagination. Watches ignore edits outside the
-  selected statuses. Both reads and watches omit `undefined` options, including over IPC.
+  a list. Indexed queries group consecutive statuses and skip gaps in up to eight reads.
+  Results keep insertion order across groups and filter before pagination. Watches ignore
+  edits outside the selected statuses. Reads and watches omit `undefined` options, including over IPC.
   `me.status` and `room.status` still report the device's current capabilities.
 - Shared app collections store `createdBy` and `updatedBy` from the authenticated writer.
   Creation time, creator and index survive edits and overwrites. Local collections omit the
