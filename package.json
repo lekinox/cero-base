@@ -51,6 +51,9 @@
     "turbo": "^2.11.14"
   },
   "overrides": {
-    "react": "19.3.1"
+    "react": "19.3.1",
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.13"
+    }
   }
 }

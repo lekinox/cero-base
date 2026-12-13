@@ -414,9 +414,8 @@ export class Network extends ReadyResource {
   peering() {
     if (this.closing || this.closed || this._peeringClosed) throw CeroError.CLOSED('Network')
     this._blindPeering ??= new BlindPeering(this._dht, this.store, {
-      blindPeers: this.mirrors.map((key) => ({ key })),
       wakeup: this.wakeup,
-      pick: 2
+      skipConnectionMetadata: true
     })
     return this._blindPeering
   }
@@ -551,6 +550,20 @@ export class Network extends ReadyResource {
   }
 
   /**
+   * A room and its push notifications must go to the same two mirrors.
+   * @param {Uint8Array} key
+   * @returns {Uint8Array[]}
+   */
+  mirrorsFor(key) {
+    if (this.mirrors.length <= 2) return this.mirrors.slice()
+    return BlindPeering.pick(
+      key,
+      this.mirrors.map((key) => ({ key })),
+      2
+    )
+  }
+
+  /**
    * Keep a core or an autobee on the mirrors, so it stays reachable while its writers are
    * offline. It rides the connections already, from the store; a mirror drops it once it closes.
    *
@@ -559,15 +572,18 @@ export class Network extends ReadyResource {
    */
   attach(core) {
     if (!core) throw CeroError.REQUIRED('core')
-    if (!this._blindPeering) return
-    if (!Autobee.isAutobee(core)) return this._blindPeering.addCoreBackground(core)
+    const peering = this._blindPeering
+    if (!peering || !this.mirrors.length) return
     core.ready().then(() => {
-      const peering = this._blindPeering
-      if (!peering || core.closing) return
-      peering.addAutobaseBackground(core)
-      peering.addCoreBackground(core.bootstrap, { referrer: core.key })
-      const views = core.views().map((v) => this.store.get({ key: v.key }))
-      for (const view of views) peering.addCoreBackground(view, { referrer: core.key })
+      if (peering.closing || core.closing) return
+      const mirrors = this.mirrorsFor(core.key)
+      if (!Autobee.isAutobee(core)) return peering.addCoreBackground(core, mirrors)
+      peering.addAutobeeBackground(core, mirrors)
+      // A new room has no trusted head yet. Keep its bootstrap and local views reachable.
+      const opts = { referrer: core.key }
+      peering.addCoreBackground(core.bootstrap, mirrors, opts)
+      const views = core.views().map(({ key }) => this.store.get({ key }))
+      for (const view of views) peering.addCoreBackground(view, mirrors, opts)
       core.once('close', () => {
         for (const view of views) view.close().catch(safetyCatch)
       })

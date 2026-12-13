@@ -16,7 +16,7 @@ const folders = (parent) =>
     .map((name) => join(parent, name))
     .filter((dir) => existsSync(join(root, dir, 'package.json')))
 
-const dirs = ['.', ...folders('packages'), ...folders('services'), ...folders('example')]
+const dirs = ['.', ...folders('packages'), ...folders('services'), 'e2e', ...folders('example')]
 const local = new Set(dirs.map((dir) => read(join(root, dir, 'package.json')).name))
 
 // the copy a folder resolves: its own node_modules, else the root's

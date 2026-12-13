@@ -596,10 +596,9 @@ export class Database extends ReadyResource {
       const index = core.length - 1
       if (index === this._pushed) return
       try {
-        await this.network.peering().sendNotification(core, {
+        await this.network.peering().sendNotification(core, this.network.mirrorsFor(this.key), {
           roomKey: this.key,
           index,
-          target: this.key,
           extra: b4a.from(this._pendingPush ?? name)
         })
         this._pushed = index

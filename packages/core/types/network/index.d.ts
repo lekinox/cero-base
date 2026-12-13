@@ -355,6 +355,12 @@ export declare class Network extends ReadyResource {
      */
     replicates(store: import('corestore')): boolean;
     /**
+     * A room and its push notifications must go to the same two mirrors.
+     * @param {Uint8Array} key
+     * @returns {Uint8Array[]}
+     */
+    mirrorsFor(key: Uint8Array): Uint8Array[];
+    /**
      * Keep a core or an autobee on the mirrors, so it stays reachable while its writers are
      * offline. It rides the connections already, from the store; a mirror drops it once it closes.
      *

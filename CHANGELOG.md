@@ -84,6 +84,15 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
 - `send` and `receive` accept a room or the root identity. Both use the same device mailbox
   and sender identity. The extensions entry exports `HookContext`, `Context`, `Ref`, `Row`,
   `SingleResult`, `ListResult` and `Line` for TypeScript.
+- Cero and Core use Hypercore 11.42.0, Hypercore Storage 3.5.0 and updated Bare
+  filesystem and crypto modules. Core uses Hyperbee2 2.22.1 and Autobee 2.16.2.
+- Core uses `blind-peering` 3 to track an Autobee and its writers. The bootstrap and
+  local views are mirrored from the first write, even before the room has a trusted
+  head. Room pushes use the same two closest mirrors as replication. Mail still uses
+  every specified mirror. Connections omit optional OS and client version information.
+- The desktop and mobile examples declare `events` directly. The desktop build no longer
+  installs the Node polyfill plugin. The mobile example uses Expo 58.1.3 with its matching
+  React Native version. The workspace pins a patched `minimatch` for Expo fingerprinting.
 - Core rejects fast-forward views applied under a different build or set of rules before
   adopting them. This avoids replaying the same history each time a room reopens.
   Status reads wait for a rebuild to finish.
