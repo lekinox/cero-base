@@ -7,7 +7,7 @@ import * as verbs from '../../src/operators/index.js'
 import { makeTestnet, spec, waitFor } from '../utils.js'
 
 const { connect, put, get, set, del, watch, open, close, invite, phrase, restore, link } = client
-const { accept, leave, suspend, resume, isRemoved } = client
+const { accept, leave, suspend, resume } = client
 const { send } = client.cero
 import { cero, peek, address } from '../../src/index.js'
 
@@ -398,7 +398,7 @@ test('from the UI: someone asks to join and is let in, and what you read is what
   await real.close(bob)
 })
 
-test('from the UI: one removed and one who left are out; a member, a stranger and one let in again are not', async (t) => {
+test('from the UI: one read by id says where she stands: joined, removed and by whom, left, joined again', async (t) => {
   const { me, testnet } = await served(t)
   const opts = { bootstrap: testnet.bootstrap }
   const room = await open(me.team, { name: 'Builders' })
@@ -407,20 +407,22 @@ test('from the UI: one removed and one who left are out; a member, a stranger an
   await real.open(bob.team, { invite: await invite(room) })
   const hers = await real.open(carol.team, { invite: await invite(room) })
   const [b, c] = [bob.identity.id, carol.identity.id]
+  const state = async (id) => (await get(room.members, id)).data?.state ?? null
   await waitFor(async () => (await get(room.members)).data.length === 3)
-  t.alike(
-    [await isRemoved(room, b), await isRemoved(room, 'nobody')],
-    [false, false],
-    'a member, a stranger'
-  )
+  t.alike([await state(b), await state('nobody')], ['joined', null], 'a member, a stranger')
 
+  const owner = (await get(room.members, { role: 'owner' })).data[0].id
   await del(room.members, b)
-  t.is(await isRemoved(room, b), true, 'one taken out')
+  t.alike(
+    (await get(room.members, b)).data,
+    { id: b, state: 'removed', by: owner },
+    'one taken out, and by whom'
+  )
   await real.leave(hers)
-  await waitFor(async () => isRemoved(room, c))
+  await waitFor(async () => (await state(c)) === 'left')
   t.pass('one who left')
   await real.open(bob.team, { invite: await invite(room) })
-  await waitFor(async () => !(await isRemoved(room, b)))
+  await waitFor(async () => (await state(b)) === 'joined')
   t.pass('one let in again')
   await real.close(carol)
   await real.close(bob)

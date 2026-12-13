@@ -58,12 +58,12 @@ test('rejoin: re-admission after removal while the room is still open', async (t
   await put(clinic.messages, { text: 'pre' })
 
   // owner removes b, once the room holds him; the room rotates its key by itself
-  await waitUntil(async () => (await get(clinic.members, b.identity.id)).data)
+  await waitUntil(async () => (await get(clinic.members, b.identity.id)).data?.state === 'joined')
   await del(clinic.members, b.identity.id)
   await waitUntil(async () => (await get(clinic.status)).data.epoch === 1 || null)
   await waitUntil(async () => {
     const { data } = await get(clinic.members, b.identity.id)
-    return data ? null : true
+    return data?.state === 'joined' ? null : true
   })
 
   // b's handle is STILL OPEN locally (the app keeps the expo mounted) and now
@@ -87,7 +87,9 @@ test('rejoin: a member let back in after a rotation reopens the room and reads i
   await del(clinic.members, b.identity.id)
   await cero.rotate(clinic)
   await put(clinic.messages, { text: 'while out' })
-  await waitUntil(async () => ((await get(joined.members, b.identity.id)).data ? null : true))
+  await waitUntil(async () =>
+    (await get(joined.members, b.identity.id)).data?.state === 'joined' ? null : true
+  )
   await joined.close()
 
   const back = await open(b.me.team, await cero.invite(clinic))
@@ -158,11 +160,15 @@ test('rejoin: after leave() then re-join with a fresh invite', async (t) => {
   const joined = await open(b.me.team, await cero.invite(clinic))
   await waitForConnection(a.net)
 
-  await waitUntil(async () => (await get(clinic.members, b.me.identity.id)).data)
+  await waitUntil(
+    async () => (await get(clinic.members, b.me.identity.id)).data?.state === 'joined'
+  )
   // the app's self-kick does exactly this: forget the room locally
   await cero.leave(joined)
   // a code minted once the room holds her leaving lets her straight back in
-  await waitUntil(async () => !(await get(clinic.members, b.me.identity.id)).data)
+  await waitUntil(
+    async () => (await get(clinic.members, b.me.identity.id)).data?.state !== 'joined'
+  )
 
   const back = await open(b.me.team, await cero.invite(clinic))
   t.teardown(() => back.close().catch(() => {}))
@@ -176,14 +182,18 @@ async function leaver(t, testnet, clinic, code) {
   const b = await openHandle(t, { testnet })
   await b.me.database.bootstrap({ name: 'peer-root' })
   const joined = await open(b.me.team, code)
-  await waitUntil(async () => (await get(clinic.members, b.me.identity.id)).data)
+  await waitUntil(
+    async () => (await get(clinic.members, b.me.identity.id)).data?.state === 'joined'
+  )
   return { b, joined }
 }
 
 async function left(t, testnet, clinic, code) {
   const { b, joined } = await leaver(t, testnet, clinic, code)
   await cero.leave(joined)
-  await waitUntil(async () => !(await get(clinic.members, b.me.identity.id)).data)
+  await waitUntil(
+    async () => (await get(clinic.members, b.me.identity.id)).data?.state !== 'joined'
+  )
   return b
 }
 
@@ -203,7 +213,9 @@ test('rejoin: she leaves; a code minted before brings her back once a member acc
   await cero.accept(clinic, request)
   const room2 = await back
   t.teardown(() => room2.close().catch(() => {}))
-  await waitUntil(async () => (await get(clinic.members, b.me.identity.id)).data)
+  await waitUntil(
+    async () => (await get(clinic.members, b.me.identity.id)).data?.state === 'joined'
+  )
   t.pass('back in')
 })
 
@@ -234,7 +246,9 @@ test('rejoin: taken out by the owner, a code minted before is still turned away'
   const { b, joined } = await leaver(t, testnet, clinic, await cero.invite(clinic))
   await del(clinic.members, b.me.identity.id)
   // her device learns it was taken out before she scans the older code
-  await waitUntil(async () => !(await get(joined.members, b.me.identity.id)).data)
+  await waitUntil(
+    async () => (await get(joined.members, b.me.identity.id)).data?.state !== 'joined'
+  )
   const err = await open(b.me.team, spare).catch((e) => e)
   t.is(err?.code, 'DENIED')
   t.is(err?.reason, 'removed')
@@ -267,7 +281,9 @@ test('removed: someone let in again after is a member', async (t) => {
   t.is(await statusIn(clinic.database, b.me.identity.id), 'left')
   const back = await open(b.me.team, await cero.invite(clinic))
   t.teardown(() => back.close().catch(() => {}))
-  await waitUntil(async () => (await get(clinic.members, b.me.identity.id)).data)
+  await waitUntil(
+    async () => (await get(clinic.members, b.me.identity.id)).data?.state === 'joined'
+  )
   t.is(await statusIn(clinic.database, b.me.identity.id), 'member', 'back in')
 })
 

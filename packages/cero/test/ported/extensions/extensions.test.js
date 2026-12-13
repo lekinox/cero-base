@@ -682,7 +682,7 @@ test('extensions: reopening a handle with an unchanged profile writes zero new o
   await room.close()
 
   const again = await open(me.room, { id })
-  await waitUntil(async () => (await get(again.members, me.identity.id)).data)
+  await waitUntil(async () => (await get(again.members, me.identity.id)).data?.state === 'joined')
   t.is(await settled(() => me.database.length), rootLen, 'handle-sync skipped the unchanged row')
   t.is(again.database.length, roomLen, 'profile-sync skipped the unchanged member row')
 })
@@ -698,7 +698,7 @@ test('extensions: reopening a handle with an unchanged file avatar writes zero n
   const id = room.id
   await room.close()
   const again = await open(me.room, { id })
-  await waitUntil(async () => (await get(again.members, me.identity.id)).data)
+  await waitUntil(async () => (await get(again.members, me.identity.id)).data?.state === 'joined')
   t.is(await settled(() => again.database.length), length, 'the avatar was not copied again')
 })
 

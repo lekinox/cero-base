@@ -240,12 +240,13 @@ had let in that has not taken its seat yet ends the same, unless a member accept
 invite for anyone still expected.
 
 ```js
-await cero.isRemoved(room, memberId) // true once removed or left
+await cero.get(room.members, memberId) // { id, state: 'removed', by } once removed
 ```
 
-`cero.isRemoved` says whether someone is out for good, as this device has seen it: removed by
-another member, or left. It is `false` for a member, for someone who never was one, before the news
-reaches this device, and for someone let in again.
+Read by id, a member says where they stand, as this device has seen it: `state` is `'joined'`,
+`'removed'` by another member (`by` says who) or `'left'`. Someone out reads only `{ id, state, by }`,
+someone never in `null`, and someone let in again is `'joined'` once more. To ask whether someone
+is in, check `state`, not the row. A list of `room.members` holds only members.
 
 ## Remove and rotate the key
 

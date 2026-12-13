@@ -40,7 +40,8 @@ class Calls {
   async dial(ctx, { to = null, stream = null, off = muted(stream) } = {}) {
     if (!this.types.has(ctx.type)) throw CeroError.INVALID('no calls in this context')
     for (const id of ids(to) ?? []) {
-      if (!(await get(ctx.members, id)).data) throw CeroError.UNKNOWN('member', id)
+      if ((await get(ctx.members, id)).data?.state !== 'joined')
+        throw CeroError.UNKNOWN('member', id)
     }
     const was = this.lines.get(ctx.id)
     const line = was && (await was.catch(() => null))

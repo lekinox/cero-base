@@ -857,6 +857,11 @@ test("build: memberId is Cero's in a single and in a field added to a builtin", 
   await refused(a, 'member-extend', schema({ handles }), /'memberId'/)
 })
 
+test("build: state is Cero's on members, where a read by id says one stands", async (a) => {
+  const members = t.extend({ state: t.string })
+  await refused(a, 'member-state', schema({ members }), /'state' in 'members'/)
+})
+
 async function contractOf(dir) {
   return JSON.parse(await fs.readFile(join(dir, 'contract.json'), 'utf-8')).version
 }

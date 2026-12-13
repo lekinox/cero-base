@@ -17,7 +17,7 @@ import { create } from '../../src/operators/create.js'
 const operators = { ...verbs, peek, address }
 const { put, set, del, call, get, watch, after, suspend, resume, close, open } = operators
 const { invite, accept, deny, revoke, cancel, leave, inbox, send, before } = operators
-const { phrase, nearby, isRemoved } = operators
+const { phrase, nearby } = operators
 import {
   device,
   makeTestnet,
@@ -35,7 +35,7 @@ const data = ['put', 'set', 'del', 'call', 'get', 'watch', 'tx', 'supports', 'be
 const lifecycle = ['open', 'close', 'suspend', 'resume']
 const tasks = ['link', 'restore', 'leave']
 const others = [
-  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'rotate', 'isRemoved'],
+  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'rotate'],
   ...['activate', 'nearby', 'phrase', 'peek'],
   ...['address', 'send', 'inbox', 'receive']
 ]
@@ -47,7 +47,7 @@ const built = [
   ...lines,
   ...['put', 'set', 'del', 'call', 'get', 'watch'],
   ...['open', 'close', 'suspend', 'resume'],
-  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave', 'isRemoved'],
+  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave'],
   ...['rotate', 'activate', 'nearby', 'phrase', 'link', 'restore', 'peek'],
   ...['address', 'send', 'inbox', 'receive'],
   ...['tx', 'before', 'after', 'supports']
@@ -728,7 +728,7 @@ test('leave: Bob leaves the room, Alice no longer has him, and it is on his list
   await t.exception(open(bob.team, { id: room.id }), /UNKNOWN/, 'and it opens no more')
 
   await close(bob)
-  await waitFor(async () => !(await get(room.members, bob.identity.id)).data)
+  await waitFor(async () => (await get(room.members, bob.identity.id)).data?.state === 'left')
   t.pass('out of its members, though his app closed right after')
   await close(alice)
 })
@@ -755,7 +755,7 @@ test('leave: its task is saved before anything of it is written, so a kill in be
 test('rejoin: after a leave, a fresh invite lets you in again, listed and writing', async (t) => {
   const { alice, bob, room, theirs } = await joined(t)
   await leave(theirs)
-  await waitFor(async () => !(await get(room.members, bob.identity.id)).data)
+  await waitFor(async () => (await get(room.members, bob.identity.id)).data?.state !== 'joined')
 
   const back = await open(bob.team, { invite: await invite(room) })
   t.is(back.id, room.id, 'in again')
@@ -783,24 +783,31 @@ test('taken out by an owner, your list says removed and it closes; a fresh invit
   await close(alice)
 })
 
-test('isRemoved: one an admin took out and one who left are out; a member, a stranger and one let in again are not', async (t) => {
+test('members: one read by id says where she stands: joined, removed and by whom, left, joined again; null for a stranger', async (t) => {
   const { alice, bob, room, opts } = await joined(t)
   const { me: carol, ctx: hers } = await member(t, room, opts)
-  t.is(await isRemoved(room, bob.identity.id), false, 'a member')
-  t.is(await isRemoved(room, 'nobody'), false, 'one who never was')
+  const state = async (ctx, id) => (await get(ctx.members, id)).data?.state ?? null
+  t.is(await state(room, bob.identity.id), 'joined', 'a member')
+  t.is(await state(room, 'nobody'), null, 'one who never was')
 
+  const seen = []
+  const watched = watch(room.members, bob.identity.id)
+  watched.on('data', ({ data }) => seen.push(data?.state))
   await set(room.members, { id: carol.identity.id, role: 'admin' })
   await waitFor(async () => (await get(hers.members, carol.identity.id)).data.role === 'admin')
   await del(hers.members, bob.identity.id)
-  t.is(await isRemoved(hers, bob.identity.id), true, 'taken out by an admin')
-  await waitFor(async () => isRemoved(room, bob.identity.id))
-  t.pass('and so on the device of another, once it reached it')
+  const removed = { id: bob.identity.id, state: 'removed', by: carol.identity.id }
+  t.alike((await get(hers.members, bob.identity.id)).data, removed, 'removed, and by whom')
+  await waitFor(async () => (await state(room, bob.identity.id)) === 'removed')
+  await waitFor(() => seen.at(-1) === 'removed')
+  t.is(seen[0], 'joined', 'and so on the device of another, watched')
+  watched.destroy()
   await leave(hers)
-  await waitFor(async () => isRemoved(room, carol.identity.id))
+  await waitFor(async () => (await state(room, carol.identity.id)) === 'left')
   t.pass('one who left')
 
   await open(bob.team, { invite: await invite(room) })
-  await waitFor(async () => !(await isRemoved(room, bob.identity.id)))
+  await waitFor(async () => (await state(room, bob.identity.id)) === 'joined')
   t.pass('let in again, a member')
   await close(carol)
   await close(bob)
@@ -1261,7 +1268,7 @@ test('a leave cut by a kill finishes at the next launch, on the room found again
   const again = await cero(dir, spec, opts)
   await waitFor(async () => !(await get(again.handles, room.id)).data)
   t.pass('gone from his list')
-  await waitFor(async () => !(await get(room.members, again.identity.id)).data)
+  await waitFor(async () => (await get(room.members, again.identity.id)).data?.state !== 'joined')
   t.pass('and Alice no longer has him')
   await again.device.tasks.flush()
   t.is(again.shared._contexts.size, 0, 'the room it opened to finish it is let go')

@@ -200,7 +200,7 @@ class Members extends Pairing {
 }
 
 async function promised(ctx, id) {
-  if ((await get(ctx.members, id)).data) return true
+  if ((await get(ctx.members, id)).data?.state === 'joined') return true
   const identity = hid.decode(id)
   const { data: requests } = await get(ctx.requests)
   return requests.some((row) => row.promised && b4a.equals(row.identity, identity))

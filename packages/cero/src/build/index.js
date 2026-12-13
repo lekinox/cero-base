@@ -51,6 +51,7 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
         const type = internal.DEFS.main[k]?.type
         if (!type) throw CeroError.INVALID(`'${k}' is not an extendable builtin`)
         if ('memberId' in v.fields) throw CeroError.INVALID(written('memberId', k))
+        if (k === 'members' && 'state' in v.fields) throw CeroError.INVALID(written('state', k))
         // app schema wins on field conflicts, extensions only add new fields
         extend[type] = fromExt ? { ...v.fields, ...extend[type] } : { ...extend[type], ...v.fields }
       } else if (fromExt && isPlainHandle(v)) {
