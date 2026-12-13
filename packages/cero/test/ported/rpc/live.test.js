@@ -7,7 +7,7 @@ import { encodeId } from '@cero-base/core/blobs/codec'
 
 import { put, set, get, del, open, watch, close } from '../../../src/index.js'
 import { serve } from '../../../src/rpc/server.js'
-import { connect } from '../../../src/rpc/client.js'
+import * as ui from '../../../src/rpc/client.js'
 import { CLIENT } from '../../../src/lib/constants.js'
 import { changedPart } from '../../../src/lib/changes.js'
 import { spec } from '../fixtures/spec/index.js'
@@ -40,7 +40,7 @@ async function openPair(t) {
     storage: await t.tmp(),
     bootstrap: testnet.bootstrap
   })
-  const client = await connect(clientStream, spec)
+  const client = await ui.cero(clientStream, spec)
   t.teardown(
     async () => {
       await close(client).catch(() => {})

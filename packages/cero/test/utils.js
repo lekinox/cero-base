@@ -55,17 +55,6 @@ async function second(me, dir, opts) {
   return opening
 }
 
-function unbuilt(operators) {
-  return Object.keys(operators).filter((name) => {
-    try {
-      operators[name]()?.catch?.(() => {})
-      return false
-    } catch (err) {
-      return err.code === 'UNSUPPORTED'
-    }
-  })
-}
-
 // the first rows a watch hands, then it stops
 async function first(stream) {
   const [{ data }] = await new Promise((resolve) => stream.once('data', (...args) => resolve(args)))
@@ -73,16 +62,4 @@ async function first(stream) {
   return data
 }
 
-export {
-  first,
-  makeTestnet,
-  admit,
-  randomTopic,
-  waitFor,
-  spec,
-  device,
-  unbuilt,
-  joined,
-  member,
-  second
-}
+export { first, makeTestnet, admit, randomTopic, waitFor, spec, device, joined, member, second }

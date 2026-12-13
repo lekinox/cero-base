@@ -12,4 +12,4 @@ export type Context = import('../lib/types.js').Context;
  * @param {(tx: Context) => Promise<T>} fn
  * @returns {Promise<T>}
  */
-export declare function tx<T>(ctx: Context, fn: (tx: Context) => Promise<T>): Promise<T>;
+export declare function transact<T>(ctx: Context, fn: (tx: Context) => Promise<T>): Promise<T>;

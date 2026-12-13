@@ -16,6 +16,7 @@
  * @property {boolean} closed
  *
  * @typedef {ContextMembers & Record<string, Ref>} Context  You (`me`) or an open handle, with its refs (`me.profile`, `room.messages`).
+ * @typedef {Context & Required<Pick<ContextMembers, 'device' | 'local'>>} Root  The identity on this device.
  * @typedef {Context} Handle  A context, under the name it had before.
  *
  * @typedef {import('@cero-base/core/database').Row} Row

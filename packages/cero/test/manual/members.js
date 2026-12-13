@@ -139,7 +139,7 @@ async function sync(dir, opts, invite) {
   const before = rss()
   const start = now()
   const me = await cero(dir, spec, opts)
-  const room = await cero.open(me.team, invite)
+  const room = await cero.open(me.team, { invite })
   await message(room, (text) => text === 'latest')
   const result = { sync: now() - start, rss: rss() - before, cores: cores(me) }
   // the next write is timed once the join has settled here: its request goes once the admin saw the keys read

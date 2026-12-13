@@ -77,16 +77,16 @@ test('replicate: three-peer public scope converges (A invites B + C)', async (t)
   const testnet = await makeTestnet(t)
 
   const a = await ceroOpen(t, { testnet })
-  const team = await open(a.me.team)
+  const team = await open(a.me.team, { name: null })
   await put(team.messages, { text: 'from-a' })
 
   const inviteB = await cero.invite(team, { role: 'member' })
   const b = await ceroOpen(t, { testnet })
-  const teamB = await open(b.me.team, inviteB)
+  const teamB = await open(b.me.team, { invite: inviteB })
 
   const inviteC = await cero.invite(team, { role: 'member' })
   const c = await ceroOpen(t, { testnet })
-  const teamC = await open(c.me.team, inviteC)
+  const teamC = await open(c.me.team, { invite: inviteC })
 
   await waitForConnection(a.me.device.network)
   await waitForConnection(b.me.device.network)
@@ -116,18 +116,18 @@ test('replicate: re-joining a room you are in is idempotent', async (t) => {
   const testnet = await makeTestnet(t)
 
   const a = await ceroOpen(t, { testnet })
-  const team = await open(a.me.team)
+  const team = await open(a.me.team, { name: null })
 
   const inviteB = await cero.invite(team, { role: 'member' })
   const b = await ceroOpen(t, { testnet })
-  const teamB = await open(b.me.team, inviteB)
+  const teamB = await open(b.me.team, { invite: inviteB })
   await waitForConnection(a.me.device.network)
   await waitForConnection(b.me.device.network)
   await waitUntil(() => teamB.database.writable)
 
   // join again with a fresh invite for the same room
   const inviteB2 = await cero.invite(team, { role: 'member' })
-  const teamB2 = await open(b.me.team, inviteB2)
+  const teamB2 = await open(b.me.team, { invite: inviteB2 })
 
   t.is(teamB2.id, teamB.id, 'returns the existing room handle')
   t.is((await get(b.me.team)).data.length, 1, 'no duplicate handle for the joiner')
@@ -146,13 +146,13 @@ test('replicate: pre-join writes are visible to joiner after admission', async (
   const testnet = await makeTestnet(t)
 
   const a = await ceroOpen(t, { testnet })
-  const team = await open(a.me.team)
+  const team = await open(a.me.team, { name: null })
 
   for (let i = 0; i < 5; i++) await put(team.messages, { text: `msg-${i}` })
 
   const invite = await cero.invite(team, { role: 'member' })
   const b = await ceroOpen(t, { testnet })
-  const teamB = await open(b.me.team, invite)
+  const teamB = await open(b.me.team, { invite })
 
   await waitForConnection(a.me.device.network)
   await waitForConnection(b.me.device.network)
@@ -237,7 +237,7 @@ test('offline: invite → join → replicate purely over an injected connection'
   await put(team.messages, { text: 'registered-before-join' })
   const invite = await cero.invite(team, { role: 'member' })
 
-  const teamB = await open(b.me.team, invite)
+  const teamB = await open(b.me.team, { invite })
   t.ok(teamB.id, 'late volunteer joined with zero internet')
 
   const seen = await waitUntil(async () => {

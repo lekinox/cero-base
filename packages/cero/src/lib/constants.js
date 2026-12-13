@@ -55,9 +55,9 @@ export const CLIENT = Symbol('cero.client')
 
 export const RPC_VERBS = [
   ...['get', 'put', 'set', 'del', 'call', 'supports'],
-  ...['open', 'close', 'suspend', 'resume', 'activate', 'nearby'],
-  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave', 'rotate'],
-  ...['phrase', 'send', 'receive'],
-  ...['dial', 'end', 'lane', 'signal', 'level']
+  ...['open', 'close', 'suspend', 'resume', 'activate', 'discover'],
+  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave', 'erase', 'rotate'],
+  ...['reveal', 'send', 'verify'],
+  ...['dial', 'decline', 'end', 'lane', 'signal', 'level']
 ]
 export const HANDLE_ENDED = ['left', 'removed', 'denied', 'expired', 'cancelled']

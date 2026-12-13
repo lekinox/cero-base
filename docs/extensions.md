@@ -21,9 +21,11 @@ import { cero, t } from '@cero-base/cero/extensions'
 export const seen = {
   schema: { room: { seen: t.collection({ at: t.int }) } },
   setup: (me) =>
-    cero.after(me.room.messages, ({ op, row, memberId, put }) => {
-      if (op === 'del') return // row is null on a delete
-      return put(me.room.seen, { id: memberId, at: row.updatedAt })
+    cero.hook(me.room.messages, {
+      after: ({ op, row, memberId, put }) => {
+        if (op === 'del') return // row is null on a delete
+        return put(me.room.seen, { id: memberId, at: row.updatedAt })
+      }
     })
 }
 ```
@@ -58,10 +60,10 @@ export const typing = {
 
 ```js
 // extensions.js
-import { profileSync, handleSync } from '@cero-base/cero/extensions'
+import { bundled } from '@cero-base/cero/extensions'
 import { seen } from './seen.js'
 
-export const extensions = [profileSync(), handleSync(), seen]
+export const extensions = [...bundled, seen]
 ```
 
 ```js
@@ -86,10 +88,10 @@ it is `null`.
 
 ## The two that ship
 
-| Extension       | Does                                                                                                                                                                                                                   |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `profileSync()` | Declares `profile: t.single({ name, avatar })` and copies it onto your row in `members` of every handle you are in, on open and on every change; a change reaches the handles closed on this device in the background. |
-| `handleSync()`  | Copies a handle's own `profile` onto its row in your `handles` list, so a handle list shows names without opening the handles.                                                                                         |
+| Extension         | Does                                                                                                                                                                                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sync('profile')` | Declares `profile: t.single({ name, avatar })` and copies it onto your row in `members` of every handle you are in, on open and on every change; a change reaches the handles closed on this device in the background. |
+| `sync('handles')` | Copies a handle's own `profile` onto its row in your `handles` list, so a handle list shows names without opening the handles.                                                                                         |
 
 Both run when the build names no extensions, and neither writes when the row already matches.
 Drop one by naming a list without it, or both with `[]`.
@@ -101,11 +103,11 @@ or the ones `calls({ types })` names, see [Calls](calls.md).
 
 ```js
 // extensions.js
-import { profileSync, handleSync, t } from '@cero-base/cero/extensions'
+import { sync, t } from '@cero-base/cero/extensions'
 
 export const extensions = [
-  profileSync({ fields: { avatar: t.string, status: t.string } }),
-  handleSync()
+  sync('profile', { fields: { avatar: t.string, status: t.string } }),
+  sync('handles')
 ]
 ```
 
@@ -119,12 +121,12 @@ profile: t.single({ name: t.string, avatar: t.string, phone: t.string })
 ```
 
 A copied field holds a plain value or a file. A `t.file` avatar,
-`profileSync({ fields: { avatar: t.file } })`, is copied with its file into each handle, where every
+`sync('profile', { fields: { avatar: t.file } })`, is copied with its file into each handle, where every
 member reads it. A reader adds no file to a handle: her name is copied there, her file is not.
 
-`handleSync` needs the handle type to declare `profile: t.single({ name: t.string })`, and any other
+`sync('handles')` needs the handle type to declare `profile: t.single({ name: t.string })`, and any other
 field of it must exist on `handles`, as `avatar` does by default. A `t.file` avatar,
-`handleSync({ fields: { avatar: t.file } })`, is copied with its file into your list, and reads
+`sync('handles', { fields: { avatar: t.file } })`, is copied with its file into your list, and reads
 with the handle closed. `cero.open(me.room, { name })` writes the name into that profile.
 
 ## Give an action its handler
@@ -136,10 +138,12 @@ import { cero, t } from '@cero-base/cero/extensions'
 export const archive = {
   schema: { archive: t.action({ until: t.int }) },
   setup: (me) =>
-    cero.after(me.archive, async ({ row, get, del }) => {
-      const { data } = await get(me.todos)
-      const old = data.filter((todo) => todo.done && todo.updatedAt < row.until)
-      for (const todo of old) await del(me.todos, todo.id)
+    cero.hook(me.archive, {
+      after: async ({ row, get, del }) => {
+        const { data } = await get(me.todos)
+        const old = data.filter((todo) => todo.done && todo.updatedAt < row.until)
+        for (const todo of old) await del(me.todos, todo.id)
+      }
     })
 }
 ```
@@ -153,7 +157,7 @@ every hook rule: read and write through ctx only, and a throw, or a `before` tha
 refuses the call. Its writes through ctx are the caller's own: an action cannot do what its caller
 may not, such as raise a role. Calling an action with no `after` hook throws `INVALID`, and a
 device without the hook reports the action to `onerror`. In a handle type, register on the type
-ref, `cero.after(me.room.archive, fn)`, and call it on a handle, `cero.call(room.archive, data)`.
+ref, `cero.hook(me.room.archive, { after: fn })`, and call it on a handle, `cero.call(room.archive, data)`.
 
 ## Add to an app that shipped
 

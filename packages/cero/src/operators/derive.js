@@ -6,6 +6,6 @@ import { Mail } from '../lib/mail.js'
  * @param {Uint8Array} secret
  * @returns {string}
  */
-export function address(secret) {
+export function derive(secret) {
   return Mail.getAddress(secret)
 }

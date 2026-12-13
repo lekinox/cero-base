@@ -1,6 +1,6 @@
 import { RPCClient } from '@cero-base/core/rpc';
 import * as operators from '../operators/index.js';
-import { t, schema } from '../lib/spec.js';
+import { t } from '../lib/spec.js';
 export type Spec = import('../lib/spec.js').Spec;
 export type Context = import('../lib/types.js').Context;
 export type Messaging = {
@@ -39,7 +39,7 @@ export type ClientOpts = {
  * @typedef {import('../lib/types.js').Context} Context
  */
 /**
- * @typedef {object} Messaging  The platform's messaging service, as `connect` takes it for push.
+ * @typedef {object} Messaging  The platform's messaging service, as `cero` takes it for push.
  * @property {(topic: string) => Promise<void>} subscribe
  * @property {(topic: string) => Promise<void>} unsubscribe
  * @property {(event: 'push', fn: (payload: Uint8Array) => void) => (() => void) | void} on
@@ -75,7 +75,6 @@ declare class Client extends RPCClient {
         deviceName: any;
         id: any;
     }): void;
-    _follow(): Promise<void>;
     _close(): Promise<void>;
     _context({ id, type }: {
         id: any;
@@ -86,8 +85,7 @@ declare class Client extends RPCClient {
     };
     ask(name: any, target: any, ...args: any[]): any;
     verb(ctx: any, verb: any, args: any): Promise<any>;
-    restore(phrase: any): Promise<any>;
-    link(invite: any, onpairing: any): Promise<any>;
+    _identifyWith(opts: any, from: any): Promise<any>;
 }
 /**
  * You in a UI, over a pipe to the worker where Cero runs: the verbs take it as they take `me` there.
@@ -95,10 +93,81 @@ declare class Client extends RPCClient {
  * @param {import('streamx').Duplex} ipc
  * @param {Spec} spec
  * @param {ClientOpts} [opts]
- * @returns {Promise<Context>}
+ * @returns {Promise<import('../lib/types.js').Root>}
  */
-declare function connect(ipc: import('streamx').Duplex, spec: Spec, opts?: ClientOpts): Promise<Context>;
+declare function launch(ipc: import('streamx').Duplex, spec: Spec, opts?: ClientOpts): Promise<import('../lib/types.js').Root>;
+declare const cero: typeof launch & {
+    get: typeof import("../operators/crud.js").get;
+    watch: typeof import("../operators/crud.js").watch;
+    put: typeof import("../operators/crud.js").put;
+    set: typeof import("../operators/crud.js").set;
+    del: typeof import("../operators/crud.js").del;
+    call: typeof import("../operators/crud.js").call;
+    supports: typeof import("../operators/supports.js").supports;
+    open: typeof import("../operators/open.js").open;
+    close: typeof import("../operators/close.js").close;
+    suspend: typeof import("../operators/suspend.js").suspend;
+    resume: typeof import("../operators/resume.js").resume;
+    activate: typeof import("../operators/activate.js").activate;
+    discover: typeof import("../operators/discover.js").discover;
+    invite: typeof import("../operators/invite.js").invite;
+    accept: typeof import("../operators/accept.js").accept;
+    deny: typeof import("../operators/deny.js").deny;
+    revoke: typeof import("../operators/revoke.js").revoke;
+    cancel: typeof import("../operators/cancel.js").cancel;
+    leave: typeof import("../operators/leave.js").leave;
+    rotate: typeof import("../operators/rotate.js").rotate;
+    reveal: typeof import("../operators/reveal.js").reveal;
+    send: typeof import("../operators/mail.js").send;
+    calls: {
+        dial: typeof import("../operators/calls.js").dial;
+        decline: typeof import("../operators/calls.js").decline;
+        end: typeof import("../operators/calls.js").end;
+        leave: typeof import("../operators/calls.js").leave;
+        mute: typeof import("../operators/calls.js").mute;
+        share: typeof import("../operators/calls.js").share;
+    };
+    switch: typeof import("../operators/switch.js").change;
+    erase(device: import('../lib/types.js').Root['device']): Promise<void>;
+} & {
+    t: {
+        string: import("@cero-base/core").Prim;
+        uint: import("@cero-base/core").Prim;
+        int: import("@cero-base/core").Prim;
+        bool: import("@cero-base/core").Prim;
+        bytes: import("@cero-base/core").Prim;
+        json: import("@cero-base/core").Prim;
+        fixed32: import("@cero-base/core").Prim;
+        fixed64: import("@cero-base/core").Prim;
+        file: import("@cero-base/core").Prim;
+        required: (marker: import("@cero-base/core").Prim) => import("@cero-base/core").Prim;
+        later: <T extends import("@cero-base/core").Prim | import("@cero-base/core").TypeDef>(def: T) => T;
+        single(fields: Record<string, import("@cero-base/core").Prim>, opts?: {
+            push?: boolean;
+        }): import("@cero-base/core").TypeDef;
+        collection(fields: Record<string, import("@cero-base/core").Prim>, opts?: {
+            indexes?: Record<string, string[]>;
+            own?: boolean;
+            push?: boolean;
+        }): import("@cero-base/core").TypeDef;
+        action(fields: Record<string, import("@cero-base/core").Prim>, opts?: {
+            push?: boolean;
+        }): import("@cero-base/core").TypeDef;
+        extend(fields: Record<string, import("@cero-base/core").Prim>): {
+            kind: 'extend';
+            fields: Record<string, import("@cero-base/core").Prim>;
+        };
+    };
+};
 export declare const put: typeof import("../operators/crud.js").put, set: typeof import("../operators/crud.js").set, get: typeof import("../operators/crud.js").get, del: typeof import("../operators/crud.js").del, watch: typeof import("../operators/crud.js").watch, call: typeof import("../operators/crud.js").call, supports: typeof import("../operators/supports.js").supports, open: typeof import("../operators/open.js").open, close: typeof import("../operators/close.js").close, suspend: typeof import("../operators/suspend.js").suspend, resume: typeof import("../operators/resume.js").resume;
-export declare const invite: typeof import("../operators/invite.js").invite, accept: typeof import("../operators/accept.js").accept, deny: typeof import("../operators/deny.js").deny, revoke: typeof import("../operators/revoke.js").revoke, cancel: typeof import("../operators/cancel.js").cancel, leave: typeof import("../operators/leave.js").leave, rotate: typeof import("../operators/rotate.js").rotate, phrase: typeof import("../operators/phrase.js").phrase, activate: typeof import("../operators/activate.js").activate;
-export declare const nearby: typeof import("../operators/nearby.js").nearby, dial: typeof import("../operators/calls.js").dial, end: typeof operators.end, mute: typeof operators.mute, share: typeof operators.share, unshare: typeof operators.unshare, restore: typeof import("../operators/restore.js").restore, link: typeof import("../operators/link.js").link;
-export { connect, connect as cero, Client, t, schema };
+export declare const invite: typeof import("../operators/invite.js").invite, accept: typeof import("../operators/accept.js").accept, deny: typeof import("../operators/deny.js").deny, revoke: typeof import("../operators/revoke.js").revoke, cancel: typeof import("../operators/cancel.js").cancel, leave: typeof import("../operators/leave.js").leave, rotate: typeof import("../operators/rotate.js").rotate, reveal: typeof import("../operators/reveal.js").reveal, activate: typeof import("../operators/activate.js").activate;
+export declare const discover: typeof import("../operators/discover.js").discover, calls: {
+    dial: typeof import("../operators/calls.js").dial;
+    decline: typeof import("../operators/calls.js").decline;
+    end: typeof import("../operators/calls.js").end;
+    leave: typeof import("../operators/calls.js").leave;
+    mute: typeof import("../operators/calls.js").mute;
+    share: typeof import("../operators/calls.js").share;
+}, send: typeof import("../operators/mail.js").send, erase: typeof operators.erase;
+declare const change: typeof import("../operators/switch.js").change;
+export { change as switch, cero, Client, t };

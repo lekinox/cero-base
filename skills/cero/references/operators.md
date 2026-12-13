@@ -39,16 +39,16 @@ Given a schema:
 
 ```js
 // schema.js
-import { cero, t } from '@cero-base/cero'
+import { t } from '@cero-base/cero'
 
-export const schema = cero.schema({
+export const schema = {
   settings: t.single({ lang: t.string }),
   expo: {
     profile: t.single({ name: t.string, city: t.string }),
     guests: t.collection({ name: t.required(t.string), seen: t.bool }),
     stations: t.collection({ name: t.string })
   }
-})
+}
 ```
 
 a file per feature works well, with a function for each thing the app does:
@@ -137,8 +137,7 @@ cero.watch(fair.guests, { seen: false }).on('data', ({ data }) => render(data))
 ```
 
 In the UI the verbs inside the operator travel to the worker, so the checks, errors and results are
-the same as in process. `before`, `after` and `tx` take functions and run only in the worker: an
-operator that uses them cannot run in a UI.
+the same as in process. Keep `hook`, `transact`, `peek`, `derive` and `receive` in the worker.
 
 ## As classes
 

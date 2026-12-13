@@ -15,12 +15,12 @@ A Cero app is three files.
 
 ```js
 // schema.js
-import { cero, t } from '@cero-base/cero'
+import { t } from '@cero-base/cero'
 
-export const schema = cero.schema({
+export const schema = {
   notes: t.collection({ title: t.string, body: t.string }),
   room: { messages: t.collection({ text: t.string }) }
-})
+}
 ```
 
 ```js
@@ -56,7 +56,7 @@ const room = await cero.open(me.room, { invite })
 for await (const { data } of cero.watch(room.messages)) console.log(data)
 ```
 
-That is a working, encrypted, offline-first, peer-to-peer app. Your phrase, `await cero.phrase(me)`, opens the same identity on any other device.
+That is a working, encrypted, offline-first, peer-to-peer app. Your phrase, `await cero.reveal(me)`, opens the same identity on any other device.
 
 ## Docs
 
@@ -67,15 +67,19 @@ That is a working, encrypted, offline-first, peer-to-peer app. Your phrase, `awa
 
 ## Exports
 
-| Subpath                      | What it gives you                                                                                                                               |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@cero-base/cero`            | `cero`, `t`, `schema`, `restore`, `peek`, the 30 operators, `Handle`, `Ref`, `Local`                                                            |
-| `@cero-base/cero/build`      | `build(specDir, schema, opts)`                                                                                                                  |
-| `@cero-base/cero/server`     | `serve(ipc, spec, opts)` and `Server`, the worker that owns the data                                                                            |
-| `@cero-base/cero/client`     | `cero(ipc, spec)` (also `connect`), `Client`, `restore`, `t`, `schema` and every operator but `before`, `after` and `tx`, for a UI process      |
-| `@cero-base/cero/extensions` | `profileSync`, `handleSync`, `calls`, `bundled`, `extensionsOf`, and a light `cero` with `t`, `schema` and the operators, for extension modules |
+| Subpath                         | What it gives you                                                                                                            |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `@cero-base/cero`               | `cero(dir, spec, opts)`, 29 verbs, `cero.calls` and the field types `t`                                                      |
+| `@cero-base/cero/build`         | `build(specDir, schema, opts)` takes a plain object of declarations                                                          |
+| `@cero-base/cero/server`        | `serve(ipc, spec, opts)` and `Server`, the worker that owns the data                                                         |
+| `@cero-base/cero/client`        | `cero(ipc, spec, opts)`, `Client`, `t`, `cero.calls` and the verbs except `peek`, `hook`, `transact`, `derive` and `receive` |
+| `@cero-base/cero/extensions`    | `sync`, `calls`, `pulse`, `bundled`, `extensionsOf`, `t` and `cero` for extension modules                                    |
+| `@cero-base/cero/push`          | `verify(me, payload)` while running, `receive(dir, spec, payload, opts)` while closed and `push(spec, show)`                 |
+| `@cero-base/cero/push/firebase` | `firebase(messaging)` for client push notifications                                                                          |
 
-The 29 operators, each also on the facade as `cero.put` and so on: `put`, `set`, `get`, `del`, `watch`, `call`, `open`, `tx`, `invite`, `revoke`, `rotate`, `accept`, `deny`, `leave`, `close`, `cancel`, `suspend`, `resume`, `activate`, `phrase`, `nearby`, `receive`, `before`, `after`, `dial`, `end`, `mute`, `share`, `unshare`.
+See [all verbs in a working app](https://github.com/lekinox/cero-base/blob/main/packages/cero/example/verbs.js).
+Use `cero.calls.leave(line)` to leave locally, `cero.calls.end(line)` to end the call for everyone,
+and `cero.calls.share(line.screen, null)` to stop screen sharing.
 
 Built on the [Pear](https://pears.com) stack: Hypercore, Autobee, HyperDB, Hyperblobs, Hyperjoin, blind-peering and Bare. Runs on Node and Bare, with TypeScript declarations.
 

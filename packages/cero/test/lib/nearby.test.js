@@ -7,7 +7,7 @@ import { Identity } from '@cero-base/core'
 import { EventEmitter } from 'events'
 import { cero } from '../../src/index.js'
 import { Nearby } from '../../src/lib/nearby.js'
-import { get, set, open, close, invite, nearby, watch } from '../../src/operators/index.js'
+import { get, set, open, close, invite, discover, watch } from '../../src/operators/index.js'
 import { makeTestnet, spec, waitFor } from '../utils.js'
 
 // alice and bob with their radios on, in range of each other
@@ -16,7 +16,7 @@ async function inRange(t, { testnet, ...bob } = {}) {
   const launch = async (more) => {
     const { bootstrap } = testnet ?? (await makeTestnet(t))
     const me = await cero(await t.tmp(), spec, { bootstrap, bluetooth: { backend }, ...more })
-    await nearby(me, true)
+    await discover(me, true)
     return me
   }
   return [await launch(), await launch(bob)]
@@ -37,7 +37,7 @@ test('a device in range shows whose it is: the person, the device, the name on t
   await set(bob.profile, { name: 'Robert' })
   await waitFor(() => rows.at(-1) === 'Robert')
   t.pass('a rename reaches the devices in range, and a watch says so')
-  await nearby(bob, false)
+  await discover(bob, false)
   await waitFor(() => rows.at(-1) === '')
   t.pass('out of range, it is listed no more')
   stream.destroy()
@@ -91,9 +91,9 @@ test('your status says the radio, and a watch of it hears the radio change', asy
   const stream = watch(me.status)
   stream.on('data', ({ data }) => states.push(data.nearby))
   await waitFor(() => states.length === 1)
-  await nearby(me, true)
+  await discover(me, true)
   await waitFor(() => states.at(-1) === 'on')
-  await nearby(me, false)
+  await discover(me, false)
   await waitFor(() => states.at(-1) === 'off')
   t.is(states[0], 'off', 'off until it is turned on, then on, then off')
   stream.destroy()

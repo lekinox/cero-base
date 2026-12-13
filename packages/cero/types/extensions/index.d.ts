@@ -1,8 +1,6 @@
-import { profileSync, handleSync } from './sync.js';
 import { pulse } from './pulse.js';
 import { calls } from './calls.js';
-import { t, schema } from '../lib/spec.js';
-import * as operators from '../operators/shared.js';
+import { t } from '../lib/spec.js';
 export type Extension = {
     name?: string;
     /**
@@ -27,6 +25,15 @@ export type Extension = {
  */
 declare const bundled: Extension[];
 /**
+ * Mirror the profile to memberships, or room profiles to the list of handles.
+ * @param {'profile' | 'handles'} target
+ * @param {{ fields?: Record<string, object> }} [opts]
+ * @returns {Extension}
+ */
+declare function sync(target: 'profile' | 'handles', opts?: {
+    fields?: Record<string, object>;
+}): Extension;
+/**
  * The list given, else the list the spec carries, else the bundled two. A bare function is `{ setup }`.
  *
  * @param {import('../lib/spec.js').Spec | null} spec
@@ -41,16 +48,15 @@ declare const cero: {
     set: typeof import("../operators/crud.js").set;
     del: typeof import("../operators/crud.js").del;
     call: typeof import("../operators/crud.js").call;
-    tx: typeof import("../operators/tx.js").tx;
+    transact: typeof import("../operators/transact.js").transact;
     supports: typeof import("../operators/supports.js").supports;
-    before: typeof import("../operators/hooks.js").before;
-    after: typeof import("../operators/hooks.js").after;
+    hook: typeof import("../operators/hooks.js").hook;
     open: typeof import("../operators/open.js").open;
     close: typeof import("../operators/close.js").close;
     suspend: typeof import("../operators/suspend.js").suspend;
     resume: typeof import("../operators/resume.js").resume;
     activate: typeof import("../operators/activate.js").activate;
-    nearby: typeof import("../operators/nearby.js").nearby;
+    discover: typeof import("../operators/discover.js").discover;
     invite: typeof import("../operators/invite.js").invite;
     accept: typeof import("../operators/accept.js").accept;
     deny: typeof import("../operators/deny.js").deny;
@@ -58,15 +64,17 @@ declare const cero: {
     cancel: typeof import("../operators/cancel.js").cancel;
     leave: typeof import("../operators/leave.js").leave;
     rotate: typeof import("../operators/rotate.js").rotate;
-    phrase: typeof import("../operators/phrase.js").phrase;
-    receive: typeof import("../operators/receive.js").receive;
+    reveal: typeof import("../operators/reveal.js").reveal;
     send: typeof import("../operators/mail.js").send;
-    inbox: typeof import("../operators/mail.js").inbox;
-    dial: typeof import("../operators/calls.js").dial;
-    end: typeof operators.end;
-    share: typeof operators.share;
-    unshare: typeof operators.unshare;
-    mute: typeof operators.mute;
+    receive: typeof import("../operators/mail.js").receive;
+    calls: {
+        dial: typeof import("../operators/calls.js").dial;
+        decline: typeof import("../operators/calls.js").decline;
+        end: typeof import("../operators/calls.js").end;
+        leave: typeof import("../operators/calls.js").leave;
+        mute: typeof import("../operators/calls.js").mute;
+        share: typeof import("../operators/calls.js").share;
+    };
     t: {
         string: import("@cero-base/core").Prim;
         uint: import("@cero-base/core").Prim;
@@ -95,7 +103,6 @@ declare const cero: {
             fields: Record<string, import("@cero-base/core").Prim>;
         };
     };
-    schema: typeof schema;
 };
 export * from '../operators/shared.js';
-export { bundled, extensionsOf, profileSync, handleSync, pulse, calls, t, schema, cero };
+export { bundled, extensionsOf, sync, pulse, calls, t, cero };

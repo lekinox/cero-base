@@ -129,13 +129,15 @@ import { cero } from '@cero-base/cero/extensions'
 
 // room: { messages: t.collection({ text: t.string }), seen: t.collection({ at: t.int }) }
 export const rules = (me) => {
-  cero.before(me.room.messages, ({ op, row }) => {
-    if (op === 'del') return // row is null on a delete
-    if (!row.text?.trim()) return false // refused, on every device
-    row.text = row.text.trim() // what every device stores
-  })
-  cero.after(me.room.messages, ({ op, row, memberId, put }) => {
-    if (op !== 'del') return put(me.room.seen, { id: memberId, at: row.updatedAt })
+  return cero.hook(me.room.messages, {
+    before: ({ op, row }) => {
+      if (op === 'del') return // row is null on a delete
+      if (!row.text?.trim()) return false // refused, on every device
+      row.text = row.text.trim() // what every device stores
+    },
+    after: ({ op, row, memberId, put }) => {
+      if (op !== 'del') return put(me.room.seen, { id: memberId, at: row.updatedAt })
+    }
   })
 }
 ```
@@ -179,18 +181,20 @@ and a rank must be one cero names. The last owner is never removed nor demoted, 
 grants.
 
 ```js
-cero.before(me.room.members, async ({ op, row, existing, ranked, memberId, get }) => {
-  if (op !== 'del' && row?.role === existing?.role) return // a name, a profile: not this rule's
-  const { data: team } = await get(me.room.team, memberId)
-  if (team?.role === 'admin') return 'grant' // an admin by the app's own record
-  if (!ranked) return false
+cero.hook(me.room.members, {
+  before: async ({ op, row, existing, ranked, memberId, get }) => {
+    if (op !== 'del' && row?.role === existing?.role) return // a name, a profile: not this rule's
+    const { data: team } = await get(me.room.team, memberId)
+    if (team?.role === 'admin') return 'grant' // an admin by the app's own record
+    if (!ranked) return false
+  }
 })
 ```
 
 ## Batch writes
 
 ```js
-await cero.tx(me, async (tx) => {
+await cero.transact(me, async (tx) => {
   await cero.put(tx.todos, { text: 'a' })
   await cero.put(tx.todos, { text: 'b' })
 })
@@ -199,7 +203,7 @@ await cero.tx(me, async (tx) => {
 Writes through `tx`, which the function must take, land together or not at all; a write through
 `me` inside it lands on its own. Reads through `tx` see what has landed, not the batch's own
 writes, so two `set`s on one row both merge over the old row, and the second wins. A batch is
-atomic, not isolated: other writes can land between its reads and its commit. `cero.tx` runs in
+atomic, not isolated: other writes can land between its reads and its commit. `cero.transact` runs in
 the worker only, not over RPC.
 
 ## Files
@@ -219,7 +223,7 @@ optional. To put a file on a row, store its id in a `t.file` field, which reads 
 `{ id, type, size, url }`:
 
 ```js
-// room from cero.open(me.room), bytes a Buffer of the photo
+// room from cero.open(me.room, { name }), bytes a Buffer of the photo
 // messages: t.collection({ text: t.string, photo: t.file })
 const { data: photo } = await cero.put(room.files, { data: bytes, type: 'image/jpeg' })
 await cero.put(room.messages, { text: 'look', photo: photo.id })
@@ -229,7 +233,7 @@ const { data: messages } = await cero.get(room.messages) // messages[0].photo.ur
 - A `url` works on this device, for this run: it changes on every start. Store the id and read
   the row again for a fresh url.
 - A `t.file` field resolves only for a file in the same handle's `files`, or the root's for a root
-  row: to use a file in another handle, put its bytes there. profileSync and handleSync do that for
+  row: to use a file in another handle, put its bytes there. the bundled sync extensions do that for
   a `t.file` avatar. A string that is not a file id is refused: the write rejects with `REFUSED`.
 - Files have no timestamps, they read `0`: order them by `index`.
 - `cero.del(me.files, id)` removes the row, not the bytes. Files are `own`: only the uploader, an

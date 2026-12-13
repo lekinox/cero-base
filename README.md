@@ -28,12 +28,12 @@ Describe your data:
 
 ```js
 // schema.js
-import { cero, t } from '@cero-base/cero'
+import { t } from '@cero-base/cero'
 
-export const schema = cero.schema({
+export const schema = {
   profile: t.single({ name: t.string }),
   room: { messages: t.collection({ text: t.string }) }
-})
+}
 ```
 
 Build it, and again after every schema change:
@@ -61,7 +61,7 @@ await cero.put(room.messages, { text: 'hi' })
 console.log(await cero.invite(room)) // give this to a friend
 ```
 
-`me` is your context: your own data, on every device you link. `room` is a handle type in the schema, and `cero.open(me.room, …)` opens a handle of it: a context of its own, with its own members and key, that you share with an invite. Every `cero.*` call takes a context or one of its refs, like `room.messages`.
+`me` is your context: your own data, on every device you link. `room` is a handle type in the schema, and `cero.open(me.room, …)` opens a handle of it: a context of its own, with its own members and key, that you share with an invite. Data verbs take a ref such as `room.messages`.
 
 Your friend, on their own machine, with the same `spec/`, runs `node friend.js <invite>`:
 
@@ -72,11 +72,15 @@ import { spec } from './spec/index.js'
 
 const me = await cero('./data', spec)
 const invite = process.argv[2] // the string you gave them
-const room = await cero.open(me.room, invite)
+const room = await cero.open(me.room, { invite })
 for await (const { data } of cero.watch(room.messages)) console.log(data)
 ```
 
 That is a working, encrypted, offline-first, peer-to-peer chat. The [quickstart](docs/quickstart.md) walks through it, and a second device of your own.
+
+Run `node packages/cero/example/verbs.js` from the repository root after installing dependencies.
+The [example](packages/cero/example/verbs.js) exercises the 29 app verbs and six call controls
+with temporary stores on a private network. It simulates WebRTC and Bluetooth.
 
 ## Built on Pear
 

@@ -8,6 +8,6 @@
  * @param {Context} ctx
  * @returns {Promise<string>}
  */
-export async function phrase(ctx) {
+export async function reveal(ctx) {
   return ctx.identity.toPhrase()
 }

@@ -8,14 +8,14 @@ React Native / Expo chat reference app built on top of [cero](../../packages/cer
 +---------------------------+        +----------------------------+
 |  React Native JS thread   |        |   Bare worklet (BareKit)   |
 |                           |        |                            |
-|   @cero-base/cero/client.connect()   | <----> |  worklets/main.js          |
+|   @cero-base/cero/client.cero()      | <----> |  worklets/main.js          |
 |   over BareKit.IPC        |  HRPC  |  serve() from chat-backend |
 |   src/components/*        |        |  cero + chat-backend       |
 +---------------------------+        +----------------------------+
 ```
 
 - The Bare worklet owns the real cero instance: storage, hyperjoin, autobees.
-- The JS thread connects via `@cero-base/cero/client`'s `connect()` over `BareKit.IPC`.
+- The JS thread connects via `cero(ipc, spec)` from `@cero-base/cero/client` over `BareKit.IPC`.
   Every verb (`put`, `get`, `watch`, `open`, `invite`, `leave` and the rest) proxies through HRPC.
 
 ## Run

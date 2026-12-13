@@ -32,8 +32,7 @@ import {
   accept,
   deny,
   rotate,
-  peek,
-  restore
+  peek
 } from '../../../src/index.js'
 import { spec } from '../fixtures/spec/index.js'
 import { spec as next } from '../fixtures/spec/next/index.js'
@@ -90,7 +89,7 @@ test('mirrors: a joiner joins while every member is offline or suspended, the mi
   // the same app, so the same mirrors
   const { me: joiner } = await ceroOpen(t, { testnet, mirrors })
   const held = holds(mirror, Invite.parse(invite).key)
-  const joining = open(joiner.team, invite)
+  const joining = open(joiner.team, { invite })
   await held
   t.is((await get(room.members)).data.length, 1, 'a suspended owner admits nobody')
 
@@ -168,14 +167,14 @@ test('hooks: an action on a type runs in every room of it, created, joined or re
   const testnet = await makeTestnet(t)
   const promoted = []
   const promote = ({ row }) => void promoted.push(row.memberId)
-  const extensions = [{ setup: (me) => cero.after(me.team.promote, promote) }]
+  const extensions = [{ setup: (me) => cero.hook(me.team.promote, { after: promote }) }]
   const owner = await ceroOpen(t, { testnet, extensions })
   const room = await open(owner.me.team, { name: 'clinic' })
   const { id } = room
   await call(room.promote, { memberId: 'created', role: 'member' })
 
   const joiner = await ceroOpen(t, { testnet, extensions })
-  const joined = await open(joiner.me.team, await cero.invite(room))
+  const joined = await open(joiner.me.team, { invite: await cero.invite(room) })
   await call(joined.promote, { memberId: 'joined', role: 'member' })
 
   await owner.me.close()
@@ -242,7 +241,7 @@ test('invites: a join the root closes on rejects with CLOSED, stays saved and la
   await cero.suspend(owner)
 
   const joiner = await ceroOpen(t, { testnet })
-  const joining = open(joiner.me.team, invite).catch((err) => err)
+  const joining = open(joiner.me.team, { invite }).catch((err) => err)
   await waitUntil(async () => ((await joinsOf(joiner.me)).length ? true : null))
   await joiner.me.close()
   t.is((await joining).code, 'CLOSED', 'the waiting open hears CLOSED')
@@ -274,7 +273,7 @@ async function closedUnder(t, end) {
   t.teardown(() => {
     Pairing.join = join
   })
-  const joining = open(joiner.me.team, invite).catch((err) => err)
+  const joining = open(joiner.me.team, { invite }).catch((err) => err)
   await waitUntil(async () => ((await joinsOf(joiner.me)).length ? true : null))
   const { mailbox } = joiner.me.device
   const close = mailbox.close.bind(mailbox)
@@ -329,7 +328,7 @@ test('invites: a join opening its room when the root closes rejects with CLOSED,
 
   // back with no member online: the resumed join opens the room and waits on its admission
   const again = await reopen(t, joiner.dir, testnet)
-  const joining = open(again.team, invite).catch((err) => err)
+  const joining = open(again.team, { invite }).catch((err) => err)
   await waitUntil(() => again.device.network.state(topic) !== null)
   await again.close()
   t.is((await joining).code, 'CLOSED', 'the waiting open hears CLOSED')
@@ -421,7 +420,7 @@ test('invites: an invite nothing can be sealed to is refused before a join is wr
   const { me } = await ceroOpen(t)
   const fields = Invite.parse(nowhere())
   const bad = new Invite({ ...fields, _str: null, address: b4a.alloc(32) }).toString()
-  const err = await open(me.team, bad).catch((e) => e)
+  const err = await open(me.team, { invite: bad }).catch((e) => e)
   t.is(err?.code, 'INVALID_INVITE')
   t.alike(await joinsOf(me), [], 'no join waits on it')
 })
@@ -490,7 +489,7 @@ test('invites: a room with no invite left is not reopened at boot', async (t) =>
   await waitUntil(async () => ((await serving(owner.me)) === 1 ? true : null))
 
   const joiner = await ceroOpen(t, { testnet })
-  await open(joiner.me.team, invite)
+  await open(joiner.me.team, { invite })
   await waitUntil(async () => ((await serving(owner.me)) === 0 ? true : null))
   t.pass('the used invite takes the room off the list')
 })
@@ -505,7 +504,7 @@ test('invites: a room reopened at boot to serve its invite closes once it serves
   const back = await reopen(t, owner.dir, testnet, { maxIdleOpen: 0 })
   const served = await joined(back, room.id)
   const joiner = await ceroOpen(t, { testnet })
-  await open(joiner.me.team, invite)
+  await open(joiner.me.team, { invite })
   await waitUntil(() => served.closed || null)
   t.pass('the used invite let the room close')
 })
@@ -536,7 +535,7 @@ test('invites: a reader invite joins through cero() and reads', async (t) => {
   const invite = await cero.invite(room, { role: 'reader' })
 
   const joiner = await ceroOpen(t, { testnet })
-  const joined = await open(joiner.me.team, invite)
+  const joined = await open(joiner.me.team, { invite })
   t.is(joined.id, room.id)
   t.absent(joined.database.writable, 'a reader has no writer')
   const row = await waitUntil(async () => (await get(joined.messages)).data[0] || null)
@@ -548,7 +547,7 @@ test('roles: a reader promoted to member can write', async (t) => {
   const owner = await ceroOpen(t, { testnet })
   const room = await open(owner.me.team, { name: 'clinic' })
   const joiner = await ceroOpen(t, { testnet })
-  const joined = await open(joiner.me.team, await cero.invite(room, { role: 'reader' }))
+  const joined = await open(joiner.me.team, { invite: await cero.invite(room, { role: 'reader' }) })
   t.absent(joined.database.writable)
 
   // her device seated itself: the owner has the member once that claim reached it
@@ -567,7 +566,7 @@ test('invites: an admin invite joins through cero() with admin rights', async (t
   const owner = await ceroOpen(t, { testnet })
   const room = await open(owner.me.team, { name: 'clinic' })
   const joiner = await ceroOpen(t, { testnet })
-  const joined = await open(joiner.me.team, await cero.invite(room, { role: 'admin' }))
+  const joined = await open(joiner.me.team, { invite: await cero.invite(room, { role: 'admin' }) })
 
   const { data: member } = await get(joined.members, joiner.me.identity.id)
   t.is(member.role, 'admin')
@@ -601,7 +600,7 @@ test('invites: a join that took its seat is not resumed at boot', async (t) => {
   const room = await open(owner.me.team, { name: 'clinic' })
   const invite = await cero.invite(room)
   const joiner = await ceroOpen(t, { testnet })
-  await open(joiner.me.team, invite)
+  await open(joiner.me.team, { invite })
   await joiner.me.close()
 
   const again = await reopen(t, joiner.dir, testnet)
@@ -627,7 +626,7 @@ test('invites: a caller waiting on a cancelled join hears CANCELLED, and its row
   t.is((await waiting).code, 'CANCELLED')
   t.is((await standing(me, invite)).state, 'cancelled')
   t.is(
-    (await open(me.team, invite).catch((e) => e)).code,
+    (await open(me.team, { invite }).catch((e) => e)).code,
     'CANCELLED',
     'the same invite ends the same way'
   )
@@ -648,7 +647,7 @@ test('invites: a join reads asking until it is answered, joining once the keys a
     entering ??= await standing(joiner.me, invite)
     return enter.apply(this, args)
   }
-  const joining = open(joiner.me.team, invite)
+  const joining = open(joiner.me.team, { invite })
   const request = await nextRequest(room)
   t.is((await standing(joiner.me, invite)).state, 'asking', 'asking while nobody answered')
   await accept(room, request)
@@ -1007,11 +1006,13 @@ test('cero: a recovery that dies once seated resumes with its device key, no dea
   // the launch dies once the other device seated it, before its device row lands
   const dies = {
     setup(me) {
-      cero.before(me.devices, async (ctx) => {
-        if (seat || ctx.op !== 'set' || ctx.id !== me.device?.id) return true
-        seat = ctx.id
-        await waitUntil(async () => (await get(a.devices, seat)).data)
-        return false
+      cero.hook(me.devices, {
+        before: async (ctx) => {
+          if (seat || ctx.op !== 'set' || ctx.id !== me.device?.id) return true
+          seat = ctx.id
+          await waitUntil(async () => (await get(a.devices, seat)).data)
+          return false
+        }
       })
     }
   }
@@ -1096,7 +1097,7 @@ test('peek(): ready after reopening with the stored phrase', async (t) => {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
   const first = await cero(dir, spec, { bootstrap: testnet.bootstrap })
-  const phrase = await cero.phrase(first)
+  const phrase = await cero.reveal(first)
   await first.close()
   const me = await cero(dir, spec, { bootstrap: testnet.bootstrap, phrase })
   await me.close()
@@ -1260,34 +1261,38 @@ async function withPeer(t) {
   const testnet = await makeTestnet(t)
   const a = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => a.close().catch(() => {}), { order: 5 })
-  return { testnet, a, phrase: await cero.phrase(a) }
+  return { testnet, a, phrase: await cero.reveal(a) }
 }
 
-test('restore(): rejects bad input', async (t) => {
+test('switch with a phrase: rejects bad input', async (t) => {
   const { testnet } = await withPeer(t)
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
 
-  await t.exception.all(() => restore(null, 'x'), /me/)
-  await t.exception.all(() => restore(me, null), /REQUIRED/)
-  await t.exception.all(() => restore(me, 'words'), /BIP-39/)
-  await t.exception.all(() => restore(me, me.identity.seed), /BIP-39/, 'a seed is not a phrase')
+  await t.exception.all(() => cero.switch(null, { phrase: 'x' }), /me/)
+  await t.exception.all(() => cero.switch(me, { phrase: null }), /REQUIRED/)
+  await t.exception.all(() => cero.switch(me, { phrase: 'words' }), /BIP-39/)
+  await t.exception.all(
+    () => cero.switch(me, { phrase: me.identity.seed }),
+    /BIP-39/,
+    'a seed is not a phrase'
+  )
 })
 
-test('restore(): swaps identity to the given phrase', async (t) => {
+test('switch with a phrase: swaps identity to the given phrase', async (t) => {
   const { testnet, a, phrase } = await withPeer(t)
 
   let b = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   const oldId = b.id
-  b = await restore(b, phrase)
+  b = await cero.switch(b, { phrase })
   t.teardown(() => b.close().catch(() => {}), { order: 5 })
 
   t.not(b.id, oldId, 'identity changed')
   t.is(b.id, a.id, 'matches the peer with the same phrase')
-  t.is(await cero.phrase(b), phrase, 'phrase round-trips')
+  t.is(await cero.reveal(b), phrase, 'phrase round-trips')
 })
 
-test('restore(): wipes prior local store data', async (t) => {
+test('switch with a phrase: wipes prior local store data', async (t) => {
   const { testnet, phrase } = await withPeer(t)
 
   const dir = await t.tmp()
@@ -1295,27 +1300,27 @@ test('restore(): wipes prior local store data', async (t) => {
   await put(me.messages, { text: 'before-restore' })
   t.is((await get(me.messages)).data.length, 1, 'wrote data before restore')
 
-  me = await restore(me, phrase)
+  me = await cero.switch(me, { phrase })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
 
   t.is((await get(me.messages)).data.length, 0, 'old data is wiped')
 })
 
-// restore() must carry `channel`: without it the recovered instance announces
+// switch with a phrase must carry `channel`: without it the recovered instance announces
 // on the global topic while its peers are on the channeled one
-test('restore(): carries the channel so channeled peers still meet', async (t) => {
+test('switch with a phrase: carries the channel so channeled peers still meet', async (t) => {
   const testnet = await makeTestnet(t)
   const channel = 'test-channel'
 
   const a = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, channel })
-  const phrase = await cero.phrase(a)
+  const phrase = await cero.reveal(a)
   t.teardown(() => a.close().catch(() => {}), { order: 5 })
   await put(a.messages, { text: 'from-old-device' })
 
   const bDir = await t.tmp()
   const storageKey = b4a.alloc(32, 9)
   let b = await cero(bDir, spec, { bootstrap: testnet.bootstrap, channel, storageKey })
-  b = await restore(b, phrase)
+  b = await cero.switch(b, { phrase })
   t.teardown(() => b.close().catch(() => {}), { order: 5 })
 
   t.is(b.id, a.id, 'restore succeeded on a channeled network')
@@ -1394,14 +1399,14 @@ async function diskContains(dir, needle) {
 // The flip side of carrying the channel: isolation still holds. A restored
 // instance keeps ITS channel, so a peer announcing on a different channel must
 // never be found — recovery fails within the (also carried) pairingTimeout.
-test('restore(): keeps channel isolation from peers on another channel', async (t) => {
+test('switch with a phrase: keeps channel isolation from peers on another channel', async (t) => {
   const testnet = await makeTestnet(t)
 
   const a = await cero(await t.tmp(), spec, {
     bootstrap: testnet.bootstrap,
     channel: 'channel-one'
   })
-  const phrase = await cero.phrase(a)
+  const phrase = await cero.reveal(a)
   t.teardown(() => a.close().catch(() => {}), { order: 5 })
 
   const b = await cero(await t.tmp(), spec, {
@@ -1412,55 +1417,55 @@ test('restore(): keeps channel isolation from peers on another channel', async (
   t.teardown(() => b.close().catch(() => {}), { order: 5 })
 
   await t.exception(
-    () => restore(b, phrase),
+    () => cero.switch(b, { phrase }),
     /TIMEOUT/,
     'cross-channel recovery finds no peer and times out'
   )
 })
 
-test('restore(): no-op when the phrase is the current identity', async (t) => {
+test('switch with a phrase: no-op when the phrase is the current identity', async (t) => {
   const { a, phrase } = await withPeer(t)
   await put(a.messages, { text: 'keep-me' })
 
-  const same = await restore(a, phrase)
+  const same = await cero.switch(a, { phrase })
 
   t.is(same, a, 'returns the same running instance')
   t.is(same.id, a.id, 'identity unchanged')
   t.is((await get(a.messages)).data.length, 1, 'data is not wiped')
 })
 
-test('restore(): identity persists across reopen', async (t) => {
+test('switch with a phrase: identity persists across reopen', async (t) => {
   const { testnet, phrase } = await withPeer(t)
   const dir = await t.tmp()
 
   let me = await cero(dir, spec, { bootstrap: testnet.bootstrap })
-  me = await restore(me, phrase)
+  me = await cero.switch(me, { phrase })
   const restoredId = me.id
   await me.close()
 
   me = await cero(dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
   t.is(me.id, restoredId, 'same identity on reopen')
-  t.is(await cero.phrase(me), phrase, 'phrase preserved')
+  t.is(await cero.reveal(me), phrase, 'phrase preserved')
 })
 
-test('restore(): peek reflects the new identity', async (t) => {
+test('switch with a phrase: peek reflects the new identity', async (t) => {
   const { testnet, phrase } = await withPeer(t)
   const dir = await t.tmp()
 
   let me = await cero(dir, spec, { bootstrap: testnet.bootstrap })
-  me = await restore(me, phrase)
+  me = await cero.switch(me, { phrase })
   await me.close()
 
   t.is(await peek(dir, spec), 'ready', 'peek sees new identity')
 })
 
-test('restore(): syncs data from the peer holding the phrase', async (t) => {
+test('switch with a phrase: syncs data from the peer holding the phrase', async (t) => {
   const { testnet, a, phrase } = await withPeer(t)
   await set(a.profile, { name: 'jb' })
 
   let b = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
-  b = await restore(b, phrase)
+  b = await cero.switch(b, { phrase })
   t.teardown(() => b.close().catch(() => {}), { order: 5 })
 
   await waitUntil(async () => (await get(b.profile)).data?.name === 'jb')
@@ -1488,11 +1493,11 @@ test('cero(): from phrase', async (t) => {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
   const first = await cero(dir, spec, { bootstrap: testnet.bootstrap })
-  const phrase = await cero.phrase(first)
+  const phrase = await cero.reveal(first)
   await first.close()
   const me = await cero(dir, spec, { bootstrap: testnet.bootstrap, phrase })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
-  t.is(await cero.phrase(me), phrase)
+  t.is(await cero.reveal(me), phrase)
 })
 
 // ─── refs lifted onto facade ──────────────────────────────────────────────
@@ -1560,7 +1565,7 @@ test('cero(): two public scopes coexist and are independent', async (t) => {
 
 test('cero(): close cleans up all open public scopes', async (t) => {
   const { me, testnet } = await ceroOpen(t)
-  const team = await open(me.team)
+  const team = await open(me.team, { name: null })
   t.is(team.opened, true)
   await me.close()
   t.is(team.closed, true, 'public scope closed via composer')
@@ -1673,14 +1678,14 @@ const devices = (me, n) =>
 
 test('devices: the phrase shows on the creating device and on one recovered with it', async (t) => {
   const a = await ceroOpen(t)
-  const phrase = await cero.phrase(a.me)
+  const phrase = await cero.reveal(a.me)
   const b = await ceroOpen(t, { testnet: a.testnet, phrase })
-  t.is(await cero.phrase(b.me), phrase, 'a device recovered by the phrase holds it too')
+  t.is(await cero.reveal(b.me), phrase, 'a device recovered by the phrase holds it too')
 })
 
 test('devices: a removed device is re-added by the phrase, as a new device', async (t) => {
   const a = await ceroOpen(t)
-  const phrase = await cero.phrase(a.me)
+  const phrase = await cero.reveal(a.me)
   const b = await ceroOpen(t, { testnet: a.testnet, phrase })
   await devices(a.me, 2)
 
@@ -1701,7 +1706,7 @@ test('devices: a removed device is re-added by the phrase, as a new device', asy
 
 test('devices: a removed device reads nothing the root writes after its removal', async (t) => {
   const a = await ceroOpen(t)
-  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.phrase(a.me) })
+  const b = await ceroOpen(t, { testnet: a.testnet, phrase: await cero.reveal(a.me) })
   await devices(a.me, 2)
   await set(a.me.profile, { name: 'seen' })
   await waitUntil(async () => ((await get(b.me.profile)).data?.name === 'seen' ? true : null))
@@ -1729,7 +1734,7 @@ async function linkTo(t, from) {
   return linking
 }
 
-test('link: a device joins by an invite, accepted on another device, with no phrase', async (t) => {
+test('switch with an invite: a device joins by an invite, accepted on another device, with no phrase', async (t) => {
   const a = await ceroOpen(t)
   const room = await open(a.me.team, { name: 'clinic' })
   await put(room.messages, { text: 'before' })
@@ -1743,7 +1748,7 @@ test('link: a device joins by an invite, accepted on another device, with no phr
   const b = await linking
   t.is(b.me.id, a.me.id, 'the same identity')
   t.not(b.me.device.id, a.me.device.id, 'a device of its own')
-  await t.exception(cero.phrase(b.me), /no phrase on this device/, 'and no phrase')
+  await t.exception(cero.reveal(b.me), /no phrase on this device/, 'and no phrase')
   t.absent((await b.me.device.storage.get('master')).data, 'no seed on disk')
   await devices(a.me, 2)
   t.ok(b.me.database.writable, 'writes to the root')
@@ -1755,7 +1760,7 @@ test('link: a device joins by an invite, accepted on another device, with no phr
   t.pass('opens the handles by its proof and writes')
 })
 
-test('link: a linked device links another; a denied one hears it', async (t) => {
+test('switch with an invite: a linked device links another; a denied one hears it', async (t) => {
   const a = await ceroOpen(t)
   const b = await linkTo(t, a)
   const c = await linkTo(t, b)
@@ -1768,7 +1773,7 @@ test('link: a linked device links another; a denied one hears it', async (t) => 
   await t.exception(refused, /DENIED/)
 })
 
-test('link: a launch that stops waiting resumes on the next, with no new invite', async (t) => {
+test('switch with an invite: a launch that stops waiting resumes on the next, with no new invite', async (t) => {
   const a = await ceroOpen(t)
   const invite = await cero.invite(a.me)
   const dir = await t.tmp()
@@ -1786,7 +1791,7 @@ test('link: a launch that stops waiting resumes on the next, with no new invite'
   await t.exception(cero(dir, spec, { ...opts, invite }), /INVALID/, 'a set-up dir takes no invite')
 })
 
-test('link: a launch stopped as its reply goes out links on the next', async (t) => {
+test('switch with an invite: a launch stopped as its reply goes out links on the next', async (t) => {
   const a = await ceroOpen(t)
   const invite = await cero.invite(a.me)
   const dir = await t.tmp()
@@ -1831,7 +1836,7 @@ async function killedLinking(t, a, method, when) {
   return { dir, writer: launch.writer }
 }
 
-test('link: a launch killed at the end of its setup opens as the linked device, on the same writer', async (t) => {
+test('switch with an invite: a launch killed at the end of its setup opens as the linked device, on the same writer', async (t) => {
   const a = await ceroOpen(t)
   const opts = { bootstrap: a.testnet.bootstrap }
   const steps = [
@@ -1851,7 +1856,7 @@ test('link: a launch killed at the end of its setup opens as the linked device, 
   t.pass('one seat per linked device')
 })
 
-test('link: a removed device loses its seats in every handle, and the root rotates its key', async (t) => {
+test('switch with an invite: a removed device loses its seats in every handle, and the root rotates its key', async (t) => {
   const a = await ceroOpen(t)
   const room = await open(a.me.team, { name: 'clinic' })
   const b = await linkTo(t, a)
@@ -1871,7 +1876,7 @@ test('link: a removed device loses its seats in every handle, and the root rotat
   t.pass('the device writes nowhere')
 })
 
-test('link: a device linked by one removed since links another, and reads the rooms', async (t) => {
+test('switch with an invite: a device linked by one removed since links another, and reads the rooms', async (t) => {
   const phone = await ceroOpen(t)
   const room = await open(phone.me.team, { name: 'clinic' })
   await put(room.messages, { text: 'from the phone' })
@@ -1888,7 +1893,7 @@ test('link: a device linked by one removed since links another, and reads the ro
   t.pass('and it reads the room')
 })
 
-test('link: a device removed while it holds a room open reads nothing written there after', async (t) => {
+test('switch with an invite: a device removed while it holds a room open reads nothing written there after', async (t) => {
   const phone = await ceroOpen(t)
   const room = await open(phone.me.team, { name: 'clinic' })
   await put(room.messages, { text: 'before' })
@@ -1907,7 +1912,7 @@ test('link: a device removed while it holds a room open reads nothing written th
   )
 })
 
-test('link: a room closed on the remover as it removed a device is written under a key the device lacks once reopened', async (t) => {
+test('switch with an invite: a room closed on the remover as it removed a device is written under a key the device lacks once reopened', async (t) => {
   const phone = await ceroOpen(t)
   const room = await open(phone.me.team, { name: 'clinic' })
   await put(room.messages, { text: 'before' })
@@ -1953,7 +1958,7 @@ async function unread(t, a) {
   return dir
 }
 
-test("link: an accepted device that never reads its keys has no seat, its promise is denied at the invite's expiry, and the root stays writable", async (t) => {
+test("switch with an invite: an accepted device that never reads its keys has no seat, its promise is denied at the invite's expiry, and the root stays writable", async (t) => {
   const a = await ceroOpen(t)
   await set(a.me.profile, { name: 'ana' })
   const denies = []
@@ -1972,7 +1977,7 @@ test("link: an accepted device that never reads its keys has no seat, its promis
   t.is((await get(a.me.profile)).data?.name, 'still ana')
 })
 
-test('link: that device links later with a new invite', async (t) => {
+test('switch with an invite: that device links later with a new invite', async (t) => {
   const a = await ceroOpen(t)
   const dir = await unread(t, a)
   const invite = await cero.invite(a.me)
@@ -1986,13 +1991,13 @@ test('link: that device links later with a new invite', async (t) => {
   t.pass('and writes to the root')
 })
 
-test('link: a device whose root lags prunes no sibling', async (t) => {
+test('switch with an invite: a device whose root lags prunes no sibling', async (t) => {
   const a = await ceroOpen(t)
   const room = await open(a.me.team, { name: 'clinic' })
   const b1 = await ceroOpen(t, { testnet: a.testnet })
   const id = b1.me.identity.id
-  await open(b1.me.team, await cero.invite(room))
-  const phrase = await cero.phrase(b1.me)
+  await open(b1.me.team, { invite: await cero.invite(room) })
+  const phrase = await cero.reveal(b1.me)
   const listed = (me) =>
     waitUntil(async () => ((await get(me.team)).data.length === 1 ? true : null))
   const seats = async (handle) =>
@@ -2074,13 +2079,13 @@ test('cero(): two identities sync on a public scope via invite', async (t) => {
   const testnet = await makeTestnet(t)
 
   const host = await ceroOpen(t, { testnet })
-  const team = await open(host.me.team)
+  const team = await open(host.me.team, { name: null })
   await put(team.messages, { text: 'from-host' })
 
   const inviteStr = await cero.invite(team, { role: 'member', ttl: 60_000 })
 
   const joiner = await ceroOpen(t, { testnet })
-  const teamB = await open(joiner.me.team, inviteStr)
+  const teamB = await open(joiner.me.team, { invite: inviteStr })
 
   await waitForConnection(host.me.device.network)
   await waitForConnection(joiner.me.device.network)
@@ -2101,7 +2106,7 @@ test('cero(): a phrase alone recovers a second device — no flag, no new histor
   const testnet = await makeTestnet(t)
   const { me: a } = await ceroOpen(t, { testnet, name: 'laptop-A' })
   await put(a.messages, { text: 'from-a' })
-  const phrase = await cero.phrase(a)
+  const phrase = await cero.reveal(a)
 
   // a new device with nothing but the phrase: its own writer core, the
   // history pulled from A, admitted by the identity's signature
@@ -2257,7 +2262,7 @@ test('cero(): a suspend() racing an in-flight resume() serializes — last call 
 test('cero(): a blob core resolving after close does not re-register its key', async (t) => {
   const { Blobs } = await import('@cero-base/core/blobs')
   const { me } = await ceroOpen(t, { maxIdleOpen: 0 })
-  const team = await open(me.team)
+  const team = await open(me.team, { name: null })
 
   let release
   const gate = new Promise((r) => (release = r))
@@ -2297,7 +2302,7 @@ test('cero(): suspend()/resume() is idempotent', async (t) => {
 
 test('cero(): writes work after suspend()+resume() cycle', async (t) => {
   const { me } = await ceroOpen(t)
-  const team = await open(me.team)
+  const team = await open(me.team, { name: null })
   await put(team.messages, { text: 'before' })
 
   await cero.suspend(me)
@@ -2317,12 +2322,12 @@ test('cero(): close() works after suspend without resume', async (t) => {
   t.pass('close after suspend did not throw')
 })
 
-test('tx: the writes made through the batch land together, or none do', async (t) => {
+test('transact: the writes made through the batch land together, or none do', async (t) => {
   const { me } = await ceroOpen(t)
   const room = await open(me.team, { name: 'clinic' })
-  cero.before(room.notes, ({ row }) => row.text !== 'no')
+  cero.hook(room.notes, { before: ({ row }) => row.text !== 'no' })
   const batch = (note) =>
-    cero.tx(room, async (tx) => {
+    cero.transact(room, async (tx) => {
       await put(tx.messages, { text: 'hi' })
       await put(tx.notes, { text: note })
     })
@@ -2333,7 +2338,7 @@ test('tx: the writes made through the batch land together, or none do', async (t
   t.is((await get(room.messages)).data.length, 1)
   t.is((await get(room.notes)).data.length, 1)
   await t.exception(
-    cero.tx(room, async () => {}),
+    cero.transact(room, async () => {}),
     /fn takes the batch/
   )
 })
@@ -2343,9 +2348,9 @@ test(
   { timeout: 20000 },
   async (t) => {
     const { me } = await ceroOpen(t)
-    cero.before(me.clips, ({ row }) => row.data !== 'no')
+    cero.hook(me.clips, { before: ({ row }) => row.data !== 'no' })
     await t.exception(
-      cero.tx(me, async (tx) => {
+      cero.transact(me, async (tx) => {
         await put(tx.clips, { data: 'no' })
         await set(me.profile, { name: 'outside' })
       }),
@@ -2402,8 +2407,10 @@ test('open: an open by id waiting on its seat when the root closes rejects with 
 test('open: a room whose creation lands as the root closes rejects with CLOSED', async (t) => {
   const { me } = await ceroOpen(t)
   let closing = null
-  cero.after(me.handles, () => {
-    closing ??= cero.close(me)
+  cero.hook(me.handles, {
+    after: () => {
+      closing ??= cero.close(me)
+    }
   })
   const err = await open(me.team, { name: 'clinic' }).catch((err) => err)
   t.is(err?.code, 'CLOSED', `rejected with ${err?.code}: ${err?.message}`)
@@ -2415,7 +2422,7 @@ test('leave: you are no longer a member of the room you left', async (t) => {
   const owner = await ceroOpen(t, { testnet })
   const room = await open(owner.me.team, { name: 'clinic' })
   const joiner = await ceroOpen(t, { testnet })
-  const joined = await open(joiner.me.team, await cero.invite(room))
+  const joined = await open(joiner.me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(room.members, joiner.me.id)).data)
 
   await cero.leave(joined)
@@ -2430,7 +2437,7 @@ test('leave: the last owner cannot leave members behind', async (t) => {
   const owner = await ceroOpen(t, { testnet })
   const room = await open(owner.me.team, { name: 'clinic' })
   const joiner = await ceroOpen(t, { testnet })
-  await open(joiner.me.team, await cero.invite(room))
+  await open(joiner.me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(room.members, joiner.me.id)).data)
 
   await t.exception(cero.leave(room), /INVALID/)
@@ -2438,20 +2445,20 @@ test('leave: the last owner cannot leave members behind', async (t) => {
   t.ok((await get(room.members, owner.me.id)).data, 'and the owner stays in the room')
 })
 
-// on me, leave takes this device out of you: only your last device is refused
+// erase removes this device from your identity: only your last device is refused
 test('leave: a room can be left, and your last device cannot leave you', async (t) => {
   const testnet = await makeTestnet(t)
   const owner = await ceroOpen(t, { testnet })
   const room = await open(owner.me.team, { name: 'clinic' })
   const joiner = await ceroOpen(t, { testnet })
-  await open(joiner.me.team, await cero.invite(room))
+  await open(joiner.me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(room.members, joiner.me.id)).data)
   await set(room.members, { id: joiner.me.id, role: 'owner' })
 
   await cero.leave(room)
   await waitUntil(async () => !(await get(owner.me.team, room.id)).data)
   t.is((await get(owner.me.team)).data.length, 0, 'the room left the list')
-  await t.exception(cero.leave(owner.me), /last device/)
+  await t.exception(cero.erase(owner.me.device), /last device/)
 })
 
 test('extensions: setup runs before the root opens, and what it reads waits for the open', async (t) => {
@@ -2492,14 +2499,14 @@ test('extensions: the bundled two run when nothing is named', async (t) => {
   t.pass('handleSync ran')
 })
 
-test('link: cero.link switches a set-up app to the identity behind an invite, as a device of it', async (t) => {
+test('switch with an invite: cero.switch switches a set-up app to the identity behind an invite, as a device of it', async (t) => {
   const a = await ceroOpen(t)
   const errors = []
   const b = await ceroOpen(t, { testnet: a.testnet, onerror: (err) => errors.push(err) })
   t.not(b.me.id, a.me.id, 'two identities to start')
   const invite = await cero.invite(a.me)
   let code = null
-  const linking = cero.link(b.me, invite, { onpairing: (id) => (code = id) })
+  const linking = cero.switch(b.me, { invite, onpairing: (id) => (code = id) })
   linking.catch(() => {})
   const request = await asked(a.me)
   t.is(request.id, code, 'both screens show the request id')
@@ -2508,20 +2515,20 @@ test('link: cero.link switches a set-up app to the identity behind an invite, as
   t.teardown(() => linked.close().catch(() => {}), { order: 1 })
   t.is(linked.id, a.me.id, 'the same identity')
   t.not(linked.device.id, a.me.device.id, 'a device of its own')
-  await t.exception(cero.phrase(linked), /no phrase on this device/, 'and no phrase')
+  await t.exception(cero.reveal(linked), /no phrase on this device/, 'and no phrase')
   await devices(a.me, 2)
   t.alike(errors, [], 'nothing reported on the linked device')
 })
 
-test('link: a denied cero.link rejects DENIED', async (t) => {
+test('switch with an invite: a denied cero.switch rejects DENIED', async (t) => {
   const a = await ceroOpen(t)
   const b = await ceroOpen(t, { testnet: a.testnet })
-  const linking = cero.link(b.me, await cero.invite(a.me))
+  const linking = cero.switch(b.me, { invite: await cero.invite(a.me) })
   await cero.deny(a.me, await asked(a.me), 'not mine')
   await t.exception(linking, /DENIED/)
 })
 
-test('link: cero.link waits for the accept as long as the invite lasts, whatever the recovery timeout', async (t) => {
+test('switch with an invite: cero.switch waits for the accept as long as the invite lasts, whatever the recovery timeout', async (t) => {
   const a = await ceroOpen(t)
   const b = await ceroOpen(t, { testnet: a.testnet, pairingTimeout: 10000 })
   const join = Pairing.join
@@ -2533,7 +2540,7 @@ test('link: cero.link waits for the accept as long as the invite lasts, whatever
   t.teardown(() => {
     Pairing.join = join
   })
-  const linking = cero.link(b.me, await cero.invite(a.me))
+  const linking = cero.switch(b.me, { invite: await cero.invite(a.me) })
   linking.catch(() => {})
   await cero.accept(a.me, await asked(a.me))
   const linked = await linking
@@ -2542,7 +2549,7 @@ test('link: cero.link waits for the accept as long as the invite lasts, whatever
   t.is(waits, 0, 'the reply waited on until the invite expires, not the recovery timeout')
 })
 
-test('link: a denied launch opens as a new identity the next time, nothing left to resume', async (t) => {
+test('switch with an invite: a denied launch opens as a new identity the next time, nothing left to resume', async (t) => {
   const a = await ceroOpen(t)
   const dir = await t.tmp()
   const refused = cero(dir, spec, {
@@ -2672,7 +2679,7 @@ test('status: behind, invite, rotate and tx wait for the update, and a member ca
   const owner = await ceroOpen(t, { testnet })
   const room = await open(owner.me.team, { name: 'clinic' })
   const joiner = await ceroOpen(t, { testnet })
-  const joined = await open(joiner.me.team, await cero.invite(room))
+  const joined = await open(joiner.me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(room.members, joiner.me.id)).data)
 
   await room.database.write([['upgrade', { version: room.database.version + 1 }]])
@@ -2682,7 +2689,7 @@ test('status: behind, invite, rotate and tx wait for the update, and a member ca
   const attempts = {
     invite: () => cero.invite(room),
     rotate: () => rotate(room),
-    tx: () => cero.tx(room, async (ctx) => put(ctx.messages, { text: 'a' }))
+    tx: () => cero.transact(room, async (ctx) => put(ctx.messages, { text: 'a' }))
   }
   for (const [name, attempt] of Object.entries(attempts)) {
     const err = await attempt().catch((e) => e)

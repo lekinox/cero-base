@@ -14,7 +14,7 @@ import { CeroError } from '@cero-base/core/errors'
  * @param {(tx: Context) => Promise<T>} fn
  * @returns {Promise<T>}
  */
-export async function tx(ctx, fn) {
+export async function transact(ctx, fn) {
   if (fn.length === 0) throw CeroError.INVALID('fn takes the batch')
   return ctx.database.tx((batch) => fn(ctx.over(batch)))
 }

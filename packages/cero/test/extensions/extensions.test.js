@@ -295,12 +295,11 @@ test('the extensions entry has what an extension module needs: each verb, flat a
   const entry = await import('../../src/extensions/index.js')
   const main = await import('../../src/index.js')
   const verbs = Object.keys(main).filter((name) => name !== 'cero')
-  // these two read the device's folder and its keys: a UI's bundle loads this entry, never those
-  const MAIN = ['address', 'link', 'peek', 'restore']
+  const MAIN = ['derive', 'erase', 'peek', 'switch']
   t.alike(
     verbs.filter((name) => entry[name] !== main[name]),
-    MAIN,
-    'flat'
+    ['calls', ...MAIN],
+    'the named calls export creates the extension'
   )
   t.alike(
     verbs.filter((name) => entry.cero[name] !== main[name]),

@@ -4,11 +4,11 @@ import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import b4a from 'b4a'
 import { encode, createNotification } from 'blind-push'
-import { cero, schema, t } from '../../src/index.js'
+import { cero, t } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
-import * as cold from '../../src/push/index.js'
-import { get, put, set, open, close, invite, receive } from '../../src/operators/index.js'
-import { profileSync, handleSync, calls } from '../../src/extensions/index.js'
+import * as push from '../../src/push/index.js'
+import { get, put, set, open, close, invite } from '../../src/operators/index.js'
+import { sync, calls } from '../../src/extensions/index.js'
 import { makeTestnet, waitFor } from '../utils.js'
 
 // the release before this one: with none installed these tests are skipped
@@ -18,12 +18,11 @@ const prior = fs.existsSync(marker) ? JSON.parse(fs.readFileSync(marker, 'utf-8'
 const skip = !prior
 
 // the same schema, declared with each release's own builders
-const define = ({ schema, t }) =>
-  schema({
-    profile: t.single({ name: t.string }),
-    notes: t.collection({ text: t.string }),
-    room: { messages: t.collection({ text: t.string }) }
-  })
+const define = ({ t }) => ({
+  profile: t.single({ name: t.string }),
+  notes: t.collection({ text: t.string }),
+  room: { messages: t.collection({ text: t.string }) }
+})
 
 // a spec resolves Cero from where it is built: the old one inside the old install
 let loaded = null
@@ -38,7 +37,7 @@ async function previous() {
   ]
   for (const dir of [before, now]) await fs.promises.rm(dir, { recursive: true, force: true })
   await (await from(pkg, 'build/index.js')).build(before, define(old))
-  await build(now, define({ schema, t: cero.t }))
+  await build(now, define({ t: cero.t }))
   const [was, is] = [await from(before, 'index.js'), await from(now, 'index.js')]
   loaded = { old, before: was.spec, now: is.spec }
   return loaded
@@ -150,14 +149,14 @@ test(
     const was = await old.cero(dir, before, opts)
     const theirs = await old.open(was.room, { name: 'r' })
     await old.put(theirs.messages, { text: 'first' })
-    const about = { roomKey: theirs.store.key, extra: b4a.from('messages') }
-    const payload = encode(await createNotification(theirs.store.bee.local, about))
+    const about = { roomKey: theirs.database.key, extra: b4a.from('messages') }
+    const payload = encode(await createNotification(theirs.database.bee.local, about))
     await was.close()
 
-    const read = async () => (await cold.receive(dir, now, payload))?.row?.text
+    const read = async () => (await push.receive(dir, now, payload))?.row?.text
     t.is(await read(), 'first', 'before this one opened it: from the row the release kept')
     const me = await cero(dir, now, opts)
-    t.is((await receive(me, payload))?.row?.text, 'first', 'in the app')
+    t.is((await push.verify(me, payload))?.row?.text, 'first', 'in the app')
     t.is(await read(), 'first', 'beside the app')
     await close(me)
     t.is(await read(), 'first', 'and once it closed')
@@ -171,7 +170,7 @@ async function withCalls() {
   const [old, was] = [await from(pkg, 'index.js'), await from(pkg, 'extensions/index.js')]
   const extensions = {
     old: [was.profileSync(), was.handleSync(), was.calls()],
-    now: [profileSync(), handleSync(), calls()]
+    now: [sync('profile'), sync('handles'), calls()]
   }
   const [before, now] = [
     path.join(prior.root, 'spec-now-calls'),
@@ -182,7 +181,7 @@ async function withCalls() {
     await from(pkg, 'build/index.js')
   ).build(before, define(old), { extensions: extensions.old })
   await fs.promises.cp(before, now, { recursive: true })
-  await build(now, define({ schema, t }), { extensions: extensions.now })
+  await build(now, define({ t }), { extensions: extensions.now })
   const [built, shipped] = [await from(before, 'index.js'), await from(now, 'index.js')]
   return { old, extensions, before: built.spec, shipped: shipped.spec }
 }
@@ -204,12 +203,12 @@ test(
     const me = await cero(await t.tmp(), shipped, opts(extensions.now, errors))
     t.teardown(() => me.close().catch(() => {}), { order: 5 })
     const theirs = await old.open(them.room, { name: 'shared' })
-    const mine = await open(me.room, await old.invite(theirs))
+    const mine = await open(me.room, { invite: await old.invite(theirs) })
     await waitFor(() => mine.database.writable)
     await old.put(theirs.messages, { text: 'before' })
     await waitFor(async () => (await get(mine.messages)).data.length === 1)
 
-    const one = await cero.dial(mine)
+    const one = await cero.calls.dial(mine)
     const two = await old.dial(theirs)
     const [seen] = await waitFor(async () => {
       const { data } = await get(one.peers)

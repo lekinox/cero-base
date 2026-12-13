@@ -71,7 +71,7 @@ async function main() {
   console.log(`# you: ${name} (${me.id.slice(0, 8)})`)
   console.log(`# room: ${room.id.slice(0, 8)}`)
   if (fresh) {
-    console.log(`# phrase (keep it, it recovers you on another machine): ${await cero.phrase(me)}`)
+    console.log(`# phrase (keep it, it recovers you on another machine): ${await cero.reveal(me)}`)
   }
   if (!opts.join) {
     const inv = await cero.invite(room)

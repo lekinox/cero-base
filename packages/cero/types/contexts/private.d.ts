@@ -21,10 +21,8 @@ declare class PrivateContext extends Context {
     get _held(): any[];
     sync(ctx: any): Promise<void> | Promise<boolean>;
     _make(): Promise<void>;
-    _typeRefs(): void;
     _begin(): void;
     _ready(): Promise<void>;
-    _finishSetup(): Promise<void>;
     static launch(dir: any, spec: any, { invite, phrase, signal, ...options }?: {}): Promise<PrivateContext>;
     _handoff(): Promise<void>;
     resume(): any;

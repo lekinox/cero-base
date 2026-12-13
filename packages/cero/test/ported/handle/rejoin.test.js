@@ -37,12 +37,12 @@ test('rejoin: joining a room that is already open returns it, no pairing conflic
 
   const b = await openHandle(t, { testnet })
   await b.me.database.bootstrap({ name: 'peer-root' })
-  const joined = await open(b.me.team, await cero.invite(clinic))
+  const joined = await open(b.me.team, { invite: await cero.invite(clinic) })
   t.teardown(() => joined.close().catch(() => {}))
   await waitForConnection(a.net)
 
   // still a member, room still open → must return the SAME handle, not re-pair
-  const again = await open(b.me.team, await cero.invite(clinic))
+  const again = await open(b.me.team, { invite: await cero.invite(clinic) })
   t.is(again.id, joined.id, 'second join returned the open room')
 })
 
@@ -52,7 +52,7 @@ test('rejoin: re-admission after removal while the room is still open', async (t
 
   const b = await openHandle(t, { testnet })
   await b.me.database.bootstrap({ name: 'peer-root' })
-  const joined = await open(b.me.team, await cero.invite(clinic))
+  const joined = await open(b.me.team, { invite: await cero.invite(clinic) })
   t.teardown(() => joined.close().catch(() => {}))
   await waitForConnection(a.net)
   await put(clinic.messages, { text: 'pre' })
@@ -68,7 +68,7 @@ test('rejoin: re-admission after removal while the room is still open', async (t
 
   // b's handle is STILL OPEN locally (the app keeps the expo mounted) and now
   // re-joins with a fresh invite — the re-admission path
-  const back = await open(b.me.team, await cero.invite(clinic))
+  const back = await open(b.me.team, { invite: await cero.invite(clinic) })
   t.teardown(() => back.close().catch(() => {}))
   t.ok(back.id, 're-admitted without a pairing conflict')
 })
@@ -78,7 +78,7 @@ test('rejoin: a member let back in after a rotation reopens the room and reads i
   const { a, clinic } = await room(t, testnet)
   const b = await openHandle(t, { testnet })
   await b.me.database.bootstrap({ name: 'peer-root' })
-  const joined = await open(b.me.team, await cero.invite(clinic))
+  const joined = await open(b.me.team, { invite: await cero.invite(clinic) })
   await waitForConnection(a.net)
   await put(joined.messages, { text: 'first' })
   // written by a device that seated itself a moment ago: the owner has it before she removes it
@@ -90,7 +90,7 @@ test('rejoin: a member let back in after a rotation reopens the room and reads i
   await waitUntil(async () => ((await get(joined.members, b.identity.id)).data ? null : true))
   await joined.close()
 
-  const back = await open(b.me.team, await cero.invite(clinic))
+  const back = await open(b.me.team, { invite: await cero.invite(clinic) })
   await put(back.messages, { text: 'back' })
   await put(clinic.messages, { text: 'after' })
   const texts = async (room) => (await get(room.messages)).data.map((m) => m.text).sort()
@@ -113,7 +113,7 @@ test('rejoin: a revoked device never re-joins; a new device of the member does',
 
   const b = await openHandle(t, { testnet })
   await b.me.database.bootstrap({ name: 'peer-root' })
-  const joined = await open(b.me.team, await cero.invite(clinic))
+  const joined = await open(b.me.team, { invite: await cero.invite(clinic) })
   await waitForConnection(a.net)
   const k1 = b4a.from(joined.database.writerKey)
 
@@ -127,7 +127,7 @@ test('rejoin: a revoked device never re-joins; a new device of the member does',
   })
   await joined.close() // app restart — the re-join reaches for a fresh writer, the same key
 
-  const err = await open(b.me.team, await cero.invite(clinic)).catch((e) => e)
+  const err = await open(b.me.team, { invite: await cero.invite(clinic) }).catch((e) => e)
   t.is(err?.code, 'DENIED', 'the revoked device key is turned away')
   t.is(err?.reason, 'removed')
 
@@ -136,7 +136,7 @@ test('rejoin: a revoked device never re-joins; a new device of the member does',
   await recovered.ready()
   const c = await openHandle(t, { testnet, identity: recovered })
   await c.me.database.bootstrap({ name: 'new-device-root' })
-  const back = await open(c.me.team, await cero.invite(clinic))
+  const back = await open(c.me.team, { invite: await cero.invite(clinic) })
   t.teardown(() => back.close().catch(() => {}))
   t.ok(back.database.writable, 'writable as a new device of the same member')
   t.is((await get(back.members)).data.length, 2, 'the member row stayed')
@@ -155,7 +155,7 @@ test('rejoin: after leave() then re-join with a fresh invite', async (t) => {
 
   const b = await openHandle(t, { testnet })
   await b.me.database.bootstrap({ name: 'peer-root' })
-  const joined = await open(b.me.team, await cero.invite(clinic))
+  const joined = await open(b.me.team, { invite: await cero.invite(clinic) })
   await waitForConnection(a.net)
 
   await waitUntil(async () => (await get(clinic.members, b.me.identity.id)).data)
@@ -164,7 +164,7 @@ test('rejoin: after leave() then re-join with a fresh invite', async (t) => {
   // a code minted once the room holds her leaving lets her straight back in
   await waitUntil(async () => !(await get(clinic.members, b.me.identity.id)).data)
 
-  const back = await open(b.me.team, await cero.invite(clinic))
+  const back = await open(b.me.team, { invite: await cero.invite(clinic) })
   t.teardown(() => back.close().catch(() => {}))
   t.ok(back.id, 're-joined after leave without a pairing conflict')
 })
@@ -175,7 +175,7 @@ test('rejoin: after leave() then re-join with a fresh invite', async (t) => {
 async function leaver(t, testnet, clinic, code) {
   const b = await openHandle(t, { testnet })
   await b.me.database.bootstrap({ name: 'peer-root' })
-  const joined = await open(b.me.team, code)
+  const joined = await open(b.me.team, { invite: code })
   await waitUntil(async () => (await get(clinic.members, b.me.identity.id)).data)
   return { b, joined }
 }
@@ -192,7 +192,7 @@ test('rejoin: she leaves; a code minted before brings her back once a member acc
   const { clinic } = await room(t, testnet)
   const spare = await cero.invite(clinic)
   const b = await left(t, testnet, clinic, await cero.invite(clinic))
-  const back = open(b.me.team, spare)
+  const back = open(b.me.team, { invite: spare })
   back.catch(() => {})
   const request = await nextRequest(clinic)
   t.is(
@@ -212,7 +212,7 @@ test('rejoin: she leaves; the reusable code waits too, and a denial turns her aw
   const { clinic } = await room(t, testnet)
   const reusable = await cero.invite(clinic, { reuse: true })
   const b = await left(t, testnet, clinic, reusable)
-  const back = open(b.me.team, reusable)
+  const back = open(b.me.team, { invite: reusable })
   back.catch(() => {})
   await cero.deny(clinic, await nextRequest(clinic), 'not now')
   await t.exception(back, /DENIED/)
@@ -222,7 +222,7 @@ test('rejoin: she leaves; a code minted after lets her straight in', async (t) =
   const testnet = await makeTestnet(t)
   const { clinic } = await room(t, testnet)
   const b = await left(t, testnet, clinic, await cero.invite(clinic))
-  const back = await open(b.me.team, await cero.invite(clinic))
+  const back = await open(b.me.team, { invite: await cero.invite(clinic) })
   t.teardown(() => back.close().catch(() => {}))
   t.ok(back.id, 'in, nobody asked')
 })
@@ -235,7 +235,7 @@ test('rejoin: taken out by the owner, a code minted before is still turned away'
   await del(clinic.members, b.me.identity.id)
   // her device learns it was taken out before she scans the older code
   await waitUntil(async () => !(await get(joined.members, b.me.identity.id)).data)
-  const err = await open(b.me.team, spare).catch((e) => e)
+  const err = await open(b.me.team, { invite: spare }).catch((e) => e)
   t.is(err?.code, 'DENIED')
   t.is(err?.reason, 'removed')
 })
@@ -265,7 +265,7 @@ test('removed: someone let in again after is a member', async (t) => {
   const { clinic } = await room(t, testnet)
   const b = await left(t, testnet, clinic, await cero.invite(clinic))
   t.is(await statusIn(clinic.database, b.me.identity.id), 'left')
-  const back = await open(b.me.team, await cero.invite(clinic))
+  const back = await open(b.me.team, { invite: await cero.invite(clinic) })
   t.teardown(() => back.close().catch(() => {}))
   await waitUntil(async () => (await get(clinic.members, b.me.identity.id)).data)
   t.is(await statusIn(clinic.database, b.me.identity.id), 'member', 'back in')
@@ -278,7 +278,7 @@ test('rejoin: deleting someone who is no member, by any id, revokes no device', 
   await del(clinic.members, b.me.identity.id)
   await del(clinic.members, b.me.device.id)
   await del(clinic.members, hid.encode(b.me.identity.device.publicKey))
-  const back = await open(b.me.team, await cero.invite(clinic))
+  const back = await open(b.me.team, { invite: await cero.invite(clinic) })
   t.teardown(() => back.close().catch(() => {}))
   t.ok(back.id, 'her device still comes in with a new code')
 })
@@ -294,7 +294,7 @@ test('rejoin: two concurrent joins of the same room do not collide', async (t) =
   // server-side join does, the user taps Join again) — the joiner Pairing
   // must not collide with the previous attempt's
   const invite = await cero.invite(clinic)
-  const [one, two] = await Promise.all([open(b.me.team, invite), open(b.me.team, invite)])
+  const [one, two] = await Promise.all([open(b.me.team, { invite }), open(b.me.team, { invite })])
   t.teardown(() => one.close().catch(() => {}))
   t.is(one.id, two.id, 'both resolved to a single room handle')
 })
@@ -311,8 +311,8 @@ test('rejoin: joins to two DIFFERENT rooms can be in flight at once', async (t) 
   await b.me.database.bootstrap({ name: 'peer-root' })
 
   const [one, two] = await Promise.all([
-    open(b.me.team, await cero.invite(clinic)),
-    open(b.me.team, await cero.invite(gym))
+    open(b.me.team, { invite: await cero.invite(clinic) }),
+    open(b.me.team, { invite: await cero.invite(gym) })
   ])
   t.teardown(() => one.close().catch(() => {}))
   t.teardown(() => two.close().catch(() => {}))
@@ -331,8 +331,8 @@ test('rejoin: coalesced by room, not by invite string', async (t) => {
   // two DIFFERENT invites to the same room, in flight together — the in-flight
   // map is keyed by the room topic, so both must land on one handle
   const [one, two] = await Promise.all([
-    open(b.me.team, await cero.invite(clinic)),
-    open(b.me.team, await cero.invite(clinic))
+    open(b.me.team, { invite: await cero.invite(clinic) }),
+    open(b.me.team, { invite: await cero.invite(clinic) })
   ])
   t.teardown(() => one.close().catch(() => {}))
   t.is(one.id, two.id, 'different invites to one room coalesced')
@@ -360,7 +360,7 @@ test('rejoin: a failed join does not poison later joins of the same room', async
   // key) must pair cleanly, so the failed attempt was cleared from the map
   const clinic2 = await open(a.me.team, { id })
   t.teardown(() => clinic2.close().catch(() => {}))
-  const back = await open(b.me.team, await cero.invite(clinic2))
+  const back = await open(b.me.team, { invite: await cero.invite(clinic2) })
   t.teardown(() => back.close().catch(() => {}))
   t.is(back.id, id, 'retry after a failed join pairs cleanly')
 })
@@ -396,14 +396,14 @@ test('rejoin: hosting a room while joining another does not collide', async (t) 
   const gym = await open(b.me.team, { name: 'gym' }) // b hosts…
   t.teardown(() => gym.close().catch(() => {}))
 
-  const joined = await open(b.me.team, await cero.invite(clinic)) // …while joining
+  const joined = await open(b.me.team, { invite: await cero.invite(clinic) }) // …while joining
   t.teardown(() => joined.close().catch(() => {}))
   t.ok(joined.id, 'joined while hosting')
 
   // and b's own room still serves invites afterwards
   const c = await openHandle(t, { testnet })
   await c.me.database.bootstrap({ name: 'third' })
-  const intoGym = await open(c.me.team, await cero.invite(gym))
+  const intoGym = await open(c.me.team, { invite: await cero.invite(gym) })
   t.teardown(() => intoGym.close().catch(() => {}))
   t.is(intoGym.id, gym.id, "b's hosting pairing still accepts candidates")
 })
@@ -418,7 +418,7 @@ test('rejoin: reuse invite admits two identities concurrently', async (t) => {
   const c = await openHandle(t, { testnet })
   await c.me.database.bootstrap({ name: 'peer-c' })
 
-  const [one, two] = await Promise.all([open(b.me.team, invite), open(c.me.team, invite)])
+  const [one, two] = await Promise.all([open(b.me.team, { invite }), open(c.me.team, { invite })])
   t.teardown(() => one.close().catch(() => {}))
   t.teardown(() => two.close().catch(() => {}))
   t.is(one.id, clinic.id, 'first identity admitted')

@@ -8,4 +8,4 @@ export type Context = import('../lib/types.js').Context;
  * @param {Context} ctx
  * @returns {Promise<string>}
  */
-export declare function phrase(ctx: Context): Promise<string>;
+export declare function reveal(ctx: Context): Promise<string>;

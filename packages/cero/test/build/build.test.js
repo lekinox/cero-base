@@ -6,7 +6,7 @@ import { promises as fs, rmSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 
-import { cero, put, set, get, open, schema, t } from '../../src/index.js'
+import { cero, put, set, get, open, t } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
 import { serve } from '../../src/rpc/server.js'
 import * as ui from '../../src/rpc/client.js'
@@ -28,7 +28,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const buildRoot = join(here, '..', 'fixtures', '.build-output')
 process.on('exit', () => rmSync(buildRoot, { recursive: true, force: true }))
 
-const fixture = schema({
+const fixture = {
   profile: t.single({ name: t.string, avatar: t.bytes }),
   messages: t.collection({ text: t.string }),
   team: {
@@ -38,18 +38,18 @@ const fixture = schema({
   local: {
     drafts: t.collection({ text: t.string })
   }
-})
+}
 
-const extendFixture = schema({
+const extendFixture = {
   profile: t.single({ name: t.string }),
   members: t.extend({ alias: t.required(t.string) })
-})
-const takenSchema = schema({ team: { status: t.collection({ text: t.string }) } })
-const collisionSchema = schema({ members: t.extend({ name: t.string }) })
-const nonBuiltinSchema = schema({ widgets: t.extend({ x: t.string }) })
-const idxSchema = schema({
+}
+const takenSchema = { team: { status: t.collection({ text: t.string }) } }
+const collisionSchema = { members: t.extend({ name: t.string }) }
+const nonBuiltinSchema = { widgets: t.extend({ x: t.string }) }
+const idxSchema = {
   guests: t.collection({ name: t.string }, { indexes: { 'by-name': ['name'] } })
-})
+}
 
 async function buildInto(t, sub, sch = fixture) {
   const specDir = join(buildRoot, sub)
@@ -72,6 +72,19 @@ async function importSpec(specDir) {
 }
 
 // ─── output structure ─────────────────────────────────────────────────────
+
+test('build: a plain schema keeps a collection named defs and all its siblings', async (a) => {
+  const schema = { defs: t.collection({ text: t.string }), ...fixture }
+  const original = structuredClone(schema)
+  const dir = await buildInto(a, 'plain-schema', schema)
+  const { meta } = await importSpec(dir)
+  a.is(meta.refs.defs.kind, 'collection')
+  a.is(meta.refs.messages.kind, 'collection')
+  a.alike(schema, original, 'building does not mutate the declarations')
+  for (const invalid of [undefined, null, 'text', []]) {
+    await a.exception(build(dir, invalid), /REQUIRED/)
+  }
+})
 
 test('build: emits the expected files', async (t) => {
   const specDir = await buildInto(t, 'structure')
@@ -154,16 +167,16 @@ async function refused(t, sub, sch, message) {
 
 test('build: a collection field named like one Cero writes on every row is refused', async (a) => {
   const reports = t.collection({ score: t.uint, updatedAt: t.uint, by: t.string })
-  await refused(a, 'base-handle', schema({ group: { reports } }), /'updatedAt' in 'reports'/)
+  await refused(a, 'base-handle', { group: { reports } }, /'updatedAt' in 'reports'/)
   const notes = t.collection({ id: t.string, text: t.string })
-  await refused(a, 'base-root', schema({ notes }), /'id' in 'notes'/)
+  await refused(a, 'base-root', { notes }, /'id' in 'notes'/)
   const drafts = t.collection({ index: t.string })
-  await refused(a, 'base-local', schema({ local: { drafts } }), /'index' in 'drafts'/)
+  await refused(a, 'base-local', { local: { drafts } }, /'index' in 'drafts'/)
 })
 
 test('build: a single keeps the other names Cero writes on a collection row', async (a) => {
   const settings = t.single({ id: t.string, index: t.uint, updatedAt: t.int })
-  const specDir = await buildInto(a, 'base-single', schema({ settings }))
+  const specDir = await buildInto(a, 'base-single', { settings })
   const { spec, meta } = await importSpec(specDir)
   a.alike(meta.refs.settings.fields, ['id', 'index', 'updatedAt'])
   const testnet = await makeTestnet(a)
@@ -176,18 +189,18 @@ test('build: a single keeps the other names Cero writes on a collection row', as
 
 test('build: an app ref named like a builtin ref of its scope is refused', async (a) => {
   const text = t.collection({ text: t.string })
-  await refused(a, 'ref-root', schema({ members: text }), /'members' is a builtin ref/)
-  await refused(a, 'ref-handle', schema({ room: { devices: text } }), /'devices' is a builtin/)
-  await refused(a, 'ref-type', schema({ members: { notes: text } }), /'members' is a builtin/)
-  await refused(a, 'ref-epochs', schema({ epochs: text }), /'epochs' is a builtin ref/)
-  await refused(a, 'ref-local', schema({ local: { topics: text } }), /'topics' is a builtin/)
+  await refused(a, 'ref-root', { members: text }, /'members' is a builtin ref/)
+  await refused(a, 'ref-handle', { room: { devices: text } }, /'devices' is a builtin/)
+  await refused(a, 'ref-type', { members: { notes: text } }, /'members' is a builtin/)
+  await refused(a, 'ref-epochs', { epochs: text }, /'epochs' is a builtin ref/)
+  await refused(a, 'ref-local', { local: { topics: text } }, /'topics' is a builtin/)
   const device = t.single({ theme: t.string })
-  await refused(a, 'ref-local-single', schema({ local: { device } }), /'device' is a builtin/)
+  await refused(a, 'ref-local-single', { local: { device } }, /'device' is a builtin/)
 })
 
 test('build: a name only the root computes is free in a handle type', async (a) => {
   const text = t.collection({ text: t.string })
-  const specDir = await buildInto(a, 'ref-free', schema({ room: { topics: text, nearby: text } }))
+  const specDir = await buildInto(a, 'ref-free', { room: { topics: text, nearby: text } })
   const { meta } = await importSpec(specDir)
   a.is(meta.handles.room.refs.topics.kind, 'collection')
   a.is(meta.handles.room.refs.nearby.kind, 'collection')
@@ -195,7 +208,7 @@ test('build: a name only the root computes is free in a handle type', async (a) 
 
 test('build: passes is an app noun, free in the root and a handle type', async (a) => {
   const text = t.collection({ text: t.string })
-  const specDir = await buildInto(a, 'ref-passes', schema({ passes: text, room: { passes: text } }))
+  const specDir = await buildInto(a, 'ref-passes', { passes: text, room: { passes: text } })
   const { meta } = await importSpec(specDir)
   a.is(meta.refs.passes.kind, 'collection')
   a.is(meta.handles.room.refs.passes.kind, 'collection')
@@ -203,55 +216,40 @@ test('build: passes is an app noun, free in the root and a handle type', async (
 
 test('build: an app ref named like a builtin type is refused', async (a) => {
   const text = t.collection({ text: t.string })
-  await refused(a, 'type-counter', schema({ counter: text }), /'counter' is a builtin type/)
+  await refused(a, 'type-counter', { counter: text }, /'counter' is a builtin type/)
   const peer = t.single({ name: t.string })
-  await refused(a, 'type-peer', schema({ room: { peer } }), /'peer' is a builtin type/)
-  await refused(a, 'type-rpc', schema({ 'res-data': text }), /'res-data' is a builtin type/)
-  await refused(a, 'type-local', schema({ local: { mail: text } }), /'mail' is a builtin type/)
+  await refused(a, 'type-peer', { room: { peer } }, /'peer' is a builtin type/)
+  await refused(a, 'type-rpc', { 'res-data': text }, /'res-data' is a builtin type/)
+  await refused(a, 'type-local', { local: { mail: text } }, /'mail' is a builtin type/)
 })
 
 test('build: an app ref that makes one of Cero routes is refused', async (a) => {
   // the same fields as Cero's accept
   const accept = t.action({ id: t.required(t.string), role: t.string, proof: t.bytes })
-  await refused(a, 'route-accept', schema({ accept }), /'accept' makes Cero's route 'accept'/)
+  await refused(a, 'route-accept', { accept }, /'accept' makes Cero's route 'accept'/)
   const join = t.action({ code: t.string })
-  await refused(a, 'route-join', schema({ room: { join } }), /'join' makes Cero's route 'join'/)
+  await refused(a, 'route-join', { room: { join } }, /'join' makes Cero's route 'join'/)
   const refusal = t.collection({ text: t.string })
-  await refused(
-    a,
-    'route-refusal',
-    schema({ refusal }),
-    /'refusal' makes Cero's route 'del-refusal'/
-  )
+  await refused(a, 'route-refusal', { refusal }, /'refusal' makes Cero's route 'del-refusal'/)
   const rotate = t.action({ x: t.string })
-  await refused(
-    a,
-    'route-rotate',
-    schema({ 'rotate-key': rotate }),
-    /makes Cero's route 'rotate-key'/
-  )
+  await refused(a, 'route-rotate', { 'rotate-key': rotate }, /makes Cero's route 'rotate-key'/)
 })
 
 test('build: an action named near a route of Cero builds', async (a) => {
-  const specDir = await buildInto(a, 'route-free', schema({ accepted: t.action({ id: t.string }) }))
+  const specDir = await buildInto(a, 'route-free', { accepted: t.action({ id: t.string }) })
   const { meta } = await importSpec(specDir)
   a.is(meta.refs.accepted.kind, 'action')
 })
 
 test('build: a handle name that is not an identifier is refused', async (a) => {
   const room = { notes: t.collection({ text: t.string }) }
-  await refused(
-    a,
-    'shape-hyphen',
-    schema({ 'chat-room': room }),
-    /'chat-room' is not a handle name/
-  )
-  await refused(a, 'shape-digit', schema({ '2room': room }), /'2room' is not a handle name/)
+  await refused(a, 'shape-hyphen', { 'chat-room': room }, /'chat-room' is not a handle name/)
+  await refused(a, 'shape-digit', { '2room': room }, /'2room' is not a handle name/)
 })
 
 test('build: a handle name of letters, digits and _ builds and imports', async (a) => {
   const room = { notes: t.collection({ text: t.string }) }
-  const named = schema({ chatRoom2: room, Room: room, room_2: room })
+  const named = { chatRoom2: room, Room: room, room_2: room }
   const { spec } = await importSpec(await buildInto(a, 'shape-names', named))
   for (const name of ['chatRoom2', 'Room', 'room_2']) a.ok(spec.handles[name].database, name)
 })
@@ -259,15 +257,15 @@ test('build: a handle name of letters, digits and _ builds and imports', async (
 test('build: a ref named like a member of the handle or the client is refused', async (a) => {
   const text = t.collection({ text: t.string })
   // a name only the UI's client carries, and one only the worker's handle does
-  await refused(a, 'member-ui', schema({ watch: text }), /'watch' is taken by the handle/)
-  await refused(a, 'member-sync', schema({ sync: text }), /'sync' is taken by the handle/)
-  await refused(a, 'member-worker', schema({ signal: text }), /'signal' is taken by the handle/)
-  await refused(a, 'member-child', schema({ room: { name: text } }), /'name' is taken/)
-  await refused(a, 'member-ctx', schema({ room: { ctx: text } }), /'ctx' is taken/)
-  await refused(a, 'member-kind', schema({ room: { kind: text } }), /'kind' is taken/)
-  await refused(a, 'member-local', schema({ local: { schemaOf: text } }), /'schemaOf' is taken/)
-  await refused(a, 'member-private', schema({ _pair: text }), /'_pair' is taken/)
-  await refused(a, 'member-handle', schema({ store: { notes: text } }), /'store' is taken/)
+  await refused(a, 'member-ui', { watch: text }, /'watch' is taken by the handle/)
+  await refused(a, 'member-sync', { sync: text }, /'sync' is taken by the handle/)
+  await refused(a, 'member-worker', { signal: text }, /'signal' is taken by the handle/)
+  await refused(a, 'member-child', { room: { name: text } }, /'name' is taken/)
+  await refused(a, 'member-ctx', { room: { ctx: text } }, /'ctx' is taken/)
+  await refused(a, 'member-kind', { room: { kind: text } }, /'kind' is taken/)
+  await refused(a, 'member-local', { local: { schemaOf: text } }, /'schemaOf' is taken/)
+  await refused(a, 'member-private', { _pair: text }, /'_pair' is taken/)
+  await refused(a, 'member-handle', { store: { notes: text } }, /'store' is taken/)
 })
 
 test('build: the members the build refuses cover every field a handle and a client carry', async (a) => {
@@ -279,7 +277,7 @@ test('build: the members the build refuses cover every field a handle and a clie
   const [up, down] = pair()
   const server = await serve(up, spec, { storage: await a.tmp(), bootstrap: testnet.bootstrap })
   a.teardown(() => server.close().catch(() => {}), { order: 4 })
-  const client = await ui.connect(down, spec)
+  const client = await ui.cero(down, spec)
   a.teardown(() => ui.close(client).catch(() => {}), { order: 3 })
 
   // every name `in` finds on the object, its own and its prototypes'. A ref it attached is no member, and a
@@ -292,8 +290,8 @@ test('build: the members the build refuses cover every field a handle and a clie
     const ref = (k) => Object.getOwnPropertyDescriptor(o, k)?.value?.ctx !== undefined
     return [...names].filter((k) => !k.startsWith('_') && !ref(k))
   }
-  const worker = [me, await open(me.team), me.local]
-  const pages = [client, await ui.open(client.team), client.local]
+  const worker = [me, await open(me.team, { name: null }), me.local]
+  const pages = [client, await ui.open(client.team, { name: null }), client.local]
   for (const o of [...worker, ...pages]) {
     a.alike(
       members(o).filter((k) => !RESERVED.includes(k)),
@@ -304,13 +302,13 @@ test('build: the members the build refuses cover every field a handle and a clie
 })
 
 test('build: a schema with names near the reserved ones builds and opens', async (a) => {
-  const near = schema({
+  const near = {
     notes: t.collection({ title: t.string, memberIds: t.string, created: t.int }),
     watched: t.collection({ text: t.string }),
     acceptAll: t.action({ id: t.string }),
     room: { profile: t.single({ name: t.string }), files2: t.collection({ text: t.string }) },
     local: { devices: t.collection({ name: t.string }) }
-  })
+  }
   const specDir = await buildInto(a, 'near', near)
   const { spec } = await importSpec(specDir)
   const testnet = await makeTestnet(a)
@@ -318,7 +316,7 @@ test('build: a schema with names near the reserved ones builds and opens', async
   a.teardown(() => me.close().catch(() => {}), { order: 5 })
   const { data } = await put(me.notes, { title: 'a', memberIds: 'x', created: 1 })
   a.is(data.title, 'a')
-  const room = await open(me.room)
+  const room = await open(me.room, { name: null })
   await put(room.files2, { text: 'b' })
   a.is((await get(room.files2)).data.length, 1)
 })
@@ -363,7 +361,7 @@ test('build: created public scope works against a freshly built spec', async (t)
   const me = await cero(dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
 
-  const team = await open(me.team)
+  const team = await open(me.team, { name: null })
   await put(team.messages, { text: 'hi team' })
   const { data: msgs } = await get(team.messages)
   t.is(msgs.length, 1)
@@ -372,9 +370,9 @@ test('build: created public scope works against a freshly built spec', async (t)
 
 // ─── files builtin + t.file encoding ─────────────────────────────────────
 
-const fileSchema = schema({
+const fileSchema = {
   photos: t.collection({ shot: t.file })
-})
+}
 
 test('build: files is a builtin collection ref with an add-file dispatch', async (t) => {
   const specDir = await buildInto(t, 'files', fileSchema)
@@ -422,7 +420,7 @@ test('build: incremental rebuild over an existing spec stays loadable', async (t
 
 // a field keeps the slot a built spec gave it: one more on a builtin goes after the fields it
 // already has, whichever schema adds it, so an app's stored rows still read
-const noted = schema({ handles: t.extend({ note: t.string }) })
+const noted = { handles: t.extend({ note: t.string }) }
 const pinned = { name: 'pin', schema: { handles: t.extend({ pin: t.string }) } }
 
 test('build: a field added to a builtin goes after the ones a built spec has', async (a) => {
@@ -437,10 +435,10 @@ test('build: a field added to a builtin goes after the ones a built spec has', a
 })
 
 // a row is stored by position: a field gone from a built type would hand its slot to the next one
-const titled = schema({ notes: t.collection({ title: t.string, body: t.string }) })
+const titled = { notes: t.collection({ title: t.string, body: t.string }) }
 
 test('build: a field removed while another is added is refused', async (a) => {
-  const due = schema({ notes: t.collection({ body: t.string, due: t.string }) })
+  const due = { notes: t.collection({ body: t.string, due: t.string }) }
   await a.exception.all(
     () => rebuilt(a, 'remove-add', titled, due),
     /'title' was removed from 'notes': fields are stored by position/
@@ -448,7 +446,7 @@ test('build: a field removed while another is added is refused', async (a) => {
 })
 
 test('build: a renamed field is refused', async (a) => {
-  const named = schema({ notes: t.collection({ name: t.string, body: t.string }) })
+  const named = { notes: t.collection({ name: t.string, body: t.string }) }
   await a.exception.all(
     () => rebuilt(a, 'rename', titled, named),
     /'title' was removed from 'notes'/
@@ -456,7 +454,7 @@ test('build: a renamed field is refused', async (a) => {
 })
 
 test('build: a field an app added to a builtin cannot be removed', async (a) => {
-  const pin = schema({ handles: t.extend({ pin: t.string }) })
+  const pin = { handles: t.extend({ pin: t.string }) }
   await a.exception.all(
     () => rebuilt(a, 'remove-extend', noted, pin),
     /'note' was removed from 'handle'/
@@ -464,7 +462,7 @@ test('build: a field an app added to a builtin cannot be removed', async (a) => 
 })
 
 test('build: a field appended keeps every stored row', async (a) => {
-  const due = schema({ notes: t.collection({ title: t.string, body: t.string, due: t.string }) })
+  const due = { notes: t.collection({ title: t.string, body: t.string, due: t.string }) }
   const { spec: before } = await importSpec(await rebuilt(a, 'append-v1', titled))
   const { spec: after } = await importSpec(await rebuilt(a, 'append-v2', titled, due))
 
@@ -512,11 +510,11 @@ test('build: a collection added to a shipped app builds a spec that loads, every
   a.teardown(() => fs.rm(dir, { recursive: true, force: true }))
   const routes = async (sub) =>
     JSON.parse(await fs.readFile(join(dir, sub, 'dispatch/dispatch.json'), 'utf-8')).schema
-  const grown = schema({
+  const grown = {
     notes: t.collection({ text: t.string }),
     tasks: t.collection({ title: t.string }),
     room: { messages: t.collection({ text: t.string }), polls: t.collection({ title: t.string }) }
-  })
+  }
 
   await build(dir, plain)
   const shipped = { main: await routes('main'), room: await routes('handles/room') }
@@ -569,9 +567,9 @@ test('build: a route a Cero release adds takes a free id in a spec built before 
 
 // a required field is stored with no sign of its absence, so rows written before it would not decode
 test('build: a required field added to a shipped collection is refused', async (a) => {
-  const due = schema({
+  const due = {
     notes: t.collection({ title: t.string, body: t.string, due: t.required(t.string) })
-  })
+  }
   await rebuilt(a, 'required-late', titled)
   await refused(a, 'required-late', due, /'due' on 'notes' is required/)
   const again = build(join(buildRoot, 'required-late'), titled, { extensions: [] })
@@ -579,8 +577,8 @@ test('build: a required field added to a shipped collection is refused', async (
 })
 
 test('build: a required field added to a builtin of a shipped app is refused', async (a) => {
-  const alias = schema({ members: t.extend({ alias: t.required(t.string) }) })
-  await rebuilt(a, 'required-builtin', schema({}))
+  const alias = { members: t.extend({ alias: t.required(t.string) }) }
+  await rebuilt(a, 'required-builtin', {})
   await refused(a, 'required-builtin', alias, /'alias' on 'member' is required/)
 })
 
@@ -595,10 +593,10 @@ test('build: a required field a Cero release adds to a type that is never stored
 })
 
 test('build: a required field in a collection that is new builds', async (a) => {
-  const fresh = schema({
+  const fresh = {
     notes: t.collection({ title: t.string, body: t.string }),
     visits: t.collection({ date: t.required(t.string) })
-  })
+  }
   const { spec } = await importSpec(await rebuilt(a, 'required-new', titled, fresh))
   a.ok(spec.meta.refs.visits, 'a collection that never stored a row may require a field')
 })
@@ -614,29 +612,29 @@ const whole = {
 test('build: a collection, a single or an action removed from a shipped schema, or declared as another kind, is refused', async (a) => {
   const { notes, prefs, room, local } = whole
   const { messages, archive } = room
-  const dir = await rebuilt(a, 'removed', schema(whole))
+  const dir = await rebuilt(a, 'removed', whole)
   const lacks = (defs, route) =>
-    refused(a, 'removed', schema(defs), new RegExp(`route '@cero/${route}' shipped and this`))
+    refused(a, 'removed', defs, new RegExp(`route '@cero/${route}' shipped and this`))
   await lacks({ prefs, room, local }, 'add-notes')
   await lacks({ notes, room, local }, 'set-prefs')
   await lacks({ notes, prefs, room: { messages }, local }, 'archive')
   await lacks({ notes, prefs, room: { archive }, local }, 'add-messages')
   await lacks({ ...whole, prefs: t.action({ theme: t.string }) }, 'set-prefs')
-  await a.execution(build(dir, schema(whole), { extensions: [] }), 'the schema that shipped builds')
-  const synced = schema({ notes, prefs, room })
+  await a.execution(build(dir, whole, { extensions: [] }), 'the schema that shipped builds')
+  const synced = { notes, prefs, room }
   await a.execution(build(dir, synced, { extensions: [] }), 'and a local collection has no route')
 })
 
 // one contract for the whole app, stamped by every database: a device on an older build skips newer
 // writes in a handle as it does at the root, and only stored data moves the number
-const plain = schema({
+const plain = {
   notes: t.collection({ text: t.string }),
   room: { messages: t.collection({ text: t.string }) }
-})
-const tagged = schema({
+}
+const tagged = {
   notes: t.collection({ text: t.string }),
   room: { messages: t.collection({ text: t.string, tag: t.string }) }
-})
+}
 const probe = { note: t.string }
 
 async function rebuilt(t, sub, ...schemas) {
@@ -671,17 +669,17 @@ test('build: a change to RPC alone keeps the contract', async (t) => {
   t.is(spec.meta.version, 1, 'but not the contract: nothing stored changed')
 })
 
-const quiet = schema({
+const quiet = {
   notes: t.collection({ text: t.string }),
   team: { messages: t.collection({ text: t.string }), ping: t.action({ x: t.string }) }
-})
-const pushed = schema({
+}
+const pushed = {
   notes: t.collection({ text: t.string }, { push: true }),
   team: {
     messages: t.collection({ text: t.string }, { push: true }),
     ping: t.action({ x: t.string }, { push: true })
   }
-})
+}
 
 test('build: push on a ref lands in its meta and keeps the contract', async (t) => {
   const dir = await rebuilt(t, 'contract-push', quiet)
@@ -735,26 +733,26 @@ test('build: a Cero release that changes what a write means raises the contract'
 
 // apply reads `own` from the reader's spec, so a shipped collection that changes it applies one log
 // by two rules: a new rule needs a new collection
-const loose = schema({
+const loose = {
   notes: t.collection({ text: t.string }),
   room: { messages: t.collection({ text: t.string }) }
-})
-const ownNotes = schema({
+}
+const ownNotes = {
   notes: t.collection({ text: t.string }, { own: true }),
   room: { messages: t.collection({ text: t.string }) }
-})
-const ownMessages = schema({
+}
+const ownMessages = {
   notes: t.collection({ text: t.string }),
   room: { messages: t.collection({ text: t.string }, { own: true }) }
-})
-const ownAdded = schema({
+}
+const ownAdded = {
   notes: t.collection({ text: t.string }),
   todos: t.collection({ text: t.string }, { own: true }),
   room: {
     messages: t.collection({ text: t.string }),
     pins: t.collection({ text: t.string }, { own: true })
   }
-})
+}
 
 test('build: own added to a shipped collection fails the build', async (t) => {
   const dir = await rebuilt(t, 'own-on', loose)
@@ -779,7 +777,7 @@ test('build: own taken off a shipped collection fails the build', async (t) => {
 })
 
 test('build: own on a collection of a handle type dropped and declared again fails the build', async (a) => {
-  const rootOnly = schema({ notes: t.collection({ text: t.string }) })
+  const rootOnly = { notes: t.collection({ text: t.string }) }
   const dir = await rebuilt(a, 'own-again', loose, rootOnly)
   const err = await build(dir, loose, { extensions: [] }).catch((e) => e)
   a.absent(err, 'declared again with the rule it shipped with')
@@ -810,10 +808,10 @@ test('build: a refused build leaves the spec as it was, and what it held builds 
   const dir = await rebuilt(a, 'refused-whole', loose)
   const file = join(dir, 'main/schema/schema.json')
   const before = await fs.readFile(file, 'utf-8')
-  const more = schema({
+  const more = {
     notes: t.collection({ text: t.string, due: t.int }, { own: true }),
     room: { messages: t.collection({ text: t.string }) }
-  })
+  }
   await a.exception(build(dir, more, { extensions: [] }), /shipped without own/)
   a.is(await fs.readFile(file, 'utf-8'), before, 'nothing of the refused build is on disk')
   await a.execution(build(dir, loose, { extensions: [] }), 'the schema it held builds again')
@@ -852,9 +850,9 @@ test('build: a Cero release that renames the last field of an unstored type stil
 
 test("build: memberId is Cero's in a single and in a field added to a builtin", async (a) => {
   const settings = t.single({ theme: t.string, memberId: t.string })
-  await refused(a, 'member-single', schema({ settings }), /'memberId' in 'settings'/)
+  await refused(a, 'member-single', { settings }, /'memberId' in 'settings'/)
   const handles = t.extend({ memberId: t.string })
-  await refused(a, 'member-extend', schema({ handles }), /'memberId'/)
+  await refused(a, 'member-extend', { handles }, /'memberId'/)
 })
 
 async function contractOf(dir) {
@@ -914,7 +912,7 @@ test('build: no stored type embeds another type', async (t) => {
 })
 
 test('build: a field appended to a stored type at the root raises the contract', async (a) => {
-  const more = schema({ ...plain.defs, notes: t.collection({ text: t.string, tag: t.string }) })
+  const more = { ...plain, notes: t.collection({ text: t.string, tag: t.string }) }
   const dir = await rebuilt(a, 'contract-root', plain, more)
   a.is(await contractOf(dir), 2)
 })
@@ -929,10 +927,10 @@ test('build: a field a Cero release adds to a stored builtin raises the contract
 
 // an index added by a rebuild: the rows written before it must be found through it, so a reopen
 // over a store the old build wrote fills the index
-const flat = schema({ notes: t.collection({ text: t.string, done: t.bool }) })
-const byDone = schema({
+const flat = { notes: t.collection({ text: t.string, done: t.bool }) }
+const byDone = {
   notes: t.collection({ text: t.string, done: t.bool }, { indexes: { 'by-done': ['done'] } })
-})
+}
 
 test('build: an index added by a rebuild finds the rows written before it', async (t) => {
   const v1 = await rebuilt(t, 'replay-v1', flat)
@@ -964,8 +962,8 @@ test('build: an index added by a rebuild finds the rows written before it', asyn
 
 // a spec keeps, for every contract from its start on, what each builder was at: from it the build
 // dates every field, ref and route, and a device encodes an op as an older contract would
-const dated = schema({ notes: t.collection({ title: t.string, body: t.string, due: t.string }) })
-const tasked = schema({ ...dated.defs, tasks: t.collection({ title: t.string }) })
+const dated = { notes: t.collection({ title: t.string, body: t.string, due: t.string }) }
+const tasked = { ...dated, tasks: t.collection({ title: t.string }) }
 
 async function keptOf(dir) {
   return JSON.parse(await fs.readFile(join(dir, 'contract.json'), 'utf-8'))
@@ -994,7 +992,7 @@ test('build: the history keeps each contract, and a change to RPC alone moves no
 })
 
 test('build: meta dates every field, collection, single, action, route and handle type', async (a) => {
-  const grown = schema({
+  const grown = {
     notes: t.collection({ text: t.string, tag: t.string }),
     prefs: t.single({ theme: t.string }),
     ping: t.action({ x: t.string }),
@@ -1004,7 +1002,7 @@ test('build: meta dates every field, collection, single, action, route and handl
       polls: t.collection({ title: t.string })
     },
     board: { cards: t.collection({ text: t.string }) }
-  })
+  }
   const { spec } = await importSpec(await rebuilt(a, 'since', plain, grown))
   const { meta } = spec
   const room = meta.handles.room
@@ -1080,51 +1078,45 @@ test('build: t.later holds back a field, a collection, a single, an action or a 
   }
   const room = { messages: t.collection({ text: t.string, tag: t.later(t.string) }) }
   const builds = [
-    ...Object.entries(held).map(([kind, defs]) => [kind, titled, { ...titled.defs, ...defs }]),
-    ['field in a handle type', plain, { ...plain.defs, room }]
+    ...Object.entries(held).map(([kind, defs]) => [kind, titled, { ...titled, ...defs }]),
+    ['field in a handle type', plain, { ...plain, room }]
   ]
   for (const [kind, base, defs] of builds) {
-    const dir = await rebuilt(a, `later-${kind}`, base, schema(defs))
+    const dir = await rebuilt(a, `later-${kind}`, base, defs)
     const kept = await keptOf(dir)
     a.alike([kept.version, kept.target], [2, 1], `a ${kind}: the target stays below it`)
     a.is((await importSpec(dir)).spec.meta.target, 1, 'and meta carries it')
   }
-  const dir = await rebuilt(
-    a,
-    'later-off',
-    titled,
-    schema({ ...titled.defs, ...held.field }),
-    dated
-  )
+  const dir = await rebuilt(a, 'later-off', titled, { ...titled, ...held.field }, dated)
   a.alike([await contractOf(dir), (await keptOf(dir)).target], [2, 2], 'the mark removed, it is on')
 })
 
 test('build: t.later on something rooms use already is refused, naming it', async (a) => {
-  const { notes } = titled.defs
+  const { notes } = titled
   await rebuilt(a, 'later-used', titled)
   const title = t.collection({ title: t.later(t.string), body: t.string })
-  await refused(a, 'later-used', schema({ notes: title }), /'title' in 'notes'.*in use already/)
-  await refused(a, 'later-used', schema({ notes: t.later(notes) }), /'notes'.*in use already/)
-  await refused(a, 'later-first', schema({ notes: t.later(notes) }), /'notes'.*in use already/)
+  await refused(a, 'later-used', { notes: title }, /'title' in 'notes'.*in use already/)
+  await refused(a, 'later-used', { notes: t.later(notes) }, /'notes'.*in use already/)
+  await refused(a, 'later-first', { notes: t.later(notes) }, /'notes'.*in use already/)
 })
 
 test('build: something newer than a held thing and not held itself is refused, naming it', async (a) => {
   const due = { title: t.string, body: t.string, due: t.later(t.string) }
-  await rebuilt(a, 'later-order', titled, schema({ notes: t.collection(due) }))
-  const tag = schema({ notes: t.collection({ ...due, tag: t.string }) })
+  await rebuilt(a, 'later-order', titled, { notes: t.collection(due) })
+  const tag = { notes: t.collection({ ...due, tag: t.string }) }
   await refused(a, 'later-order', tag, /'tag' in 'notes'.*mark it too/)
-  const tasks = schema({ notes: t.collection(due), tasks: t.collection({ x: t.string }) })
+  const tasks = { notes: t.collection(due), tasks: t.collection({ x: t.string }) }
   await refused(a, 'later-order', tasks, /'tasks'.*mark it too/)
-  const both = schema({ notes: t.collection({ ...due, tag: t.later(t.string) }) })
+  const both = { notes: t.collection({ ...due, tag: t.later(t.string) }) }
   await build(join(buildRoot, 'later-order'), both, { extensions: [] })
   const kept = await keptOf(join(buildRoot, 'later-order'))
   a.alike([kept.version, kept.target], [3, 1], 'held too, it builds')
 })
 
 test('build: the target never goes down: a thing released cannot be held again', async (a) => {
-  const held = schema({
+  const held = {
     notes: t.collection({ title: t.string, body: t.string, due: t.later(t.string) })
-  })
+  }
   const dir = await rebuilt(a, 'later-down', titled, held, dated)
   a.is((await keptOf(dir)).target, 2, 'released')
   await refused(a, 'later-down', held, /'due' in 'notes'.*in use already/)
@@ -1132,9 +1124,9 @@ test('build: the target never goes down: a thing released cannot be held again',
 })
 
 test('build: a Cero release that changes what a write means raises the floor, and nothing below it is held', async (a) => {
-  const held = schema({
+  const held = {
     notes: t.collection({ title: t.string, body: t.string, due: t.later(t.string) })
-  })
+  }
   const dir = await rebuilt(a, 'floor', titled, held)
   a.alike([(await keptOf(dir)).floor, (await keptOf(dir)).target], [1, 1])
   const was = contract.version
@@ -1151,9 +1143,9 @@ test('build: a Cero release that changes what a write means raises the floor, an
 })
 
 test('build: a spec built before its history holds back what it adds, unless Cero rules changed', async (a) => {
-  const held = schema({
+  const held = {
     notes: t.collection({ title: t.string, body: t.string, due: t.later(t.string) })
-  })
+  }
   const dir = await rebuilt(a, 'pre-history-later', titled)
   await unrecorded(dir)
   await build(dir, held, { extensions: [] })
@@ -1173,7 +1165,7 @@ test('build: a spec built before its history holds back what it adds, unless Cer
 test('build: a handle type added with a held thing in it is refused: it cannot be held on its own', async (a) => {
   await rebuilt(a, 'later-handle-new', titled)
   const board = { cards: t.later(t.collection({ x: t.string })) }
-  const grown = schema({ ...titled.defs, board })
+  const grown = { ...titled, board }
   await refused(a, 'later-handle-new', grown, /'board' shipped with or after 'cards'/)
 })
 
@@ -1187,17 +1179,17 @@ test('build: t.later on a handle type, on t.extend or in local is refused, namin
   ]
   await rebuilt(a, 'later-where', titled)
   for (const [defs, message] of marked) {
-    await refused(a, 'later-where', schema({ ...titled.defs, ...defs }), message)
+    await refused(a, 'later-where', { ...titled, ...defs }, message)
   }
 })
 
 test('build: a refusal names a field t.extend adds by the builtin the app wrote', async (a) => {
   await rebuilt(a, 'later-extend-name', titled)
-  const grown = schema({
-    ...titled.defs,
+  const grown = {
+    ...titled,
     members: t.extend({ alias: t.later(t.string) }),
     tasks: t.collection({ x: t.string })
-  })
+  }
   await refused(a, 'later-extend-name', grown, /'tasks' shipped with or after 'alias' in 'members'/)
 })
 
@@ -1206,9 +1198,9 @@ test('build: a refused mark leaves the spec as it was', async (a) => {
   const files = ['contract.json', 'main/schema/schema.json', 'index.js']
   const read = () => Promise.all(files.map((f) => fs.readFile(join(dir, f), 'utf-8')))
   const before = await read()
-  const used = schema({
+  const used = {
     notes: t.collection({ title: t.later(t.string), body: t.string, due: t.string })
-  })
+  }
   await a.exception(build(dir, used, { extensions: [] }), /in use already/)
   a.alike(await read(), before, 'nothing of the refused build is on disk')
 })

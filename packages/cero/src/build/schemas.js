@@ -383,10 +383,12 @@ export const rpc = {
     ok: bool
   },
   'req-restore': {
-    phrase: required(string)
+    phrase: required(string),
+    from: string
   },
   'req-link': {
-    invite: required(string)
+    invite: required(string),
+    from: string
   },
   'req-row': {
     handle: required(string),

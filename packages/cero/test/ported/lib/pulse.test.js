@@ -55,7 +55,7 @@ function followed(service, count) {
 }
 
 async function join(b, room) {
-  const joined = await open(b.me.team, await cero.invite(room))
+  const joined = await open(b.me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(joined.status)).data.writable)
   return joined
 }
@@ -191,7 +191,7 @@ test('a room followed since a start that heard nothing in it hears of a write ma
   const dir = await t.tmp()
   const opts = { bootstrap: testnet.bootstrap, extensions: [], maxIdleOpen: 0 }
   const before = await cero(dir, spec, opts)
-  const joined = await open(before.team, await cero.invite(room))
+  const joined = await open(before.team, { invite: await cero.invite(room) })
   await put(room.messages, { text: 'hello' })
   await waitUntil(async () => (await get(joined.messages)).data.length === 1)
   await before.close()
@@ -382,7 +382,7 @@ test('a room followed for the first time wakes nothing and tells nothing', async
   const dir = await t.tmp()
   const opts = { bootstrap: testnet.bootstrap, extensions: [], maxIdleOpen: 0 }
   const before = await cero(dir, spec, opts)
-  const joined = await open(before.team, await cero.invite(room))
+  const joined = await open(before.team, { invite: await cero.invite(room) })
   await put(room.messages, { text: 'hello' })
   await waitUntil(async () => (await get(joined.messages)).data.length === 1)
   await before.close()

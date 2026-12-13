@@ -291,9 +291,11 @@ export declare const rpc: {
     };
     'req-restore': {
         phrase: import("@cero-base/core").Prim;
+        from: import("@cero-base/core").Prim;
     };
     'req-link': {
         invite: import("@cero-base/core").Prim;
+        from: import("@cero-base/core").Prim;
     };
     'req-row': {
         handle: import("@cero-base/core").Prim;

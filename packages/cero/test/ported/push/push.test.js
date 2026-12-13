@@ -6,10 +6,10 @@ import HypercoreStorage from 'hypercore-storage'
 import { encode, createNotification } from 'blind-push'
 import hid from 'hypercore-id-encoding'
 
-import { cero, put, set, get, del, open, leave, receive, watch } from '../../../src/index.js'
+import { cero, put, set, get, del, open, leave, watch } from '../../../src/index.js'
 import { serve } from '../../../src/rpc/server.js'
-import { connect } from '../../../src/rpc/client.js'
-import { receive as cold, push as entry } from '../../../src/push/index.js'
+import * as ui from '../../../src/rpc/client.js'
+import { verify, receive as cold, push as entry } from '../../../src/push/index.js'
 import { spec } from '../fixtures/spec/index.js'
 import { Database } from '@cero-base/core/database'
 import { Storage } from '@cero-base/core/storage'
@@ -87,7 +87,7 @@ async function scene(t, { messaging, errors, maxIdleOpen = 0 } = {}) {
     bootstrap: testnet.bootstrap,
     maxIdleOpen
   })
-  const client = await connect(clientStream, spec, {
+  const client = await ui.cero(clientStream, spec, {
     onerror: (err) => errors?.push(err),
     ...(messaging && { push: messaging })
   })
@@ -102,7 +102,7 @@ async function scene(t, { messaging, errors, maxIdleOpen = 0 } = {}) {
     },
     { order: 5 }
   )
-  const joined = await open(client.team, await cero.invite(room))
+  const joined = await open(client.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(joined.status)).data.writable)
   // the bootstrap writes pushed too: count from here
   await waitUntil(() => !room.database.pushing)
@@ -120,7 +120,7 @@ async function woken(t) {
     maxIdleOpen: 0
   })
   const messaging = mockMessaging()
-  const client = await connect(clientStream, spec, { push: messaging })
+  const client = await ui.cero(clientStream, spec, { push: messaging })
   t.teardown(
     async () => {
       try {
@@ -344,12 +344,12 @@ test('topics: a failed pass over the root still reads the writers of the handles
   const a = await ceroOpen(t, { onerror: () => {} })
   const c = await ceroOpen(t, { testnet: a.testnet })
   const room = await open(a.me.team, { name: 'clinic' })
-  const theirs = await open(c.me.team, await cero.invite(room))
+  const theirs = await open(c.me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(theirs.status)).data.writable)
   await put(theirs.messages, { text: 'from c' })
   await waitUntil(async () => (await get(room.messages)).data.length === 1)
   const payload = await pushOf(theirs, room)
-  await waitUntil(async () => await receive(a.me, payload))
+  await waitUntil(async () => await verify(a.me, payload))
   await a.me.topics.store._turn
 
   // her demotion and a change to the root's rows wait behind one pass, and the root's fails
@@ -363,7 +363,7 @@ test('topics: a failed pass over the root still reads the writers of the handles
   const failed = a.me.topics.store.follow().catch(() => {})
   release()
   await failed
-  await waitUntil(async () => (await receive(a.me, payload)) === null)
+  await waitUntil(async () => (await verify(a.me, payload)) === null)
   t.pass('her core is refused, though the pass over the root failed')
 })
 
@@ -394,7 +394,7 @@ test('topics: a handle whose row the pass over the root failed to write has its 
   // nothing changes in the root again: the handle's own pass has the root's rows written
   await set(room.members, { id: me.identity.id, name: 'renamed' })
   const own = await pushOf(room, room)
-  await waitUntil(async () => await receive(me, own))
+  await waitUntil(async () => await verify(me, own))
   t.pass('its own core is accepted')
 })
 
@@ -483,7 +483,7 @@ test('topics: a pass that fails leaves the next one to run, and an unreadable ha
   await waitUntil(async () => (await get(me.topics)).data.length === 2)
   t.pass('the pass after the failed one wrote both rows')
   const own = await pushOf(first, first)
-  await waitUntil(async () => await receive(me, own))
+  await waitUntil(async () => await verify(me, own))
 
   // its members and devices no longer list: a change in the handle writes its row again
   const read = first.database.get.bind(first.database)
@@ -492,10 +492,10 @@ test('topics: a pass that fails leaves the next one to run, and an unreadable ha
     return read(name, query)
   }
   await set(first.members, { id: me.identity.id, name: 'renamed' })
-  await waitUntil(async () => (await receive(me, own)) === null)
+  await waitUntil(async () => (await verify(me, own)) === null)
   first.database.get = read
   t.pass('the handle it could not read accepts nobody')
-  t.ok(await receive(me, await pushOf(second, second)), 'the others are written as ever')
+  t.ok(await verify(me, await pushOf(second, second)), 'the others are written as ever')
 })
 
 test('topics: a failed pass that several updates joined reaches onerror once', async (t) => {
@@ -532,12 +532,12 @@ test('topics: a burst of updates on one handle is a few passes that read only th
   const c = await ceroOpen(t, { testnet: a.testnet })
   const room = await open(a.me.team, { name: 'clinic' })
   const other = await open(a.me.team, { name: 'other' })
-  const theirs = await open(c.me.team, await cero.invite(room))
+  const theirs = await open(c.me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(theirs.status)).data.writable)
   await put(theirs.messages, { text: 'from c' })
   await waitUntil(async () => (await get(room.messages)).data.length === 1)
   const payload = await pushOf(theirs, room)
-  await waitUntil(async () => await receive(a.me, payload))
+  await waitUntil(async () => await verify(a.me, payload))
   await a.me.topics.store._turn
 
   // a pass that reads a handle's writers takes a while, as in a big room
@@ -561,7 +561,7 @@ test('topics: a burst of updates on one handle is a few passes that read only th
   }
   for (let i = 0; i < 20; i++) await set(room.members, { id: a.me.identity.id, name: `a${i}` })
   await set(room.members, { id: c.me.identity.id, role: 'reader' })
-  await waitUntil(async () => (await receive(a.me, payload)) === null)
+  await waitUntil(async () => (await verify(a.me, payload)) === null)
   t.pass('the last update, her demotion, landed')
   for (let p = null; p !== a.me.topics.store._turn;) await (p = a.me.topics.store._turn)
   t.ok(counts.passes < counts.updates / 2, `${counts.passes} passes for ${counts.updates} updates`)
@@ -573,7 +573,7 @@ test('topics: an update that lands while a handle closes leaves its row as it wa
   const { me } = await ceroOpen(t, { maxIdleOpen: 0, onerror: (err) => errors.push(err) })
   const room = await open(me.team, { name: 'clinic' })
   const own = await pushOf(room, room)
-  await waitUntil(async () => await receive(me, own))
+  await waitUntil(async () => await verify(me, own))
   // an op of another member applies between the seal and the store closing
   // the seal is the pass its context runs as it closes
   const seal = me.topics.store.follow.bind(me.topics.store)
@@ -597,7 +597,7 @@ test('topics: an update that lands while a handle closes leaves its row as it wa
   await closed
   t.absent(me.shared._contexts.has(room.id), 'closed, it is no longer waited for')
   t.alike(errors, [], 'nothing reaches onerror')
-  t.ok(await receive(me, own), 'its pushes still verify')
+  t.ok(await verify(me, own), 'its pushes still verify')
 })
 
 test('topics: a topic asked by its id reads its own row, on the worker and over RPC', async (t) => {
@@ -657,18 +657,18 @@ test('receive: a push about a joined room verifies as newer, on the worker and o
   await waitUntil(() => gateway.sent.length === gateway.before + 1)
   const payload = payloadOf(gateway.sent.at(-1))
 
-  const hit = await receive(b.me, payload)
+  const hit = await verify(b.me, payload)
   // a joined handle's row carries no name until the app sets one
   t.is(hit.row?.text, 'hi', 'the row rode along and this device opened it')
   const { row, ...rest } = hit
   t.alike(rest, { id: b.joined.id, type: 'team', name: null, newer: true, ref: 'messages' })
-  t.alike(await receive(b.client, payload), hit, 'the same over RPC')
-  t.is(await receive(b.me, b4a.from('garbage')), null)
-  await t.exception(receive(b.joined, payload), /on me/, "a push is the app's, not a handle's")
+  t.alike(await verify(b.client, payload), hit, 'the same over RPC')
+  t.is(await verify(b.me, b4a.from('garbage')), null)
+  await t.exception(verify(b.joined, payload), /on me/, "a push is the app's, not a handle's")
   await b.me.device.network.resume()
 
   await cero.suspend(b.client)
-  await t.exception(receive(b.client, payload), /suspended/, 'no read from a suspended storage')
+  await t.exception(verify(b.client, payload), /suspended/, 'no read from a suspended storage')
   await cero.resume(b.client)
 })
 
@@ -683,10 +683,10 @@ test("receive: a push is verified from its handle's topics row alone, on the wor
   const stray = await pushOf(other, other)
 
   const lists = topicLists(t)
-  t.is((await receive(b.me, payload))?.id, b.joined.id)
-  t.is((await receive(b.client, payload))?.id, b.joined.id, 'the same over RPC')
+  t.is((await verify(b.me, payload))?.id, b.joined.id)
+  t.is((await verify(b.client, payload))?.id, b.joined.id, 'the same over RPC')
   t.is((await cold(b.dir, spec, payload))?.id, b.joined.id, 'and from the storage')
-  t.is(await receive(b.me, stray), null, 'a push about a handle this device does not hold')
+  t.is(await verify(b.me, stray), null, 'a push about a handle this device does not hold')
   t.is(await cold(b.dir, spec, stray), null, 'nor cold')
   t.alike(lists, [], 'no list of every handle')
   await b.me.device.network.resume()
@@ -721,30 +721,30 @@ test('receive: a member seated after the topics row was written is accepted, ref
   const b = await ceroOpen(t, { testnet: a.testnet })
   const c = await ceroOpen(t, { testnet: a.testnet })
   const room = await open(a.me.team, { name: 'clinic' })
-  const mine = await open(b.me.team, await cero.invite(room))
+  const mine = await open(b.me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(b.me.topics)).data.length === 1)
 
-  const theirs = await open(c.me.team, await cero.invite(room))
+  const theirs = await open(c.me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(theirs.status)).data.writable)
   await put(theirs.messages, { text: 'from c' })
   await waitUntil(async () => (await get(mine.messages)).data.length === 1)
   const payload = await pushOf(theirs, room)
-  await waitUntil(async () => (await receive(b.me, payload))?.row?.text === 'from c')
+  await waitUntil(async () => (await verify(b.me, payload))?.row?.text === 'from c')
   t.pass('her seat reached b and her push reads as verified')
   const role = (r) => set(room.members, { id: c.me.identity.id, role: r })
   await role('reader')
-  await waitUntil(async () => (await receive(b.me, payload)) === null)
+  await waitUntil(async () => (await verify(b.me, payload)) === null)
   t.pass('set to reader she writes nothing, and her push reads as nothing')
   await role('member')
-  await waitUntil(async () => await receive(b.me, payload))
+  await waitUntil(async () => await verify(b.me, payload))
   t.pass('set back, it reads again')
 
   await del(room.members, c.me.identity.id)
   await waitUntil(async () => !(await get(mine.members, c.me.identity.id)).data)
-  await waitUntil(async () => (await receive(b.me, payload)) === null)
+  await waitUntil(async () => (await verify(b.me, payload)) === null)
   t.pass('her removal applied here, her push reads as nothing')
   const own = await pushOf(mine, room)
-  t.ok(await receive(b.me, own), "b's own still does")
+  t.ok(await verify(b.me, own), "b's own still does")
   await b.me.close()
   // a launch that leaves the handle closed keeps the writers it last had open
   const again = await cero(b.dir, spec, { bootstrap: a.testnet.bootstrap })
@@ -757,7 +757,7 @@ test('receive: a member who removes one of her two devices: its push reads as no
   const a = await ceroOpen(t)
   const b = await ceroOpen(t, { testnet: a.testnet })
   const room = await open(a.me.team, { name: 'clinic' })
-  const mine = await open(b.me.team, await cero.invite(room))
+  const mine = await open(b.me.team, { invite: await cero.invite(room) })
   const two = await ceroOpen(t, { testnet: a.testnet, phrase: b.me.identity.toPhrase() })
   await waitUntil(async () => (await get(two.me.topics)).data.length === 1)
   const second = await open(two.me.team, { id: mine.id })
@@ -766,14 +766,14 @@ test('receive: a member who removes one of her two devices: its push reads as no
   await waitUntil(async () => (await get(mine.messages)).data.length === 1)
   const kept = await pushOf(mine, room)
   const gone = await pushOf(second, room)
-  await waitUntil(async () => (await receive(b.me, kept)) && (await receive(b.me, gone)))
+  await waitUntil(async () => (await verify(b.me, kept)) && (await verify(b.me, gone)))
 
   // with the owner away nobody rotates, so the removal is the only update that lands
   await a.me.close()
   await del(mine.devices, hid.encode(second.database.writerKey))
-  await waitUntil(async () => (await receive(b.me, gone)) === null)
+  await waitUntil(async () => (await verify(b.me, gone)) === null)
   t.pass('the removed device reads as nothing')
-  t.ok(await receive(b.me, kept), 'her other device still verifies')
+  t.ok(await verify(b.me, kept), 'her other device still verifies')
   await b.me.close()
   t.is(await cold(b.dir, spec, gone), null, 'cold, the removed one neither')
   t.ok(await cold(b.dir, spec, kept), 'and the other still does')
@@ -785,14 +785,14 @@ async function closedOnRemoval(t, close) {
   const b = await ceroOpen(t, { testnet: a.testnet, maxIdleOpen: 0 })
   const c = await ceroOpen(t, { testnet: a.testnet })
   const room = await open(a.me.team, { name: 'clinic' })
-  const mine = await open(b.me.team, await cero.invite(room))
-  const theirs = await open(c.me.team, await cero.invite(room))
+  const mine = await open(b.me.team, { invite: await cero.invite(room) })
+  const theirs = await open(c.me.team, { invite: await cero.invite(room) })
   await waitUntil(async () => (await get(theirs.status)).data.writable)
   await put(theirs.messages, { text: 'from c' })
   await waitUntil(async () => (await get(mine.messages)).data.length === 1)
   const payload = await pushOf(theirs, room)
   const own = await pushOf(mine, room)
-  await waitUntil(async () => await receive(b.me, payload))
+  await waitUntil(async () => await verify(b.me, payload))
 
   let closed = null
   mine.database.on('update', (touched) => {
@@ -985,7 +985,7 @@ test('receive: a rotated room still opens its pushes, with the epochs the root c
   await b.me.device.network.suspend()
   await put(room.messages, { text: 'after the key turned' })
   await waitUntil(() => gateway.sent.length === gateway.before + 1)
-  const hit = await receive(b.me, payloadOf(gateway.sent.at(-1)))
+  const hit = await verify(b.me, payloadOf(gateway.sent.at(-1)))
   t.is(hit.row?.text, 'after the key turned')
   await b.me.device.network.resume()
 })

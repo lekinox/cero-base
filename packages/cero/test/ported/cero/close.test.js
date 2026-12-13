@@ -38,7 +38,7 @@ test('close: a close under writes reports nothing', async (t) => {
 test('close: a send racing the close fails as closing, never as closed storage', async (t) => {
   const { me } = await device(t)
   const closing = me.close()
-  const err = await send(me, cero.address(Identity.randomBytes(32)), 'x').catch((e) => e)
+  const err = await send(me, cero.derive(Identity.randomBytes(32)), 'x').catch((e) => e)
   await closing
   t.is(err?.code, 'CLOSED', 'CLOSED')
   t.absent(/Storage/.test(err?.message), `about the mailbox, not storage: ${err?.message}`)
@@ -47,7 +47,7 @@ test('close: a send racing the close fails as closing, never as closed storage',
 test('close: a send after the close fails as closing', async (t) => {
   const { me } = await device(t)
   await me.close()
-  const err = await send(me, cero.address(Identity.randomBytes(32)), 'x').catch((e) => e)
+  const err = await send(me, cero.derive(Identity.randomBytes(32)), 'x').catch((e) => e)
   t.is(err?.code, 'CLOSED')
   t.absent(/Storage/.test(err?.message), err?.message)
 })

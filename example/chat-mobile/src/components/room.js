@@ -83,7 +83,7 @@ export function Room({ join, onClose }) {
   // leaving the room leaves its call, and a person decides that: going back asks first
   useEffect(
     () => () => {
-      if (call) cero.close(call.line).catch(() => {})
+      if (call) cero.calls.leave(call.line).catch(() => {})
     },
     [call]
   )
@@ -117,7 +117,7 @@ export function Room({ join, onClose }) {
     const camera = await mediaDevices
       .getUserMedia({ audio: true, video: true })
       .catch(() => mediaDevices.getUserMedia({ audio: true }))
-    const line = await cero.dial(room, { stream: camera })
+    const line = await cero.calls.dial(room, { stream: camera })
     // an end, a leave or the last one out closes the line
     line.signal.addEventListener('abort', () => {
       for (const track of camera.getTracks()) track.stop()
@@ -219,7 +219,7 @@ export function Room({ join, onClose }) {
           line={call.line}
           camera={call.camera}
           names={names}
-          onEnd={() => cero.close(call.line).catch((err) => toast.show(err.message))}
+          onEnd={() => cero.calls.leave(call.line).catch((err) => toast.show(err.message))}
         />
       )}
 

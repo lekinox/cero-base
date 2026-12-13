@@ -30,7 +30,7 @@ export function Call({ line, camera, names, onEnd }) {
   const { data: audio } = useQuery(line.audio)
   const { data: video } = useQuery(line.video)
 
-  const toggle = (lane, on) => cero.mute(line[lane], on !== false)
+  const toggle = (lane, on) => cero.calls.mute(line[lane], on !== false)
 
   return (
     <View
@@ -70,7 +70,11 @@ export function Call({ line, camera, names, onEnd }) {
           variant='secondary'
         />
         <Button title='Hang up' onPress={onEnd} variant='danger' />
-        <Button title='End call' onPress={() => cero.end(line).catch(() => {})} variant='danger' />
+        <Button
+          title='End call'
+          onPress={() => cero.calls.end(line).catch(() => {})}
+          variant='danger'
+        />
       </View>
     </View>
   )

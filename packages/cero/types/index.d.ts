@@ -1,12 +1,13 @@
-import { t, schema } from './lib/spec.js';
+import { t } from './lib/spec.js';
+import * as operators from './operators/index.js';
 import { peek } from './operators/peek.js';
-import { address } from './operators/address.js';
+import { derive } from './operators/derive.js';
 export type Context = import('./lib/types.js').Context;
 export type Handle = import('./lib/types.js').Handle;
 export type Ref = import('./lib/types.js').Ref;
 export type CeroOpts = {
     /**
-     * The identity's BIP-39 phrase, as `cero.phrase(me)` gives it: on a new `dir` it recovers that identity.
+     * The identity's BIP-39 phrase, as `cero.reveal(me)` gives it: on a new `dir` it recovers that identity.
      */
     phrase?: string;
     /**
@@ -82,7 +83,7 @@ export type CeroOpts = {
      */
     extensions?: import('./extensions/index.js').Extension[];
     /**
-     * Bluetooth at start: `on` (off by default) and `topic` (the default one, else the channel's own); the app turns the radio on and off with `cero.nearby`, and nothing is stored. `maxOutbound`/`maxInbound` cap concurrent outbound links and inbound sessions. `pipe` picks the data pipe, `'l2cap'` (default, faster) or `'gatt'`; both peers must match. `backend` injects a bare-bluetooth-shaped backend (tests); with none on the host, `status.nearby` reads `'unsupported'`.
+     * Bluetooth at start: `on` (off by default) and `topic` (the default one, else the channel's own); the app turns the radio on and off with `cero.discover`, and nothing is stored. `maxOutbound`/`maxInbound` cap concurrent outbound links and inbound sessions. `pipe` picks the data pipe, `'l2cap'` (default, faster) or `'gatt'`; both peers must match. `backend` injects a bare-bluetooth-shaped backend (tests); with none on the host, `status.nearby` reads `'unsupported'`.
      */
     bluetooth?: {
         on?: boolean;
@@ -104,7 +105,7 @@ export type CeroOpts = {
  */
 /**
  * @typedef {object} CeroOpts
- * @property {string} [phrase]                         The identity's BIP-39 phrase, as `cero.phrase(me)` gives it: on a new `dir` it recovers that identity.
+ * @property {string} [phrase]                         The identity's BIP-39 phrase, as `cero.reveal(me)` gives it: on a new `dir` it recovers that identity.
  * @property {string} [invite]                         A device invite, as `cero.invite(me)` gives it on another device of yours: on a new `dir` this device joins that identity once a device of it accepts, with no phrase.
  * @property {(id: string) => void} [onpairing]         With `invite`: called with the request's id as it is sent, the same id `me.requests` shows on the accepting device.
  * @property {12 | 24} [phraseWords]                   Mnemonic length when generating a fresh identity.
@@ -121,7 +122,7 @@ export type CeroOpts = {
  * @property {number} [pairingTimeout]                 Max wait to find another device and be admitted, in ms. Defaults to 30000.
  * @property {Uint8Array} [storageKey]                 32-byte key encrypting local key material (master seed, device keypairs) at rest. Source it from the OS keychain — cero never stores it.
  * @property {import('./extensions/index.js').Extension[]} [extensions]  The extensions this instance runs, instead of the ones the spec carries. Build with the same list.
- * @property {{ on?: boolean, topic?: string, backend?: object | null, maxOutbound?: number, maxInbound?: number, pipe?: 'l2cap' | 'gatt' }} [bluetooth]  Bluetooth at start: `on` (off by default) and `topic` (the default one, else the channel's own); the app turns the radio on and off with `cero.nearby`, and nothing is stored. `maxOutbound`/`maxInbound` cap concurrent outbound links and inbound sessions. `pipe` picks the data pipe, `'l2cap'` (default, faster) or `'gatt'`; both peers must match. `backend` injects a bare-bluetooth-shaped backend (tests); with none on the host, `status.nearby` reads `'unsupported'`.
+ * @property {{ on?: boolean, topic?: string, backend?: object | null, maxOutbound?: number, maxInbound?: number, pipe?: 'l2cap' | 'gatt' }} [bluetooth]  Bluetooth at start: `on` (off by default) and `topic` (the default one, else the channel's own); the app turns the radio on and off with `cero.discover`, and nothing is stored. `maxOutbound`/`maxInbound` cap concurrent outbound links and inbound sessions. `pipe` picks the data pipe, `'l2cap'` (default, faster) or `'gatt'`; both peers must match. `backend` injects a bare-bluetooth-shaped backend (tests); with none on the host, `status.nearby` reads `'unsupported'`.
  * @property {import('./calls/media.js').Bindings} [webrtc]  The WebRTC calls run their media on where Cero runs in the UI itself; a window's own without it, none in a worker.
  */
 /**
@@ -130,8 +131,40 @@ export type CeroOpts = {
  * @param {string} dir  Data directory.
  * @param {import('./lib/spec.js').Spec} spec  Built spec, the output of `cero/build`.
  * @param {CeroOpts} [opts]
- * @returns {Promise<Context>}
+ * @returns {Promise<import('./lib/types.js').Root>}
  */
-declare function cero(dir: string, spec: import('./lib/spec.js').Spec, opts?: CeroOpts): Promise<Context>;
+declare function launch(dir: string, spec: import('./lib/spec.js').Spec, opts?: CeroOpts): Promise<import('./lib/types.js').Root>;
+declare const cero: typeof launch & typeof operators & {
+    peek: typeof peek;
+    derive: typeof derive;
+    t: {
+        string: import("@cero-base/core").Prim;
+        uint: import("@cero-base/core").Prim;
+        int: import("@cero-base/core").Prim;
+        bool: import("@cero-base/core").Prim;
+        bytes: import("@cero-base/core").Prim;
+        json: import("@cero-base/core").Prim;
+        fixed32: import("@cero-base/core").Prim;
+        fixed64: import("@cero-base/core").Prim;
+        file: import("@cero-base/core").Prim;
+        required: (marker: import("@cero-base/core").Prim) => import("@cero-base/core").Prim;
+        later: <T extends import("@cero-base/core").Prim | import("@cero-base/core").TypeDef>(def: T) => T;
+        single(fields: Record<string, import("@cero-base/core").Prim>, opts?: {
+            push?: boolean;
+        }): import("@cero-base/core").TypeDef;
+        collection(fields: Record<string, import("@cero-base/core").Prim>, opts?: {
+            indexes?: Record<string, string[]>;
+            own?: boolean;
+            push?: boolean;
+        }): import("@cero-base/core").TypeDef;
+        action(fields: Record<string, import("@cero-base/core").Prim>, opts?: {
+            push?: boolean;
+        }): import("@cero-base/core").TypeDef;
+        extend(fields: Record<string, import("@cero-base/core").Prim>): {
+            kind: 'extend';
+            fields: Record<string, import("@cero-base/core").Prim>;
+        };
+    };
+};
 export * from './operators/index.js';
-export { cero, peek, address, t, schema };
+export { cero, peek, derive, t };

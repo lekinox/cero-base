@@ -85,7 +85,7 @@ for (const name of picked) {
       await Promise.all(
         group.map(async (peer) => {
           for (let i = peer.index; i < count; i += devices) {
-            peer.handles.set(i, await open(peer.me.team, await cero.invite(rooms[i])))
+            peer.handles.set(i, await open(peer.me.team, { invite: await cero.invite(rooms[i]) }))
           }
         })
       )

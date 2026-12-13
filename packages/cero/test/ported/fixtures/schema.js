@@ -1,4 +1,4 @@
-import { schema, t } from '../../../src/index.js'
+import { t } from '../../../src/index.js'
 
 const defs = {
   profile: t.single({
@@ -46,11 +46,11 @@ const defs = {
   }
 }
 
-export default schema(defs)
+export default defs
 
 // the next release of the app: what it adds is held back, so its databases stay where they are
-export const next = schema({
+export const next = {
   ...defs,
   messages: t.collection({ ...defs.messages.fields, tag: t.later(t.string) }),
   visits: t.later(t.collection({ date: t.string }))
-})
+}

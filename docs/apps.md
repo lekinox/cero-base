@@ -98,9 +98,16 @@ const room = await cero.open(me.room, { name: 'team' })
 cero.watch(room.notes).on('data', ({ data }) => render(data)) // render: your UI's
 ```
 
-`cero.connect(ipc, spec)` is the same function. On a worker whose store is new it takes what `cero(dir, spec, opts)` takes for a new device: `phrase` recovers that identity, `invite` with `onpairing` links to it, neither creates one, and the worker opens nothing until then. The client carries the worker root's refs: your schema's, the builtins, and `me.local.<ref>` for local refs, which stay on this device and never sync. Every verb but `before`, `after` and `tx` crosses: the worker runs the same operator on the same context, so it returns and refuses as it does there, and it runs nothing else the UI names.
+On a new store, the worker waits for the UI to connect. Pass `{ phrase }` to recover an
+identity, `{ invite, onpairing }` to link a device, or neither to create a new identity.
+Reconnecting keeps the identity already in the store. To replace it, use
+[`cero.switch`](identity.md#switch-to-another-identity) explicitly.
 
-`connect(ipc, spec, { push: firebase(messaging()) })` subscribes the device to pushes for its handles and acts on each push, with the platform's messaging service: see [Push while the app is dead](network.md#push-while-the-app-is-dead).
+The UI has the same app refs and builtins as the worker. Refs under `me.local` stay
+on this device. The UI can use all app verbs except `hook`, `transact`, `peek`,
+`derive` and `receive`, which run where the store is open.
+
+`cero(ipc, spec, { push: firebase(messaging()) })` subscribes the device to pushes for its handles and acts on each push, with the platform's messaging service: see [Push while the app is dead](network.md#push-while-the-app-is-dead).
 
 Each watch item is a full result, and with `changes: true` the client diffs them itself, so a slow link skips items, never changes. A reloaded UI is a new client on the same worker: its old streams end.
 
@@ -183,7 +190,7 @@ document.addEventListener('visibilitychange', () => {
 
 ## What runs in the worker
 
-- `before`, `after` and `tx` take functions, so they run in the worker and the client has none. Register hooks in an extension's `setup`, which runs there.
+- `hook`, `receive` and `transact` take functions, so they run in the worker and the client has none. Register hooks in an extension's `setup`, which runs there.
 - `peek` reads a local directory, so it runs in a process that has one: chat-desktop's Electron main calls it, through `isInitialized`, before it starts the worker. A store still `'recovering'` or `'linking'` opens to the waiting screen, and the worker goes on with it.
 - Errors cross as `code` and `message`, and a denied join with its `reason`, so match `err.code`. A hook that refuses a UI's write arrives as `REFUSED`.
 
@@ -208,9 +215,6 @@ export async function serve(ipc, { storage, name = os.hostname(), ...opts } = {}
 // example/chat-backend/client.js
 import { cero } from '@cero-base/cero/client'
 import { spec } from './spec/index.js'
-
-export const restore = cero.restore
-export const link = cero.link
 
 export async function connect(ipc, { name, phrase, invite, onpairing } = {}) {
   const me = await cero(ipc, spec, { phrase, invite, onpairing })

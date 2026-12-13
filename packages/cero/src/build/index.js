@@ -18,9 +18,8 @@ import { t } from '../lib/spec.js'
 import * as internal from './internal.js'
 
 /**
- * @typedef {import('@cero-base/core/schema').Schema} Schema
  * @typedef {import('@cero-base/core/schema').SchemaDefs} SchemaDefs
- * @typedef {Schema | (SchemaDefs & { local?: SchemaDefs })} SchemaInput
+ * @typedef {SchemaDefs & { local?: SchemaDefs }} SchemaInput
  *
  * @typedef {object} BuildOpts
  * @property {string} [ns]  Namespace prefix for emitted schema ids. Defaults to `'cero'`.
@@ -31,13 +30,14 @@ import * as internal from './internal.js'
  * Compile a cero schema into wire-level artifacts and write them to disk.
  *
  * @param {string} specDir          Output directory.
- * @param {SchemaInput} schema      Either a `schema(...)` wrapper or its raw defs object.
+ * @param {SchemaInput} schema      The app's declarations.
  * @param {BuildOpts} [opts]
  * @returns {Promise<void>}
  */
 export async function build(specDir, schema, { ns = NS, extensions } = {}) {
-  const raw = /** @type {SchemaDefs & { local?: SchemaDefs }} */ (schema?.defs || schema)
-  if (!raw || typeof raw !== 'object') throw CeroError.REQUIRED('schema')
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+    throw CeroError.REQUIRED('schema')
+  }
   const from = str(extensions)
   const exts = extensionsOf(null, from ? await load(from, specDir) : extensions)
 
@@ -60,7 +60,7 @@ export async function build(specDir, schema, { ns = NS, extensions } = {}) {
       }
     }
   }
-  fold(raw, defs, false)
+  fold(schema, defs, false)
   for (const ext of exts) {
     // a schema that is a function reaches the handle types the app has
     const types = Object.keys(defs).filter((k) => k !== 'local' && isPlainHandle(defs[k]))

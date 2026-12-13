@@ -160,7 +160,7 @@ export async function refusedAtClaim(t, root, team, invite, first) {
     }
     return claim.call(this, opts)
   }
-  return cero.open(team, invite).catch((err) => err)
+  return cero.open(team, { invite }).catch((err) => err)
 }
 
 export async function statusIn(database, id) {
