@@ -7,7 +7,7 @@ import * as verbs from '../../src/operators/index.js'
 import { makeTestnet, spec, waitFor } from '../utils.js'
 
 const { connect, put, get, set, del, watch, open, close, invite, phrase, restore, link } = client
-const { accept, leave, suspend, resume, removed } = client
+const { accept, leave, suspend, resume, isRemoved } = client
 const { send } = client.cero
 import { cero, peek, address } from '../../src/index.js'
 
@@ -398,7 +398,7 @@ test('from the UI: someone asks to join and is let in, and what you read is what
   await real.close(bob)
 })
 
-test('from the UI: who is out of a handle, removed or left, and null for a member, a stranger and one let in again', async (t) => {
+test('from the UI: one removed and one who left are out; a member, a stranger and one let in again are not', async (t) => {
   const { me, testnet } = await served(t)
   const opts = { bootstrap: testnet.bootstrap }
   const room = await open(me.team, { name: 'Builders' })
@@ -409,18 +409,18 @@ test('from the UI: who is out of a handle, removed or left, and null for a membe
   const [b, c] = [bob.identity.id, carol.identity.id]
   await waitFor(async () => (await get(room.members)).data.length === 3)
   t.alike(
-    [await removed(room, b), await removed(room, 'nobody')],
-    [null, null],
+    [await isRemoved(room, b), await isRemoved(room, 'nobody')],
+    [false, false],
     'a member, a stranger'
   )
 
   await del(room.members, b)
-  t.is(await removed(room, b), 'removed', 'one taken out')
+  t.is(await isRemoved(room, b), true, 'one taken out')
   await real.leave(hers)
-  await waitFor(async () => (await removed(room, c)) === 'left')
+  await waitFor(async () => isRemoved(room, c))
   t.pass('one who left')
   await real.open(bob.team, { invite: await invite(room) })
-  await waitFor(async () => (await removed(room, b)) === null)
+  await waitFor(async () => !(await isRemoved(room, b)))
   t.pass('one let in again')
   await real.close(carol)
   await real.close(bob)

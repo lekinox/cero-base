@@ -17,7 +17,7 @@ import { create } from '../../src/operators/create.js'
 const operators = { ...verbs, peek, address }
 const { put, set, del, call, get, watch, after, suspend, resume, close, open } = operators
 const { invite, accept, deny, revoke, cancel, leave, inbox, send, before } = operators
-const { phrase, nearby, removed } = operators
+const { phrase, nearby, isRemoved } = operators
 import {
   device,
   makeTestnet,
@@ -35,7 +35,7 @@ const data = ['put', 'set', 'del', 'call', 'get', 'watch', 'tx', 'supports', 'be
 const lifecycle = ['open', 'close', 'suspend', 'resume']
 const tasks = ['link', 'restore', 'leave']
 const others = [
-  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'rotate', 'removed'],
+  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'rotate', 'isRemoved'],
   ...['activate', 'nearby', 'phrase', 'peek'],
   ...['address', 'send', 'inbox', 'receive']
 ]
@@ -47,7 +47,7 @@ const built = [
   ...lines,
   ...['put', 'set', 'del', 'call', 'get', 'watch'],
   ...['open', 'close', 'suspend', 'resume'],
-  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave', 'removed'],
+  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave', 'isRemoved'],
   ...['rotate', 'activate', 'nearby', 'phrase', 'link', 'restore', 'peek'],
   ...['address', 'send', 'inbox', 'receive'],
   ...['tx', 'before', 'after', 'supports']
@@ -783,24 +783,24 @@ test('taken out by an owner, your list says removed and it closes; a fresh invit
   await close(alice)
 })
 
-test('removed: one an admin took out reads removed, one who left reads left; a member, a stranger and one let in again read null', async (t) => {
+test('isRemoved: one an admin took out and one who left are out; a member, a stranger and one let in again are not', async (t) => {
   const { alice, bob, room, opts } = await joined(t)
   const { me: carol, ctx: hers } = await member(t, room, opts)
-  t.is(await removed(room, bob.identity.id), null, 'a member')
-  t.is(await removed(room, 'nobody'), null, 'one who never was')
+  t.is(await isRemoved(room, bob.identity.id), false, 'a member')
+  t.is(await isRemoved(room, 'nobody'), false, 'one who never was')
 
   await set(room.members, { id: carol.identity.id, role: 'admin' })
   await waitFor(async () => (await get(hers.members, carol.identity.id)).data.role === 'admin')
   await del(hers.members, bob.identity.id)
-  t.is(await removed(hers, bob.identity.id), 'removed', 'taken out by an admin')
-  await waitFor(async () => (await removed(room, bob.identity.id)) === 'removed')
+  t.is(await isRemoved(hers, bob.identity.id), true, 'taken out by an admin')
+  await waitFor(async () => isRemoved(room, bob.identity.id))
   t.pass('and so on the device of another, once it reached it')
   await leave(hers)
-  await waitFor(async () => (await removed(room, carol.identity.id)) === 'left')
-  t.pass('gone on her own')
+  await waitFor(async () => isRemoved(room, carol.identity.id))
+  t.pass('one who left')
 
   await open(bob.team, { invite: await invite(room) })
-  await waitFor(async () => (await removed(room, bob.identity.id)) === null)
+  await waitFor(async () => !(await isRemoved(room, bob.identity.id)))
   t.pass('let in again, a member')
   await close(carol)
   await close(bob)

@@ -242,12 +242,12 @@ had let in that has not taken its seat yet ends the same, unless a member accept
 invite for anyone still expected.
 
 ```js
-await cero.removed(room, memberId) // 'removed', 'left', or null for a member
+await cero.isRemoved(room, memberId) // true once removed or left
 ```
 
-`cero.removed` says whether someone is out for good, as this device has seen it: `'removed'` by
-another member, `'left'` on her own, `null` while she is a member, for one who never was, or before
-her going reached this device. Let in again, she is a member: `null`.
+`cero.isRemoved` says whether someone is out for good, as this device has seen it: removed by
+another member, or left. It is `false` for a member, for someone who never was one, before the news
+reaches this device, and for someone let in again.
 
 ## Remove and rotate the key
 
