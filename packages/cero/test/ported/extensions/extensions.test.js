@@ -1,13 +1,13 @@
 import test from 'brittle'
 import AbortController from 'bare-abort-controller'
-import process from 'process'
 import b4a from 'b4a'
-import { promises as fs, rmSync } from 'fs'
+import { promises as fs } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 
-import { cero, put, set, get, del, open, watch, hook, t } from '../../../src/index.js'
+import { STATUS, cero, put, set, get, del, open, watch, hook, t } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
+import { buildDir } from '../../build/dir.js'
 import { decodeId } from '@cero-base/core/blobs/codec'
 import { WAITS } from '../../../src/lib/constants.js'
 import { sync, bundled } from '../../../src/extensions/index.js'
@@ -16,8 +16,7 @@ import { makeTestnet, waitUntil, waitForConnection, fetch } from '../helpers/ind
 test.configure({ timeout: 45000 })
 
 const here = dirname(fileURLToPath(import.meta.url))
-const buildRoot = join(here, '..', 'fixtures', '.build-extensions')
-process.on('exit', () => rmSync(buildRoot, { recursive: true, force: true }))
+const buildRoot = buildDir()
 
 const base = {
   profile: t.single({ name: t.string, avatar: t.string }),
@@ -40,10 +39,10 @@ const appExtendSchema = {
 }
 
 const customSchema = {
-  profile: t.single({ name: t.string, status: t.string }),
+  profile: t.single({ name: t.string, availability: t.string }),
   room: { messages: t.collection({ text: t.string }) }
 }
-const statusSync = sync('profile', { fields: { status: t.string } })
+const availabilitySync = sync('profile', { fields: { availability: t.string } })
 
 const noProfileSchema = {
   notes: t.collection({ text: t.string }),
@@ -645,17 +644,24 @@ test('profileSync: mirrors profile onto your member row (open + edit)', async (t
   t.is(m2.avatar, 'b.png', 'edit re-synced')
 })
 
+test('profileSync refuses to overwrite membership status', async (t) => {
+  const fields = { status: t.string }
+  const extensions = [sync('profile', { fields })]
+  await t.exception(buildSpec(t, 'ps-status', customSchema, extensions), /'status' in 'members'/)
+})
+
 test('profileSync: syncs custom fields', async (t) => {
-  const exts = [statusSync]
+  const exts = [availabilitySync]
   const me = await openCero(t, await buildSpec(t, 'ps-custom', customSchema, exts))
 
-  await set(me.profile, { name: 'x', status: 'busy' })
+  await set(me.profile, { name: 'x', availability: 'busy' })
   const room = await open(me.room, { name: null })
   const m = await waitUntil(async () => {
     const { data } = await get(room.members, me.identity.id)
-    return data?.status === 'busy' ? data : null
+    return data?.availability === 'busy' ? data : null
   })
-  t.is(m.status, 'busy', 'custom field synced')
+  t.is(m.availability, 'busy', 'custom field synced')
+  t.is(m.status, STATUS.IN, 'membership remains independent of availability')
 })
 
 // an extension that writes on every open grows the log without bound and
@@ -681,7 +687,7 @@ test('extensions: reopening a handle with an unchanged profile writes zero new o
   await room.close()
 
   const again = await open(me.room, { id })
-  await waitUntil(async () => (await get(again.members, me.identity.id)).data)
+  await waitUntil(async () => (await get(again.members, me.identity.id)).data?.status === STATUS.IN)
   t.is(await settled(() => me.database.length), rootLen, 'handle-sync skipped the unchanged row')
   t.is(again.database.length, roomLen, 'profile-sync skipped the unchanged member row')
 })
@@ -697,7 +703,7 @@ test('extensions: reopening a handle with an unchanged file avatar writes zero n
   const id = room.id
   await room.close()
   const again = await open(me.room, { id })
-  await waitUntil(async () => (await get(again.members, me.identity.id)).data)
+  await waitUntil(async () => (await get(again.members, me.identity.id)).data?.status === STATUS.IN)
   t.is(await settled(() => again.database.length), length, 'the avatar was not copied again')
 })
 

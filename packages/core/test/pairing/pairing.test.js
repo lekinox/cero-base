@@ -2192,8 +2192,13 @@ test('promised: accepting a waiting join promises at the accepted role, and its 
 
   const db = await opened(t, joiner, reply)
   await db.claim()
-  await waitFor(async () => (await member(host.db, joiner.identity))?.role === 'reader')
-  t.is((await promises(host.db)).length, 0)
+  // The host settles the promise in a separate write after learning of the claim.
+  await waitFor(async () => (await promises(host.db)).length === 0)
+  t.is(
+    (await member(host.db, joiner.identity))?.role,
+    'reader',
+    'the accepted role survives settlement'
+  )
 })
 
 test('promised: a linked device gets its chain in the answer, claims, and keeps its own promise alone', async (t) => {

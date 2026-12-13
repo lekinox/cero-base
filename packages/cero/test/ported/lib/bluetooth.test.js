@@ -1,27 +1,20 @@
 import test from 'brittle'
 import b4a from 'b4a'
 import { Duplex } from 'streamx'
-import process from 'process'
-import { rmSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath, pathToFileURL } from 'url'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
 import { Identity } from '@cero-base/core/identity'
 
 import { STATUS, cero, put, set, get, watch, open as openRef } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
+import { buildDir } from '../../build/dir.js'
 import { spec } from '../fixtures/spec/index.js'
 import { makeTestnet, waitUntil, nextRequest } from '../helpers/index.js'
 import { makeMockBluetooth, makeStateBackend } from 'ble-swarm/mock.js'
 
 test.configure({ timeout: 45000 })
 
-const buildRoot = join(
-  dirname(fileURLToPath(import.meta.url)),
-  '..',
-  'fixtures',
-  '.build-bluetooth'
-)
-process.on('exit', () => rmSync(buildRoot, { recursive: true, force: true }))
+const buildRoot = buildDir()
 
 const radioOf = async (me) => (await get(me.status)).data.nearby
 const linked = async (me) => (await get(me.nearby)).data.length > 0

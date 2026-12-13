@@ -223,6 +223,11 @@ await mailbox.send(address, b4a.from('hi'))
 await inbox.close() // stop receiving
 ```
 
+If a UI only needs to derive the address or open a sealed message, import
+`{ keyPair }` from `@cero-base/core/mailbox/keys`. It returns the same pair as
+`Mailbox.keyPair(secret)` without loading Hypercore or its native storage bindings.
+Keep the secret and secret key private.
+
 - **Kept until stored.** The outbox keeps a message until a device or a mirror stored it, the inbox until `onmessage` resolves. Persistent boxes, `new Mailbox({ network, inbox, outbox })`, each any `{ list, get, put, del }`, keep that across a restart. A message nobody stored 30 days after it was sent is dropped at the next start, unsent, and its core erased; the age is the `createdAt` `send` puts on its row, so a box that keeps no `createdAt` keeps it until stored. A message may arrive twice, and short of those 30 days never not at all; once handled, it is not handed over again, though a mirror still holds it. The inbox remembers what it handled at an address for 30 days: one a mirror still announces after that comes again.
 - **No message in the boxes.** The outbox keeps a message sealed to its address; the inbox keeps which core it came in, and reads it from there.
 - **A throwing `onmessage`** keeps the message and reports to `onerror`, the constructor option.

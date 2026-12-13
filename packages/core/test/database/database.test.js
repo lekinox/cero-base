@@ -4116,7 +4116,10 @@ test('gate: the view carries the build that applied it, and what it skipped', as
 
 // a device on one build away while an admin's device on another writes, through a hook that
 // build has and this one does not: the owner gone, it is about to land on that admin's view
-async function away(t, { mine = rebuilt({ version: spec.meta.version + 1 }), theirs = spec } = {}) {
+async function away(
+  t,
+  { mine = rebuilt({ version: spec.meta.version + 1 }), theirs = spec, rotations = 0 } = {}
+) {
   const testnet = await makeTestnet(t)
   const topic = randomTopic()
   const a = await makePeer(t, testnet, { topic, spec: mine })
@@ -4135,6 +4138,8 @@ async function away(t, { mine = rebuilt({ version: spec.meta.version + 1 }), the
   })
   await admit(a.db, c.db, 'admin')
   await waitFor(() => b.db.writable && c.db.writable)
+  for (let i = 0; i < rotations; i++) await c.db.rotate()
+  await waitFor(async () => (await b.db.getStatus()).epoch === rotations)
   await b.network.suspend()
 
   for (let i = 0; i < 100; i++) {
@@ -4149,18 +4154,19 @@ async function away(t, { mine = rebuilt({ version: spec.meta.version + 1 }), the
   return { b, c, mine, applied }
 }
 
-async function landing(t, { checked = (built) => built, ...builds } = {}) {
-  const { b, c, mine, applied } = await away(t, builds)
-  const bee = b.db.bee
-  b.db.dispatcher.built = checked(b.db.dispatcher.built, bee, mine)
-  await b.network.resume()
-  await waitFor(() => bee.stats.fastForwards > 0, { timeout: 30000 })
-  t.pass("it landed on the other build's view")
-  // the view it landed on holds every message already: the rows count once a bee of its own applied them
-  await waitFor(() => b.db.bee !== bee && !b.db._rebuilding, { timeout: 30000 })
-  await waitFor(async () => (await messages(b.db)) === 300, { timeout: 30000 })
-  t.alike(await rows(b.db), applied, 'and holds the rows of the device that applied the log')
-  return { b, c }
+// once it found the other build's view foreign: it lands on none and applies the writes with the bee it has
+async function unlanded(t, db, total, { applied, epoch } = {}) {
+  let found = 0
+  const foreign = db._foreign.bind(db)
+  db._foreign = async (view) => (await foreign(view)) && ++found > 0
+  await db.ready()
+  const bee = db.bee
+  await waitFor(() => found > 0, { timeout: 30000 })
+  await waitFor(async () => (await messages(db)) === total, { timeout: 30000 })
+  t.is(bee.stats.fastForwards, 0, 'it lands on no view the other build applied')
+  t.ok(db.bee === bee, 'and applies the writes itself, with no log applied again')
+  if (applied) t.alike(await rows(db), applied, 'with the rows of the device that applied the log')
+  if (epoch) t.is((await db.getStatus()).epoch, epoch, 'at the epoch the room is at')
 }
 
 const messages = async (db) => (await db.get('messages')).data.length
@@ -4174,26 +4180,21 @@ async function rows(db) {
   return ids.sort()
 }
 
-test('gate: a device that fast-forwards onto a view another build applied applies the log again, and ends with the rows of one that applied it', async (t) => {
-  const { b, c } = await landing(t)
-  // away again while the admin writes past the gap a fast-forward takes
-  const again = b.db.bee
-  await b.network.suspend()
+test('gate: a device never lands on a view another build applied, at this open or the next: it applies the writes itself', async (t) => {
+  // a room with a long key history
+  const { b, c, mine, applied } = await away(t, { rotations: 40 })
+  const { epoch } = await c.db.getStatus()
+  const resumed = b.network.resume()
+  await unlanded(t, b.db, 300, { applied, epoch })
+  await resumed
+  const { key, keyPair, encryptionKey } = b.db
+  await b.db.close()
+  // closed while the admin writes past the gap a fast-forward takes: the head it would land on stays ahead of it
   for (let i = 0; i < 30; i++) await c.db.put('messages', { text: `after.${i}` })
-  await b.network.resume()
-  await waitFor(async () => (await messages(b.db)) === 330, { timeout: 30000 })
-  t.is(again.stats.fastForwards, 0, 'and lands on no view until it closes')
-  t.is(b.db.bee, again, 'so it applies them itself')
-})
-
-test('gate: a batch applied between a landing and its check leaves the row of the build that applied the view', async (t) => {
-  await landing(t, {
-    checked: (built, bee, spec) => async (view) => {
-      await bee.append(wrap(1, spec.dispatch.encode('@cero/del-messages', { id: genId() })))
-      await bee.update()
-      return built(view)
-    }
-  })
+  const { store, identity, network } = b
+  const again = new Database({ store, identity, network, spec: mine, key, keyPair, encryptionKey })
+  t.teardown(() => again.close().catch(() => {}), { order: 4 })
+  await unlanded(t, again, 330, { epoch })
 })
 
 test('gate: ops skipped while nothing else had applied are applied once this build reaches them', async (t) => {
@@ -4236,41 +4237,30 @@ test('gate: a read while a landed view is applied again waits for it, and never 
   t.alike([...seen], ['kept'], 'every read in between found the row')
 })
 
-test('gate: a landing on a view of the same contract under other rules is applied again', async (t) => {
-  await landing(t, { mine: spec, theirs: rebuilt({ rules: (spec.meta.rules || 1) + 1 }) })
+test('gate: a status read while the log is applied again waits for it, and reads the version the view holds', async (t) => {
+  const { db } = await bootstrapped(t, { spec: rebuilt({ version: 2, target: 2 }) })
+  await raise(db, 2)
+  // a landing on a view another build applied: the log is applied again from an empty view
+  db.version += 1
+  db._onmove()
+  let done = false
+  db._rebuilding.then(() => (done = true))
+  const seen = new Set()
+  while (!done) {
+    seen.add((await db.getStatus()).version)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  t.alike([...seen], [2], 'every status in between read it')
 })
 
-test('gate: a device that stops between a landing and its check applies its log again at the next open', async (t) => {
-  const { b, mine, applied } = await away(t)
-  // the process ends once the landing is stored, before its check runs
-  b.db._onmove = async () => {}
-  const bee = b.db.bee
-  await b.network.resume()
-  await waitFor(() => bee.stats.fastForwards > 0, { timeout: 30000 })
-  // a batch it applies on that view meanwhile leaves the row of the build that applied it
-  await bee.append(wrap(1, mine.dispatch.encode('@cero/del-messages', { id: genId() })))
-  await bee.update()
-  t.is((await b.db.get('records')).data.length, 300, "it holds the other build's rows")
-  const { key, keyPair, encryptionKey } = b.db
-  await b.db.close()
-
-  const again = new Database({
-    store: b.store,
-    identity: b.identity,
-    network: b.network,
-    spec: mine,
-    key,
-    keyPair,
-    encryptionKey
+test('gate: a view of the same contract under other rules is not landed on either', async (t) => {
+  const { b, applied } = await away(t, {
+    mine: spec,
+    theirs: rebuilt({ rules: (spec.meta.rules || 1) + 1 })
   })
-  await again.ready()
-  t.teardown(() => again.close().catch(() => {}), { order: 4 })
-  await waitFor(async () => (await rows(again)).length === applied.length, { timeout: 30000 })
-  t.alike(
-    await rows(again),
-    applied,
-    'and the rows of the device that applied the log once it opens'
-  )
+  const resumed = b.network.resume()
+  await unlanded(t, b.db, 300, { applied })
+  await resumed
 })
 
 test('gate: writes in flight as a landing is checked are all saved', async (t) => {

@@ -9,7 +9,7 @@ import { can, inTurn } from '../lib/utils.js'
 import { wraps, epochEntries, seal, opened } from './encryption.js'
 import { chainOf, seatChain } from './dispatch.js'
 import { Identity } from '../identity/index.js'
-import { keyPair } from '../mailbox/inbox.js'
+import { keyPair } from '../mailbox/keys.js'
 import { CeroError } from '../lib/errors.js'
 
 const CANDIDATES = 4

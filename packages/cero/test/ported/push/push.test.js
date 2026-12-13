@@ -6,7 +6,7 @@ import HypercoreStorage from 'hypercore-storage'
 import { encode, createNotification } from 'blind-push'
 import hid from 'hypercore-id-encoding'
 
-import { cero, put, set, get, del, open, leave, watch } from '../../../src/index.js'
+import { STATUS, cero, put, set, get, del, open, leave, watch } from '../../../src/index.js'
 import { serve } from '../../../src/rpc/server.js'
 import * as ui from '../../../src/rpc/client.js'
 import { verify, receive as cold, push as entry } from '../../../src/push/index.js'
@@ -740,7 +740,9 @@ test('receive: a member seated after the topics row was written is accepted, ref
   t.pass('set back, it reads again')
 
   await del(room.members, c.me.identity.id)
-  await waitUntil(async () => !(await get(mine.members, c.me.identity.id)).data)
+  await waitUntil(
+    async () => (await get(mine.members, c.me.identity.id)).data?.status !== STATUS.IN
+  )
   await waitUntil(async () => (await verify(b.me, payload)) === null)
   t.pass('her removal applied here, her push reads as nothing')
   const own = await pushOf(mine, room)

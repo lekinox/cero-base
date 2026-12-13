@@ -17,7 +17,7 @@ import { CeroError } from '@cero-base/core/errors'
  * @returns {Promise<void>}
  */
 function send(ctx, to, value, opts) {
-  return ctx.device.mail.send(ctx.identity, to, value, opts)
+  return ctx.entry.me.device.mail.send(ctx.identity, to, value, opts)
 }
 
 /**
@@ -35,7 +35,7 @@ function send(ctx, to, value, opts) {
 function receive(ctx, secret, fn, { signal, ...opts } = {}) {
   if (typeof fn !== 'function') throw CeroError.INVALID('receive takes a mail handler')
   if (signal?.aborted) return async () => {}
-  const close = ctx.device.mail.inbox(secret, fn, opts)
+  const close = ctx.entry.me.device.mail.inbox(secret, fn, opts)
   if (!signal) return close
   let closing
   const stop = () => {

@@ -44,7 +44,7 @@ import { getEncoding } from '../lib/spec/index.js'
 import { decodeId } from '../blobs/codec.js'
 import { Identity } from '../identity/index.js'
 import { Invite } from '../pairing/invite.js'
-import { keyPair } from '../mailbox/inbox.js'
+import { keyPair } from '../mailbox/keys.js'
 import { wraps } from './encryption.js'
 
 const Join = getEncoding('@cero/join')

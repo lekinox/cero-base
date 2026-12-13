@@ -1,4 +1,5 @@
 // field order is the wire format: append only, never reorder
+import { RULES } from '../lib/constants.js'
 import { t } from '../lib/spec.js'
 
 const { string, bytes, int, uint, bool, required } = t
@@ -356,7 +357,7 @@ export const local = {
 
 // what a write means to apply. A release that changes it without changing what is stored bumps
 // this, so an app's next build raises its contract and devices on the old release skip the new writes
-export const contract = { version: 11 }
+export const contract = { version: RULES }
 
 export const rpc = {
   'req-empty': {

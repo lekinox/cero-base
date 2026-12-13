@@ -34,7 +34,7 @@ import { CeroError } from '../lib/errors.js'
 import { Identity } from '../identity/index.js'
 import { Rotation, removes } from './rotation.js'
 import { makeDispatcher, BESPOKE, leftId, toldId } from './dispatch.js'
-import { keyPair } from '../mailbox/inbox.js'
+import { keyPair } from '../mailbox/keys.js'
 
 const recovery = []
 Hypercore.setRecoveryPeers(recovery)
@@ -1024,6 +1024,7 @@ export class Database extends ReadyResource {
    */
   async getStatus() {
     this.guard()
+    while (this._rebuilding) await this._rebuilding
     const [version, request] = await Promise.all([
       this.dispatcher.version(this.view),
       this._vget(ASKS, this._writerId)
@@ -1120,7 +1121,7 @@ export class Database extends ReadyResource {
       fastForward: land ? undefined : false,
       wakeup: this.network?.wakeup || undefined,
       open: (b) => HyperDB.bee2(b, this.spec.database, { autoUpdate: true }),
-      warmup: (view) => this.dispatcher.version(view),
+      warmup: (view) => this._landable(view),
       isTrusted: this._isTrusted.bind(this),
       mostRecentTrusted: this._mostRecentTrusted.bind(this),
       apply: this._apply.bind(this),
@@ -1391,6 +1392,13 @@ export class Database extends ReadyResource {
     const built = await this.dispatcher.built(view)
     const own = [this.spec.database.versions.db, this.rules, this.version, this._skipped ?? 0]
     return built !== null && built.some((n, i) => n !== own[i])
+  }
+
+  // Accepting a view built under different rules forces another replay at every open.
+  /** @private */
+  async _landable(view) {
+    if (await this._foreign(view)) throw CeroError.REFUSED('build', 'a view another build applied')
+    return this.dispatcher.version(view)
   }
 
   /** @private */

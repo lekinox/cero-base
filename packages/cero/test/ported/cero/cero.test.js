@@ -552,7 +552,9 @@ test('roles: a reader promoted to member can write', async (t) => {
   t.absent(joined.database.writable)
 
   // her device seated itself: the owner has the member once that claim reached it
-  await waitUntil(async () => (await get(room.members, joiner.me.identity.id)).data)
+  await waitUntil(
+    async () => (await get(room.members, joiner.me.identity.id)).data?.status === STATUS.IN
+  )
   await set(room.members, { id: joiner.me.identity.id, role: 'member' })
   await waitUntil(() => joined.database.writable || null)
   await put(joined.messages, { text: 'promoted' })
@@ -2437,12 +2439,12 @@ test('leave: you are no longer a member of the room you left', async (t) => {
   const room = await open(owner.me.team, { name: 'clinic' })
   const joiner = await ceroOpen(t, { testnet })
   const joined = await open(joiner.me.team, { invite: await cero.invite(room) })
-  await waitUntil(async () => (await get(room.members, joiner.me.id)).data)
+  await waitUntil(async () => (await get(room.members, joiner.me.id)).data?.status === STATUS.IN)
 
   await cero.leave(joined)
   await waitUntil(async () => !(await get(joiner.me.team, room.id)).data)
   t.is((await get(joiner.me.team)).data.length, 0, 'the room left the list')
-  await waitUntil(async () => !(await get(room.members, joiner.me.id)).data)
+  await waitUntil(async () => (await get(room.members, joiner.me.id)).data?.status !== STATUS.IN)
   t.pass('the owner sees the member gone')
 })
 
@@ -2452,7 +2454,7 @@ test('leave: the last owner cannot leave members behind', async (t) => {
   const room = await open(owner.me.team, { name: 'clinic' })
   const joiner = await ceroOpen(t, { testnet })
   await open(joiner.me.team, { invite: await cero.invite(room) })
-  await waitUntil(async () => (await get(room.members, joiner.me.id)).data)
+  await waitUntil(async () => (await get(room.members, joiner.me.id)).data?.status === STATUS.IN)
 
   await t.exception(cero.leave(room), /INVALID/)
   t.is((await get(owner.me.team)).data.length, 1, 'the room stays in the list')
@@ -2466,7 +2468,7 @@ test('leave: a room can be left, and your last device cannot leave you', async (
   const room = await open(owner.me.team, { name: 'clinic' })
   const joiner = await ceroOpen(t, { testnet })
   await open(joiner.me.team, { invite: await cero.invite(room) })
-  await waitUntil(async () => (await get(room.members, joiner.me.id)).data)
+  await waitUntil(async () => (await get(room.members, joiner.me.id)).data?.status === STATUS.IN)
   await set(room.members, { id: joiner.me.id, role: 'owner' })
 
   await cero.leave(room)
@@ -2694,7 +2696,7 @@ test('status: behind, invite, rotate and tx wait for the update, and a member ca
   const room = await open(owner.me.team, { name: 'clinic' })
   const joiner = await ceroOpen(t, { testnet })
   const joined = await open(joiner.me.team, { invite: await cero.invite(room) })
-  await waitUntil(async () => (await get(room.members, joiner.me.id)).data)
+  await waitUntil(async () => (await get(room.members, joiner.me.id)).data?.status === STATUS.IN)
 
   await room.database.write([['upgrade', { version: room.database.version + 1 }]])
   await waitUntil(async () => (await get(room.status)).data.behind === room.database.version + 1)
@@ -2713,6 +2715,6 @@ test('status: behind, invite, rotate and tx wait for the update, and a member ca
   await cero.leave(joined)
   await waitUntil(async () => !(await get(joiner.me.team, room.id)).data)
   t.is((await get(joiner.me.team)).data.length, 0, 'the member left while behind')
-  await waitUntil(async () => !(await get(room.members, joiner.me.id)).data)
+  await waitUntil(async () => (await get(room.members, joiner.me.id)).data?.status !== STATUS.IN)
   t.pass('and the owner, behind too, applied it')
 })

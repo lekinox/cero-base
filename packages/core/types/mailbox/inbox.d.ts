@@ -1,15 +1,5 @@
 import ReadyResource from 'ready-resource';
 /**
- * The keypair behind the address a secret owns.
- *
- * @param {Uint8Array} secret
- * @returns {{ publicKey: Uint8Array, secretKey: Uint8Array }}
- */
-export declare function keyPair(secret: Uint8Array): {
-    publicKey: Uint8Array;
-    secretKey: Uint8Array;
-};
-/**
  * A time over MAX_AGE ago, so what waits on it is given up; a value that is no time is not.
  *
  * @param {number} [time]

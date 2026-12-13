@@ -65,6 +65,7 @@
   "@cero-base/core/blobs/server": ["FileServer"],
   "@cero-base/core/rpc": ["RPCClient", "RPCServer", "bindCodec"],
   "@cero-base/core/mailbox": ["Mailbox"],
+  "@cero-base/core/mailbox/keys": ["keyPair"],
   "@cero-base/core/pairing": ["Pairing", "Pass", "sealJoin"],
   "@cero-base/core/push": ["decrypt", "topic", "verify"],
   "@cero-base/core/call": ["Bridge", "Call", "Peers"],

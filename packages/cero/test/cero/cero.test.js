@@ -1048,3 +1048,44 @@ test('a fault in a core of this device, as a proof that fails, reaches onerror',
   await core.close()
   await close(me)
 })
+
+test('mail: sent from a handle it goes as you, the same as from you, and a handle receives too', async (t) => {
+  const testnet = await makeTestnet(t)
+  const opts = { bootstrap: testnet.bootstrap }
+  const alice = await cero(await t.tmp(), spec, opts)
+  const bob = await cero(await t.tmp(), spec, opts)
+  const room = await open(alice.team, { name: 'Builders' })
+  const his = await open(bob.team, { name: 'his' })
+
+  const secret = Buffer.alloc(32, 8)
+  const got = []
+  receive(his, secret, (data, from) => got.push({ text: data.text, ...from }))
+  await send(room, derive(secret), { text: 'from a handle' })
+  await send(alice, derive(secret), { text: 'from her' })
+  await waitFor(() => got.length === 2)
+  const texts = got.map(({ text }) => text).sort()
+  t.alike(texts, ['from a handle', 'from her'], 'both arrive')
+  t.ok(
+    got.every(({ from }) => from === alice.identity.id),
+    'signed by Alice'
+  )
+  t.is(got[0].device, got[1].device, 'from the same device')
+  await close(bob)
+  await close(alice)
+})
+
+test('a spec an older Cero built cannot start, and says to rebuild it', async (t) => {
+  const testnet = await makeTestnet(t)
+  const dir = await t.tmp()
+  const { 'pending-tasks': added, ...refs } = spec.local.meta.refs
+  const local = { ...spec.local, meta: { ...spec.local.meta, refs } }
+  const older = { ...spec, local }
+  const meta = { ...spec.meta, rules: spec.meta.rules - 1 }
+  await t.exception(peek(dir, { ...spec, meta }), /INVALID: rebuild the spec/)
+  t.alike(await fs.promises.readdir(dir), [], 'an incompatible spec leaves storage untouched')
+  await t.exception(cero(dir, older, { bootstrap: testnet.bootstrap }), /INVALID: rebuild the spec/)
+
+  const me = await cero(dir, spec, { bootstrap: testnet.bootstrap })
+  t.ok(me.opened, 'built again, the same storage opens')
+  await close(me)
+})

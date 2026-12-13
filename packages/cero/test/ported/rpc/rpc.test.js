@@ -1,7 +1,7 @@
 import test from 'brittle'
 import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
-import { existsSync, readFileSync, rmSync } from 'fs'
+import { existsSync, readFileSync } from 'fs'
 import { dirname, join, relative, resolve } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { Duplex } from 'streamx'
@@ -28,6 +28,7 @@ import {
   receive
 } from '../../../src/index.js'
 import { build } from '../../../src/build/index.js'
+import { buildDir } from '../../build/dir.js'
 import { serve } from '../../../src/rpc/server.js'
 import * as ui from '../../../src/rpc/client.js'
 import { CLIENT } from '../../../src/lib/constants.js'
@@ -957,7 +958,9 @@ test('rpc: a removal made from the UI rotates the room key as it resolves, and t
   await put(team.messages, { text: 'post' })
   t.is((await get(team.messages)).data.length, 2, 'writes go on in the new epoch')
 
-  await waitUntil(async () => !(await get(theirs.members, other.id)).data || null)
+  await waitUntil(
+    async () => (await get(theirs.members, other.id)).data?.status !== STATUS.IN || null
+  )
   const key = me.shared.contexts[0].database.keyring.current
   t.absent(theirs.database.keyring.entropy(key), 'the removed device holds no key for it')
   const { data } = await get(theirs.messages)
@@ -1774,8 +1777,7 @@ test('rpc: watch carries the same changes over the wire as locally', async (t) =
 })
 
 test('rpc: open by id refuses a handle of another type, as in process', async (t) => {
-  const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', '.build-rpc')
-  t.teardown(() => rmSync(dir, { recursive: true, force: true }), { order: 10 })
+  const dir = buildDir()
   const notes = { notes: cero.t.collection({ text: cero.t.string }) }
   await build(dir, { expo: notes, group: notes }, { extensions: [] })
   const { spec: two } = await import(pathToFileURL(join(dir, 'index.js')).href)
@@ -1885,7 +1887,7 @@ async function hostedRoom(t) {
   t.teardown(() => host.close().catch(() => {}), { order: 5 })
   const room = await open(host.team, { name: 'clinic' })
   const joined = await open(client.team, { invite: await cero.invite(room) })
-  await waitUntil(async () => (await get(room.members, me.identity.id)).data)
+  await waitUntil(async () => (await get(room.members, me.identity.id)).data?.status === STATUS.IN)
   return { me, client, host, room, joined }
 }
 

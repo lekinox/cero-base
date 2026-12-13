@@ -167,7 +167,8 @@ const schema = { members: t.extend({ bio: t.string }) }
 Every scope, the root and each handle, has the builtins `members`, `devices`, `invites`,
 `requests`, `handles` and `files`. `t.extend` adds fields to one. Put it at the top level: it
 extends that builtin in every scope, and inside a handle type it is ignored. Redeclaring a
-builtin's own field fails the build. On `files`, `data`, `type`, `size` and `url` are
+builtin's own field fails the build. On `members`, Cero reserves `status` for
+[reads by id](handles.md#check-membership). On `files`, `data`, `type`, `size` and `url` are
 reserved for the upload and its resolved values. Use `files: t.extend({ metadata: t.json })`
 for [file metadata](data.md#file-metadata).
 

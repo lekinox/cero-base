@@ -356,6 +356,7 @@ class Pulse extends ReadyResource {
     clearTimeout(track.timer)
     clearTimeout(track.pace)
     track.timer = null
+    if (track.again) this._owe(track)
     if (track.stale) this._save(track)
     track.landed?.()
     await track.saved

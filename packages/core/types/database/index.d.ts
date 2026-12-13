@@ -726,6 +726,8 @@ export declare class Database extends ReadyResource {
     /** @private */
     private _foreign;
     /** @private */
+    private _landable;
+    /** @private */
     private _onmove;
     /** @private */
     private _rebuild;

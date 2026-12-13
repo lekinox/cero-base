@@ -4,7 +4,7 @@ import crypto from 'hypercore-crypto'
 import { Invite, CeroError } from '@cero-base/core'
 import { Pass } from '@cero-base/core/pairing'
 import { can, grants, isRank, INVITE, WRITE } from '@cero-base/core/utils'
-import { PASSES } from './constants.js'
+import { PASSES, STATUS } from './constants.js'
 import { Tasks } from './tasks.js'
 import { get } from '../operators/crud.js'
 
@@ -50,7 +50,7 @@ async function inviteById(ctx, id, opts) {
 
 export async function promised(ctx, id) {
   const { data: member } = await get(ctx.members, id)
-  if (member) return member
+  if (member?.status === STATUS.IN) return member
   const identity = hid.decode(id)
   const { data: requests } = await get(ctx.requests)
   return requests.find((row) => row.promised && b4a.equals(row.identity, identity))

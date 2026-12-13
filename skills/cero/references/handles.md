@@ -110,7 +110,7 @@ resumes the saved delivery. An existing invite without a matching pass in `gener
 ```js
 const { data: waiting } = await cero.get(plans.invites, { to: ben.id })
 const { data: member } = await cero.get(plans.members, ben.id)
-if (!member && waiting.length) await cero.revoke(plans, waiting[0].id)
+if (member?.status !== cero.STATUS.IN && waiting.length) await cero.revoke(plans, waiting[0].id)
 ```
 
 The invite is a row of `plans.invites` whose `to` is Ben's member id, and `cero.revoke` takes it
@@ -225,6 +225,24 @@ other is `INVALID`. Every member sets the `name` and `avatar` of her own row in 
 reader too, which is how `sync('profile')` shows her profile; a reader sets nothing else of it. In a
 handle at a version from before readers wrote, a reader's write to her row is `REFUSED`, and
 `sync('profile')` leaves her row as it is.
+
+## Check membership
+
+```js
+const { data: member } = await cero.get(room.members, memberId)
+if (member?.status === cero.STATUS.IN) console.log(member.role)
+if (member?.status === cero.STATUS.REMOVED) console.log(member.removedBy)
+```
+
+`cero.watch(room.members, memberId)` follows the same person through removal, departure
+and rejoining. A current member has their usual fields plus `status: cero.STATUS.IN`.
+For a known departure, the result contains only `id`, `status` and `removedBy`.
+`STATUS.LEFT` means they left on their own and `removedBy` is `null`.
+`STATUS.REMOVED` identifies a removal and `removedBy` gives the actor's id.
+
+A `null` result means the device has no record yet. Membership may still be syncing.
+Wait for a recorded departure before removing someone from a related room.
+Listing `room.members` returns current members only, with their stored fields.
 
 ## Remove a member
 

@@ -1,4 +1,7 @@
 import test from 'brittle'
+import fs from 'fs'
+import path from 'path'
+import { fileURLToPath } from 'url'
 import EventEmitter from 'events'
 import { follow } from '../../src/extensions/sync.js'
 import { cero } from '../../src/index.js'
@@ -334,4 +337,20 @@ test('open waits for async extensions and gives back a failed room', async (t) =
   t.is(count, 2)
   await Promise.all(rooms.map((room) => close(room)))
   t.is(closed, 2)
+})
+
+test('the extensions entry exports the types used by a typed hook', (t) => {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const types = fs.readFileSync(path.join(here, '../../types/extensions/index.d.ts'), 'utf8')
+  for (const name of [
+    'Ref',
+    'Context',
+    'Row',
+    'SingleResult',
+    'ListResult',
+    'HookContext',
+    'Line'
+  ]) {
+    t.ok(types.includes(`export type ${name} =`), name)
+  }
 })

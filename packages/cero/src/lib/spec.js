@@ -1,3 +1,6 @@
+import { CeroError } from '@cero-base/core/errors'
+import { RULES, TASKS_TABLE } from './constants.js'
+
 /**
  * Re-export of the schema DSL (`t`) from `@cero-base/core/schema`,
  * so cero apps can describe their tables without pulling in the core package directly.
@@ -44,3 +47,11 @@ export { t } from '@cero-base/core/schema'
  *
  * @typedef {import('@cero-base/core/database').Row} Row
  */
+
+export function checkSpec(spec) {
+  if (!spec) throw CeroError.REQUIRED('spec')
+  if (!spec.local || !spec.database) throw CeroError.INVALID('spec not built')
+  if ((spec.meta?.rules ?? 0) < RULES || !spec.local.meta?.refs?.[TASKS_TABLE]) {
+    throw CeroError.INVALID('rebuild the spec')
+  }
+}

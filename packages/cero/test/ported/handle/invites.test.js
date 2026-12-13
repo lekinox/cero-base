@@ -170,12 +170,14 @@ test('invites: a removed member comes back only through an invite minted after i
   // the patient revokes the clinician, who still holds the reusable invite
   await del(room.members, b.identity.id)
   await memberCount(room, 1)
-  await waitUntil(async () => ((await get(b.room.members, b.identity.id)).data ? null : true))
+  await waitUntil(
+    async () => (await get(b.room.members, b.identity.id)).data?.status === STATUS.REMOVED || null
+  )
   const err = await open(b.me.team, { invite: before }).catch((e) => e)
   t.is(err.code, 'DENIED', 'the old invite admits nobody')
   t.is(err.reason, 'removed', 'and says why')
   t.is((await get(b.me.team, room.id)).data.status, STATUS.REMOVED, 'and its row reads removed')
-  t.absent((await get(room.members, b.identity.id)).data)
+  t.is((await get(room.members, b.identity.id)).data?.status, STATUS.REMOVED)
 
   const back = await open(b.me.team, { invite: await cero.invite(room) })
   t.teardown(() => back.close().catch(() => {}))
@@ -942,14 +944,22 @@ test('seat: a pass whose invite ended waits while a newer one for the room has n
   await cero.invite(plans, { to: b.me.id, from: general })
   const [{ id }] = (await get(plans.invites)).data
   t.ok(await cero.revoke(plans, id))
-  const { key, encryptionKey, address } = plans.database
+  // Revoking the first pass rotates the key. A newer pass includes the new epoch.
+  await waitUntil(async () => (await get(plans.status)).data.epoch === 1)
+  const { key, encryptionKey, address, keyring } = plans.database
   const link = { key: Identity.randomBytes(32), length: 1 }
   const nowhere = Invite.create({ key, address, own: true, link }).toString()
   const hers = [{ key: b.me.identity.device.publicKey }]
   await general.database.call('add-pass', {
     id: b4a.toHex(Identity.randomBytes(16)),
     to: b.me.id,
-    pass: Pass.seal(hers, { invite: nowhere, key, encryptionKey, data: b4a.from('team') }),
+    pass: Pass.seal(hers, {
+      invite: nowhere,
+      key,
+      encryptionKey,
+      epochs: keyring.all(),
+      data: b4a.from('team')
+    }),
     createdAt: Date.now() + 60000
   })
   const errors = []
@@ -963,6 +973,7 @@ test('seat: a pass whose invite ended waits while a newer one for the room has n
   const seen = reads
   await cero.invite(plans)
   await waitUntil(() => reads > seen || null)
+  t.is((await passesOf(general)).length, 2, 'the newer pass and the ended one are still pending')
   t.absent(await rowOf(me, plans.id), 'nothing on her root')
   t.alike(errors, [], 'and onerror hears nothing')
 })

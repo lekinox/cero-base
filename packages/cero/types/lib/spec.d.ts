@@ -138,3 +138,4 @@ export type Row = import('@cero-base/core/database').Row;
  *
  * @typedef {import('@cero-base/core/database').Row} Row
  */
+export declare function checkSpec(spec: any): void;

@@ -1,5 +1,5 @@
 import { CeroError } from '@cero-base/core/errors'
-import { equalFields, filter, isOptions } from '@cero-base/core/utils'
+import { equalFields, filter, isOptions, subscribe } from '@cero-base/core/utils'
 import { STATUS, HANDLE_ENDED } from './constants.js'
 
 const HANDLES = new Set([STATUS.ASKING, STATUS.JOINING, STATUS.IN, STATUS.LEAVING, ...HANDLE_ENDED])
@@ -23,6 +23,10 @@ export function stored(meta, row) {
   }
   if (meta.verb === 'handle' && row.status !== undefined && !HANDLES.has(row.status)) {
     throw CeroError.INVALID('handle status')
+  }
+  if (meta.verb === 'member' && row.status === STATUS.IN) {
+    const { status, ...member } = row
+    return member
   }
   if (meta.authored === undefined) return row
   if (!('memberId' in row || 'index' in row || 'createdBy' in row || 'updatedBy' in row)) return row
@@ -52,12 +56,10 @@ function options(meta, query) {
   if (!valid(offset) || (limit !== undefined && (!valid(limit) || !valid(offset + limit)))) {
     throw CeroError.INVALID('invalid limit or offset')
   }
-  const { status } = where
-  if (status !== undefined) {
-    for (const code of Array.isArray(status) ? status : [status]) {
-      if (!valid(code)) throw CeroError.INVALID('invalid status')
-      if (meta?.verb === 'handle' && !HANDLES.has(code)) throw CeroError.INVALID('handle status')
-    }
+  const { status = [] } = where
+  for (const code of Array.isArray(status) ? status : [status]) {
+    if (!valid(code)) throw CeroError.INVALID('invalid status')
+    if (meta?.verb === 'handle' && !HANDLES.has(code)) throw CeroError.INVALID('handle status')
   }
   if (limit !== undefined) where.limit = limit + offset
   return where
@@ -72,11 +74,25 @@ export function reading({ name, store }, query) {
     where = { status: STATUS.IN, ...where, ...(type && { type }) }
   }
   const { limit = null, offset = 0 } = query ?? {}
-  function show({ data, total }) {
+  function show({ data, total = data?.length }) {
     if (!Array.isArray(data)) return { data: type && data?.type !== type ? null : data }
-    if (total === undefined) total = data.length
     if (offset) data = data.slice(offset)
     return { data, size: data.length, limit, offset, total }
   }
-  return { name, query: where, show }
+  if (meta?.verb === 'member' && typeof query === 'string' && store.getMember) {
+    const get = () => member(store, name, query)
+    const watch = () => subscribe({ get, watch: (fn) => store.onUpdate(name, fn) })
+    return { get, watch, show }
+  }
+  return { get: () => store.get(name, where), watch: () => store.watch(name, where), show }
+}
+
+// A list holds current members only. An id also identifies someone who has left.
+async function member(store, name, id) {
+  const { data } = await store.get(name, id)
+  if (data) return { data: { ...data, status: STATUS.IN } }
+  const gone = await store.getMember(id)
+  if (!gone || gone.status === 'member') return { data: null }
+  const status = gone.status === 'removed' ? STATUS.REMOVED : STATUS.LEFT
+  return { data: { id, status, removedBy: gone.by } }
 }

@@ -121,7 +121,7 @@ function fold(entries, target, extend, defaults = false) {
       if (!type) throw CeroError.INVALID(`'${name}' is not an extendable builtin`)
       for (const field of Object.keys(ref.fields)) {
         const file = type === 'file' && FILE_FIELDS.includes(field)
-        if (file || field === 'memberId') {
+        if (file || field === 'memberId' || (type === 'member' && field === 'status')) {
           throw CeroError.INVALID(written(field, name))
         }
       }

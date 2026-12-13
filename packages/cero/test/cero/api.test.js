@@ -150,7 +150,15 @@ test('hook validates both rules before installing either and removes both togeth
   const before = ({ row }) => row.text !== 'blocked'
   t.exception(() => cero.hook(me.messages, {}), /INVALID/)
   t.exception(() => cero.hook(me.messages, { before, after: true }), /INVALID/)
-  for (const ref of [me.local.tasks, me.logs, me.team, me.team.status]) {
+  for (const ref of [
+    me.local.tasks,
+    me.logs,
+    me.status,
+    me.topics,
+    me.nearby,
+    me.team,
+    me.team.status
+  ]) {
     t.exception(() => cero.hook(ref, { before }), /INVALID/)
   }
   await cero.put(me.messages, { id: 'first', text: 'blocked' })
@@ -612,4 +620,24 @@ test('log history is opt-in, bounded, read-only, local to the active identity an
   plain.onerror(new Error('history disabled'))
   t.is((await cero.get(plain.logs)).size, 0)
   await cero.close(plain)
+})
+
+test('a member returned by id can be edited without storing its status or mutating the input', async (t) => {
+  const { page } = await session(t)
+  const room = await ui.cero.open(page.team, { name: 'Editors' })
+  const { data } = await ui.cero.get(room.members, page.id)
+  const patch = Object.freeze({ ...data, name: 'Alex' })
+  const { data: saved } = await ui.cero.set(room.members, patch)
+  t.is(saved.name, 'Alex')
+  t.is(saved.status, cero.STATUS.IN)
+  t.is(patch.status, cero.STATUS.IN)
+  t.is(saved.createdAt, data.createdAt)
+  t.alike(saved.key, data.key)
+  await t.exception(
+    ui.cero.set(room.members, { ...patch, name: 'Ignored', status: cero.STATUS.REMOVED }),
+    /INVALID/
+  )
+  const { data: members } = await ui.cero.get(room.members)
+  t.is(members[0].name, 'Alex')
+  t.absent('status' in members[0])
 })

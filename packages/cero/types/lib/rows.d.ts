@@ -10,11 +10,11 @@ export declare function reading({ name, store }: {
     name: any;
     store: any;
 }, query: any): {
-    name: any;
-    query: any;
+    get: () => any;
+    watch: () => any;
     show: ({ data, total }: {
         data: any;
-        total: any;
+        total?: any;
     }) => {
         total?: undefined;
         data: any;

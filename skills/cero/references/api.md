@@ -117,7 +117,6 @@ An extension's `setup(me)` also reads these, in process only. App code sticks to
 | ---------- | ------ | ----------------------------------------------------------------------------------------------------- |
 | `identity` | both   | The Core `Identity`: `id`, `publicKey`, `sign`.                                                       |
 | `signal`   | both   | An `AbortSignal` that fires when the context closes.                                                  |
-| `children` | root   | The handles open on this device, a `Set`.                                                             |
 | `name`     | handle | The name this device created it with. `sync('handles')` keeps it in step with the handle's `profile`. |
 
 ## Builtin refs
@@ -156,8 +155,13 @@ A row's `status` field identifies one stage of its lifecycle.
 | `line.peers`                      | `CONNECTING` 0, `CONNECTED` 1, `RECONNECTING` 2                                                                    |
 | `room.calls`                      | `RINGING` 3, `ANSWERED` 4, `ENDED` 5, `MISSED` 6                                                                   |
 | `room.requests` and `me.requests` | `ASKING` 7, `ADMITTED` 8                                                                                           |
+| `members` by id                   | `IN` 10, `LEFT` 12, `REMOVED` 13                                                                                   |
 | `me.handles` and handle types     | `ASKING` 7, `JOINING` 9, `IN` 10, `LEAVING` 11, `LEFT` 12, `REMOVED` 13, `DENIED` 14, `EXPIRED` 15, `CANCELLED` 16 |
 | `nearby` in `me.status`           | `OFF` 17, `ON` 18, `WAITING` 19, `STARTING` 20, `UNAUTHORIZED` 21, `UNSUPPORTED` 22                                |
+
+For [membership by id](handles.md#check-membership), check `member?.status === cero.STATUS.IN`.
+A recorded departure returns `{ id, status, removedBy }`. An unknown id returns `null` in `data`.
+The status is computed on individual reads and watches. Lists include only current members.
 
 App rows opt in with `status: t.uint`. Choose the values for your own workflow.
 A message with only a `text` field has no status.
@@ -321,6 +325,9 @@ A line has `audio`, `video`, `screen`, `call` and `peers` refs, an `id`, and a `
 
 ## Mail
 
+Both `send` and `receive` accept `me` or an open room as the first argument. Rooms use
+the same device mailbox and signing identity as `me`. Only the worker can register a receiver.
+
 Messages to an address, between any two devices, members of nothing in common. An address is a string to share; only whoever holds its secret receives what is sent to it.
 
 ```js
@@ -383,6 +390,9 @@ const rules = {
 
 export const extensions = [...bundled, rules]
 ```
+
+TypeScript extensions can import `HookContext`, `Context`, `Ref`, `Row`, `SingleResult`,
+`ListResult` and `Line` as types from `@cero-base/cero/extensions`.
 
 Use `cero.hook(ref, { before, after })` on a shared collection, single or action. Passing a handle itself, a local table or a live ref such as `me.logs` throws `INVALID`. The returned function removes just that registration. Calling it again has no effect. Hooks run on every peer inside the write transaction. Register hooks in an extension's `setup` on a type ref, as above, so every device and worker runs the same rules on every handle of the type before any op applies. A hook added later sees only the ops applied after it.
 
