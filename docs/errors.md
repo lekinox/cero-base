@@ -20,6 +20,11 @@ try {
 - Use `err.code` to decide what the app can do. In process, `CeroError.isCeroError(err)` from `@cero-base/core/errors` also identifies Cero errors. Platform errors can come from storage or networking.
 - Over IPC, the UI receives an `Error` with the worker's `message` and `stack` when available. It also gets `level` and any `code`, `rule`, `reason` and `fatal`. A refused write keeps `err.rule` and a denied join keeps `err.reason`. Keep these details in trusted app code. A stack or message can contain a path, a key or a phrase.
 
+For `INVALID`, check `err.rule` when present. A `phrase` error means the recovery
+phrase failed validation. A `last-owner` error means another member must become an
+owner before this owner can leave. Show a fixed hint for each rule and keep private
+details out of notifications.
+
 ## Codes
 
 | Code               | You see it when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Do                                                                                                                    |

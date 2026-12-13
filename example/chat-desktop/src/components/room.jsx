@@ -99,7 +99,6 @@ export function Room({ join, onClose }) {
   const room = useRoom()
   const { data: messages } = useQuery(room.messages)
   const { data: members } = useQuery(room.members)
-  const { data: files } = useQuery(room.files)
   const { data: row } = useQuery(me.room, room.id)
   const { data: status } = useQuery(room.status)
   const toast = useToast()
@@ -121,8 +120,6 @@ export function Room({ join, onClose }) {
   const sorted = [...messages].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
   const groups = groupMessages(sorted, me.id)
   const fail = (err) => toast.show(errorMessage(err))
-  // a member row holds its avatar as the id of a file in the room
-  const avatar = (member) => files.find((f) => f.id === member?.avatar)?.url
   const send = (text) => cero.put(room.messages, { text }).catch(fail)
   const rename = (name) => cero.set(room.profile, { name }).then(() => setNaming(false), fail)
   const names = Object.fromEntries(members.map((m) => [m.id, m.name]))
@@ -196,7 +193,7 @@ export function Room({ join, onClose }) {
           Read only: readers cannot write here
         </div>
       )}
-      {open && <People seated={seated} onError={fail} avatar={avatar} />}
+      {open && <People seated={seated} onError={fail} />}
       {call && (
         <Call
           line={call.line}
@@ -215,7 +212,7 @@ export function Room({ join, onClose }) {
               messages={g.messages}
               mine={g.mine}
               sender={author?.name || g.memberId?.slice(0, 8) || 'Unknown'}
-              avatar={avatar(author)}
+              avatar={author?.avatar?.url}
             />
           )
         })}

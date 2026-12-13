@@ -278,7 +278,7 @@ export class Identity extends ReadyResource {
     try {
       return bip39.mnemonicToEntropy(phrase)
     } catch {
-      throw CeroError.INVALID('phrase must be a BIP-39 mnemonic')
+      throw CeroError.INVALID('phrase must be a BIP-39 mnemonic', 'phrase')
     }
   }
 

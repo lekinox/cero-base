@@ -78,7 +78,9 @@ export async function leave(ctx) {
   const others = members.filter((member) => member.id !== you)
   const owner = members.some((member) => member.id === you && member.role === 'owner')
   const owned = others.some((member) => member.role === 'owner')
-  if (owner && others.length && !owned) throw CeroError.INVALID('the last owner cannot leave')
+  if (owner && others.length && !owned) {
+    throw CeroError.INVALID('the last owner cannot leave', 'last-owner')
+  }
   await leaving.start(ctx)
   await removeYou(ctx)
 }

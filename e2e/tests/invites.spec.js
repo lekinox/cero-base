@@ -205,7 +205,8 @@ test('a removed joiner is turned away by the reusable code she saw and let in by
   await expect(rooms(carol.page).getByText('clinic', { exact: true })).toHaveCount(0)
 
   await join(carol.page, reusable)
-  await expect(carol.page.getByText('Denied: removed')).toBeVisible()
+  await expect(carol.page.getByText('Your request was declined.')).toBeVisible()
+  await expect(carol.page.getByText('Denied: removed')).toHaveCount(0)
   await expect(carol.page.getByText(/^Removed by /)).toBeVisible()
   await absent(rooms(carol.page).getByText('clinic', { exact: true }))
 
