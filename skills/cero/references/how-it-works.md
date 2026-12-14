@@ -1,6 +1,8 @@
 # How it works
 
-A write lands on the device first. Other devices receive it when they connect.
+Each device is a peer. Peers exchange encrypted updates and check permissions
+independently, without a central app server.
+
 Watch `room.status` to tell whether a room is writable, suspended or waiting for an app update.
 
 [Follow a message](#one-message-from-put-to-a-friends-watch) · [Joining](#joining-a-handle) · [Key rotation](#encryption-and-key-rotation) · [Conflicts](#offline-and-conflicts)
@@ -135,7 +137,7 @@ An owner or admin can call `await cero.rotate(room)` to rotate immediately.
 `null`. They keep the history they already had keys for. They cannot read new epochs.
 New members receive the keys for all epochs, including history before they joined.
 
-A fully synced member can serve the history to others. With [mirrors](network.md#sync-offline-through-a-mirror),
+A fully synced member can serve the history to others. With [mirrors](network.md#sync-through-a-mirror),
 devices can keep partial copies and fetch missing blocks later.
 
 ## Offline and conflicts
