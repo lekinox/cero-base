@@ -2,31 +2,41 @@
 
 [Docs](README.md) · Previous: [Errors](errors.md)
 
-Core (`@cero-base/core`) provides the ten primitives Cero uses to build on [Pear](https://pears.com). Import one directly when you need a standalone tool, a protocol test or a relay.
+Use [Cero](quickstart.md) to build an app. Import Core directly when you need one of
+the lower-level primitives for a tool, service or protocol test.
+
+| Task                                   | Primitives                                    |
+| -------------------------------------- | --------------------------------------------- |
+| Sign data and connect devices          | [Identity](#identity) and [Network](#network) |
+| Store shared data and admit members    | [Database](#database) and [Pairing](#pairing) |
+| Send messages or verify notifications  | [Mailbox](#mailbox) and [Push](#push)         |
+| Store device data or serve files       | [Storage](#storage) and [Blobs](#blobs)       |
+| Connect call participants or processes | [Call](#call) and [RPC](#rpc)                 |
 
 ```js
 import { Identity, Network, Database, Mailbox, Pairing, Storage, Blobs } from '@cero-base/core'
 import { RPCServer, RPCClient } from '@cero-base/core/rpc'
 ```
 
-For apps, start with Cero. Core also exposes individual modules under `@cero-base/core`, including `/identity`, `/network`, `/database`, `/mailbox`, `/pairing`, `/invite`, `/storage`, `/blobs`, `/rpc`, `/call` and `/push`.
-
 ## One shape
 
-Construct a resource with one options object. Call `ready()` to open it and `close()` when you are done. Push verification uses standalone functions.
+Construct a resource with one options object. Pass other resources by name, as in
+`new Mailbox({ network })`. Wait for `ready()` before using the resource and release it
+when you finish. Push verification uses standalone functions.
 
 ```js
 const network = new Network({ store })
-await network.ready()
-// use it
-await network.close()
+try {
+  await network.ready()
+  // Use the network here.
+} finally {
+  await network.close()
+}
 ```
-
-A primitive that needs another takes it whole, by its name: `new Mailbox({ network })`, `new Pairing({ mailbox, db })`.
 
 ## Identity
 
-A user identity, as one of its devices holds it. The seed writes the identity key, which attests this device once and is dropped: the device key signs everything after, under a proof chaining it to the identity, and is what boxes are sealed to.
+Each device has its own signing key. The identity certifies that key once. Other devices can verify both the user and the signing device from a message and its proof.
 
 ```js
 import b4a from 'b4a'

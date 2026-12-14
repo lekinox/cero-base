@@ -2,36 +2,38 @@
 
 [Docs](README.md) · Previous: [Data](data.md) · Next: [Your devices](identity.md)
 
-Open handles, invite people into them, confirm who joins, give them roles and remove them.
-
-```js
-// me from the quickstart; the schema declares room: { messages: t.collection({ text: t.string }) }
-const room = await cero.open(me.room, { name: 'general' })
-const invite = await cero.invite(room) // a string: send it any way you like
-
-// on a friend's device, with their own me
-const joined = await cero.open(me.room, { invite })
-await cero.put(joined.messages, { text: 'hi, I am in' })
-```
-
-A handle is a space you share: its own data, its own members (the people in it) and its own key.
-`me.room` exists because the schema declares a `room` type as a nested object; call it a team, a
-project or a chat. `me` and every handle are contexts you pass to `cero.*`: they have no methods, and
-refs such as `room.messages` hang off them.
+A **handle** is a shared space with its own data, members and encryption key.
+This guide uses the [quickstart](quickstart.md) room. Use a room invite to add a person.
+To use your own identity on another device, [link the device](identity.md#link-a-device).
 
 ## Open a handle
 
+Choose exactly one selector for `cero.open`.
+
+| Goal                         | Call                                            |
+| ---------------------------- | ----------------------------------------------- |
+| Create a room you own        | `await cero.open(me.room, { name: 'general' })` |
+| Create an unnamed room       | `await cero.open(me.room, { name: null })`      |
+| Join someone else's room     | `await cero.open(me.room, { invite })`          |
+| Reopen a room from your list | `await cero.open(me.room, { id })`              |
+
+**On the owner's device**, create the room and send the invite string privately.
+
 ```js
-const room = await cero.open(me.room, { name: 'general' }) // create it: you are its owner
-const again = await cero.open(me.room, { id: room.id }) // reopen one from your list
-const joined = await cero.open(me.room, { invite }) // join: invite is a string someone sent you
+const room = await cero.open(me.room, { name: 'general' })
+const invite = await cero.invite(room)
 ```
 
-Use exactly one option. `{ name }` creates a handle. Pass `{ name: null }` to leave it unnamed. `{ id }` reopens one: an id not in your list throws
-`UNKNOWN`, the id of another type's handle `INVALID`. Use `{ invite }` to join. Blank IDs and invites are invalid.
-Anything else, such as a misspelt key or `{ id: undefined }`, is `INVALID`, never a new handle.
-Handles are isolated: `me.messages` and `room.messages` are different collections, and one handle's key
-never opens another.
+**On the other person's device**, use their own `me` and the invite they received.
+
+```js
+const room = await cero.open(me.room, { invite })
+await cero.put(room.messages, { text: 'Hello' })
+```
+
+Find an existing ID with [`cero.get(me.room)`](#list-your-handles). An unknown ID
+returns `UNKNOWN`. An ID from another handle type, blank ID or invite, extra selector or
+misspelled option returns `INVALID`.
 
 ## Invite someone
 

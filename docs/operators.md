@@ -2,14 +2,9 @@
 
 [Docs](README.md) · Previous: [Apps](apps.md) · Next: [Extensions](extensions.md)
 
-Cero has no recipe for where your business logic lives. Anything that calls the verbs works:
-functions, classes, a state store, your UI framework's hooks. Nothing registers your code, and Cero
-makes no assumptions about its shape. This page shows the ways we recommend, and why, so you have a
-starting point rather than a rule.
-
-The simplest is your own operators: plain functions that take a context first and call Cero's verbs.
-Write each feature once, in its own file, and call it from the worker, a terminal app, a test or a
-UI.
+An operator is a function you write to group an app task, such as creating an event or
+adding a guest. Pass a context as the first argument. You can call the same function
+from a UI, worker, terminal or test without registering it with Cero.
 
 ```js
 import { expo, guest } from './operators/index.js'
@@ -18,8 +13,7 @@ const fair = await expo.create(me, { name: 'Health 2026', city: 'San José' })
 await guest.create(fair, { name: 'Ana' })
 ```
 
-Most of an app's logic fits here. [Extensions](extensions.md), hooks and actions cover the narrower
-case of a rule every device must enforce, [below](#when-every-device-must-enforce-it).
+For rules every device must enforce, use [extensions](extensions.md).
 
 ## Contexts
 

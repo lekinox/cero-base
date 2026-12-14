@@ -1,107 +1,96 @@
 # Your devices
 
-Be the same user on every device, link a device from one you have, recover from the phrase when you
-have none, and remove one you lost.
+Every device you link shares the same `me.id`, data and room memberships. Each device
+has its own `me.device.id` and signing key.
+
+| What you want                                   | What to use                                               |
+| ----------------------------------------------- | --------------------------------------------------------- |
+| Create an identity on an empty device           | [First run](#first-run)                                   |
+| Add a device and approve it from another device | [Link a device](#link-a-device)                           |
+| Restore access using a recovery phrase          | [Recover from the phrase](#recover-from-the-phrase)       |
+| Replace the current identity on this device     | [Switch to another identity](#switch-to-another-identity) |
+| Revoke access for a lost device                 | [Remove a device](#remove-a-device)                       |
+
+**Keep a device of your identity reachable when linking or recovering.** A recovery phrase
+proves your identity. Your devices hold the data.
+
+## First run
 
 ```js
 import { cero } from '@cero-base/cero'
 import { spec } from './spec/index.js'
 
-// the first device
-const laptop = await cero('./laptop-data', spec, { name: 'laptop' })
-const phrase = await cero.reveal(laptop) // show it to the user once
-
-// a second device, linked from the laptop: an invite there, accepted there
-const invite = await cero.invite(laptop)
-const phone = await cero('./phone-data', spec, { invite, name: 'phone' })
-phone.id === laptop.id // true: one identity, the same data and rooms
-phone.device.id === laptop.device.id // false: each device has its own key and id
+const held = await cero.peek('./data', spec)
+const me = await cero('./data', spec, { name: 'laptop' })
+if (held === null) showOnce(await cero.reveal(me))
 ```
 
-You are your phrase: 12 words, or 24, that wrote your identity. Its key signs one thing, a device's
-proof, when the identity is created or recovered on it. Every device then signs with a key of its
-own, under that proof: a stolen device leaks itself, and another device of yours removes it. Each
-device, one install of your app, has the same `me.id` and the same data, and is the same member in
-every handle.
+This example creates an identity on an empty store. `showOnce` represents a private
+screen where the user can save their phrase. Keep the phrase out of logs and command
+arguments. The default is 12 words. Use `{ phraseWords: 24 }` for 24 words.
 
-## First run
-
-```js
-const fresh = !(await cero.peek('./data', spec))
-// a first run offers three ways in: a new account, or an account you have, by linking a device
-// of it or by its phrase
-const me = fresh
-  ? await cero('./data', spec, {
-      name: 'laptop',
-      ...(invite ? { invite } : phrase ? { phrase } : {})
-    })
-  : await cero('./data', spec)
-if (fresh && !invite && !phrase) showOnce(await cero.reveal(me)) // showOnce is your UI
-```
-
-`cero(dir, spec)` on an empty directory creates a new identity and stores it there. With `invite`
-it links this device to the identity that minted it; with `phrase` it recovers that identity.
-`cero.peek` tells a first run from a returning one, and from a recovery or a link still waiting for a device of its identity, without opening anything. Show the phrase once
-and make keeping it the user's job: Cero never sends it anywhere. Pass `{ phraseWords: 24 }` for a 24-word
-phrase.
+If the app offers a choice, call `peek` first. A result of `null` means you can create,
+link or recover. For `cero.SETUP.READY`, reopen the directory. For `cero.SETUP.LINKING`
+or `cero.SETUP.RECOVERING`, reopen it to resume setup without resending credentials.
 
 ## Link a device
 
+**1. On the existing device**, show a device invite. `showInvite` and `confirm` below
+represent your UI. Keep this screen open to approve the new device.
+
 ```js
-// on a device of yours: mint the invite, show the requests, accept the one that matches
-const invite = await cero.invite(me) // single-use, two hours: { ttl } sets it
+const invite = await cero.invite(me)
+showInvite(invite)
+
 for await (const { data } of cero.watch(me.requests, { status: cero.STATUS.ASKING })) {
   for (const request of data) {
-    if (await confirm(request.id))
-      await cero.accept(me, request) // confirm is your UI
+    if (await confirm(request.id)) await cero.accept(me, request)
     else await cero.decline(me, request, { reason: 'not mine' })
   }
 }
+```
 
-// on the new device, a fresh directory
-const me = await cero('./data', spec, {
-  invite, // scanned or pasted from the other device
-  onpairing: (id) => show(id), // the same id the other device shows: compare before accepting
-  channel: 'my-app', // the same channel and mirrors as your other devices
-  mirrors: [mirrorKey]
+A device invite is single-use and lasts two hours by default. A [room invite](handles.md#invite-someone)
+grants access to just one room. Only use a device invite for your own device.
+
+**2. On the new device**, scan or paste the invite and open a fresh directory. Use the same
+channel and mirror settings as the original device, if configured.
+
+```js
+const phone = await cero('./phone-data', spec, {
+  invite,
+  name: 'phone',
+  onpairing: (id) => showRequestId(id)
 })
 ```
 
-The new device asks in with the invite and a key of its own; the device that accepts attests that
-key under your identity and sends the root's keys. From then on it is you, with no phrase on it:
-`cero.reveal` is `INVALID` there, and it can link further devices itself. Show the request id on
-both screens: an intercepted invite can ask in, but only the request you compared gets accepted.
+**3. Compare the request IDs on both screens.** Accept only the matching request.
+The new device finishes opening after approval. It can link other devices, but it has no
+copy of the recovery phrase. Calling `cero.reveal(phone)` on it throws `INVALID`.
 
-`cero()` waits `pairingTimeout` (30 s by default, `0` for as long as the invite lasts) for the
-accept and rejects `TIMEOUT`, keeping the request: the next `cero(dir, spec)`, with no invite,
-resumes it. A denied request rejects `DENIED`, and leaves nothing to resume: the next
-`cero(dir, spec)` starts fresh, as a new identity.
+In process, `pairingTimeout` defaults to 30 seconds. Set it to `0` to wait for approval
+until the invite expires. The UI client waits for approval until expiry. After a timeout,
+reopen the same directory without the invite to resume. A denial returns `DENIED`
+and clears the pending request.
 
 ## Recover from the phrase
 
+Use a fresh directory and the same network settings as your other devices. Enter the
+phrase in a private UI. A valid phrase authorizes a new device key without manual approval.
+
 ```js
-try {
-  const me = await cero('./data', spec, {
-    phrase, // throws INVALID on a mistyped phrase
-    channel: 'my-app', // the same channel and mirrors as your other devices
-    mirrors: [mirrorKey] // mirrorKey from your mirror, see Network
-  })
-} catch (err) {
-  // tell is your UI
-  if (err.code === 'TIMEOUT') tell('open the app on one of your other devices, then retry')
-}
+const me = await cero('./recovered', spec, { phrase })
 ```
 
-When no device of yours is around to accept, the phrase is the way in: it attests a fresh key for
-this device, and the device holds the phrase from then on, like the one that created the identity.
-Use a fresh directory, and have a device of yours online, or in range with the radio on at both
-ends: `bluetooth: { on: true }` on the new one, since the recovery runs inside `cero()`. The new one
-finds it and is let in by it, with the proof the phrase gave its device key. It waits in three steps, each up to
-`pairingTimeout` (30 s by default, `0` for as long as it takes), and rejects `TIMEOUT` when no device of yours answers.
+- **`INVALID`** can mean a mistyped phrase. Check `err.rule` before asking for it again.
+- **`TIMEOUT`** means the device could not finish connecting. Recovery has three steps.
+  Each can wait up to `pairingTimeout` (30 seconds by default). Use `0` to wait indefinitely.
+- **Retry** with `await cero('./recovered', spec)`. The new device saves the seed before
+  waiting. `cero.peek` returns `cero.SETUP.RECOVERING` until recovery finishes.
 
-The seed is stored before that wait, so a retry is plain `cero(dir, spec)` with the same channel and
-mirrors, and `cero.peek` reads `'recovering'`. It rejects `TIMEOUT` again until one of your
-devices is reachable. [How it works](how-it-works.md) has the steps.
+For nearby recovery, enable Bluetooth on both devices and pass `bluetooth: { on: true }`
+on the new device. See [How it works](how-it-works.md#your-devices-and-recovery)
+and [local key storage](#encrypt-the-seed-at-rest).
 
 ## Open your handles on it
 

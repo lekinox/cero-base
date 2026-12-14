@@ -2,17 +2,23 @@
 
 [Docs](README.md) · Previous: [Operators](operators.md) · Next: [Calls](calls.md)
 
-An extension is for what every device must do the same way: a rule on each write, the write that
-follows from another, a named action, and the schema they need. What your app does goes in your own
-[operators](operators.md), or in whatever shape your app prefers. Reach for an extension when every
-device has to enforce something: a check in your code holds for the device that calls it, a hook
-holds for every write.
+Use an extension for behavior every device needs, such as enforcing a rule or updating
+a second row when a message arrives. For app workflows that call several verbs, start
+with [operators](operators.md).
+
+[Register a module](#name-them-in-the-build) · [Use an inline array](#use-an-inline-list) · [Built-in sync rules](#the-two-that-ship) · [Actions](#give-an-action-its-handler)
 
 ## Write an extension
 
-An extension is `{ schema, setup, open }`, each optional. Its schema is folded into the build, and its
-setup runs with the root wherever `cero()` opens the data, on every device. A schema that is a
-function, `(types) => schema`, gets the names of the app's handle types, to add to each of them.
+An extension is an object. Include only the parts you need.
+
+| Field          | When Cero uses it                                                                                           |
+| -------------- | ----------------------------------------------------------------------------------------------------------- |
+| `schema`       | At build time. Declare additional refs or return them from a function that receives the app's handle types. |
+| `setup(me)`    | Once when the identity opens. Register rules for the root or a handle type here.                            |
+| `open(handle)` | Each time a handle opens. Use it for work specific to that open handle.                                     |
+
+This example records the time each member last wrote a message.
 
 ```js
 // seen.js

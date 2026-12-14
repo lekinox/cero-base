@@ -1,6 +1,7 @@
 import test from 'brittle'
-import { spawn } from 'child_process'
-import { mkdtempSync } from 'fs'
+import { execFileSync, spawn } from 'child_process'
+import { once } from 'events'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
@@ -11,6 +12,40 @@ const CLI = join(here, '..', 'index.js')
 // hyperdht's NAT check samples 3 nodes before a same-host connect; a peer of a 3-node testnet
 // knows 2, the check fails and the host drops the connection the LAN shortcut already won
 const NODES = 4
+
+test('the quickstart chat saves messages, quits and reopens', { timeout: 60000 }, async (t) => {
+  const dir = mkdtempSync(join(here, 'chat-'))
+  t.teardown(() => rmSync(dir, { recursive: true, force: true }), { order: 101 })
+  const net = await createTestnet(NODES)
+  t.teardown(() => net.destroy(), { order: 100 })
+  const guide = readFileSync(join(here, '../../../docs/quickstart.md'), 'utf8')
+  const bootstrap = JSON.stringify(net.bootstrap)
+  for (const [, file, code] of guide.matchAll(/```js\n\/\/ (\w+\.js)\n([\s\S]*?)\n```/g)) {
+    const local = code.replace(', spec)', `, spec, { bootstrap: ${bootstrap} })`)
+    if (file === 'chat.js' && local === code) throw new Error('Missing local test network')
+    writeFileSync(join(dir, file), local)
+  }
+  execFileSync(process.execPath, ['build.js'], { cwd: dir })
+
+  const alice = launch(t, ['alice'], dir)
+  const invite = await waitFor(alice, (line) => line.startsWith('Room invite '))
+  alice.stdin.write('Hello Bob\n')
+  await waitFor(alice, (line) => line === 'you> Hello Bob')
+  const bob = launch(t, ['bob', invite.slice('Room invite '.length)], dir)
+  await waitFor(bob, (line) => line === 'peer> Hello Bob')
+  bob.stdin.write('Hi\x07 Alice\n')
+  await waitFor(alice, (line) => line === 'peer> Hi Alice')
+  for (const peer of [alice, bob]) {
+    const exited = once(peer, 'exit')
+    peer.stdin.write('/quit\n')
+    t.is((await exited)[0], 0, 'quit exits with stdin still open')
+  }
+
+  const again = launch(t, ['bob'], dir)
+  await waitFor(again, (line) => line === 'peer> Hello Bob')
+  await waitFor(again, (line) => line === 'you> Hi Alice')
+  t.pass('Bob has both messages while Alice is offline')
+})
 
 test('two terminal instances pair + exchange messages', { timeout: 120000 }, async (t) => {
   const net = await createTestnet(NODES)
@@ -136,8 +171,8 @@ function tmp() {
   return mkdtempSync(join(tmpdir(), 'chat-terminal-test-'))
 }
 
-function launch(t, args) {
-  const proc = spawn(process.execPath, [CLI, ...args], { stdio: ['pipe', 'pipe', 'pipe'] })
+function launch(t, args, cwd) {
+  const proc = spawn(process.execPath, [cwd ? 'chat.js' : CLI, ...args], { cwd })
   proc.lines = []
   proc.waiters = []
   let buf = ''

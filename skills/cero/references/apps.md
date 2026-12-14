@@ -1,8 +1,10 @@
 # Apps
 
-Run Cero in a worker that owns the storage and the network, and drive it from an Electron or Expo UI with the same verbs.
+The worker owns storage and sync. The UI calls Cero over a two-way stream called `ipc`.
+Build the [quickstart schema](quickstart.md) once. Import `serve` in the worker and `cero`
+in the UI. Both generated files already know your schema.
 
-`build` generates two entry points. Use one at each end of a duplex stream.
+[Try both ends in Node](#try-it-in-one-file) · [Electron](#wire-it-into-electron) · [Expo](#wire-it-into-expo) · [Run the examples](#run-the-examples)
 
 ```js
 // Worker
@@ -17,7 +19,8 @@ import { cero } from './spec/client.js'
 
 const held = await cero.peek(ipc)
 const me = await cero(ipc)
-await cero.put(me.notes, { title: 'from the UI' })
+const room = await cero.open(me.room, { name: 'general' })
+await cero.put(room.messages, { text: 'from the UI' })
 ```
 
 `peek` is optional. It returns `null` for a new store, `cero.SETUP.READY` for an existing identity,
@@ -32,7 +35,9 @@ the app's extension module or database code.
 
 ## Try it in one file
 
-Any duplex works, so two streams that push into each other put both halves in one Node file.
+Run `npm install streamx` in the quickstart project. Save this as `worker-demo.js`
+and run `node worker-demo.js`. The two streams stand in for an IPC connection. You should
+see one message with the text `from the UI`.
 
 ```js
 import { Duplex } from 'streamx'
@@ -55,8 +60,9 @@ const ui = new Duplex({
 const server = await serve(worker, { storage: './data' })
 const me = await cero(ui)
 
-await cero.put(me.notes, { title: 'from the UI' })
-console.log((await cero.get(me.notes)).data)
+const room = await cero.open(me.room, { name: 'general' })
+await cero.put(room.messages, { text: 'from the UI' })
+console.log((await cero.get(room.messages)).data)
 
 await cero.close(me)
 await server.close()
@@ -108,7 +114,7 @@ const me = await cero(ipc, {
   }
 })
 const room = await cero.open(me.room, { name: 'team' })
-cero.watch(room.notes).on('data', ({ data }) => render(data)) // render: your UI's
+cero.watch(room.messages).on('data', ({ data }) => render(data)) // render: your UI's
 ```
 
 On a new store, the worker waits for the UI to connect. Pass `{ phrase }` to recover an
@@ -120,7 +126,7 @@ The UI has the same app refs and builtins as the worker. Refs under `me.local` s
 on this device. The UI can use all app verbs except `hook`, `tx`,
 `derive` and `receive`, which run where the store is open.
 
-`cero(ipc, { push: firebase(messaging()) })` subscribes the device to pushes for its handles and acts on each push, with the platform's messaging service: see [Push while the app is dead](network.md#push-while-the-app-is-dead).
+`cero(ipc, { push: firebase(messaging()) })` subscribes the device to pushes for its handles and acts on each push, with the platform's messaging service: see [Push notifications](network.md#push-notifications).
 
 Each watch item is a full result, and with `changes: true` the client diffs them itself, so a slow link skips items, never changes. A reloaded UI is a new client on the same worker: its old streams end.
 
@@ -192,7 +198,7 @@ The app's lifecycle belongs to the UI, so the UI tells the worker.
 
 ```js
 import { AppState } from 'react-native'
-// me from the UI's cero(ipc, spec)
+// me comes from the UI's cero(ipc)
 
 AppState.addEventListener('change', (state) => {
   if (state === 'background') cero.suspend(me)
@@ -210,9 +216,9 @@ document.addEventListener('visibilitychange', () => {
 
 ## What runs in the worker
 
-- `hook`, `receive` and `tx` take functions, so they run in the worker and the client has none. Register hooks in an extension's `setup`, which runs there.
-- `cero.peek(ipc)` asks the worker what its store holds. A pending recovery or link can show a waiting screen while the worker continues.
-- Errors cross as `code` and `message`, and a denied join with its `reason`, so match `err.code`. A hook that refuses a UI's write arrives as `REFUSED`.
+- Run `hook`, `tx`, `derive` and `receive` in the worker. Register hooks in an extension's `setup`.
+- Use `cero.peek(ipc)` in the UI to check setup before connecting. You can show progress while a recovery or device link finishes.
+- Catch rejected calls in the UI and match on `err.code`. A refused write has `REFUSED` and can include `err.rule`. A denied join can include `err.reason`. See [Errors and logs](errors.md) before displaying details or saving a stack trace.
 
 ## Ship one spec to both sides
 
@@ -240,39 +246,23 @@ const me = await cero(ipc, spec, options)
 
 ## Run the examples
 
-Four npm workspaces under `example/` share one chat schema. Run `npm install` at the repository root, then `npm run build -w chat-backend` builds the spec; the dev scripts below run it for you.
-
-**chat-backend** supplies the shared schema, build and generated entry points. The UI calls `cero(ipc)` directly and sets a profile name only on fresh setup. `npm test -w chat-backend` runs its tests.
-
-**chat-terminal** opens Cero in process, no worker, in one file. The first run prints an invite and your phrase.
+Run these commands from the repository root. The shared backend
+generates the same schema, client and worker for all three apps.
 
 ```sh
-cd example/chat-terminal
-node index.js --name alice                        # prints an invite
-node index.js --join <invite> --name bob          # in a second terminal
-node index.js --phrase --storage ./me            # another machine, the first still running; type the phrase
+npm install
+npm run build -w chat-backend
 ```
 
-Without `--storage` every run is a fresh identity in a temporary directory. `/invite` prints a fresh invite, `/quit` exits.
+- Terminal — Run `node example/chat-terminal/index.js --name alice` and copy the room invite for Bob.
+- Electron — Run `npm run dev:desktop -- --no-updates` to start Vite, Electron and the local worker.
+- Expo on iOS — Run `npm run ios -w chat-mobile` to build and launch on the simulator.
+- Expo on Android — Run `npm run android -w chat-mobile` for an emulator or attached device.
 
-**chat-desktop** is Electron with the worker above.
-
-```sh
-npm run dev:desktop -- --no-updates           # from the root: builds the spec, starts Vite and Electron
-npm run dev -w chat-desktop -- --no-updates   # the same, once the spec is built
-```
-
-`--no-updates` keeps the example's over-the-air updates off, so Electron runs the worker on disk.
-
-**chat-mobile** is Expo with the worker above, on iOS.
-
-```sh
-npm run dev:mobile                           # from the root: builds the spec and the simulator bundle, runs it
-npm run build:device -w chat-mobile          # an iPhone bundle instead
-npm run ios -w chat-mobile -- --device       # then run it on the iPhone
-```
-
-There is no Android bundle script, so the example runs on iOS only.
+For mobile, install the native tools for your platform and start the simulator or emulator
+first. Use `npm run ios -w chat-mobile -- --device` to choose an attached iPhone.
+The first launch builds native dependencies. The mobile guide
+covers rebuilding and testing the worker.
 
 ## Next
 

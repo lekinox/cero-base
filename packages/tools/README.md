@@ -1,89 +1,104 @@
 # @cero-base/tools
 
-Passive devtools for [cero](https://www.npmjs.com/package/@cero-base/cero) — observe a running instance's **data**, its **event log**, and its **p2p/replication stats** from another process, without ever touching the swarm it measures.
+Inspect a running Cero app from another process. The tools use a local connection and
+read the app's existing data and network counters. They never join its swarm.
 
-A `devtools()` extension taps the instance over a **local out-of-band pipe** (never the app's swarm), so connection counts, core lengths, and replication numbers stay exactly as they'd be with no devtools attached. Read-only by construction; identity secrets are structurally unreachable.
+Use this in development only. Keep the startup token private and disable the extension
+in production builds.
 
-## Install
+## 1. Enable the tools in your app
+
+Install `@cero-base/tools` in a [Cero project](https://www.npmjs.com/package/@cero-base/cero).
+This example uses the [quickstart](https://github.com/lekinox/cero-base/blob/main/docs/quickstart.md) schema.
 
 ```sh
 npm install @cero-base/tools
 ```
 
-## Agent side — attach the tap
+Add the extension where you open the data. For an app with a UI, that is the worker.
+Keep the default transport so the startup banner includes the generated token.
 
 ```js
 import { cero } from '@cero-base/cero'
-import { devtools, loopback } from '@cero-base/tools'
+import { extensionsOf } from '@cero-base/cero/extensions'
+import { devtools } from '@cero-base/tools'
+import { spec } from './spec/index.js'
 
 const me = await cero('./data', spec, {
-  extensions: [...spec.extensions, devtools({ transport: loopback({ port: 9111 }) })]
+  extensions: [...extensionsOf(spec), devtools({ port: 9111 })]
 })
-// ...then create your instance as usual; the tap follows it and every child handle.
+const room = await cero.open(me.room, { name: 'general' })
+await cero.put(room.messages, { text: 'Hello' })
 ```
 
-`devtools(opts)`:
+If you built the schema with an inline extension array, spread that array in place of
+`extensionsOf(spec)`. The tools add no schema fields. Calling `await cero.close(me)`
+also closes the default local listener.
 
-| opt              | default | meaning                                                                              |
-| ---------------- | ------- | ------------------------------------------------------------------------------------ |
-| `transport`      | —       | a `{ accept(handler) }` source of consumer connections (use `loopback({ port })`)    |
-| `bufferSize`     | `1000`  | event ring buffer size (drop-oldest)                                                 |
-| `sampleInterval` | `1000`  | stats sampling interval (ms)                                                         |
-| `redact`         | —       | a `(ref, row) => row` masker, or a config `{ fields, match, deny }` (see Redaction)  |
-| `token`          | random  | auth token gating the tap — printed in the startup banner; `false` disables the gate |
+## 2. Inspect the running app
 
-Zero footprint when not registered; all cleanup is bound to the root handle's `close`.
+In a second terminal, use the command from the banner. For a local npm install, run it
+through `npx`. Replace `TOKEN` with the token for this run.
 
-Any local process can dial the loopback port, so the tap requires a per-run token: the first
-frame of a connection must carry it or the connection is dropped. The banner prints the exact
-`cero-tools <port> --token <token>` command. Keep devtools out of production builds regardless —
-the tap is a development tool.
+```sh
+npx cero-tools 9111 --token TOKEN
+```
 
-## Consumer side — connect
+The CLI lists open handles and displays events and network stats until you press Ctrl+C.
+Append a root ref such as `room` to print its current contents.
+
+## 3. Read a room from code
+
+For a custom inspector, pass the same token to `connect`. This example reads it from the
+`CERO_TOOLS_TOKEN` environment variable. The third argument to `get` selects an open
+room. Without a handle ID, reads target the root.
 
 ```js
 import { connect, dial } from '@cero-base/tools'
 
-const session = await connect(dial({ port: 9111 }))
-
-await session.handles() // [{ id, type }, ...] — root + open children
-await session.get('messages') // { data, total, size } — reuses cero's read operators
-session.watch('messages') // Readable of live snapshots
-session.events() // Readable of { op, name, row, writerKey, seq } — local AND remote
-session.stats() // Readable of { network, bee, cores }
-session.close()
+const token = process.env.CERO_TOOLS_TOKEN
+const session = await connect(dial({ port: 9111 }), { token })
+try {
+  const handles = await session.handles()
+  const room = handles.find(({ type }) => type === 'room')
+  if (room) {
+    const { data } = await session.get('messages', { limit: 20 }, room.id)
+    console.log(data.map((message) => message.text))
+  }
+} finally {
+  session.close()
+}
 ```
 
-## CLI
+While the session is open, `session.watch(ref, query, handleId)` streams snapshots,
+`session.events()` streams applied operations and `session.stats()` streams samples.
 
-```sh
-cero-tools <port> --token <token> [refs...]
-# prints the handle tree + state for each ref, then tails events + stats until Ctrl-C
-```
+## Options for `devtools`
+
+| Option           | Default             | Purpose                                                                                                            |
+| ---------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `host`, `port`   | `127.0.0.1`, `9111` | Listen on the local interface.                                                                                     |
+| `token`          | Generated per run   | Authenticate the first frame. `false` disables the check.                                                          |
+| `bufferSize`     | `1000`              | Keep the most recent operations.                                                                                   |
+| `sampleInterval` | `1000`              | Milliseconds between network samples.                                                                              |
+| `redact`         | Default field list  | Mask values in snapshots and events.                                                                               |
+| `transport`      | Loopback            | Supply an object with `accept(handler)`. For a custom transport, manage the token and transport lifetime yourself. |
 
 ## Redaction
 
-App rows can hold anything, so `devtools({ redact })` masks matched fields in both snapshots and events — content hidden, shape kept (`‹redacted:bytes(32)›`):
+The default mask checks field names such as `seed`, `password` and `token`.
+It can miss app-specific names such as `otp`. Add sensitive fields or supply a function
+that returns only fields the inspector should see.
 
 ```js
-devtools({ redact: {} }) // default denylist: seed/secret/token/private/...
 devtools({ redact: { fields: ['profile.apiKey'] } })
 devtools({ redact: { match: (key) => key.endsWith('Secret') } })
 ```
 
-The default is a **denylist by field name** — a secret stored under an off-list name (`otp`,
-`recoveryCode`, …) transits unmasked. Add such fields via `fields`/`match`, or pass your own
-`(ref, row) => row` masker for allowlist semantics.
+## Exports
 
-Identity credentials (the seed and keypairs) need no redaction: they're `local` builtins and the inspection surface only serves declared `meta.refs`, so they're never reachable.
-
-## API
-
-`devtools(opts)` · `serve(stream, me, opts)` · `connect(stream)` · `stats(handle)` · `redact(config)` · `loopback(opts)` · `dial(opts)`
-
-## Status
-
-MVP: local-pipe transport, `get`/`watch` + events + sampled stats, redaction, a CLI. Deferred to later phases: a whitelisted swarm transport, a read-only replication / time-travel plane, and an MCP/UI consumer.
+Use `devtools` in the app and `connect` with `dial` in the inspector.
+For custom integrations the package also exports `serve`, `stats`, `redact` and `loopback`.
 
 ## License
 

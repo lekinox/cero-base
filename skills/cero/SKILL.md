@@ -11,15 +11,16 @@ description: >-
 
 # Cero
 
-Cero is a local-first, peer-to-peer SDK on the Pear stack by Holepunch: describe your data, and Cero
-stores it on the device, syncs it between a user's devices and shares it with the people they
-invite. No server, no accounts. Runs on Node and on Bare. It is one of the two packages of Cero Base;
-the other, Core (`@cero-base/core`), holds the primitives Cero is built from.
+Cero is a local-first SDK for Node.js and Bare. It syncs encrypted data between a user's
+devices and the people they invite. Use `@cero-base/cero` for apps, `@cero-base/core`
+for lower-level primitives and `@cero-base/tools` for local development.
 
-Experimental: the API is subject to change and may break at any time.
+These guides target Cero 4.x. When upgrading from 3.x, back up the original store and spec,
+export data with the old app, and use fresh directories for 4.x. Upgrade the worker, UI and
+peers together. See [migration](references/api.md#upgrading-from-311).
 
-This file is the short version. `references/` holds the full guides; the table at the end names the
-file for each task.
+Start with [a working app](references/quickstart.md). The [guide index](#where-to-read)
+lists the other tasks.
 
 ## Mental model
 
@@ -35,7 +36,7 @@ file for each task.
 - Call verbs on `cero`. Read data with `cero.get(ref)` and follow updates with `cero.watch(ref)`.
   `cero.set(ref, row)` edits the supplied fields. `cero.put(ref, row)` replaces the entire row,
   dropping omitted optional fields. `cero.del(ref, id)` deletes one row.
-- A row read or write returns `{ data }` with `null` for a miss. A list returns
+- `get` on one row, `set` and `put` return `{ data }` with `null` for a miss. `del` resolves to `undefined`. A list returns
   `{ data, size, limit, offset, total }`. A skipped count is `null`. Use `total: true` to force one.
   Shared collection rows preserve `id`, `index`, `createdAt` and `createdBy` across edits.
   `updatedAt` and `updatedBy` track the latest write. Older rows can have a null creator.
@@ -87,7 +88,7 @@ A friend with the same `spec/` joins with `cero.open(me.room, { invite })`. Anot
 ## Rules
 
 1. **Open against the built spec**, never the raw schema. The app, the worker and the UI import the
-   same generated `spec/index.js`. Keep `spec/` in git.
+   same generated spec. Import `spec/index.js` in process, `spec/worker.js` in the worker and `spec/client.js` in the UI. Keep `spec/` in git.
 2. **Business logic is your own code, in any shape.** Cero has no recipe: functions, classes or a
    store all work. The recommended start is plain functions, one file per feature, context first,
    importing `cero` from `@cero-base/cero/extensions` so the same file runs in the worker and the UI:
@@ -206,6 +207,14 @@ when read over IPC. Use `cero.LOGS.CRITICAL` for fatal failures. Catch startup f
 app and monitor worker exits. Keep private messages, reasons and `stack` from `onerror` out
 of telemetry. Check `cero.SETUP.READY`, `RECOVERING` and `LINKING` when reopening.
 
+## Optional services
+
+- Pass `mirrors` for encrypted offline delivery and `relays` to connect peers that cannot reach each other directly.
+- Use `[...bundled, pulse(key)]` to sync closed rooms while the app runs.
+- For mobile notifications when the app is closed, configure a mirror with `PUSH_GATEWAY_KEY`.
+  Deploy the gateway from `services/push` or the mirror's optional `push` profile.
+  Keep Firebase credentials on the gateway. See [push notifications](references/network.md#push-notifications).
+
 ## Where to read
 
 | Task                                                                 | Page                                       |
@@ -215,7 +224,7 @@ of telemetry. Check `cero.SETUP.READY`, `RECOVERING` and `LINKING` when reopenin
 | Writes, queries, watch, hooks, batches, files                        | [data](references/data.md)                 |
 | Handles, invites, confirming joins, roles, removing, leaving         | [sharing](references/handles.md)           |
 | The phrase, a second device, recovery, restore                       | [your devices](references/identity.md)     |
-| Mirrors, channels, background, many handles, Bluetooth, versions     | [network](references/network.md)           |
+| Mirrors, relays, Pulse, push notifications, Bluetooth and versions   | [network](references/network.md)           |
 | A worker behind an Electron or Expo UI, the examples                 | [apps](references/apps.md)                 |
 | Your business logic: your own operators                              | [operators](references/operators.md)       |
 | Rules every device enforces: hooks, actions, extensions              | [extensions](references/extensions.md)     |

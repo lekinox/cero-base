@@ -1,109 +1,91 @@
 # Cero Base
 
+Build a local-first app with [Cero](packages/cero/README.md). Writes go to the device first.
+Peers sync encrypted data directly, so a shared room works without a server.
+
 > [!IMPORTANT]
-> This project is experimental. The API is subject to change and may break at any time.
+> This branch documents **Cero 4.0**. Upgrading from 3.x? Back up your data and read the
+> [migration guide](docs/api.md#upgrading-from-311) before opening a store.
+> Use separate directories for the 4.x spec and data.
 
-**Cero** is a local-first, peer-to-peer SDK on the [Pear](https://pears.com) stack by [Holepunch](https://holepunch.to). Describe your data: Cero stores it on the device, syncs it across your devices and shares it with the people you invite. No server.
+## Try it in two terminals
 
-```sh
-npm install @cero-base/cero
-```
-
-Cero Base is the repository: [Cero](packages/cero), the SDK your app uses, and [Core](packages/core) (`@cero-base/core`), the primitives Cero is built from, for building a tool on one of them.
-
-## Why Cero
-
-- **Nothing to host.** Data lives on the device and syncs peer to peer. No backend, no accounts.
-- **Schema in, API out.** Declare collections and fields; Cero gives you `put`, `get`, `watch` and the rest.
-- **Sharing built in.** Every handle has its own members: invite people and give them roles (owner, admin, member, reader), enforced by every peer.
-- **Encryption built in.** Every handle has its own key, rotated when someone is removed.
-- **Recovery built in.** A twelve-word phrase brings the account to a new device.
-- **Mirrors and Bluetooth.** Optional always-on peers so devices sync without being online together, and nearby sync with no internet.
-- **Ready for real apps.** Run the data in a worker and use the same calls from an Electron or Expo UI.
-- **Node and Bare, typed.** Desktop, mobile, tests and CLIs.
-
-## Quickstart
-
-Describe your data:
-
-```js
-// schema.js
-import { t } from '@cero-base/cero'
-
-export const schema = {
-  profile: t.single({ name: t.string }),
-  room: { messages: t.collection({ text: t.string }) }
-}
-```
-
-Build it, and again after every schema change:
-
-```js
-// build.js
-import { build } from '@cero-base/cero/build'
-import { schema } from './schema.js'
-
-await build('./spec', schema)
-```
-
-Use it, and run it with `node app.js`:
-
-```js
-// app.js
-import { cero } from '@cero-base/cero'
-import { spec } from './spec/index.js'
-
-const me = await cero('./data', spec)
-await cero.set(me.profile, { name: 'Alice' })
-
-const room = await cero.open(me.room, { name: 'general' })
-await cero.put(room.messages, { text: 'hi' })
-console.log(await cero.invite(room)) // give this to a friend
-```
-
-`me` is your context: your own data, on every device you link. `room` is a handle type in the schema, and `cero.open(me.room, …)` opens a handle of it: a context of its own, with its own members and key, that you share with an invite. Data verbs take a ref such as `room.messages`.
-
-Your friend, on their own machine, with the same `spec/`, runs `node friend.js <invite>`:
-
-```js
-// friend.js
-import { cero } from '@cero-base/cero'
-import { spec } from './spec/index.js'
-
-const me = await cero('./data', spec)
-const invite = process.argv[2] // the string you gave them
-const room = await cero.open(me.room, { invite })
-for await (const { data } of cero.watch(room.messages)) console.log(data)
-```
-
-That is a working, encrypted, offline-first, peer-to-peer chat. The [quickstart](docs/quickstart.md) walks through it, and a second device of your own.
-
-Run `node packages/cero/example/verbs.js` from the repository root after installing dependencies.
-The [example](packages/cero/example/verbs.js) exercises the 29 app verbs and six call controls
-with temporary stores on a private network. It simulates WebRTC and Bluetooth.
-
-## Built on Pear
-
-Under the hood Cero composes [Hypercore](https://github.com/holepunchto/hypercore), [Autobee](https://github.com/holepunchto/autobee), [HyperDB](https://github.com/holepunchto/hyperdb), [Hyperblobs](https://github.com/holepunchto/hyperblobs), [Hyperjoin](https://github.com/holepunchto/hyperjoin) and [blind-peering](https://github.com/holepunchto/blind-peering), and runs on [Bare](https://github.com/holepunchto/bare) and Node, so the same code runs on desktop and mobile. TypeScript declarations ship with the packages.
-
-## Docs
-
-Start with the [quickstart](docs/quickstart.md), then follow the guides in order. The [docs index](docs/README.md) lists every page.
-
-|                                      |                                                                 |
-| ------------------------------------ | --------------------------------------------------------------- |
-| [Quickstart](docs/quickstart.md)     | A shared app running in two terminals.                          |
-| [Guides](docs/README.md)             | Schema, data, sharing, your devices, network, apps, extensions. |
-| [How it works](docs/how-it-works.md) | What happens offline, on a join, on a removal.                  |
-| [API reference](docs/api.md)         | Every export on one page.                                       |
-| [Core primitives](docs/core.md)      | The building blocks under Cero.                                 |
-
-## Develop
+Use Node.js 22 or newer. Run these commands from the repository root.
 
 ```sh
 npm install
-npm test
+npm run build -w chat-backend
+node example/chat-terminal/index.js --name alice
 ```
+
+Leave Alice running. Copy the **room invite** printed after `# invite`. Keep the recovery phrase private.
+In a second terminal at the repository root, replace `PASTE_INVITE_HERE` with the full invite.
+
+```sh
+node example/chat-terminal/index.js --name bob --join PASTE_INVITE_HERE
+```
+
+Type a message in either terminal and press Enter. Both should show it. Use `/quit` to exit.
+The [terminal guide](example/chat-terminal/README.md) explains how to keep your data between runs.
+
+## Build your own app
+
+The [quickstart](docs/quickstart.md) builds the same chat from a schema, a build script and
+a small Node.js app. Once you have the generated `spec`, these are the main steps.
+
+```js
+import { cero } from '@cero-base/cero'
+import { spec } from './spec/index.js'
+
+const me = await cero('./data', spec)
+const room = await cero.open(me.room, { name: 'general' })
+await cero.put(room.messages, { text: 'Hello' })
+
+const { data } = await cero.get(room.messages)
+console.log(data[0].text) // Hello
+await cero.close(me)
+```
+
+`me` holds your private data. A room is a **handle**, a space with its own members and
+encryption key. `room.messages` is a **ref** that tells Cero which collection to read or write.
+
+| I want to…                            | Start here                                                                                                       |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Define a collection or attach files   | [Schema](docs/schema.md) and [Data](docs/data.md)                                                                |
+| Invite a person or link my own device | [Sharing](docs/handles.md) and [Your devices](docs/identity.md)                                                  |
+| Build a desktop or mobile UI          | [Worker and UI](docs/apps.md), [Electron](example/chat-desktop/README.md), [Expo](example/chat-mobile/README.md) |
+| See who is connected to a call        | [Calls](docs/calls.md#follow-a-call)                                                                             |
+| Look up an option, status or error    | [API](docs/api.md), [Errors](docs/errors.md) and [Changelog](CHANGELOG.md)                                       |
+
+The [docs index](docs/README.md) links to every guide.
+
+## Optional services
+
+| Service                             | When to use it                                                                                                                                                       |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Mirror](services/mirror/README.md) | Members need to sync even when they are online at different times.                                                                                                   |
+| [Relay](services/relay/README.md)   | Two devices cannot connect directly.                                                                                                                                 |
+| [Pulse](services/pulse/README.md)   | The app is running and should sync rooms it has closed.                                                                                                              |
+| [Push](services/push/README.md)     | Firebase should notify a phone while the app is closed. Run the gateway separately or with the [mirror's push profile](services/mirror/README.md#run-both-together). |
+
+## Packages and development
+
+- [Cero](packages/cero/README.md) is the SDK for apps. It runs on Node.js and Bare.
+- [Core](packages/core/README.md) provides the underlying [primitives](docs/core.md).
+- [Tools](packages/tools/README.md) lets you inspect a running app during development.
+
+Run the [verbs example](packages/cero/example/verbs.js) on a private test network to exercise
+all 29 app verbs and six call controls. It simulates WebRTC and Bluetooth.
+
+```sh
+node packages/cero/example/verbs.js
+npm test
+npm run test:node
+npm run lint
+```
+
+Cero uses the [Pear](https://pears.com) stack by [Holepunch](https://holepunch.to). See
+[How it works](docs/how-it-works.md) for replication, key rotation and conflict handling.
 
 ## License
 

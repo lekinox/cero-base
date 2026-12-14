@@ -1,48 +1,50 @@
 # mirror
 
-A [blind-peer](https://github.com/holepunchto/blind-peer) mirror for cero apps — an
-always-on relay that holds rooms' **encrypted** blocks so members sync even when never
-online at the same time. It never sees your data.
-
-This is a deploy artifact, not a package: it wraps [`blind-peer-cli`](https://github.com/holepunchto/blind-peer-cli)
-in a container. There's no `package.json`, so it's not an npm workspace and adds nothing
-to the monorepo install.
-
-Deploy it, copy the public key it logs, and pass that to your apps:
-
-```js
-await cero(dir, spec, { mirrors: ['<public-key-from-logs>'] })
-```
+A [blind-peer](https://github.com/holepunchto/blind-peer) mirror keeps encrypted blocks
+available so room members can sync even when they come online at different times.
+The mirror cannot read the contents.
 
 ## Run locally
 
+Run this in a directory where the mirror can keep its data.
+
 ```sh
 npx blind-peer-cli --storage ./data --max-storage 20000
-# → logs: "Listening at <z32-public-key>"   ← that's your mirror key
 ```
+
+Leave the process running. Copy the public key after `Listening at` in the startup log.
+
+## Connect an app
+
+Replace `PASTE_PUBLIC_KEY_HERE` with the key you copied. Use the same list on each device.
+
+```js
+import { cero } from '@cero-base/cero'
+import { spec } from './spec/index.js'
+
+const me = await cero('./data', spec, { mirrors: ['PASTE_PUBLIC_KEY_HERE'] })
+```
+
+For a worker, pass `mirrors` to `serve`. The [network guide](../../docs/network.md#sync-offline-through-a-mirror)
+explains how offline sync and invitations work.
 
 ## Deploy on Coolify
 
-1. In Coolify: **+ New → Resource → Docker Compose** (or **Private Repository**,
-   build pack _Docker Compose_). Point it at this repo; set the base directory to
-   `services/mirror` if deploying the whole monorepo.
-2. **No domain.** Publish the UDP port: keep the `ports` mapping `49737:49737/udp` from
-   `docker-compose.yml` (Coolify: _Ports Mappings_ `49737:49737/udp`), and open it in the
-   host firewall: `ufw allow 49737/udp`. An unfirewalled mirror means peers reach it
-   directly instead of holepunching.
-3. Keep the `blind-peer-data` volume **persistent**. The mirror's public key is derived
-   from data there — wiping it changes the key (and every app's `mirrors` entry).
-4. Deploy, open **Logs**, copy `Listening at <z32-public-key>`. That's your mirror key.
+1. Create a Docker Compose resource from this repository. Set the base directory to
+   `/services/mirror`.
+2. Keep the `49737:49737/udp` port mapping and allow UDP port 49737 through the
+   host firewall. The service needs no domain.
+3. Keep the `blind-peer-data` volume across deployments. It holds the mirror identity and encrypted blocks.
+4. Deploy and open **Logs**. Copy the public key after `Listening at` into the app's `mirrors` list.
 
-## Config
+## Storage and redundancy
 
-`MAX_STORAGE` (MB, in `docker-compose.yml`) caps disk; least-recently-used blocks are GC'd
-past it, shared across every app the mirror holds. Default 20 GB.
+`MAX_STORAGE` in `docker-compose.yml` sets the total space for all apps in megabytes.
+The default is 20,000 MB. When the mirror reaches the limit it removes the least recently
+used blocks first.
 
-## One mirror per box
-
-For redundancy run this on a **separate** machine and pass both keys to your apps
-(`mirrors: [keyA, keyB]`). Don't run multiple copies on one server — they share a failure domain, so it adds no redundancy.
+For redundancy, run a second mirror on a separate machine and pass both public keys
+to your apps with `mirrors: [keyA, keyB]`.
 
 ## Push notifications
 

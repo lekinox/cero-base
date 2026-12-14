@@ -9,8 +9,11 @@ Keep a backup of the old store and generated spec. Export any data you need with
 Build into a **new spec directory** and open a **separate data directory** for 4.x. Upgrade
 the UI, worker and peers together. There is no automatic import of 3.x stores or support for
 mixed 3.x and 4.x peers. For future builds of the same 4.x app, keep its generated spec and
-contract history. See the [migration table](docs/api.md#upgrading-from-311) and the
-[runnable example](packages/cero/example/verbs.js).
+contract history. See the [migration table](docs/api.md#upgrading-from-311).
+
+Try 4.0 in a fresh directory with the [two-terminal quickstart](docs/quickstart.md).
+The [guides](docs/README.md) cover common tasks, and the [verbs example](packages/cero/example/verbs.js)
+exercises the public API on a private network.
 
 ### Public API
 

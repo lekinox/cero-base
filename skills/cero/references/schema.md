@@ -1,6 +1,7 @@
 # Schema
 
-Describe your app's data once, build it, and every device opens the same shape.
+A schema describes the data your app stores and who shares it. Start by deciding where
+each record belongs.
 
 ```js
 // schema.js
@@ -17,9 +18,16 @@ export const schema = {
 }
 ```
 
-`profile` is a single and `todos` a collection, the two kinds of data you declare, explained
-[below](#singles-and-collections). A plain object such as `room` is a handle type, shared with
-other people. `local` never leaves this device.
+| Where the data belongs   | Where to declare it | How to access it                |
+| ------------------------ | ------------------- | ------------------------------- |
+| All devices of this user | At the top level    | `me.profile`, `me.todos`        |
+| Members of one room      | Inside `room`       | `room.profile`, `room.messages` |
+| Only this device         | Inside `local`      | `me.local.drafts`               |
+
+Each room gets its own copy of the collections declared inside `room`. After editing the
+schema, [build the spec](#build-the-spec) before opening the app.
+
+[Field types](#pick-a-field-type) · [Indexes](#look-rows-up-by-a-field) · [Reserved names](#reserved-names) · [Updating a shipped schema](#change-a-schema-that-shipped)
 
 ## Singles and collections
 
@@ -112,7 +120,7 @@ With `push`, a write to the collection, single or action pushes a notification t
 members' devices through the handle's mirror, while their app is dead too. Refs without it never
 push. The schema says only which refs push: what a notification says is the app's, in its push
 worker, where its other strings live; the written row rides along when it fits the push, so the
-worker can show it. [Network](network.md#push-while-the-app-is-dead) has the
+worker can show it. [Network](network.md#push-notifications) has the
 setup. Declaring `push` changes nothing stored, so the contract stays.
 
 ## Look rows up by a field
