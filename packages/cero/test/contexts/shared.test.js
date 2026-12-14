@@ -4,6 +4,7 @@ import { STATUS, cero } from '../../src/index.js'
 import { put, get, del, open, close, suspend, invite, watch } from '../../src/operators/index.js'
 import { Storage, CeroError } from '@cero-base/core'
 import { SharedContext } from '../../src/contexts/shared.js'
+import { WAITS } from '../../src/lib/constants.js'
 import { makeTestnet, spec, waitFor, joined, second } from '../utils.js'
 
 test('a room: made, written in, closed, and opened again from your list', async (t) => {
@@ -70,6 +71,7 @@ test('a shared context opened twice and closed once stays open for the other', a
   const again = await open(me.team, { id: room.id })
   await close(room)
   t.absent(room.closed, 'still open for the other')
+  t.ok(await invite(again), 'the remaining holder can invite')
   await put(again.messages, { text: 'still here' })
   t.is((await get(again.messages)).data.length, 1)
 
@@ -87,10 +89,9 @@ test('a shared context has no suspend of its own: it sleeps with your device', a
   await close(me)
 })
 
-// a device that keeps `max` shared contexts nobody holds, with `count` it made and still holds
-async function made(t, max, count) {
+async function openRooms(t, maxIdleOpen, count, onerror) {
   const testnet = await makeTestnet(t)
-  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, maxIdleOpen: max })
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, maxIdleOpen, onerror })
   t.teardown(() => close(me).catch(() => {}))
   const rooms = []
   for (let i = 0; i < count; i++) rooms.push(await open(me.team, { name: 'room ' + i }))
@@ -98,7 +99,7 @@ async function made(t, max, count) {
 }
 
 test('past maxIdleOpen, the one let go longest ago closes, and the others stay open', async (t) => {
-  const { rooms } = await made(t, 2, 4)
+  const { rooms } = await openRooms(t, 2, 4)
   const [first, second, third, fourth] = rooms
   await close(first)
   await close(second)
@@ -118,7 +119,7 @@ test('past maxIdleOpen, the one let go longest ago closes, and the others stay o
 })
 
 test('one let go and opened again is the same one, and the most recently used', async (t) => {
-  const { me, rooms } = await made(t, 2, 3)
+  const { me, rooms } = await openRooms(t, 2, 3)
   const [first, second, third] = rooms
   await close(first)
   await close(second)
@@ -133,7 +134,7 @@ test('one let go and opened again is the same one, and the most recently used', 
 })
 
 test('one somebody holds is never closed by the count', async (t) => {
-  const { me, rooms } = await made(t, 1, 3)
+  const { me, rooms } = await openRooms(t, 1, 3)
   const [held, second, third] = rooms
   await close(held)
   await close(held)
@@ -144,15 +145,53 @@ test('one somebody holds is never closed by the count', async (t) => {
   await waitFor(() => second.closed)
   t.pass('the idle one made room')
   t.absent(held.closing, 'the held one stays')
+  t.ok(await invite(held))
   await put(held.messages, { text: 'still here' })
   t.is((await get(held.messages)).data.length, 1, 'and it works')
 })
 
 test('maxIdleOpen 0 closes with the last holder at once', async (t) => {
-  const { rooms } = await made(t, 0, 1)
+  const { rooms } = await openRooms(t, 0, 1)
   const [room] = rooms
   await close(room)
   t.ok(room.closed)
+})
+
+test('a watch on a room ends with its last holder, and the room stays open for the next one', async (t) => {
+  const { me, rooms } = await openRooms(t, 2, 1)
+  const [room] = rooms
+  const owned = room._owned.size
+  const also = await open(me.team, { id: room.id })
+  const first = watch(room.messages)
+  await also.close()
+  t.absent(first.destroying, 'another holder keeps the room, with its watches')
+  await room.close()
+  await waitFor(() => first.destroyed)
+  t.absent(room.closing, 'the room stays open')
+  t.is(room._owned.size, owned, 'with no watch left on it')
+  await open(me.team, { id: room.id })
+  const next = watch(room.messages)
+  const { data } = await new Promise((resolve) => next.once('data', resolve))
+  t.alike(data, [], 'and a watch after the reopen reads')
+})
+
+test('a watch started by an extension survives the last holder and ends with the room', async (t) => {
+  const { me } = await openRooms(t, 2, 0)
+  let kept = null
+  me.device.options.extensions.push({ open: (room) => (kept = watch(room.messages)) })
+  const room = await open(me.team, { name: 'clinic' })
+  const held = watch(room.messages)
+  await room.close()
+  await waitFor(() => held.destroyed)
+  t.absent(kept.destroying, "the listener's watch is no holder's")
+  const again = await open(me.team, { id: room.id })
+  t.is(again, room, 'the same room, opened from idle: no second event')
+  const seen = new Promise((resolve) => kept.on('data', ({ data }) => data.length && resolve(data)))
+  await put(room.messages, { text: 'after' })
+  t.is((await seen)[0].text, 'after', 'and it still reads')
+  await room.close({ all: true })
+  await waitFor(() => kept.destroyed)
+  t.pass('it ends with the room')
 })
 
 test('your second device opens a shared context from your list: a seat of its own, kept, and it writes', async (t) => {
@@ -244,19 +283,10 @@ test('an invite is given only once its shared context is listed to be answered',
   await close(alice)
 })
 
-// a device that keeps `maxIdleOpen` shared contexts nobody holds, with `count` it made and still holds
-async function rooms(t, maxIdleOpen, count, onerror) {
-  const testnet = await makeTestnet(t)
-  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, maxIdleOpen, onerror })
-  const made = []
-  for (let i = 0; i < count; i++) made.push(await open(me.team, { name: 'room ' + i }))
-  return { me, made }
-}
-
 test('the close that pushes one out does not wait for it, and its failure reaches onerror', async (t) => {
   const errors = []
-  const { me, made } = await rooms(t, 1, 2, (err) => errors.push(err))
-  const [oldest, next] = made
+  const { me, rooms } = await openRooms(t, 1, 2, (err) => errors.push(err))
+  const [oldest, next] = rooms
   let closed = false
   const shut = oldest.database.close.bind(oldest.database)
   oldest.database.close = async () => {
@@ -279,14 +309,15 @@ test('the close that pushes one out does not wait for it, and its failure reache
 })
 
 test('one opened again while the count still closes it opens anew, and works', async (t) => {
-  const { me, made } = await rooms(t, 1, 2)
-  const [first, second] = made
+  const { me, rooms } = await openRooms(t, 1, 2)
+  const [first, second] = rooms
   await put(first.messages, { text: 'kept' })
   await close(first)
   await close(second)
   t.ok(first.closing && !first.closed, 'pushed out, still closing')
   const again = await open(me.team, { id: first.id })
   t.not(again, first, 'opened anew')
+  await waitFor(() => first.closed)
   await put(again.messages, { text: 'after' })
   const texts = (await get(again.messages)).data.map((row) => row.text).sort()
   t.alike(texts, ['after', 'kept'], 'it reads and writes')
@@ -294,9 +325,29 @@ test('one opened again while the count still closes it opens anew, and works', a
   await close(me)
 })
 
+test('a room opened again while its close waits on a call opens anew, and works', async (t) => {
+  const { me, rooms } = await openRooms(t, 1, 1)
+  const [first] = rooms
+  await put(first.messages, { text: 'kept' })
+  let release = null
+  const held = new Promise((resolve) => {
+    release = resolve
+  })
+  first._stopWith(() => held)
+  const ending = first.close({ all: true })
+  const opening = open(me.team, { id: first.id })
+  release()
+  const again = await opening
+  t.not(again, first, 'opened anew')
+  await ending
+  await put(again.messages, { text: 'after' })
+  const { data } = await get(again.messages)
+  t.alike(data.map((m) => m.text).sort(), ['after', 'kept'], 'it reads and writes')
+})
+
 test("with maxIdleOpen 0 a close is its own: its failure is its caller's to hear", async (t) => {
-  const { me, made } = await rooms(t, 0, 1)
-  const [broken] = made
+  const { me, rooms } = await openRooms(t, 0, 1)
+  const [broken] = rooms
   const shut = broken.database.close.bind(broken.database)
   broken.database.close = async () => {
     await shut()
@@ -326,6 +377,7 @@ test('two joins of one invite at once each hold the shared context: one closing 
   t.is(first, second, 'the one context')
   await close(first)
   t.absent(second.closing, 'still open for the other')
+  t.ok(await invite(second))
   await close(second)
   t.ok(second.closed, 'the last close closes it')
   await close(bob)
@@ -346,8 +398,8 @@ test('joining one this device already holds adds a hold', async (t) => {
 })
 
 test('your close closes the idle ones with you, and the held', async (t) => {
-  const { me, made } = await rooms(t, 2, 3)
-  const [held, first, second] = made
+  const { me, rooms } = await openRooms(t, 2, 3)
+  const [held, first, second] = rooms
   await close(first)
   await close(second)
   t.absent(first.closing || second.closing, 'idle')
@@ -356,9 +408,38 @@ test('your close closes the idle ones with you, and the held', async (t) => {
   t.ok(held.closed, 'and the held one')
 })
 
+test('a close step that runs past its limit is named to onerror, and the close waits for it', async (t) => {
+  const errors = []
+  const { me, rooms } = await openRooms(t, 2, 1, (err) => errors.push(err))
+  const limit = WAITS.close
+  WAITS.close = 20
+  t.teardown(() => {
+    WAITS.close = limit
+  })
+
+  let release = null
+  const held = new Promise((resolve) => {
+    release = resolve
+  })
+  const shut = me.device.network.close.bind(me.device.network)
+  me.device.network.close = () => held.then(shut)
+
+  const closing = me.close()
+  const late = () => errors.find((err) => err.message.includes('the network'))
+  await waitFor(late)
+  t.is(late().code, 'TIMEOUT')
+  t.ok(rooms[0].closed, 'the steps before it ran')
+  t.absent(me.closed, 'the close still waits for the step')
+
+  release()
+  await closing
+  t.ok(me.closed)
+  t.is(errors.filter((err) => err.message.includes('the network')).length, 1, 'named once')
+})
+
 test("a watch ends when its context closes: a shared context's with it, yours with you", async (t) => {
-  const { me, made } = await rooms(t, 0, 1)
-  const [room] = made
+  const { me, rooms } = await openRooms(t, 0, 1)
+  const [room] = rooms
   const theirs = watch(room.messages)
   const mine = watch(me.messages)
   await Promise.all(

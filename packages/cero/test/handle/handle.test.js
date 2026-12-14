@@ -1,4 +1,4 @@
-import { verify } from '../../../src/push/index.js'
+import { verify } from '../../src/push/index.js'
 import test from 'brittle'
 import b4a from 'b4a'
 import c from 'compact-encoding'
@@ -15,11 +15,11 @@ import { encodeId, decodeId } from '@cero-base/core/blobs/codec'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import { CeroError } from '@cero-base/core/errors'
 
-import { SharedContext } from '../../../src/contexts/shared.js'
-import { WAITS } from '../../../src/lib/constants.js'
-import { resume } from '../../../src/operators/join.js'
-import { sweep } from '../../../src/operators/asks.js'
-import { STATUS, cero } from '../../../src/index.js'
+import { SharedContext } from '../../src/contexts/shared.js'
+import { WAITS } from '../../src/lib/constants.js'
+import { resume } from '../../src/operators/join.js'
+import { sweep } from '../../src/operators/asks.js'
+import { STATUS, cero } from '../../src/index.js'
 import {
   put,
   set,
@@ -31,9 +31,9 @@ import {
   decline,
   watch,
   hook
-} from '../../../src/operators/index.js'
-import { Response, STATUS_ACCEPTED } from '../../../../core/src/pairing/response.js'
-import { spec } from '../fixtures/spec/index.js'
+} from '../../src/operators/index.js'
+import { Response, STATUS_ACCEPTED } from '../../../core/src/pairing/response.js'
+import { spec } from '../fixtures/app-spec/index.js'
 import {
   makeTestnet,
   waitForConnection,
@@ -46,13 +46,13 @@ import {
   refusedAtClaim,
   statusIn,
   keysOf
-} from '../helpers/index.js'
+} from '../utils.js'
 
-// ─── Phase 4: root getter, fileServer, blobs, files ops ─────────────────────
+// Phase 4: root getter, fileServer, blobs, files ops
 
 test.configure({ timeout: 45000 })
 
-// ─── admission guards (B3.2) ──────────────────────────────────────────────
+// admission guards (B3.2)
 
 // a host's room, and people joining it, each with their own cero() as an app opens them
 async function hosted(t, name) {
@@ -141,7 +141,7 @@ test('invite: refuses a role that is not a rank', async (t) => {
   await t.exception(cero.invite(room, { role: 'volunteer' }), /not a rank/i)
 })
 
-// ─── construction ─────────────────────────────────────────────────────────
+// construction
 
 test('Handle: rejects missing store', async (t) => {
   // a launch makes its store in the folder it is given
@@ -168,7 +168,7 @@ test('Handle: a new room is written at its target, so its owner row keeps a fiel
   t.ok((await get(room.members, identity.id)).data?.createdAt, 'the owner row has it')
 })
 
-// ─── lifecycle ────────────────────────────────────────────────────────────
+// lifecycle
 
 test('Handle: opens and closes', async (t) => {
   const { me } = await openHandle(t)
@@ -178,7 +178,7 @@ test('Handle: opens and closes', async (t) => {
   t.is(me.closed, true)
 })
 
-// ─── ref attachment ───────────────────────────────────────────────────────
+// ref attachment
 
 test('Handle: attaches user + builtin + handle-kind refs', async (t) => {
   const { me } = await openHandle(t)
@@ -198,7 +198,7 @@ test('Handle: ref carries handle + name + kind', async (t) => {
   t.is(me.messages.store.refs[me.messages.name].kind, 'collection')
 })
 
-// ─── bootstrap ────────────────────────────────────────────────────────────
+// bootstrap
 
 test('Handle: bootstrap on fresh', async (t) => {
   const { me } = await openHandle(t, { name: 'desktop' })
@@ -206,7 +206,7 @@ test('Handle: bootstrap on fresh', async (t) => {
   t.is((await get(me.members)).data.length, 1, 'bootstrap enrolls the owner')
 })
 
-// ─── operators ────────────────────────────────────────────────────────────
+// operators
 
 test('Handle: put/get on a collection', async (t) => {
   const { me } = await openHandle(t)
@@ -272,7 +272,7 @@ test('Handle: t.extend adds a field to the member builtin', async (t) => {
   t.alike(b4a.toBuffer(mine.avatar), b4a.toBuffer(avatar), 'extended avatar field persisted')
 })
 
-// ─── multi-device sync (same identity, claim) ─────────────────────────────
+// multi-device sync (same identity, claim)
 
 test('open: a reader opens the room by id on a second device', async (t) => {
   const testnet = await makeTestnet(t)
@@ -845,7 +845,7 @@ test('Handle: second device claims and syncs', async (t) => {
   t.alike(onA.map((r) => r.text).sort(), ['from-a', 'from-b'])
 })
 
-// ─── reader role (can read, cannot write) ────────────────────────────────
+// reader role (can read, cannot write)
 
 test('Handle: reader-role invite can read but cannot write', async (t) => {
   const { room, join } = await hosted(t, 'readers')
@@ -1030,7 +1030,7 @@ test('rotation: a second device by phrase reads a room past its rotation, throug
   t.pass('and reads on from its own envelope')
 })
 
-// ─── nested rotation: healer, files, devices, watch ────────────────────────
+// nested rotation: healer, files, devices, watch
 
 async function nestedRoom(t, testnet) {
   const a = await openHandle(t, { testnet })
@@ -1459,7 +1459,7 @@ test('Handle: sibling rooms rotate independently under one root', async (t) => {
   )
 })
 
-// ─── invite + join (different identity, multi-user) ───────────────────────
+// invite + join (different identity, multi-user)
 
 test('Handle: an invite admits a member atomically, whose writes reach the host', async (t) => {
   const { room, join } = await hosted(t, 'admission')
@@ -1492,7 +1492,7 @@ test('Handle: revoke takes the id a room.invites row holds as well as the code',
   await t.exception.all(join(code), /DENIED/)
 })
 
-// ─── Phase 4: root getter + coreKey→handle registry ──────────────────────────
+// Phase 4: root getter + coreKey→handle registry
 
 test('Handle: root getter — root returns self, child returns the root', async (t) => {
   const { me } = await openHandle(t)
@@ -1555,7 +1555,7 @@ test('Handle: each created room gets its own random encryption key', async (t) =
   t.alike(me.database.encryptionKey, identity.encryptionKey, 'root stays seed-derived for recovery')
 })
 
-// ─── Phase 4: fileServer ──────────────────────────────────────────────────────
+// Phase 4: fileServer
 
 test('Handle: fileServer listens on the root and serves files only', async (t) => {
   const { me } = await openHandle(t)
@@ -1589,7 +1589,7 @@ test('Handle: fileServer closes with the root', async (t) => {
   t.is(fs.server.server, null, 'fileServer dropped on close')
 })
 
-// ─── Phase 4: blobs ───────────────────────────────────────────────────────────
+// Phase 4: blobs
 
 test('Handle: blobs — lazy, per-handle, round-trips bytes', async (t) => {
   const { me } = await openHandle(t)
@@ -1607,7 +1607,7 @@ test('Handle: blobs — lazy, per-handle, round-trips bytes', async (t) => {
   t.ok(b.key, 'exposes its blob core key')
 })
 
-// ─── Phase 4: files put/get ───────────────────────────────────────────────────
+// Phase 4: files put/get
 
 test('files: put(handle.files, { data, type }) uploads and returns a resolved file', async (t) => {
   const { me } = await openHandle(t)
@@ -1641,7 +1641,7 @@ test('files: the bytes of a file no reachable device holds are waited for so lon
   t.is(err.code, 'TIMEOUT', 'the copy gives up, to be tried again')
 })
 
-// ─── Phase 4: file() field resolution on get/watch ───────────────────────────
+// Phase 4: file() field resolution on get/watch
 
 test('files: set(profile, { avatar: file.id }) → get(profile) yields avatar as a resolved file', async (t) => {
   const { me } = await openHandle(t)
@@ -1677,7 +1677,7 @@ test('files: get(handle.files, id) resolves a single file row', async (t) => {
   t.ok(data.url.startsWith('http'))
 })
 
-// ─── Phase 4: WRITE gate ──────────────────────────────────────────────────────
+// Phase 4: WRITE gate
 
 test('Handle: me.topics reads one row by id, as a collection does', async (t) => {
   const { me } = await ceroOpen(t)
@@ -1910,7 +1910,7 @@ test('Handle: an invite to a room this device is in opens it from its one row, n
   )
 })
 
-// ─── devices: a room is told which device keys of an identity are out ──────
+// devices: a room is told which device keys of an identity are out
 
 const asked = (me) =>
   waitUntil(
@@ -2319,7 +2319,7 @@ const states = async (me) =>
 
 // past the device's own check, as a device with an older picture appends it
 async function behind(me, row) {
-  const { wrap } = await import('../../../../core/src/database/envelope.js')
+  const { wrap } = await import('../../../core/src/database/envelope.js')
   await me.database.bee.append(
     wrap(me.database.version, spec.dispatch.encode('@cero/add-handle', row))
   )
@@ -2941,14 +2941,6 @@ test('leave: the row reads leaving, then is gone on every device of the identity
   )
 })
 
-test('leave: alone in the room, with nobody to hold the leaving, the row goes', async (t) => {
-  const { me } = await ceroOpen(t)
-  const room = await open(me.team, { name: 'notes' })
-  await cero.leave(room)
-  await waitUntil(async () => !(await get(me.team, room.id)).data)
-  t.pass('gone with no other device and no mirror')
-})
-
 test('leave: with someone else in the room, the row waits for a device to hold the leaving', async (t) => {
   const { me: host, testnet } = await ceroOpen(t)
   const room = await open(host.team, { name: 'clinic' })
@@ -3525,7 +3517,7 @@ test('devices: a device its own root does not seat tells no room', async (t) => 
   t.ok(await sits(mine, phone), 'and keeps its seat until a device that stands tells')
 })
 
-// ─── devices: the rooms nobody has open are told too ──────
+// devices: the rooms nobody has open are told too
 
 async function relaunch(t, peer, opts = {}) {
   const me = await cero(peer.dir, spec, { bootstrap: peer.testnet.bootstrap, ...opts })

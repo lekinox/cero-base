@@ -5,13 +5,13 @@ import { Duplex } from 'streamx'
 
 import { encodeId } from '@cero-base/core/blobs/codec'
 
-import { put, set, get, del, open, watch, close } from '../../../src/index.js'
-import { serve } from '../../../src/rpc/server.js'
-import * as ui from '../../../src/rpc/client.js'
-import { CLIENT } from '../../../src/lib/constants.js'
-import { changedPart } from '../../../src/lib/changes.js'
-import { spec } from '../fixtures/spec/index.js'
-import { makeTestnet, waitUntil } from '../helpers/index.js'
+import { put, set, get, del, open, watch, close } from '../../src/index.js'
+import { serve } from '../../src/rpc/server.js'
+import * as ui from '../../src/rpc/client.js'
+import { CLIENT } from '../../src/lib/constants.js'
+import { changedPart } from '../../src/lib/changes.js'
+import { spec } from '../fixtures/app-spec/index.js'
+import { makeTestnet, waitUntil } from '../utils.js'
 
 test.configure({ timeout: 45000 })
 

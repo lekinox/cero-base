@@ -5,13 +5,13 @@ import { promises as fs } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 
-import { STATUS, cero, put, set, get, del, open, watch, hook, t } from '../../../src/index.js'
-import { build } from '../../../src/build/index.js'
-import { buildDir } from '../../build/dir.js'
+import { STATUS, cero, put, set, get, del, open, watch, hook, t } from '../../src/index.js'
+import { build } from '../../src/build/index.js'
+import { buildDir } from '../build/dir.js'
 import { decodeId } from '@cero-base/core/blobs/codec'
-import { WAITS } from '../../../src/lib/constants.js'
-import { sync, bundled } from '../../../src/extensions/index.js'
-import { makeTestnet, waitUntil, waitForConnection, fetch } from '../helpers/index.js'
+import { WAITS } from '../../src/lib/constants.js'
+import { sync, bundled } from '../../src/extensions/index.js'
+import { makeTestnet, waitUntil, waitForConnection, fetch } from '../utils.js'
 
 test.configure({ timeout: 45000 })
 
@@ -129,7 +129,7 @@ async function memberType(dir) {
   return types.find((x) => x.name === 'member')
 }
 
-// ─── after hook: write events ───────────────────────────────────────────────
+// after hook: write events
 
 test('after hook: fires on a single set with ctx { op, name, row }', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'after-single'))
@@ -241,7 +241,7 @@ test('before hook: ctx.get reads the room as it stands at this op', async (t) =>
   t.is((await get(room.messages)).data.length, 1)
 })
 
-// ─── before hook: write hooks ───────────────────────────────────────────────
+// before hook: write hooks
 
 test('before hook: returning false refuses the write', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'before-cancel'))
@@ -337,7 +337,7 @@ test('before hook: an operator called inside a hook throws INVALID', async (t) =
   t.ok(/ctx\.put/.test(err.message), 'points at the ctx operators')
 })
 
-// ─── me.on('handle') ────────────────────────────────────────────────────────
+// me.on('handle')
 
 test('me.on("handle"): fires on create and on re-open', async (t) => {
   const seen = []
@@ -398,7 +398,7 @@ test('me.on("handle"): concurrent open() of the same id loads once', async (t) =
   t.is(fired, 1, 'handle event fired exactly once')
 })
 
-// ─── extensions: the list a build names ─────────────────────────────────────
+// extensions: the list a build names
 
 // an extension nests by handle type like the app schema
 const notes = {
@@ -479,7 +479,7 @@ async function buildModule(t, sub, source) {
   await fs.rm(dir, { recursive: true, force: true })
   t.teardown(() => fs.rm(dir, { recursive: true, force: true }))
   await fs.mkdir(dir, { recursive: true })
-  const src = pathToFileURL(join(here, '..', '..', '..', 'src', 'extensions', 'index.js')).href
+  const src = pathToFileURL(join(here, '..', '..', 'src', 'extensions', 'index.js')).href
   await fs.writeFile(join(dir, 'ext.js'), `import { t } from '${src}'\n${source}`)
   await build(join(dir, 'spec'), base, { extensions: '../ext.js' })
   const { spec } = await import(pathToFileURL(join(dir, 'spec', 'index.js')).href)
@@ -582,7 +582,7 @@ test('extensions: a throwing setup rejects cero() without leaking', async (t) =>
   )
 })
 
-// ─── build: schema merge ────────────────────────────────────────────────────
+// build: schema merge
 
 test('build: app extend + extension extend combine on the same builtin', async (t) => {
   const exts = [sync('profile')]
@@ -598,7 +598,7 @@ test('build: app extend + extension extend combine on the same builtin', async (
   )
 })
 
-// ─── cero is schema-agnostic ────────────────────────────────────────────────
+// cero is schema-agnostic
 
 test('cero(): works with a spec that has no profile', async (t) => {
   const me = await openCero(t, await buildSpec(t, 'no-profile', noProfileSchema))
@@ -608,7 +608,7 @@ test('cero(): works with a spec that has no profile', async (t) => {
   t.is(data.length, 1, 'create + write work without a profile')
 })
 
-// ─── profileSync ────────────────────────────────────────────────────────────
+// profileSync
 
 test('profileSync: declares its own profile when the app has none', async (t) => {
   const exts = [sync('profile')]
@@ -993,7 +993,7 @@ test('profileSync: a file avatar set to null is cleared in the room for every me
   t.is((await get(host.profile)).data.avatar, null, 'and her profile has none')
 })
 
-// ─── handleSync ─────────────────────────────────────────────────────────
+// handleSync
 
 test('handleSync: extends the handle builtin with avatar', async (t) => {
   const exts = [sync('handles')]
@@ -1178,7 +1178,7 @@ test('handleSync: syncs custom fields', async (t) => {
   t.is(row.topic, 'open', 'custom field synced to the handles row')
 })
 
-// ─── disposers ──────────────────────────────────────────────────────────────
+// disposers
 
 async function openManual(t, { spec, extensions }) {
   const testnet = await makeTestnet(t)
@@ -1190,7 +1190,7 @@ async function openManual(t, { spec, extensions }) {
 // a field the profile never set reads back null from the room: the same profile again is no change, and writes
 // nothing, as every open and every replicated edit mirrors it
 
-// ─── watch ownership: auto-cleanup on close ──────────────────────────────────
+// watch ownership: auto-cleanup on close
 
 test('watch: a data-ref stream is destroyed when its handle closes', async (t) => {
   const me = await openManual(t, await buildSpec(t, 'own-data'))
@@ -1268,7 +1268,7 @@ test('own(): destroys immediately when the handle is already closed', async (t) 
   t.ok(destroyed, 'own() after close destroys right away')
 })
 
-// ─── signal: scope-bound cleanup ─────────────────────────────────────────────
+// signal: scope-bound cleanup
 
 test('signal: me.signal aborts when the handle closes', async (t) => {
   const me = await openManual(t, await buildSpec(t, 'sig-close'))

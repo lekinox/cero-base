@@ -1,17 +1,22 @@
 import test from 'brittle'
 import b4a from 'b4a'
 import { encode, createNotification } from 'blind-push'
-import BlindPeer from 'blind-peer'
-import BlindPushGateway from 'blind-push-gateway'
-import ProtomuxRpcRouter from 'protomux-rpc-router'
-import HyperDHT from 'hyperdht'
 import { Duplex } from 'streamx'
 import { cero } from '../../src/index.js'
 import * as push from '../../src/push/index.js'
 import { Topics } from '../../src/push/topics.js'
 import { firebase } from '../../src/push/firebase.js'
 import * as operators from '../../src/operators/index.js'
-import { makeTestnet, spec, waitFor, second, joined, member } from '../utils.js'
+import {
+  makeGateway,
+  makeBlindPeer,
+  makeTestnet,
+  spec,
+  waitFor,
+  second,
+  joined,
+  member
+} from '../utils.js'
 
 const { get, put, set, del, open, close, leave, suspend, resume, rotate, invite } = operators
 
@@ -259,6 +264,8 @@ async function closedOnRemoval(t, closing) {
   if (!bob.closing) await bob.topics.store.follow()
   t.alike(errors, [], 'closed, a change that lands late is followed by nothing')
   const { dir } = bob.device
+  t.is(await push.receive(dir, spec, payload), null, 'stored writers exclude the removed member')
+  t.ok(await push.receive(dir, spec, own), 'the remaining writer is still accepted')
   await close(bob)
   const again = await cero(dir, spec, opts)
   t.is(
@@ -439,19 +446,8 @@ test('firebase: its messaging, as the service connect takes', async (t) => {
 test('a write to a table that asks for it is pushed through your mirror, and reads on a device that was away', async (t) => {
   const testnet = await makeTestnet(t)
   const { bootstrap } = testnet
-  const dht = new HyperDHT({ bootstrap })
-  const sent = []
-  const send = async (message) => sent.push(message)
-  const gateway = new BlindPushGateway(dht, new ProtomuxRpcRouter(), { send })
-  await gateway.ready()
-  const mirror = new BlindPeer(await t.tmp(), { bootstrap, pushGatewayKeys: [gateway.publicKey] })
-  await mirror.listen()
-  t.teardown(() =>
-    mirror
-      .close()
-      .then(() => gateway.close())
-      .then(() => dht.destroy())
-  )
+  const { key, sent } = await makeGateway(t, testnet)
+  const mirror = await makeBlindPeer(t, testnet, { pushGatewayKeys: [key] })
 
   const alice = await cero(await t.tmp(), spec, { bootstrap, mirrors: [mirror.publicKey] })
   const room = await open(alice.team, { name: 'clinic' })

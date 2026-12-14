@@ -2,11 +2,11 @@ import test from 'brittle'
 import b4a from 'b4a'
 
 import { Storage } from '@cero-base/core'
-import { refs, box } from '../../../src/lib/device.js'
-import { cero, open as openHandle } from '../../../src/index.js'
-import { put, set, get, del, watch } from '../../../src/operators/index.js'
-import { spec } from '../fixtures/spec/index.js'
-import { makeTestnet, observe } from '../helpers/index.js'
+import { refs, box } from '../../src/lib/device.js'
+import { cero, open as openHandle } from '../../src/index.js'
+import { put, set, get, del, watch } from '../../src/operators/index.js'
+import { spec } from '../fixtures/app-spec/index.js'
+import { makeTestnet, observe } from '../utils.js'
 
 // Cero's Local as the new inside has it: Core's storage on the spec's local tables, each by its ref
 class Local {
@@ -40,7 +40,7 @@ async function open(t) {
   return { local, dir }
 }
 
-// ─── construction ─────────────────────────────────────────────────────────
+// construction
 
 test('Local: rejects bad dir', (t) => {
   t.exception.all(() => new Local(), /dir/)
@@ -55,7 +55,7 @@ test('Local: rejects spec without local', async (t) => {
   t.exception.all(() => new Local(dir, { local: {} }), /spec\.database/)
 })
 
-// ─── lifecycle ────────────────────────────────────────────────────────────
+// lifecycle
 
 test('Local: opens and closes', async (t) => {
   const { local } = await open(t)
@@ -64,7 +64,7 @@ test('Local: opens and closes', async (t) => {
   t.is(local.closed, true)
 })
 
-// ─── refs ─────────────────────────────────────────────────────────────────
+// refs
 
 test('Local: attaches user + local-builtin refs', async (t) => {
   const { local } = await open(t)
@@ -75,7 +75,7 @@ test('Local: attaches user + local-builtin refs', async (t) => {
   t.ok(local['handle-keypairs'], 'handle-keypairs ref attached')
 })
 
-// ─── operators ────────────────────────────────────────────────────────────
+// operators
 
 test('Local: put/get on a collection', async (t) => {
   const { local } = await open(t)
@@ -103,7 +103,7 @@ test('Local: del removes a row', async (t) => {
   t.is(list.length, 0)
 })
 
-// ─── persistence ──────────────────────────────────────────────────────────
+// persistence
 
 test('Local: persists across reopen', async (t) => {
   const dir = await t.tmp()
@@ -168,7 +168,7 @@ test('box: get reads the one row under an id, null when there is none', async (t
   t.is(await inbox.get('cc'), null)
 })
 
-// ─── pagination ───────────────────────────────────────────────────────────
+// pagination
 
 test('Local: get with limit paginates', async (t) => {
   const { local } = await open(t)
@@ -193,7 +193,7 @@ test('Local: get with reverse flips order', async (t) => {
   )
 })
 
-// ─── envelope shapes ──────────────────────────────────────────────────────
+// envelope shapes
 
 test('Local: get(empty collection) returns an empty page', async (t) => {
   const { local } = await open(t)
@@ -217,7 +217,7 @@ test('Local: get(unknown id) → { data: null }', async (t) => {
   t.is(data, null)
 })
 
-// ─── watch ────────────────────────────────────────────────────────────────
+// watch
 
 test('Local: watch emits initial snapshot then on updates', async (t) => {
   const { local } = await open(t)
@@ -272,7 +272,7 @@ test('Local: two dirs are independent', async (t) => {
   t.is(data.length, 0)
 })
 
-// ─── cross-scope isolation ────────────────────────────────────────────────
+// cross-scope isolation
 
 test('cross-scope: local writes do not appear in root and vice versa', async (t) => {
   const dir = await t.tmp()

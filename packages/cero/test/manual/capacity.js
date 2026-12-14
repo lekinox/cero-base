@@ -5,8 +5,8 @@ import process from 'process'
 import createTestnet from '@hyperswarm/testnet'
 
 import { cero } from '../../src/index.js'
-import { spec } from '../ported/fixtures/spec/index.js'
-import { addHandles } from '../ported/helpers/index.js'
+import { spec } from '../fixtures/app-spec/index.js'
+import { addHandles } from '../utils.js'
 
 const BATCH = 1000
 const CHANGES = 5

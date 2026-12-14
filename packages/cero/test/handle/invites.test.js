@@ -7,18 +7,18 @@ import { Pass } from '@cero-base/core/pairing'
 import { Database } from '@cero-base/core/database'
 import { CeroError } from '@cero-base/core/errors'
 
-import { get, open, del } from '../../../src/operators/index.js'
-import { STATUS, cero } from '../../../src/index.js'
-import { Members } from '../../../src/lib/members.js'
-import { spec } from '../fixtures/spec/index.js'
+import { get, open, del } from '../../src/operators/index.js'
+import { STATUS, cero } from '../../src/index.js'
+import { Members } from '../../src/lib/members.js'
+import { spec } from '../fixtures/app-spec/index.js'
 import {
   makeTestnet,
-  makeMirror,
+  makeBlindPeer,
   waitForConnection,
   waitUntil,
   openHandle,
   ceroOpen
-} from '../helpers/index.js'
+} from '../utils.js'
 
 test.configure({ timeout: 45000 })
 
@@ -498,7 +498,7 @@ test('seat: revoked before she comes, she is turned away, the pass goes and the 
 
 test('seat: revoked by a device her seat had not reached, she is out with the reason once the two meet; seated again, she is in', async (t) => {
   const testnet = await makeTestnet(t)
-  const mirror = await makeMirror(t, testnet)
+  const mirror = await makeBlindPeer(t, testnet)
   const mirrors = [b4a.toHex(mirror.publicKey)]
   const { a, b, general, plans } = await apart(t, { testnet, mirrors })
   await b.me.close()
@@ -627,7 +627,7 @@ test('seat: a removal by this device as her invite goes in spends it, and no pas
 
 test('seat: the seater is offline when she comes, and she is let in through the mirror', async (t) => {
   const testnet = await makeTestnet(t)
-  const mirror = await makeMirror(t, testnet)
+  const mirror = await makeBlindPeer(t, testnet)
   const mirrors = [b4a.toHex(mirror.publicKey)]
   const { a, b, general, plans } = await apart(t, { testnet, mirrors })
   await b.me.close()

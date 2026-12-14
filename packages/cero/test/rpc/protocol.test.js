@@ -26,16 +26,16 @@ import {
   decline,
   send,
   receive
-} from '../../../src/index.js'
-import { build } from '../../../src/build/index.js'
-import { buildDir } from '../../build/dir.js'
-import { serve } from '../../../src/rpc/server.js'
-import * as ui from '../../../src/rpc/client.js'
-import { CLIENT } from '../../../src/lib/constants.js'
+} from '../../src/index.js'
+import { build } from '../../src/build/index.js'
+import { buildDir } from '../build/dir.js'
+import { serve } from '../../src/rpc/server.js'
+import * as ui from '../../src/rpc/client.js'
+import { CLIENT } from '../../src/lib/constants.js'
 import { bindCodec } from '@cero-base/core/rpc'
 import { makeMockBluetooth } from 'ble-swarm/mock.js'
-import { spec } from '../fixtures/spec/index.js'
-import { spec as next } from '../fixtures/spec/next/index.js'
+import { spec } from '../fixtures/app-spec/index.js'
+import { spec as next } from '../fixtures/app-spec/next/index.js'
 import {
   makeTestnet,
   observe,
@@ -45,7 +45,7 @@ import {
   joinsOf,
   refusedAtClaim,
   statusIn
-} from '../helpers/index.js'
+} from '../utils.js'
 
 test.configure({ timeout: 45000 })
 
@@ -93,7 +93,7 @@ async function openPair(t, serverOpts = {}, clientOpts, built = spec) {
   return { me: server.me, server, client, testnet }
 }
 
-// ─── bundleability ────────────────────────────────────────────────────────
+// bundleability
 
 // The RPC client is bundled by Metro for React Native, where native addons
 // cannot exist — the UI half only talks to the worker, it never does crypto.
@@ -102,7 +102,7 @@ async function openPair(t, serverOpts = {}, clientOpts, built = spec) {
 // shows up far from its cause. This walks the client's real static-import
 // graph and fails the moment anything native is reachable.
 test('client: the import graph stays free of native/server-only packages', (t) => {
-  const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
   // Core is linked into this package, or sits beside it
   const beside = join(root, '..', 'core')
   const linked = join(root, 'node_modules', '@cero-base', 'core')
@@ -174,7 +174,7 @@ test('client: the import graph stays free of native/server-only packages', (t) =
   )
 })
 
-// ─── identity ─────────────────────────────────────────────────────────────
+// identity
 
 test('rpc: client.id matches server identity', async (t) => {
   const { me, client } = await openPair(t)
@@ -289,7 +289,7 @@ test('rpc: get and watch take an id the way they do in the worker', async (t) =>
   t.alike(await first(watch(client.messages, row.id)), await get(me.messages, row.id))
 })
 
-// ─── error propagation ─────────────────────────────────────────────────────
+// error propagation
 
 test('rpc: a server handler error propagates to the client with its code', async (t) => {
   const { client } = await openPair(t)
@@ -298,7 +298,7 @@ test('rpc: a server handler error propagates to the client with its code', async
   await t.exception(client[CLIENT].verb(client, 'get', ['nopeRef', false]), /UNKNOWN/)
 })
 
-// ─── round-trip operators ─────────────────────────────────────────────────
+// round-trip operators
 
 test('rpc: put round-trips through the wire', async (t) => {
   const { me, client } = await openPair(t)
@@ -416,7 +416,7 @@ test('rpc: del removes a row over the wire', async (t) => {
   t.is(data.length, 0)
 })
 
-// ─── watch over the wire ──────────────────────────────────────────────────
+// watch over the wire
 
 test('rpc: watch emits initial snapshot then updates over the wire', async (t) => {
   const { me, client } = await openPair(t)
@@ -508,7 +508,7 @@ test('rpc: watching an unknown ref destroys the stream with an error', async (t)
   t.ok(stream.destroyed, 'client stream is torn down')
 })
 
-// ─── child handles over RPC ───────────────────────────────────────────────
+// child handles over RPC
 
 test('rpc: client.create(type) opens a child handle on the server', async (t) => {
   const { me, client } = await openPair(t)
@@ -1176,7 +1176,7 @@ test('rpc: buffer field round-trips byte-perfect', async (t) => {
   t.alike(b4a.toBuffer(row.attachment), b4a.toBuffer(attachment))
 })
 
-// ─── files over RPC ────────────────────────────────────────────────────────
+// files over RPC
 
 test('rpc: add-file uploads bytes and returns a file row with an id', async (t) => {
   const { client } = await openPair(t)
@@ -1426,7 +1426,7 @@ test("rpc: what a room refuses at apply reaches the client's onerror", async (t)
   await open(client.team, { name: 'clinic' })
   const [room] = me.shared.contexts
   // past genesis nobody adds a member: the room's own device appends one, as a modified app could
-  const { wrap } = await import('../../../../core/src/database/envelope.js')
+  const { wrap } = await import('../../../core/src/database/envelope.js')
   const key = Identity.randomBytes(32)
   const forged = { id: z32.encode(key), key, role: 'owner', createdAt: 1, updatedAt: 1 }
   const op = spec.handles.team.dispatch.encode('@cero/add-member', forged)
@@ -1603,7 +1603,7 @@ test('rpc: put on a single is INVALID, as in process', async (t) => {
   await t.exception(put(client.profile, { name: 'Ada' }), /INVALID.*set/)
 })
 
-// ─── local (per-device) refs over RPC ─────────────────────────────────────
+// local (per-device) refs over RPC
 
 test('rpc: client.local exposes app local refs, hides builtins', async (t) => {
   const { client } = await openPair(t)

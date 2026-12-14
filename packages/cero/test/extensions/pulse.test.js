@@ -8,7 +8,6 @@ import b4a from 'b4a'
 import crypto from 'hypercore-crypto'
 import HyperDHT from 'hyperdht'
 import PulseClient from 'hypertracker/client'
-import PulseServer from 'hypertracker/server'
 import { cero } from '../../src/index.js'
 import { pulse } from '../../src/extensions/index.js'
 import {
@@ -25,8 +24,7 @@ import {
   set,
   del
 } from '../../src/operators/index.js'
-import { makeTestnet, waitFor, spec as plain } from '../utils.js'
-import { makeBlindPeer } from '../../../core/test/helpers/index.js'
+import { makeTestnet, makePulse, makeBlindPeer, waitFor, spec as plain } from '../utils.js'
 import { spec } from '../fixtures/pulse-spec/index.js'
 
 test.configure({ timeout: 90000 })
@@ -38,28 +36,6 @@ const CLOSE = path.join(here, '..', 'fixtures', 'pulse-close.js')
 
 function until(fn, timeout = 30000) {
   return waitFor(fn, { timeout })
-}
-
-async function makePulse(t, testnet) {
-  const storage = await t.tmp()
-  const service = {
-    key: null,
-    server: null,
-    dht: null,
-    async start() {
-      service.dht = new HyperDHT({ bootstrap: testnet.bootstrap })
-      service.server = new PulseServer(storage, { dht: service.dht })
-      await service.server.ready()
-      service.key = service.server.publicKey
-    },
-    async stop() {
-      await service.server.close()
-      await service.dht.destroy()
-    }
-  }
-  await service.start()
-  t.teardown(() => service.stop().catch(() => {}), { order: 80 })
-  return service
 }
 
 // a wake nobody serves is given up after this long here, so a test of one need not sit out ten seconds
@@ -80,6 +56,8 @@ async function device(t, testnet, service, { dir, ...opts } = {}) {
   })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
   // what it heard, as an app reads it: a row of the table whose `heard` moved
+  const events = new Map()
+  me.on('pulse', (id, heard) => events.set(id, heard))
   const pulses = []
   const rows = watch(me.local.pulses, { changes: true })
   rows.on('error', () => {})
@@ -102,12 +80,14 @@ async function device(t, testnet, service, { dir, ...opts } = {}) {
     )
     return loading
   }
-  return { me, dir, pulses, loads, opens, following }
+  return { me, dir, pulses, events, rows, loads, opens, following }
 }
 
 // a write from another device landed in `id` at `after` or later
 function pulsed(peer, id, after) {
-  return until(() => peer.pulses.find((p) => p.id === id && p.heard >= after))
+  return until(
+    () => peer.events.get(id) >= after && peer.pulses.find((p) => p.id === id && p.heard >= after)
+  )
 }
 
 async function row(peer, ctx) {
@@ -296,6 +276,95 @@ test('writes, opens and closes go on while the service is down, and it catches u
   t.alike(await texts(b, id), ['hello', 'down'])
 })
 
+test('a write told as the connection went down is told again on the next one', async (t) => {
+  const { service, a, b, ctx } = await scene(t)
+  const { stats } = service.server
+  await quiet(a, ctx)
+  // Drain earlier announcements so only a retry can wake b.
+  const { told: last } = await row(a, ctx)
+  await until(async () => (await row(b, ctx)).since >= last)
+  const before = stats.onannounceCount
+  // the service drops it, as a connection that died unnoticed does
+  service.server.announce = async () => false
+  const after = Date.now()
+  await put(ctx.messages, { text: 'lost on the way' })
+  await until(() => stats.onannounceCount > before)
+  await quiet(a, ctx)
+  await service.stop()
+  await service.start()
+  await pulsed(b, ctx.id, after)
+  await a.me.close()
+  t.alike(await texts(b, ctx.id), ['hello', 'lost on the way'])
+})
+
+test("a write told the same ms as another device's is told again", async (t) => {
+  const { testnet, service, a, ctx } = await scene(t)
+  const keyPair = signer(ctx)
+  const other = await client(t, testnet, service)
+  const { server } = service
+  const announce = server.announce.bind(server)
+  const held = []
+  let mine = 0
+  server.announce = (m, channel) => {
+    if (mine && m.announce.bump === mine && !held.some((h) => h.channel === channel)) {
+      return announce(m, channel)
+    }
+    held.push({ m, channel })
+    return Promise.resolve(false)
+  }
+  const after = Date.now()
+  await put(ctx.messages, { text: 'mine' })
+  mine = await until(async () => {
+    const { told } = await row(a, ctx)
+    return told >= after && held.some((h) => h.m.announce.bump === told) && told
+  })
+  const { channel } = held.find((h) => h.m.announce.bump === mine)
+  // the other device's lands first, at the same time: this one's is dropped
+  other.announce(keyPair, { bump: mine })
+  const stored = async () => (await server.lookup(keyPair.publicKey))?.bumped
+  await until(async () => (await stored()) === mine)
+  await until(() => held.some((h) => h.channel === channel && h.m.announce.bump > mine))
+  for (const h of held) if (h.channel === channel) await announce(h.m, h.channel)
+  t.ok((await stored()) > mine, 'told again, past it')
+})
+
+test('writes in a row are told at most once in 100 ms, the last once the window closes', async (t) => {
+  const { service, a, b, ctx } = await scene(t)
+  await quiet(a, ctx)
+  const { server } = service
+  const announce = server.announce.bind(server)
+  let dropped = 0
+  // the first is lost: only the one after the window tells of the last writes
+  server.announce = (m, channel) => (dropped++ ? announce(m, channel) : Promise.resolve(false))
+  const after = Date.now()
+  for (let i = 0; i < 10; i++) await put(ctx.messages, { text: `#${i}` })
+  const took = Date.now() - after
+  await pulsed(b, ctx.id, after)
+  t.ok(dropped <= Math.ceil(took / 100) + 1, `${dropped} told for 10 writes in ${took} ms`)
+})
+
+test('a write told just before the app stopped, on a link that dropped it, is told again at the next start', async (t) => {
+  const { testnet, service, a, b, ctx } = await scene(t)
+  await quiet(a, ctx)
+  // Drain earlier announcements so only a retry can wake b.
+  const { told: last } = await row(a, ctx)
+  await until(async () => (await row(b, ctx)).since >= last)
+  const { server } = service
+  const announce = server.announce.bind(server)
+  const before = server.stats.onannounceCount
+  server.announce = async () => false
+  const after = Date.now()
+  await put(ctx.messages, { text: 'lost on the way' })
+  await until(() => server.stats.onannounceCount > before)
+  await a.me.close()
+  server.announce = announce
+  const back = await device(t, testnet, service, { dir: a.dir })
+  await open(back.me.team, { id: ctx.id })
+  await pulsed(b, ctx.id, after)
+  await back.me.close()
+  t.ok((await texts(b, ctx.id)).includes('lost on the way'))
+})
+
 test('a device not in the room cannot wake it', async (t) => {
   const { testnet, service, a, b, ctx } = await scene(t)
   const stranger = await client(t, testnet, service)
@@ -391,7 +460,6 @@ test('a suspended device hears of a write once it resumes', async (t) => {
 
 test('a write made while the network is suspended is told once it resumes', async (t) => {
   const { testnet, service, a, b, ctx } = await scene(t)
-  // started again, it has told nothing on its connection
   await a.me.close()
   const again = await device(t, testnet, service, { dir: a.dir })
   const there = await open(again.me.team, { id: ctx.id })
@@ -408,6 +476,26 @@ test('a write made while the network is suspended is told once it resumes', asyn
   await pulsed(b, ctx.id, after)
   await again.me.close()
   t.ok((await texts(b, ctx.id)).includes('meanwhile'))
+})
+
+test('the last write of a window that closes with the network suspended is told once it resumes', async (t) => {
+  const { testnet, service, a, b, ctx } = await scene(t)
+  await a.me.close()
+  const again = await device(t, testnet, service, { dir: a.dir })
+  const there = await open(again.me.team, { id: ctx.id })
+  await followed(service, 2)
+  await put(there.messages, { text: 'one' })
+  await put(there.messages, { text: 'two' })
+  // Stop announcements before waiting for the network to drain.
+  await again.following.suspend()
+  await again.me.device.network.suspend()
+  await until(async () => (await row(again, ctx)).owed)
+  await again.me.device.network.resume()
+  again.following.resume()
+  await until(async () => !(await row(again, ctx)).owed)
+  const { told } = await row(again, ctx)
+  await until(async () => (await row(b, ctx)).since >= told)
+  t.pass('b heard of the last one')
 })
 
 test('heard: the row of a room moves as a write from another device lands, and is kept over a restart', async (t) => {
@@ -678,6 +766,32 @@ test('a clock that was ahead does not hold the time told ahead', async (t) => {
   await pulsed(b, ctx.id, after)
 })
 
+test('a write owed, told below a time the service holds ahead of this clock, is told once more past it', async (t) => {
+  const { testnet, service, a, ctx } = await scene(t)
+  await quiet(a, ctx)
+  await a.me.device.network.suspend()
+  await a.following.suspend()
+  await until(() => following(service, signer(ctx)) === 1)
+  const kept = async () => (await service.server.lookup(signer(ctx).publicKey))?.bumped
+  // told by a device with its clock ahead of this one's
+  const ahead = Date.now() + 20000
+  const member = await client(t, testnet, service)
+  member.announce(signer(ctx), { bump: ahead })
+  await until(async () => (await kept()) === ahead)
+  await put(ctx.messages, { text: 'offline' })
+  await until(async () => (await row(a, ctx)).owed)
+  await a.me.device.network.resume()
+  a.following.resume()
+  await until(async () => (await kept()) > ahead)
+  const { told } = await row(a, ctx)
+  t.ok(told > ahead, 'told past it')
+  // a later time is another device's: this one tells nothing for it
+  const before = a.loads.length
+  member.announce(signer(ctx), { bump: ahead + 1000 })
+  await until(async () => a.loads.length > before || (await row(a, ctx)).since >= ahead + 1000)
+  t.is((await row(a, ctx)).told, told, 'told once')
+})
+
 test('a wake that races a leave reports nothing and puts back no row', async (t) => {
   const errors = []
   const { b, ctx } = await scene(t, { onerror: (err) => errors.push(err) })
@@ -690,6 +804,7 @@ test('a wake that races a leave reports nothing and puts back no row', async (t)
   b.me.shared._opening = (...args) => (tried = load(...args))
   await leave(await open(b.me.team, { id: ctx.id }))
   await until(async () => !(await get(b.me.handles, ctx.id)).data)
+  t.absent((await b.me.database.get('handles', ctx.id)).data?.encryptionKey, 'no key remains')
   tried = null
   await put(ctx.messages, { text: 'after the leave' })
   await until(() => !!tried)
@@ -748,6 +863,53 @@ test('a time the service sends twice as a subscription opens wakes once', async 
   await put(ctx.messages, { text: 'later' })
   await pulsed(again, ctx.id, later)
   t.is(again.loads.filter((id) => id === ctx.id).length, 2, 'one wake for each time')
+})
+
+test('a write of this device a reorder applies again is not told again', async (t) => {
+  const { service, a, b, ctx } = await scene(t)
+  await quiet(a, ctx)
+  const { server } = service
+  const announce = server.announce.bind(server)
+  const told = []
+  server.announce = (m, channel) => (told.push(m.announce.bump), announce(m, channel))
+  const { writerKey, length } = ctx.database
+  ctx.database.emit('apply', {
+    op: 'add',
+    name: 'messages',
+    row: null,
+    writerKey,
+    length,
+    seq: -1
+  })
+  const after = Date.now()
+  await put(ctx.messages, { text: 'new' })
+  await pulsed(b, ctx.id, after)
+  await quiet(a, ctx)
+  t.is(told.length, 1, 'the new write alone')
+})
+
+test('a write from another device a reorder applies again does not move heard', async (t) => {
+  const { a, b, ctx } = await scene(t)
+  const there = await open(b.me.team, { id: ctx.id })
+  const after = Date.now()
+  await put(ctx.messages, { text: 'one' })
+  await pulsed(b, ctx.id, after)
+  // its window and the one after it closed
+  await until(() => Date.now() > b.pulses.at(-1).heard + 2500)
+  const count = b.pulses.length
+  const { writerKey, length } = ctx.database
+  const again = Date.now()
+  there.database.emit('apply', {
+    op: 'add',
+    name: 'messages',
+    row: null,
+    writerKey,
+    length,
+    seq: -1
+  })
+  await until(() => Date.now() > again + 1500)
+  t.is(b.pulses.length, count, 'nothing heard')
+  await close(there)
 })
 
 test('a time the service sends twice wakes once, and a wake nobody serves gives its notice up', async (t) => {
@@ -816,6 +978,94 @@ test('the newest due is woken first', async (t) => {
   t.is(b.loads[start + 4], contexts[5].id, 'the newer of the two waiting')
 })
 
+test('of the rooms a connection brings as due, at most 32 are woken', async (t) => {
+  const { testnet, service, a, b, contexts } = await many(t, 34)
+  await b.me.close()
+  const after = Date.now()
+  for (const ctx of contexts) await put(ctx.messages, { text: 'while you were out' })
+  await until(async () => {
+    for (const ctx of contexts) if ((await row(a, ctx)).told < after) return false
+    return true
+  })
+  const again = await device(t, testnet, service, { dir: b.dir })
+  let open = 0
+  again.opens.on('open', (child) => (open++, child.once('close', () => open--)))
+  await until(() => again.events.size >= 32, 60000)
+  await until(() => open === 0, 30000)
+  t.is(new Set(again.loads).size, 32)
+})
+
+test('of thousands of rooms a connection brings as due 32 wake, the rest give their notice up, and the next brings none', async (t) => {
+  const { testnet, service, b, ctx } = await scene(t)
+  // Measure the replay queue without reading all 3,000 rows after each change.
+  b.rows.destroy()
+  const n = 3000
+  // rows of handles this device holds no keys of: a wake of one ends at once
+  const fake = []
+  for (let i = 0; i < n; i++) {
+    const handle = b4a.toHex(crypto.randomBytes(32))
+    const encryptionKey = crypto.randomBytes(32)
+    fake.push({
+      id: handle,
+      handle,
+      type: 'team',
+      key: null,
+      name: null,
+      encryptionKey,
+      epochs: null
+    })
+  }
+  const changes = fake.map((next) => ({ prev: null, next }))
+  b.following._changes.push({ changes, reset: false })
+  const signers = fake.map((f) => crypto.keyPair(crypto.hash([NS, f.encryptionKey])))
+  const last = signers[n - 1]
+  await until(() => following(service, last) === 1, 60000)
+  // A pending notice for the real room would take one of the 32 wake slots.
+  await until(async () => {
+    const at = (await service.server.lookup(signer(ctx).publicKey))?.bumped
+    return !at || (await row(b, ctx))?.since >= at
+  })
+  await b.me.device.network.suspend()
+  await b.following.suspend()
+  await until(() => following(service, last) === 0)
+  const member = await client(t, testnet, service)
+  const bump = Date.now()
+  for (const s of signers) member.announce(s, { bump })
+  await until(async () => (await service.server.lookup(last.publicKey))?.bumped === bump, 60000)
+  const ids = new Set(fake.map((f) => f.handle))
+  const woken = () => new Set(b.loads.filter((id) => ids.has(id)))
+  // how long the event loop is held at most as they drain
+  let longest = 0
+  let tick = Date.now()
+  const timer = setInterval(() => {
+    longest = Math.max(longest, Date.now() - tick)
+    tick = Date.now()
+  }, 5)
+  t.teardown(() => clearInterval(timer))
+  const start = Date.now()
+  await b.me.device.network.resume()
+  b.following.resume()
+  const given = async (f) => (await get(b.me.local.pulses, f.handle)).data?.since >= bump
+  await until(() => given(fake[n - 1]), 60000)
+  // the wake of a handle this device holds no keys of ends at once: each connection wakes it again
+  const first = woken()
+  for (const f of fake) if (!first.has(f.handle)) await until(() => given(f))
+  const took = Date.now() - start
+  clearInterval(timer)
+  t.is(first.size, 32, 'woken')
+  t.ok(longest < 500, `${n} drained in ${took} ms, the loop held ${longest} ms at most`)
+  await b.me.device.network.suspend()
+  await b.following.suspend()
+  await until(() => following(service, last) === 0)
+  await b.me.device.network.resume()
+  b.following.resume()
+  await until(() => following(service, last) === 1, 60000)
+  const before = b.loads.length
+  member.announce(signer(ctx), { bump: Date.now() + 1000 })
+  await until(() => b.loads.slice(before).includes(ctx.id), 30000)
+  t.alike(woken(), first, 'none of the others woken')
+})
+
 test('a write made offline after one told online wakes nothing here as the service sends the one told', async (t) => {
   const { a, b, ctx } = await scene(t)
   await quiet(a, ctx)
@@ -855,9 +1105,10 @@ test('a rotation after a removal moves the room to a key the removed member cann
   await until(() => following(service, fresh) === 1 && following(service, old) <= 1)
   t.pass('a follows the newest epoch, and not the old key')
 
-  // it keeps a woken room open for a while, as an app does by default, so it syncs on
   const again = await device(t, testnet, service, { dir: b.dir, maxIdleOpen: 16 })
   await until(() => following(service, fresh) === 2)
+  await again.following._tracks.get(ctx.id).saved
+  t.is((await row(again, ctx)).epoch, 1, 'the new epoch is stored while the device stays open')
   t.ok(
     again.pulses.some((p) => p.id === ctx.id),
     'woken by the last time on the old key, it learned the epoch and moved'
@@ -875,7 +1126,7 @@ test('a rotation after a removal moves the room to a key the removed member cann
   t.ok((await row(a, ctx)).since < bump, 'never by the removed one')
 })
 
-test('two rotations while a device was off: it hears the last time on its key, then follows the newest', async (t) => {
+test('two offline rotations: the device follows the latest key and keeps its epoch on disk', async (t) => {
   const { testnet, service, b, ctx } = await scene(t)
   const old = signer(ctx)
   await b.me.close()
@@ -888,12 +1139,13 @@ test('two rotations while a device was off: it hears the last time on its key, t
       following(service, old) === 0 &&
       following(service, epochKey(ctx, 1)) === 0
   )
-  // it keeps a woken room open for a while, as an app does by default, so it syncs on
   const again = await device(t, testnet, service, { dir: b.dir, maxIdleOpen: 16 })
   await until(() => following(service, fresh) === 2)
   t.ok(again.loads.includes(ctx.id), 'woken on the key it held, it learned both and moved')
-  await again.following._tracks.get(ctx.id).saved
-  t.is((await row(again, ctx)).epoch, 2)
+  t.is(again.following._tracks.get(ctx.id).epoch, 2, 'both rotations applied before close')
+  await again.me.close()
+  const offline = await device(t, testnet, service, { dir: b.dir, extensions: [] })
+  t.is((await row(offline, ctx)).epoch, 2, 'saved before close, without Pulse running on reopen')
 })
 
 test('a rotation made while the service was down is told on the old key once it is back', async (t) => {
@@ -905,10 +1157,39 @@ test('a rotation made while the service was down is told on the old key once it 
   const fresh = epochKey(ctx, 1)
   await service.start()
   await until(() => following(service, fresh) === 1)
-  // it keeps a woken room open for a while, as an app does by default, so it syncs on
   await device(t, testnet, service, { dir: b.dir, maxIdleOpen: 16 })
   await until(() => following(service, fresh) === 2)
   t.is(following(service, old), 0)
+})
+
+test('a write told on an old key is told again on the newest', async (t) => {
+  const testnet = await makeTestnet(t)
+  const service = await makePulse(t, testnet)
+  const a = await device(t, testnet, service)
+  const b = await device(t, testnet, service)
+  const c = await device(t, testnet, service)
+  const ctx = await open(a.me.team, { name: 'clinic' })
+  const joined = await join(b, ctx)
+  const seen = await join(c, ctx)
+  await followed(service, 3)
+  await settle(b, ctx, joined)
+  await b.me.close()
+  // Keep c online through rotation so it can later receive the replay.
+  await rotate(ctx)
+  const fresh = epochKey(ctx, 1)
+  await until(() => following(service, fresh) === 2, 30000)
+  await close(seen)
+  await a.me.close()
+  // b, on the old key, writes where nobody serves it the new one
+  const again = await device(t, testnet, service, { dir: b.dir })
+  const there = await open(again.me.team, { id: ctx.id })
+  const after = Date.now()
+  await put(there.messages, { text: 'on the old key' })
+  await until(async () => (await row(again, ctx)).told >= after)
+  const back = await device(t, testnet, service, { dir: a.dir })
+  await open(back.me.team, { id: ctx.id })
+  await pulsed(c, ctx.id, after)
+  t.pass('told again on the new key once it learned it')
 })
 
 test('a device that joins after a rotation follows the newest key at once', async (t) => {

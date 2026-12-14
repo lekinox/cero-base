@@ -6,14 +6,14 @@ import HypercoreStorage from 'hypercore-storage'
 import { encode, createNotification } from 'blind-push'
 import hid from 'hypercore-id-encoding'
 
-import { STATUS, cero, put, set, get, del, open, leave, watch } from '../../../src/index.js'
-import { serve } from '../../../src/rpc/server.js'
-import * as ui from '../../../src/rpc/client.js'
-import { verify, receive as cold, push as entry } from '../../../src/push/index.js'
-import { spec } from '../fixtures/spec/index.js'
+import { STATUS, cero, put, set, get, del, open, leave, watch } from '../../src/index.js'
+import { serve } from '../../src/rpc/server.js'
+import * as ui from '../../src/rpc/client.js'
+import { verify, receive as cold, push as entry } from '../../src/push/index.js'
+import { spec } from '../fixtures/app-spec/index.js'
 import { Database } from '@cero-base/core/database'
 import { Storage } from '@cero-base/core/storage'
-import { ceroOpen, makeTestnet, makeGateway, makeMirror, waitUntil } from '../helpers/index.js'
+import { ceroOpen, makeTestnet, makeGateway, makeBlindPeer, waitUntil } from '../utils.js'
 
 test.configure({ timeout: 45000 })
 
@@ -75,7 +75,7 @@ function mockMessaging({ failFirst = false } = {}) {
 async function scene(t, { messaging, errors, maxIdleOpen = 0 } = {}) {
   const testnet = await makeTestnet(t)
   const gateway = await makeGateway(t, testnet)
-  const mirror = await makeMirror(t, testnet, { pushGatewayKeys: [gateway.key] })
+  const mirror = await makeBlindPeer(t, testnet, { pushGatewayKeys: [gateway.key] })
   const a = await ceroOpen(t, { testnet, mirrors: [mirror.publicKey] })
   const room = await open(a.me.team, { name: 'clinic' })
 
@@ -780,38 +780,6 @@ test('receive: a member who removes one of her two devices: its push reads as no
   t.is(await cold(b.dir, spec, gone), null, 'cold, the removed one neither')
   t.ok(await cold(b.dir, spec, kept), 'and the other still does')
 })
-
-// c is taken out of a room b holds, and b's handle or app closes in the same tick the removal applies there
-async function closedOnRemoval(t, close) {
-  const a = await ceroOpen(t)
-  const b = await ceroOpen(t, { testnet: a.testnet, maxIdleOpen: 0 })
-  const c = await ceroOpen(t, { testnet: a.testnet })
-  const room = await open(a.me.team, { name: 'clinic' })
-  const mine = await open(b.me.team, { invite: await cero.invite(room) })
-  const theirs = await open(c.me.team, { invite: await cero.invite(room) })
-  await waitUntil(async () => (await get(theirs.status)).data.writable)
-  await put(theirs.messages, { text: 'from c' })
-  await waitUntil(async () => (await get(mine.messages)).data.length === 1)
-  const payload = await pushOf(theirs, room)
-  const own = await pushOf(mine, room)
-  await waitUntil(async () => await verify(b.me, payload))
-
-  let closed = null
-  mine.database.on('update', (touched) => {
-    if (!closed && (touched.has('members') || touched.has('*'))) closed = close(b.me, mine)
-  })
-  await del(room.members, c.me.identity.id)
-  await waitUntil(() => !!closed)
-  await closed
-  t.is(await cold(b.dir, spec, payload), null, 'her push reads as nothing from the stored row')
-  t.ok(await cold(b.dir, spec, own), "b's own still does")
-}
-
-test('receive: a removal applied just before the handle closes is what its stored row keeps', (t) =>
-  closedOnRemoval(t, (me, room) => cero.close(room)))
-
-test('receive: a removal applied just before the app closes is what its stored row keeps', (t) =>
-  closedOnRemoval(t, (me) => me.close()))
 
 test('push: a write to a ref that declares no push sends nothing', async (t) => {
   const { gateway, room } = await scene(t)

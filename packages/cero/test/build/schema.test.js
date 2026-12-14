@@ -1,8 +1,8 @@
 import test from 'brittle'
 
-import { t } from '../../../src/index.js'
+import { t } from '../../src/index.js'
 
-// ─── primitive markers ────────────────────────────────────────────────────
+// primitive markers
 
 test('t: primitive markers', (t_) => {
   t_.alike(t.string, { prim: 'string' })
@@ -15,7 +15,7 @@ test('t: primitive markers', (t_) => {
   t_.alike(t.fixed64, { prim: 'fixed64' })
 })
 
-// ─── kind constructors ────────────────────────────────────────────────────
+// kind constructors
 
 test('t.single(fields) → { kind, fields }', (t_) => {
   t_.alike(t.single({ name: t.string }), {
