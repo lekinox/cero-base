@@ -34,10 +34,10 @@ async function example(t, file) {
   return dir
 }
 
-test('the README notebook shares a saved sighting with a new member', async (t) => {
+test('the README chat saves and reads a message', async (t) => {
   const cwd = await example(t, 'README.md')
   const { stdout } = await run(process.execPath, ['app.js'], { cwd, timeout: 30000 })
-  t.is(stdout.trim(), 'Toucan at Bridge')
+  t.is(stdout.trim(), 'Hello, Cero!')
 })
 
 test('the quickstart chat saves messages, quits and reopens', { timeout: 60000 }, async (t) => {
