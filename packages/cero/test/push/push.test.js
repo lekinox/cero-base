@@ -127,11 +127,7 @@ test('who may write to a shared context is read once this device has its seat, n
 })
 
 test('a push about a shared context you are in reads with the row it brings; a forged one, or one about a context not yours, reads as nothing', async (t) => {
-  const { alice, bob, room, theirs } = await joined(t)
-  await waitFor(async () => (await listed(bob)).length === 1)
-  await bob.device.network.suspend()
-  await put(room.messages, { text: 'hi' })
-  const payload = await pushOf(room, room)
+  const { alice, bob, theirs, payload } = await away(t, 'hi')
 
   const { row, ...hit } = await push.verify(bob, payload)
   t.is(row.text, 'hi', 'the row rode along, and this device read it with the keys it keeps')
@@ -337,7 +333,11 @@ async function away(t, text) {
   const storageKey = b4a.alloc(32, 7)
   const scene = await joined(t, { storageKey })
   const { bob, room } = scene
-  await waitFor(async () => (await listed(bob)).length === 1)
+  // The topic can arrive before the shared room name.
+  const topic = await waitFor(async () =>
+    (await listed(bob)).find((row) => row.name === 'Builders')
+  )
+  t.is(topic.id, topicOf(room))
   await bob.device.network.suspend()
   await put(room.messages, { text })
   return { ...scene, storageKey, dir: bob.device.dir, payload: await pushOf(room, room) }

@@ -1289,3 +1289,56 @@ test('closing a room notifier preserves a pending announcement for the next laun
   await until(async () => (await row(b, ctx)).since >= told)
   t.pass('the other device heard it')
 })
+
+test('a notice during room shutdown reopens the room and delivers the write', async (t) => {
+  const { service, a, b, ctx } = await scene(t)
+  const room = await open(b.me.team, { id: ctx.id })
+  const track = b.following._tracks.get(ctx.id)
+  const stopped = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const shut = room.database.close.bind(room.database)
+  room.database.close = async () => {
+    await shut()
+    stopped.resolve()
+    await release.promise
+  }
+
+  const closing = close(room)
+  const holding = hold(service)
+  let after
+  try {
+    await stopped.promise
+    after = Date.now()
+    await put(ctx.messages, { text: 'during close' })
+    const notice = await holding.told(a, ctx, after)
+    await holding.release(notice)
+    const bump = notice.m.announce.bump
+    await until(() => track.seen >= bump)
+    t.ok(track.since < bump, 'a closed database cannot have applied this write')
+  } finally {
+    release.resolve()
+    await closing
+  }
+  await pulsed(b, ctx.id, after)
+  t.alike(await texts(b, ctx.id), ['hello', 'during close'])
+})
+
+test('a newer notice holds an idle room through eviction until the write lands', async (t) => {
+  const { testnet, service, a, b, ctx } = await scene(t, { maxIdleOpen: 1 })
+  const room = b.me.shared.byId(ctx.id)
+  const track = b.following._tracks.get(ctx.id)
+  const member = await client(t, testnet, service)
+  const bump = Date.now() + 1000
+  member.announce(signer(ctx), { bump })
+  await until(() => track.seen >= bump)
+  t.ok(track.since < bump, 'the previous write does not acknowledge the next one')
+
+  const other = await open(b.me.team, { name: 'other' })
+  await close(other)
+  t.ok(b.me.shared.byId(ctx.id) === room && !room.closing, 'the room survived cache pressure')
+  const after = Date.now()
+  await put(ctx.messages, { text: 'newer' })
+  await pulsed(b, ctx.id, after)
+  await a.me.close()
+  t.alike(await texts(b, ctx.id), ['hello', 'newer'])
+})
