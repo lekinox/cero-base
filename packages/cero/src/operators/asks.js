@@ -3,7 +3,7 @@ import hid from 'hypercore-id-encoding'
 import { Invite, Pairing } from '@cero-base/core'
 import { STATUS, HANDLE_ENDED, ENDED_KEPT } from '../lib/constants.js'
 import { get, put, set, del } from './crud.js'
-import { transact } from './transact.js'
+import { tx } from './tx.js'
 
 const UNSETTLED = [STATUS.ASKING, STATUS.JOINING]
 
@@ -96,7 +96,7 @@ export async function sweep(me) {
   const drop = async (batch) => {
     for (const id of gone) await del(batch.handles, id)
   }
-  await transact(me, drop)
+  await tx(me, drop)
   for (const id of gone) await del(me.local['handle-keypairs'], id)
 }
 

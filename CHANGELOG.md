@@ -28,8 +28,10 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
   to replace the local identity. Keep the returned root. `close(me)` preserves the store,
   `leave(room)` leaves a room and `erase(me.device)` removes this device and its local data.
   A leave closes the old room before its id becomes available to a new join.
-- Replace `tx` with `transact`, combine `before` and `after` in `hook(ref, { before, after })`,
-  and use `discover(me, true)` for Bluetooth. Read devices through `me.nearby`.
+- Group writes with `cero.tx(ctx, fn)` in process or in the worker. The callback receives
+  a batch. Partial edits to one row combine in order and reads see committed data.
+- Combine `before` and `after` in `hook(ref, { before, after })`.
+  Use `discover(me, true)` for Bluetooth. Read devices through `me.nearby`.
   Mail uses `derive`, `send` and `receive`. Import live push verification as `verify` from
   `@cero-base/cero/push`. Its closed-app `receive` still takes the data directory.
 - Use `cero.calls.dial`, `mute`, `share`, `decline`, `leave` and `end`. Pass `null` to `share`

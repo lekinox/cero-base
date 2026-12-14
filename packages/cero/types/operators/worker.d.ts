@@ -1,6 +1,6 @@
 export { get, watch, put, set, del, call } from './crud.js';
 export { dial, decline as declineCall } from './calls.js';
-export { transact } from './transact.js';
+export { tx } from './tx.js';
 export { supports } from './supports.js';
 export { hook } from './hooks.js';
 export { open, close, suspend, resume, activate, discover, rotate, reveal } from './context.js';

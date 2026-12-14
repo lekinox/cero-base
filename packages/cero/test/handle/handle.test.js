@@ -1807,9 +1807,9 @@ test('files: reading its own files adds nothing to the root registry', async (t)
 test('files: a first file put in a tx leaves the file server as its room closes', async (t) => {
   const { me } = await openHandle(t, { opts: { maxIdleOpen: 0 } })
   const room = await open(me.team, { name: 'T' })
-  const { url } = await cero.transact(
+  const { url } = await cero.tx(
     room,
-    async (tx) => (await put(tx.files, { data: b4a.from('x'), type: 'text/plain' })).data
+    async (batch) => (await put(batch.files, { data: b4a.from('x'), type: 'text/plain' })).data
   )
   const served = async () => {
     const res = await fetch(url)
@@ -2490,10 +2490,10 @@ test('handles: two devices of one identity that write conflicting states end on 
 test('handles: the rows asking, joining and leaving among 500 handles are read through the index, never a list of every handle', async (t) => {
   const { me } = await ceroOpen(t)
   const unsettled = ['asking', 'joining', 'leaving']
-  await me.database.tx(async (tx) => {
+  await me.database.tx(async (batch) => {
     for (let i = 0; i < 500; i++) {
       const state = i % 100 === 0 ? unsettled[(i / 100) % 3] : i % 2 ? 'in' : undefined
-      await tx.set('handles', standing(`room-${i}`, state))
+      await batch.set('handles', standing(`room-${i}`, state))
     }
   })
 
@@ -2614,10 +2614,10 @@ test('handles: a page of one type among 500 with some left reads the rooms in th
   const teams = await addHandles(me, 250, 0, 'team')
   await addHandles(me, 250, 250, 'club')
   const gone = teams.filter((id, i) => i % 10 === 0)
-  await me.database.tx(async (tx) => {
+  await me.database.tx(async (batch) => {
     for (const id of gone) {
-      await tx.set('handles', { id, status: STATUS.LEAVING })
-      await tx.set('handles', { id, status: STATUS.LEFT })
+      await batch.set('handles', { id, status: STATUS.LEAVING })
+      await batch.set('handles', { id, status: STATUS.LEFT })
     }
   })
 

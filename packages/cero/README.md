@@ -84,15 +84,15 @@ const me = await cero(ipc)
 
 ## Exports
 
-| Subpath                         | What it gives you                                                                                                                            |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@cero-base/cero`               | `cero(dir, spec, opts)`, 29 verbs, `cero.calls` and the field types `t`                                                                      |
-| `@cero-base/cero/build`         | `build(specDir, schema, opts)` takes a plain object of declarations                                                                          |
-| `@cero-base/cero/server`        | `serve(ipc, spec, opts)` and `Server`, the worker that owns the data                                                                         |
-| `@cero-base/cero/client`        | `cero(ipc, spec, opts)`, `cero.peek(ipc, spec)`, `Client`, `t`, `cero.calls` and the verbs except `hook`, `transact`, `derive` and `receive` |
-| `@cero-base/cero/extensions`    | `sync`, `calls`, `pulse`, `bundled`, `extensionsOf`, `t` and `cero` for extension modules                                                    |
-| `@cero-base/cero/push`          | `verify(me, payload)` while running, `receive(dir, spec, payload, opts)` while closed and `push(spec, show)`                                 |
-| `@cero-base/cero/push/firebase` | `firebase(messaging)` for client push notifications                                                                                          |
+| Subpath                         | What it gives you                                                                                                                      |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `@cero-base/cero`               | `cero(dir, spec, opts)`, 29 verbs, `cero.calls` and the field types `t`                                                                |
+| `@cero-base/cero/build`         | `build(specDir, schema, opts)` takes a plain object of declarations                                                                    |
+| `@cero-base/cero/server`        | `serve(ipc, spec, opts)` and `Server`, the worker that owns the data                                                                   |
+| `@cero-base/cero/client`        | `cero(ipc, spec, opts)`, `cero.peek(ipc, spec)`, `Client`, `t`, `cero.calls` and the verbs except `hook`, `tx`, `derive` and `receive` |
+| `@cero-base/cero/extensions`    | `sync`, `calls`, `pulse`, `bundled`, `extensionsOf`, `t` and `cero` for extension modules                                              |
+| `@cero-base/cero/push`          | `verify(me, payload)` while running, `receive(dir, spec, payload, opts)` while closed and `push(spec, show)`                           |
+| `@cero-base/cero/push/firebase` | `firebase(messaging)` for client push notifications                                                                                    |
 
 See [all verbs in a working app](https://github.com/lekinox/cero-base/blob/main/packages/cero/example/verbs.js).
 Use `cero.calls.leave(line)` to leave locally, `cero.calls.end(line)` to end the call for everyone,

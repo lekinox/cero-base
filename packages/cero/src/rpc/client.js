@@ -297,7 +297,7 @@ async function launch(ipc, spec, opts) {
   return client.me
 }
 
-const { hook, transact, receive, ...shared } = operators
+const { hook, tx, receive, ...shared } = operators
 const cero = Object.assign(launch, shared, { t, peek })
 
 export const { put, set, get, del, watch, call, supports, open, close, suspend, resume } = shared

@@ -38,9 +38,9 @@ test(`reads and changes with ${COUNT} rows`, async (t) => {
   const me = await cero(await t.tmp(), spec, { bootstrap })
   t.teardown(() => cero.close(me), { order: 5 })
   for (let start = 0; start < COUNT; start += 500) {
-    await cero.transact(me, async (tx) => {
+    await cero.tx(me, async (batch) => {
       for (let i = start; i < Math.min(COUNT, start + 500); i++) {
-        await cero.put(tx.messages, { id: idOf(i), text: 'message ' + i })
+        await cero.put(batch.messages, { id: idOf(i), text: 'message ' + i })
       }
     })
   }

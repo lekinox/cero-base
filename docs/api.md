@@ -27,7 +27,7 @@ for an existing store, and `LOGS` gives the four event levels. Import them by na
 | Data                         | `get`, `set`, `put`, `del`, `watch`                                                   |
 | Sharing                      | `open`, `close`, `invite`, `accept`, `decline`, `revoke`, `cancel`, `leave`, `rotate` |
 | Identity                     | `peek`, `reveal`, `switch`, `erase`                                                   |
-| Actions and rules            | `call`, `hook`, `transact`, `supports`                                                |
+| Actions and rules            | `call`, `hook`, `tx`, `supports`                                                      |
 | Networking and app lifecycle | `activate`, `discover`, `suspend`, `resume`                                           |
 | Mail                         | `derive`, `send`, `receive`                                                           |
 
@@ -56,7 +56,7 @@ Use `cero.decline(room, request, { reason })` for join requests and `cero.calls.
 | `phrase(me)`, `restore(me, phrase)`, `link(me, invite)` | Use `cero.reveal(me)`, `cero.switch(me, { phrase })` or `cero.switch(me, { invite })`.                           |
 | `leave(me)`                                             | Use `cero.erase(me.device)` to remove this device and delete local data. Use `cero.leave(room)` to leave a room. |
 | `before(ref, fn)`, `after(ref, fn)`                     | Use `cero.hook(ref, { before: fn })`, `cero.hook(ref, { after: fn })` or provide both rules together.            |
-| `tx(ctx, fn)`, `nearby(me, true)`                       | Use `cero.transact(ctx, fn)` and `cero.discover(me, true)`.                                                      |
+| `nearby(me, true)`                                      | Use `cero.discover(me, true)`.                                                                                   |
 | `address(secret)`, `inbox(me, secret, fn)`              | Use `cero.derive(secret)` and `cero.receive(me, secret, fn)` for mail.                                           |
 | `receive(me, payload)` for a live push                  | Import `verify` from `@cero-base/cero/push`. The closed-app `receive(dir, spec, payload)` stays there.           |
 | `profileSync(opts)`, `handleSync(opts)`                 | Import `sync` from `@cero-base/cero/extensions` and use `sync('profile', opts)` or `sync('handles', opts)`.      |
@@ -107,7 +107,7 @@ Opens the data under `dir/main`, creating it on the first run, and resolves `me`
 | `type`        | handle | Its handle type, such as `'room'`. `null` on the root.                                                                                                                                   |
 | your refs     | both   | One ref per schema entry: `me.todos`, `room.messages`. A handle ref, `me.room`, lists the handles of that type you are in: `{ status }` filters the list, an id reads one at any status. |
 | builtin refs  | both   | [Below](#builtin-refs).                                                                                                                                                                  |
-| `local.<ref>` | root   | The schema's `local` block: `put`, `set`, `get`, `del` and `watch`, never replicated. No hooks, actions or `transact`.                                                                   |
+| `local.<ref>` | root   | The schema's `local` block: `put`, `set`, `get`, `del` and `watch`, never replicated. No hooks, actions or `tx`.                                                                         |
 
 A ref is `{ ctx, name, kind, type }`, where `kind` is `'collection'`, `'single'`, `'action'` or `'handle'`, or `'lane'` on a [line](#calls). A type ref, `me.room.messages`, names that ref in every handle of the type and carries `type: 'room'`: hooks take it, reads and writes go through a handle's own refs.
 
@@ -353,22 +353,21 @@ await cero.send(me, address, { text: 'hi' })
 - **Kept by default.** Each message travels in a core of its own, kept on both ends. `keep: false` on `send` erases the sender's copy once a device or a mirror stored it; on `receive`, it erases each message from this device once `fn` resolved. A message that was being read when the app was killed or its inbox stopped is read again on the next start, handed over or dropped as any other, and stays on the device whatever `keep` says. A mirror keeps its copy either way. Neither device's local store holds the value: the sender's keeps it sealed for the address, the receiver's keeps none.
 - **One address, many devices.** Every device holding the secret receives. With `keep: false` on the sender, a device that comes late may find the message already erased: let the first one that handles it write what the others need into a handle they share.
 
-## transact
+## tx
 
 ```js
-// room from cero.open, with a messages collection
-const before = await cero.transact(room, async (tx) => {
-  await cero.put(tx.messages, { text: 'one' })
-  await cero.put(tx.messages, { text: 'two' })
-  const { data } = await cero.get(tx.messages)
-  return data.length // the room before the batch: neither new message yet
+const count = await cero.tx(room, async (batch) => {
+  const { data } = await cero.get(batch.messages)
+  await cero.put(batch.messages, { text: 'one' })
+  await cero.put(batch.messages, { text: 'two' })
+  return data.length
 })
 ```
 
-- `cero.transact(ctx, fn)` resolves what `fn` returns. Writes through `tx`, the context `fn` receives, land as one batch, or none do when one is refused. A write through `room` itself lands on its own, outside the batch.
-- `fn` must take `tx` (`INVALID` otherwise). Reads through `tx` see what has landed, not the batch's own writes. A write through `tx` after `fn` returns is refused (`INVALID`): await every write inside `fn`.
-- Atomic, not isolated: other writes, from this device or another, can land between `fn`'s reads and the commit.
-- `cero.rotate` cannot run inside (`INVALID`). Not on a client.
+- `cero.tx(ctx, fn)` commits the writes made through `batch` together and returns the result of `fn`. If the callback throws or a write is refused, the batch is discarded.
+- Accept the batch argument and await every write inside the callback. A missing argument, a late write or a call to `rotate` inside the batch raises `INVALID`.
+- Reads see committed rows. Partial edits to the same row combine in submission order. Writes made directly through `room` commit independently, and other writers can commit while the callback runs.
+- Run `tx` in the worker or in process. The IPC client cannot send callbacks.
 
 ## Hooks
 
@@ -519,7 +518,7 @@ const me = await cero(ipc, spec, { onerror: (err) => console.error(err.code) })
 Use `cero(ipc, spec, opts)` on the same pipe to connect the UI to a worker. On first launch, provide `phrase` to recover, `invite` and optionally `onpairing` to link, or neither to create an identity. Connecting to an existing store cannot switch identities. Call `cero.switch` explicitly to replace one. `onerror` handles background errors and `webrtc` supplies the UI's WebRTC implementation. The client also exports `t`, `Client` and the supported verbs.
 
 - A client root has `id`, `device`, its refs and `local`. A handle has `id`, `type`, `name` and its refs. A line has `id`, `signal` and its refs. Its media runs in the UI: a `MediaStream` never crosses to the worker, and `share` and `mute` act on the UI's tracks at once.
-- `hook`, `transact`, `derive` and `receive` stay in the worker. `status`, `nearby`, `requests` and `cero.reveal(me)` read as in process.
+- `hook`, `tx`, `derive` and `receive` stay in the worker. `status`, `nearby`, `requests` and `cero.reveal(me)` read as in process.
 - Every other verb runs in the worker as the same operator, on the context it is given: the same result, the same refusal. The worker runs only the operators, so nothing else on a context is reachable from the UI.
 - Failed operations reject in the UI. Background failures reach `onerror`. Both carry the worker's `message` and `stack` when available, a `level` and any `code`, `reason`, `rule` and `fatal` flag. Treat these as private. Use [structured logs](errors.md#structured-logs) for diagnostics.
 - Opening or joining a handle from inside a handle is `UNSUPPORTED`.

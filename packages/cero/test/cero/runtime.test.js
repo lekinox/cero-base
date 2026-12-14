@@ -2274,8 +2274,8 @@ test(
     const { me } = await ceroOpen(t)
     cero.hook(me.clips, { before: ({ row }) => row.data !== 'no' })
     await t.exception(
-      cero.transact(me, async (tx) => {
-        await put(tx.clips, { data: 'no' })
+      cero.tx(me, async (batch) => {
+        await put(batch.clips, { data: 'no' })
         await set(me.profile, { name: 'outside' })
       }),
       /REFUSED/
@@ -2613,7 +2613,7 @@ test('status: behind, invite, rotate and tx wait for the update, and a member ca
   const attempts = {
     invite: () => cero.invite(room),
     rotate: () => rotate(room),
-    tx: () => cero.transact(room, async (ctx) => put(ctx.messages, { text: 'a' }))
+    tx: () => cero.tx(room, async (ctx) => put(ctx.messages, { text: 'a' }))
   }
   for (const [name, attempt] of Object.entries(attempts)) {
     const err = await attempt().catch((e) => e)

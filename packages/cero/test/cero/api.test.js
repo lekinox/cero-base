@@ -17,7 +17,9 @@ test('the public verbs are the same on both sides except for local operations', 
     ...['reveal', 'switch', 'erase', 'activate', 'discover', 'suspend', 'resume', 'send']
   ]
   const calls = ['decline', 'dial', 'end', 'leave', 'mute', 'share']
-  const local = ['transact', 'hook', 'derive', 'receive']
+  const local = ['tx', 'hook', 'derive', 'receive']
+  t.is(sdk.tx, cero.tx)
+  t.absent(ui.tx)
   for (const [api, names] of [
     [sdk, [...common, ...local]],
     [ui, common]
@@ -37,6 +39,26 @@ test('the public verbs are the same on both sides except for local operations', 
     t.absent(api.connect)
     t.absent(api.schema)
   }
+})
+
+test('tx combines partial edits while reads see committed data', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap })
+  t.teardown(() => cero.close(me))
+  const id = 'task'
+  await cero.put(me.tasks, { id, text: 'first', status: 0 })
+  await t.exception(cero.tx(me), /INVALID/)
+  await t.exception(cero.tx(me, { length: 1 }), /INVALID/)
+
+  const before = await sdk.tx(me, async (batch) => {
+    await cero.set(batch.tasks, { id, text: 'edited' })
+    await cero.set(batch.tasks, { id, status: 1 })
+    await cero.set(batch.tasks, { id, status: 2 })
+    return (await cero.get(batch.tasks, id)).data
+  })
+  t.alike([before.text, before.status], ['first', 0])
+  const { data } = await cero.get(me.tasks, id)
+  t.alike([data.text, data.status], ['edited', 2])
 })
 
 async function worker(t, opts, storage) {

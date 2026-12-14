@@ -74,7 +74,7 @@ await cero.put(room.messages, { text: 'hello' })
 const inv = await cero.invite(room)
 ```
 
-The UI uses the same verbs as the worker. Keep `hook`, `transact`, `derive` and `receive` in the worker.
+The UI uses the same verbs as the worker. Keep `hook`, `tx`, `derive` and `receive` in the worker.
 
 ## Tests
 
