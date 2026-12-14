@@ -4,7 +4,7 @@ Cero Base is a JavaScript toolkit for building apps that work offline. Use it fo
 field notebook, a team checklist or a shared photo album. Each device saves changes
 locally and shares encrypted updates over the internet or nearby over Bluetooth.
 
-[Quick start](#quick-start) · [Read and edit data](#read-and-edit-data) · [Add features](#add-features) · [All guides](docs/README.md)
+[Quick start](#quick-start) · [Cheat sheet](docs/cheatsheet.md) · [Read and edit data](#read-and-edit-data) · [Add features](#add-features) · [All guides](docs/README.md)
 
 ## Quick start
 
@@ -114,16 +114,18 @@ See [Data](docs/data.md) for filters, pagination, files and transactions.
 
 ### Work nearby without internet
 
-On supported devices, turn on Bluetooth discovery in both apps. Use `me.nearby` to list
-connected devices. A person still needs an invite to join the notebook.
+Turn on Bluetooth discovery in both apps. The watch gives you the current list, then
+updates it when a device connects, changes its name or disconnects.
 
 ```js
 await cero.discover(me, true)
-const { data: devices } = await cero.get(me.nearby)
+const peers = cero.watch(me.nearby)
+peers.on('error', (err) => console.error(err.code))
+peers.on('data', ({ data }) => console.log(data.map((peer) => peer.name ?? 'Nearby device')))
 ```
 
-[Watch nearby devices](docs/network.md#sync-nearby-over-bluetooth) as they come and go.
-The same notebook, invites and data verbs work over Bluetooth.
+Call `peers.destroy()` when the screen closes. [Check Bluetooth permissions](docs/network.md#sync-nearby-over-bluetooth)
+if the list stays empty. People still need an invite to join the notebook.
 
 ### Build a desktop or mobile app
 
