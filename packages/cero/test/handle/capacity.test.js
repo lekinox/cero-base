@@ -1,16 +1,16 @@
-import { verify } from '../../../src/push/index.js'
+import { verify } from '../../src/push/index.js'
 import test from 'brittle'
 import b4a from 'b4a'
 import crypto from 'hypercore-crypto'
 import hid from 'hypercore-id-encoding'
 import { encode, createNotification } from 'blind-push'
 
-import { cero, open, put, get } from '../../../src/index.js'
-import { SharedContext } from '../../../src/contexts/shared.js'
-import { spec } from '../fixtures/spec/index.js'
+import { cero, open, put, get } from '../../src/index.js'
+import { SharedContext } from '../../src/contexts/shared.js'
+import { spec } from '../fixtures/app-spec/index.js'
 import { Database } from '@cero-base/core/database'
 import { Storage } from '@cero-base/core/storage'
-import { addHandles, makeTestnet, waitUntil } from '../helpers/index.js'
+import { addHandles, makeTestnet, waitUntil } from '../utils.js'
 
 test.configure({ timeout: 45000 })
 

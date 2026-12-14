@@ -5,11 +5,11 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { Identity } from '@cero-base/core/identity'
 
-import { STATUS, cero, put, set, get, watch, open as openRef } from '../../../src/index.js'
-import { build } from '../../../src/build/index.js'
-import { buildDir } from '../../build/dir.js'
-import { spec } from '../fixtures/spec/index.js'
-import { makeTestnet, waitUntil, nextRequest } from '../helpers/index.js'
+import { STATUS, cero, put, set, get, watch, open as openRef } from '../../src/index.js'
+import { build } from '../../src/build/index.js'
+import { buildDir } from '../build/dir.js'
+import { spec } from '../fixtures/app-spec/index.js'
+import { makeTestnet, waitUntil, nextRequest } from '../utils.js'
 import { makeMockBluetooth, makeStateBackend } from 'ble-swarm/mock.js'
 
 test.configure({ timeout: 45000 })
@@ -511,7 +511,7 @@ test('discover: an app without a profile still tells whose device it is', async 
   )
 })
 
-// ─── offline join: the design's field scenario, no radio required ────────────
+// offline join: the design's field scenario, no radio required
 
 test('offline join: an invite works over Bluetooth alone, zero shared DHT', async (t) => {
   const radio = makeMockBluetooth() // one shared airwave for both devices

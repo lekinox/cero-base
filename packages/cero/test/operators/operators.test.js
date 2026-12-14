@@ -432,6 +432,7 @@ test('open takes nothing or a name to make one, an id, or an invite, and nothing
   t.is((await get(me.team)).data.length, 0, 'nothing was made')
   t.ok((await open(me.team, { name: 'real' })).id, 'a name makes one')
   t.ok((await open(me.team, { name: null })).id, 'a null name creates an unnamed room')
+  t.is((await get(me.team)).data.length, 2)
   await close(me)
 })
 
@@ -866,7 +867,7 @@ test('leave: alone in a shared context, nobody is waited for: it is left at once
 
   await leave(room)
   await waitFor(async () => !(await get(me.handles, room.id)).data)
-  t.pass('on your list no more, with no device to wait for')
+  t.is((await get(me.team, room.id)).data, null, 'also gone from the team list')
   t.ok(room.closed, 'closed')
   await close(me)
 })

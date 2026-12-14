@@ -23,7 +23,7 @@ import {
   discover
 } from '../../src/operators/index.js'
 import { Storage, Identity, Invite, Mailbox, Pairing } from '@cero-base/core'
-import { makeTestnet, waitFor, spec, second } from '../utils.js'
+import { makeTestnet, waitFor, spec, second, onDisk } from '../utils.js'
 import { makeMockBluetooth } from 'ble-swarm/mock.js'
 
 test('a first launch opens your root on the real Core: storage, identity, network, database', async (t) => {
@@ -548,15 +548,6 @@ test('pairingTimeout: with no device of yours to reach, a phrase says TIMEOUT, a
   await close(laptop)
   await close(phone)
 })
-
-async function onDisk(dir, bytes) {
-  for (const entry of await fs.promises.readdir(dir, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue
-    const file = await fs.promises.readFile(path.join(entry.parentPath, entry.name))
-    if (file.includes(bytes)) return true
-  }
-  return false
-}
 
 test('a recovery a kill cut never gives you a second root: it goes on as you, or you start anew', async (t) => {
   const testnet = await makeTestnet(t)

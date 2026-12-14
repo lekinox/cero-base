@@ -5,8 +5,8 @@ import hid from 'hypercore-id-encoding'
 
 import { Identity } from '@cero-base/core/identity'
 
-import { put, get, del, open } from '../../../src/operators/index.js'
-import { STATUS, cero } from '../../../src/index.js'
+import { put, get, del, open } from '../../src/operators/index.js'
+import { STATUS, cero } from '../../src/index.js'
 import {
   makeTestnet,
   waitForConnection,
@@ -14,7 +14,7 @@ import {
   openHandle,
   nextRequest,
   statusIn
-} from '../helpers/index.js'
+} from '../utils.js'
 
 test.configure({ timeout: 45000 })
 
@@ -335,7 +335,7 @@ test('rejoin: joins to two DIFFERENT rooms can be in flight at once', async (t) 
   t.not(one.id, two.id, 'joined both rooms concurrently without a pairing conflict')
 })
 
-// ─── coalescing semantics ────────────────────────────────────────────────────
+// coalescing semantics
 
 test('rejoin: coalesced by room, not by invite string', async (t) => {
   const testnet = await makeTestnet(t)
@@ -401,7 +401,7 @@ test('rejoin: concurrent waiters share the in-flight join failure', async (t) =>
   }
 })
 
-// ─── host and joiner pairings coexist ────────────────────────────────────────
+// host and joiner pairings coexist
 
 test('rejoin: hosting a room while joining another does not collide', async (t) => {
   const testnet = await makeTestnet(t)

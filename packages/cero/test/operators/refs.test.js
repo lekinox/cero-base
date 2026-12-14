@@ -1,3 +1,4 @@
+import ReadyResource from 'ready-resource'
 import test from 'brittle'
 import AbortController from 'bare-abort-controller'
 import { join } from 'path'
@@ -5,34 +6,61 @@ import { pathToFileURL } from 'url'
 import { Readable } from 'streamx'
 import b4a from 'b4a'
 
-import { Context } from '../../../src/contexts/context.js'
-import {
-  put,
-  set,
-  get,
-  del,
-  watch,
-  call,
-  open,
-  send,
-  receive
-} from '../../../src/operators/index.js'
+import { Context } from '../../src/contexts/context.js'
+import { put, set, get, del, watch, call, open, send, receive } from '../../src/operators/index.js'
 import { onAbort } from '@cero-base/core/utils'
-import { cero } from '../../../src/index.js'
-import { build } from '../../../src/build/index.js'
-import { buildDir } from '../../build/dir.js'
-import { spec } from '../fixtures/spec/index.js'
-import { FakeStore, makeTestnet, waitUntil, ceroOpen } from '../helpers/index.js'
+import { cero } from '../../src/index.js'
+import { build } from '../../src/build/index.js'
+import { buildDir } from '../build/dir.js'
+import { spec } from '../fixtures/app-spec/index.js'
+import { makeTestnet, waitUntil, ceroOpen } from '../utils.js'
 import { Identity } from '@cero-base/core/identity'
 import { Mailbox } from '@cero-base/core/mailbox'
 import hid from 'hypercore-id-encoding'
 import crypto from 'hypercore-crypto'
 import Hypercore from 'hypercore'
 import c from 'compact-encoding'
-import { seal, unseal } from '../../../src/lib/mail.js'
-import { box } from '../../../src/lib/device.js'
+import { seal, unseal } from '../../src/lib/mail.js'
+import { box } from '../../src/lib/device.js'
 import HypercoreStorage from 'hypercore-storage'
 import Corestore from 'corestore'
+
+class FakeStore extends ReadyResource {
+  constructor(refs = {}) {
+    super()
+    this.refs = refs
+    this.calls = []
+  }
+
+  async _open() {}
+  async _close() {}
+
+  record(op, name, arg) {
+    const call = { op, name, arg }
+    this.calls.push(call)
+    return call
+  }
+
+  put(name, row) {
+    return this.record('put', name, row)
+  }
+  set(name, row) {
+    return this.record('set', name, row)
+  }
+  get(name, q) {
+    return this.record('get', name, q)
+  }
+  del(name, id) {
+    return this.record('del', name, id)
+  }
+  watch(name, q) {
+    this.record('watch', name, q)
+    return { on() {}, once() {}, destroy() {} }
+  }
+  call(name, d) {
+    return this.record('call', name, d)
+  }
+}
 
 test.configure({ timeout: 45000 })
 
@@ -254,26 +282,6 @@ test('singles: put is INVALID, and set returns the record with no fields of its 
     for (const k of Object.keys(row)) t.alike(written[k], read[k], `${ref.name}.${k} as stored`)
     t.absent('createdAt' in written || 'updatedAt' in written, 'a single has no timestamps')
   }
-})
-
-test('open: an argument it does not know is INVALID, never a new handle', async (t) => {
-  const testnet = await makeTestnet(t)
-  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
-  t.teardown(() => me.close().catch(() => {}), { order: 5 })
-  for (const arg of [
-    { id: undefined },
-    { nmae: 'typo' },
-    { name: 'a', id: 'b' },
-    { invite: 5 },
-    null,
-    42
-  ]) {
-    await t.exception(open(me.team, arg), /INVALID/, JSON.stringify(arg))
-  }
-  t.is((await get(me.team)).data.length, 0, 'nothing was created')
-  t.ok((await open(me.team, { name: 'real' })).id, '{ name } creates')
-  t.ok((await open(me.team, { name: null })).id, 'a null name creates an unnamed handle')
-  t.is((await get(me.team)).data.length, 2)
 })
 
 test('put(files): a type that is no printable text is INVALID, and no byte is stored', async (t) => {

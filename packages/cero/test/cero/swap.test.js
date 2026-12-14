@@ -3,10 +3,10 @@
 import test from 'brittle'
 import fs from 'fs'
 import FDLock from 'fd-lock'
-import { STATUS, cero, put, get } from '../../../src/index.js'
-import { receive } from '../../../src/push/index.js'
-import { spec } from '../fixtures/spec/index.js'
-import { makeTestnet, waitUntil, ceroOpen } from '../helpers/index.js'
+import { STATUS, cero, put, get } from '../../src/index.js'
+import { receive } from '../../src/push/index.js'
+import { spec } from '../fixtures/app-spec/index.js'
+import { makeTestnet, waitUntil, ceroOpen } from '../utils.js'
 
 test.configure({ timeout: 45000 })
 

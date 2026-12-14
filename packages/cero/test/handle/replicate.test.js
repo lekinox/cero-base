@@ -4,19 +4,12 @@ import { Duplex } from 'streamx'
 
 import { encodeId, decodeId } from '@cero-base/core/blobs'
 
-import { cero, put, get, del, watch, open } from '../../../src/index.js'
-import {
-  makeTestnet,
-  waitForConnection,
-  waitUntil,
-  observe,
-  fetch,
-  ceroOpen
-} from '../helpers/index.js'
+import { cero, put, get, del, watch, open } from '../../src/index.js'
+import { makeTestnet, waitForConnection, waitUntil, observe, fetch, ceroOpen } from '../utils.js'
 
 test.configure({ timeout: 45000 })
 
-// ─── del replicates ───────────────────────────────────────────────────────
+// del replicates
 
 test('replicate: del propagates A → B', async (t) => {
   const testnet = await makeTestnet(t)
@@ -43,7 +36,7 @@ test('replicate: del propagates A → B', async (t) => {
   t.is(list.length, 0, 'tombstone propagated to B')
 })
 
-// ─── watch fires on remote writes ─────────────────────────────────────────
+// watch fires on remote writes
 
 test('replicate: watch on B fires when A writes', async (t) => {
   const testnet = await makeTestnet(t)
@@ -71,7 +64,7 @@ test('replicate: watch on B fires when A writes', async (t) => {
   stream.destroy()
 })
 
-// ─── three-peer public scope ──────────────────────────────────────────────
+// three-peer public scope
 
 test('replicate: three-peer public scope converges (A invites B + C)', async (t) => {
   const testnet = await makeTestnet(t)
@@ -110,7 +103,7 @@ test('replicate: three-peer public scope converges (A invites B + C)', async (t)
   }
 })
 
-// ─── idempotent re-join ─────────────────────────────────────────────────────
+// idempotent re-join
 
 test('replicate: re-joining a room you are in is idempotent', async (t) => {
   const testnet = await makeTestnet(t)
@@ -140,7 +133,7 @@ test('replicate: re-joining a room you are in is idempotent', async (t) => {
   t.is(members.filter((m) => m.id === b.me.id).length, 1, 'member added once, not duplicated')
 })
 
-// ─── pre-join writes visible after admission ──────────────────────────────
+// pre-join writes visible after admission
 
 test('replicate: pre-join writes are visible to joiner after admission', async (t) => {
   const testnet = await makeTestnet(t)
@@ -168,7 +161,7 @@ test('replicate: pre-join writes are visible to joiner after admission', async (
   t.alike(data.map((r) => r.text).sort(), ['msg-0', 'msg-1', 'msg-2', 'msg-3', 'msg-4'])
 })
 
-// ─── files replicate to members, not to strangers ─────────────────────────
+// files replicate to members, not to strangers
 
 test('replicate: a member resolves + fetches a file; a non-member core 404s', async (t) => {
   const testnet = await makeTestnet(t)
@@ -204,7 +197,7 @@ test('replicate: a member resolves + fetches a file; a non-member core 404s', as
   t.is(res404.status, 404, 'unknown core is not served')
 })
 
-// ─── offline join: pairing + replication over an injected connection ────────
+// offline join: pairing + replication over an injected connection
 // (bluetooth design P1 — the DHTs are disjoint, only the pipe connects A and B)
 
 function duplexPair() {

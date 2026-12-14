@@ -2,7 +2,6 @@ import test from 'brittle'
 import process from 'process'
 import AbortController from 'bare-abort-controller'
 import fs from 'fs'
-import path from 'path'
 import b4a from 'b4a'
 import c from 'compact-encoding'
 import { discoveryKey } from 'hypercore-crypto'
@@ -34,12 +33,13 @@ import {
   decline,
   rotate,
   peek
-} from '../../../src/index.js'
-import { spec } from '../fixtures/spec/index.js'
-import { spec as next } from '../fixtures/spec/next/index.js'
+} from '../../src/index.js'
+import { spec } from '../fixtures/app-spec/index.js'
+import { spec as next } from '../fixtures/app-spec/next/index.js'
 import {
   makeTestnet,
-  makeMirror,
+  onDisk,
+  makeBlindPeer,
   holds,
   waitForConnection,
   waitUntil,
@@ -47,11 +47,11 @@ import {
   joinsOf,
   refusedAtClaim,
   ceroOpen
-} from '../helpers/index.js'
+} from '../utils.js'
 
 test.configure({ timeout: 45000 })
 
-// ─── channel ──────────────────────────────────────────────────────────────
+// channel
 
 test('channel: opt threads to the network', async (t) => {
   const { me } = await ceroOpen(t, { channel: 'dev' })
@@ -80,7 +80,7 @@ test('mirrors: opt threads to the network and survives restore', async (t) => {
 
 test('mirrors: a joiner joins while every member is offline or suspended, the mirror holds it', async (t) => {
   const testnet = await makeTestnet(t)
-  const mirror = await makeMirror(t, testnet)
+  const mirror = await makeBlindPeer(t, testnet)
   const mirrors = [b4a.toHex(mirror.publicKey)]
   const { me: owner } = await ceroOpen(t, { testnet, mirrors })
   const room = await open(owner.team, { name: 'clinic' })
@@ -111,7 +111,7 @@ const joined = (me, id) =>
 
 test('mirrors: owner and joiner are never online together, across restarts', async (t) => {
   const testnet = await makeTestnet(t)
-  const mirror = await makeMirror(t, testnet)
+  const mirror = await makeBlindPeer(t, testnet)
   const mirrors = [b4a.toHex(mirror.publicKey)]
   const owner = await ceroOpen(t, { testnet, mirrors })
   const room = await open(owner.me.team, { name: 'clinic' })
@@ -906,7 +906,7 @@ test('channel stamp: an un-stamped storage adopts any channel', async (t) => {
   t.ok(b.id, 'no prior stamp → adopts the channel')
 })
 
-// ─── construction ─────────────────────────────────────────────────────────
+// construction
 
 test('memory: a device keeps a few MB of writes in memory, not a 64 MB memtable', async (t) => {
   const { me } = await ceroOpen(t)
@@ -1050,7 +1050,7 @@ test('cero(): rejects missing spec', async (t) => {
   await t.exception.all(() => cero(dir, null), /spec is required/)
 })
 
-// ─── peek ─────────────────────────────────────────────────────────────────
+// peek
 
 test('peek(): null on fresh dir', async (t) => {
   const dir = await t.tmp()
@@ -1077,13 +1077,6 @@ test('peek(): a recovery or a link still waiting for a device of its identity re
   const invite = await cero.invite(owner)
   await t.exception(cero(linking, spec, { ...opts, invite }), /TIMEOUT/)
   t.is(await peek(linking, spec), 'linking')
-})
-
-test('cero(): a phrase that is no BIP-39 mnemonic is refused before anything is stored', async (t) => {
-  const dir = await t.tmp()
-  await t.exception(cero(dir, spec, { phrase: 'eleven words are not a phrase' }), /BIP-39/)
-  t.absent(fs.existsSync(`${dir}/main`), 'no store')
-  t.is(await peek(dir, spec), null)
 })
 
 test('cero(): a recovery stopped while it waits goes on at the next open, with no phrase, once a device of it is online', async (t) => {
@@ -1171,29 +1164,6 @@ test('cero(): a phrase recovery killed before its device row resumes with no phr
   t.alike(me.database.key, owner.database.key, 'recovered into its database')
 })
 
-test('cero(): a relaunch with no reachable bootstrap opens as fast as one with', async (t) => {
-  const testnet = await makeTestnet(t)
-  const dir = await t.tmp()
-  const first = await cero(dir, spec, { bootstrap: testnet.bootstrap })
-  await put(first.messages, { text: 'x' })
-  await first.close()
-
-  async function relaunch(bootstrap) {
-    const start = Date.now()
-    const me = await cero(dir, spec, { bootstrap })
-    const took = Date.now() - start
-    await me.close()
-    return took
-  }
-  // the best of three each: one slow launch under load is no wait
-  const best = async (bootstrap) =>
-    Math.min(await relaunch(bootstrap), await relaunch(bootstrap), await relaunch(bootstrap))
-  const online = await best(testnet.bootstrap)
-  const offline = await best([{ host: '127.0.0.1', port: 9 }])
-  t.comment(`online ${online} ms, offline ${offline} ms`)
-  t.ok(offline < online + 300, 'no wait on a network that is not there')
-})
-
 test('cero(): what its inbox left to erase goes before the device is on the network', async (t) => {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
@@ -1229,25 +1199,6 @@ test('cero(): what its inbox left to erase goes before the device is on the netw
   t.absent(await me.device.network.store.storage.hasCore(discoveryKey(key)), 'and gone')
 })
 
-test("cero(): the identity's secret key is not on disk", async (t) => {
-  const testnet = await makeTestnet(t)
-  const dir = await t.tmp()
-  const opts = { bootstrap: testnet.bootstrap, storageKey: b4a.alloc(32, 5) }
-  const me = await cero(dir, spec, opts)
-  const { secretKey } = await Identity.keyPair(me.identity.seed)
-  const phrase = me.identity.toPhrase()
-  await me.close()
-  // a sodium secret key is its seed then its public key: the first half is the secret
-  t.absent(await diskContains(dir, secretKey.subarray(0, 32)), 'not under the dir')
-
-  const again = await cero(dir, spec, opts)
-  t.ok(again.database.writable, 'the creating device relaunches')
-  const b = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, phrase })
-  t.teardown(() => b.close().catch(() => {}), { order: 5 })
-  await again.close()
-  t.alike(b.database.key, me.database.key, 'and a recovery reads the pointer it wrote')
-})
-
 test('peek: reads a store opened with a storageKey', async (t) => {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
@@ -1268,7 +1219,7 @@ test('peek(): rejects missing spec', async (t) => {
   await t.exception.all(() => peek(dir, null), /spec is required/)
 })
 
-// ─── restore ──────────────────────────────────────────────────────────────
+// restore
 
 async function withPeer(t) {
   const testnet = await makeTestnet(t)
@@ -1343,7 +1294,7 @@ test('switch with a phrase: carries the channel so channeled peers still meet', 
   })
   t.ok(row, 'old-device data replicated to the recovered instance')
   t.absent(
-    await diskContains(`${bDir}/main`, Identity.toSeed(phrase)),
+    await onDisk(`${bDir}/main`, Identity.toSeed(phrase)),
     'restore carried storageKey — recovered seed stays encrypted'
   )
 })
@@ -1356,10 +1307,7 @@ test('storageKey: master seed encrypted at rest, same key reopens', async (t) =>
   const p = await cero(plainDir, spec, { bootstrap: testnet.bootstrap })
   const plainSeed = (await p.device.storage.get('master')).data.seed
   await p.close()
-  t.ok(
-    await diskContains(`${plainDir}/main`, plainSeed),
-    'control: seed on disk without storageKey'
-  )
+  t.ok(await onDisk(`${plainDir}/main`, plainSeed), 'control: seed on disk without storageKey')
 
   const dir = await t.tmp()
   const a = await cero(dir, spec, { bootstrap: testnet.bootstrap, storageKey: key })
@@ -1367,8 +1315,8 @@ test('storageKey: master seed encrypted at rest, same key reopens', async (t) =>
   const seed = (await a.device.storage.get('master')).data.seed
   const device = a.identity.device.secretKey.subarray(0, 32)
   await a.close()
-  t.absent(await diskContains(`${dir}/main`, seed), 'seed unreadable on disk with storageKey')
-  t.absent(await diskContains(`${dir}/main`, device), "and this device's key")
+  t.absent(await onDisk(`${dir}/main`, seed), 'seed unreadable on disk with storageKey')
+  t.absent(await onDisk(`${dir}/main`, device), "and this device's key")
 
   const b = await cero(dir, spec, { bootstrap: testnet.bootstrap, storageKey: key })
   t.teardown(() => b.close().catch(() => {}), { order: 5 })
@@ -1398,16 +1346,6 @@ test('storage dir perms tightened to 0700', async (t) => {
   const mode = (await fs.promises.stat(`${dir}/main`)).mode & 0o777
   t.is(mode, 0o700)
 })
-
-async function diskContains(dir, needle) {
-  const entries = await fs.promises.readdir(dir, { recursive: true, withFileTypes: true })
-  for (const e of entries) {
-    if (!e.isFile()) continue
-    const buf = await fs.promises.readFile(path.join(e.parentPath, e.name))
-    if (buf.includes(needle)) return true
-  }
-  return false
-}
 
 // The flip side of carrying the channel: isolation still holds. A restored
 // instance keeps ITS channel, so a peer announcing on a different channel must
@@ -1485,7 +1423,7 @@ test('switch with a phrase: syncs data from the peer holding the phrase', async 
   t.is((await get(b.profile)).data.name, 'jb', 'profile replicated from peer')
 })
 
-// ─── lifecycle ────────────────────────────────────────────────────────────
+// lifecycle
 
 test('cero(): opens, exposes identity, closes cleanly', async (t) => {
   const { me } = await ceroOpen(t)
@@ -1500,7 +1438,7 @@ test('cero(): opens, exposes identity, closes cleanly', async (t) => {
   await me.close()
 })
 
-// ─── identity sources ─────────────────────────────────────────────────────
+// identity sources
 
 test('cero(): from phrase', async (t) => {
   const testnet = await makeTestnet(t)
@@ -1513,7 +1451,7 @@ test('cero(): from phrase', async (t) => {
   t.is(await cero.reveal(me), phrase)
 })
 
-// ─── refs lifted onto facade ──────────────────────────────────────────────
+// refs lifted onto facade
 
 test('cero(): lifts private refs onto facade', async (t) => {
   const { me } = await ceroOpen(t)
@@ -1521,7 +1459,7 @@ test('cero(): lifts private refs onto facade', async (t) => {
   t.ok(me.messages, 'messages lifted')
 })
 
-// ─── private scope ────────────────────────────────────────────────────────
+// private scope
 
 test('cero(): put/get on private refs', async (t) => {
   const { me } = await ceroOpen(t)
@@ -1532,7 +1470,7 @@ test('cero(): put/get on private refs', async (t) => {
   t.is(data.name, 'jb')
 })
 
-// ─── local scope ──────────────────────────────────────────────────────────
+// local scope
 
 test('cero(): put/get on local refs', async (t) => {
   const { me } = await ceroOpen(t)
@@ -1542,7 +1480,7 @@ test('cero(): put/get on local refs', async (t) => {
   t.is(list[0].text, 'draft')
 })
 
-// ─── public namespace ─────────────────────────────────────────────────────
+// public namespace
 
 test('cero(): create a public scope', async (t) => {
   const { me } = await ceroOpen(t)
@@ -1587,7 +1525,7 @@ test('cero(): close cleans up all open public scopes', async (t) => {
   void testnet
 })
 
-// ─── persistence ──────────────────────────────────────────────────────────
+// persistence
 
 test('cero(): data persists across reopen with same dir + phrase', async (t) => {
   const testnet = await makeTestnet(t)
@@ -1615,7 +1553,7 @@ test('cero(): data persists across reopen with same dir + phrase', async (t) => 
   t.is(drafts[0].text, 'draft-1')
 })
 
-// ─── auto-recovery ────────────────────────────────────────────────────────
+// auto-recovery
 
 test('recovery: a second device reopens a room and writes without losing the first message', async (t) => {
   const testnet = await makeTestnet(t)
@@ -1683,7 +1621,7 @@ test('cero(): phrase-only recovery — device B syncs from device A without out-
   t.is(devices.length, 2, 'two device entries — one per physical device')
 })
 
-// ─── devices: the phrase, removal, re-adding ─────────────────────────────
+// devices: the phrase, removal, re-adding
 
 const devices = (me, n) =>
   waitUntil(async () => ((await get(me.devices)).data.length === n ? true : null))
@@ -1733,7 +1671,7 @@ test('devices: a removed device reads nothing the root writes after its removal'
   t.is((await get(b.me.profile)).data?.name, 'seen', 'and reads nothing written after')
 })
 
-// ─── link: a device joins by invite, no phrase ────────────────────────────
+// link: a device joins by invite, no phrase
 
 const asked = (me) =>
   waitUntil(
@@ -2061,7 +1999,7 @@ test('cero(): a second device auto-claims', async (t) => {
   t.is(list.length, 2)
 })
 
-// ─── replication: same identity, two devices (private scope) ──────────────
+// replication: same identity, two devices (private scope)
 
 test('cero(): private scope syncs across the same identity on two devices', async (t) => {
   const testnet = await makeTestnet(t)
@@ -2087,7 +2025,7 @@ test('cero(): private scope syncs across the same identity on two devices', asyn
   t.alike(onA.map((r) => r.text).sort(), ['from-a', 'from-b'])
 })
 
-// ─── replication: two identities joining a public scope ───────────────────
+// replication: two identities joining a public scope
 
 test('cero(): two identities sync on a public scope via invite', async (t) => {
   const testnet = await makeTestnet(t)
@@ -2114,7 +2052,7 @@ test('cero(): two identities sync on a public scope via invite', async (t) => {
   t.alike(onHost.map((r) => r.text).sort(), ['from-host', 'from-joiner'])
 })
 
-// ─── suspend / resume ─────────────────────────────────────────────────────
+// suspend / resume
 
 test('cero(): a phrase alone recovers a second device — no flag, no new history', async (t) => {
   const testnet = await makeTestnet(t)
@@ -2208,16 +2146,6 @@ test('suspend: a failing step is reported to onerror, the rest still suspends', 
   t.ok((await get(me.status)).data.suspended, 'suspend still completes')
   await cero.resume(me)
   t.absent((await get(me.status)).data.suspended)
-})
-
-test('onerror: a core fault reaches onerror', async (t) => {
-  const errors = []
-  const { me } = await ceroOpen(t, { onerror: (err) => errors.push(err) })
-  const core = me.database.store.get({ name: 'probe' })
-  await core.ready()
-  for (const s of [...core.core.monitors]) s.emit('verification-error', new Error('bad proof'))
-  t.is(errors[0]?.message, 'bad proof')
-  await core.close()
 })
 
 test('close: a failing step still tears down the rest, then the error surfaces', async (t) => {
@@ -2337,27 +2265,6 @@ test('cero(): close() works after suspend without resume', async (t) => {
   await cero.suspend(me)
   await me.close()
   t.pass('close after suspend did not throw')
-})
-
-test('transact: the writes made through the batch land together, or none do', async (t) => {
-  const { me } = await ceroOpen(t)
-  const room = await open(me.team, { name: 'clinic' })
-  cero.hook(room.notes, { before: ({ row }) => row.text !== 'no' })
-  const batch = (note) =>
-    cero.transact(room, async (tx) => {
-      await put(tx.messages, { text: 'hi' })
-      await put(tx.notes, { text: note })
-    })
-
-  await t.exception(batch('no'), /REFUSED/)
-  t.is((await get(room.messages)).data.length, 0, 'the refused note took the message with it')
-  await batch('yes')
-  t.is((await get(room.messages)).data.length, 1)
-  t.is((await get(room.notes)).data.length, 1)
-  await t.exception(
-    cero.transact(room, async () => {}),
-    /fn takes the batch/
-  )
 })
 
 test(

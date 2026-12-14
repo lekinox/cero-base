@@ -7,9 +7,8 @@ import process from 'process'
 import { cero } from '../../src/index.js'
 import { put, open, close, watch } from '../../src/operators/index.js'
 import { bundled, pulse } from '../../src/extensions/index.js'
-import { spec } from '../ported/fixtures/spec/index.js'
-import { spec as pulsing } from '../ported/fixtures/spec/pulse/index.js'
-import { makeTestnet, makePulse, waitUntil } from '../ported/helpers/index.js'
+import { spec as pulsing } from '../fixtures/pulse-spec/index.js'
+import { makeTestnet, makePulse, spec, waitUntil } from '../utils.js'
 
 const SCENARIOS = {
   // a few rooms written by apps that just started: no burst brings the device's other rooms on the network
