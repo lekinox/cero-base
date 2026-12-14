@@ -14,17 +14,16 @@ export declare const seatChain: (device: any) => any[];
  * @param {string} [message]
  */
 export declare function must(allowed: unknown, rule: string, message?: string): void;
-export declare const writerIdOf: (ctx: any) => any;
-export declare function registerMembership(db: any, { add, load, save, pick, hooked, bump, versionOf }: {
+export declare const writerId: (ctx: any) => any;
+export declare function register(db: any, { add, load, save, pick, hooked, bump, version }: {
     add: any;
     bump: any;
     hooked: any;
     load: any;
     pick: any;
     save: any;
-    versionOf: any;
+    version: any;
 }): {
     author: (ctx: any) => Promise<any>;
-    roleOf: (ctx: any) => Promise<any>;
     stands: (view: any, [identity, ...keys]: [any, ...any[]], telling: any) => Promise<boolean>;
 };

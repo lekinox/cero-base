@@ -28,7 +28,7 @@ import { buildRefs, prepareRow, resolveRef } from '../lib/refs.js'
 import * as queries from '../lib/query.js'
 import { admission, can, checkFields, inTurn } from '../lib/utils.js'
 import { wrap } from './envelope.js'
-import { diffRows, readRows, watchRows } from './rows.js'
+import * as rows from './rows.js'
 import { Keyring } from './encryption.js'
 import { CeroError } from '../lib/errors.js'
 import { Identity } from '../identity/index.js'
@@ -495,8 +495,8 @@ export class Database extends ReadyResource {
    */
   async getRemovedKeys() {
     this.guard()
-    const rows = await this.view.find(`@${this.ns}/${REMOVALS}`, {}).toArray()
-    return rows.filter((row) => !row.id.includes(':')).map((row) => hid.decode(row.id))
+    const removed = await this.view.find(`@${this.ns}/${REMOVALS}`, {}).toArray()
+    return removed.filter((row) => !row.id.includes(':')).map((row) => hid.decode(row.id))
   }
 
   /**
@@ -514,7 +514,7 @@ export class Database extends ReadyResource {
 
   /** @private */
   _read(view, name, query, lists) {
-    return readRows(view, this.ref(name), query, lists)
+    return rows.get(view, this.ref(name), query, lists)
   }
 
   /**
@@ -527,7 +527,7 @@ export class Database extends ReadyResource {
    */
   watch(name, query) {
     this.guard()
-    return watchRows(this, this.ref(name), queries.clone(query), this._lists)
+    return rows.watch(this, this.ref(name), queries.clone(query), this._lists)
   }
 
   /**
@@ -553,7 +553,7 @@ export class Database extends ReadyResource {
         const reset =
           at === null || at.view !== view || head === null || !b4a.equals(at.head.key, head.key)
         try {
-          const changes = await diffRows(snapshot, col, reset ? null : at.head, matches, false)
+          const changes = await rows.diff(snapshot, col, reset ? null : at.head, matches, false)
           at = head && { head, view }
           return reset || changes.length ? { changes: queries.clone(changes), reset } : null
         } finally {
@@ -583,8 +583,8 @@ export class Database extends ReadyResource {
     const head = this.view.engine.head()
     try {
       const from = tryDecode(point, await local.getUserData(pointKey))
-      const told = from ? await diffRows(snapshot, col, from, null, true) : null
-      const changes = told ?? (await diffRows(snapshot, col, null, null, false))
+      const told = from ? await rows.diff(snapshot, col, from, null, true) : null
+      const changes = told ?? (await rows.diff(snapshot, col, null, null, false))
       if (changes.length) await local.setUserData(pointKey, null)
       return {
         changes: queries.clone(changes),
@@ -710,11 +710,11 @@ export class Database extends ReadyResource {
     this.guard()
     if (!epochs.length) return
     epochs = queries.clone(epochs)
-    const rows = new Map((await this.rotation._epochs()).map((row) => [row.stamp, row]))
+    const known = new Map((await this.rotation._epochs()).map((row) => [row.stamp, row]))
     let added = false
     for (const entry of epochs) {
       if (entry.entropy?.byteLength !== 32) continue
-      const row = rows.get(entry.stamp)
+      const row = known.get(entry.stamp)
       if (!row) this.rotation.keep(entry, from)
       if (!row?.commit || this.rotation.getSecret(row)) continue
       if (!b4a.equals(crypto.hash(entry.entropy), row.commit)) continue
