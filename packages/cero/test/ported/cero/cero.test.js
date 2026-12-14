@@ -465,15 +465,16 @@ test('invites: cero.invite resolves once the row that reopens the handle at boot
   const testnet = await makeTestnet(t)
   const owner = await ceroOpen(t, { testnet })
   const room = await open(owner.me.team, { name: 'clinic' })
-  // a loaded runner: the local store answers its reads late, so a close right after the invite
-  // would slice between the row's read and its write
   const store = owner.me.device.storage
-  const read = store._read.bind(store)
-  store._read = async (ref, id) => {
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    return read(ref, id)
+  const save = store.put.bind(store)
+  let saved = false
+  store.put = async (name, row) => {
+    const result = await save(name, row)
+    if (name === 'serving' && row.id === room.id) saved = true
+    return result
   }
   await cero.invite(room)
+  t.ok(saved, 'the serving row committed before invite resolved')
   await owner.me.close()
 
   const back = await reopen(t, owner.dir, testnet)

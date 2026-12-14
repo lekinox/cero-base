@@ -1,12 +1,3 @@
-/**
- * @cero-base/core — primitives for building p2p applications. This barrel
- * re-exports the canonical surface: identity, storage, network, database,
- * blobs, rpc, pairing, the schema DSL, the error class, and shared utils.
- *
- * Tree-shake-friendly: subpath imports (`@cero-base/core/identity`, etc.)
- * are also available for consumers that need a smaller graph.
- */
-
 export * from './identity/index.js'
 export { Storage } from './storage/index.js'
 /**

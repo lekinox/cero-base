@@ -172,6 +172,34 @@ test('subscribe coalesces changes during a read and ignores updates after close'
   t.is(reads, 2)
 })
 
+test('a paused subscription coalesces writes without queuing every snapshot', async (t) => {
+  let notify
+  let value = 1
+  let reads = 0
+  const stream = subscribe({
+    get() {
+      reads++
+      return { value }
+    },
+    watch(fn) {
+      notify = fn
+    }
+  })
+  t.teardown(() => stream.destroy())
+  await new Promise((resolve) => setImmediate(resolve))
+  while (value < 50) {
+    value++
+    await notify()
+  }
+  t.is(reads, 1)
+  const seen = []
+  for await (const row of stream) {
+    seen.push(row.value)
+    if (row.value === 50) break
+  }
+  t.alike(seen, [1, 50])
+})
+
 test('tracked writes stay pending independently and release their place even on failure', async (t) => {
   const pending = new Set()
   const first = Promise.withResolvers()

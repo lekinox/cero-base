@@ -6,7 +6,8 @@ import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
 import { struct } from '../lib/encoding.js'
-import { hasKey } from '../lib/keys.js'
+import { copyKey } from '../lib/secret.js'
+import { checkEpoch, hasKey } from '../lib/keys.js'
 import { Identity } from '../identity/index.js'
 
 const { AutobeeEncryption } = autobeeEncryption
@@ -41,9 +42,19 @@ const baseDecrypt = AutobeeEncryption.prototype.decrypt
 AutobeeEncryption.prototype.getKeys = async function (id, ctx) {
   if (id && !this.auto?.getEntropy) return baseGetKeys.call(this, id, ctx)
   const entropy = id ? await this.auto.getEntropy(id, ctx) : null
-  const made = { entropy, key: this.auto?.key, encryptionKey: this.auto?.encryptionKey }
-  const kept = keptKeys(this, id, ctx)
-  if (kept && sameSource(kept, made, ctx)) return kept.keys
+  const { key, encryptionKey } = this.auto || {}
+  const byCore = derived.get(this)
+  const byEpoch = byCore?.get(ctx?.key)
+  const kept = byEpoch?.get(id)
+  if (
+    kept &&
+    kept.entropy === entropy &&
+    kept.key === key &&
+    kept.encryptionKey === encryptionKey &&
+    kept.manifest === ctx.manifest
+  ) {
+    return kept.keys
+  }
 
   let keys = null
   if (id) {
@@ -52,42 +63,14 @@ AutobeeEncryption.prototype.getKeys = async function (id, ctx) {
   } else {
     keys = await baseGetKeys.call(this, id, ctx)
   }
-  if (keys && ctx?.key) keepKeys(this, id, ctx, { ...made, manifest: ctx.manifest, keys })
+  if (keys && ctx?.key) {
+    const cores = byCore ?? new WeakMap()
+    const epochs = byEpoch ?? new Map()
+    if (!byCore) derived.set(this, cores)
+    if (!byEpoch) cores.set(ctx.key, epochs)
+    epochs.set(id, { entropy, key, encryptionKey, manifest: ctx.manifest, keys })
+  }
   return keys
-}
-
-/**
- * @param {object} encryption
- * @param {number} id  The epoch's key id, 0 for the first key.
- * @param {{ key?: Uint8Array } | undefined} ctx
- * @returns {{ entropy: Uint8Array | null, key: Uint8Array, encryptionKey: Uint8Array, manifest: unknown, keys: object } | null}
- */
-function keptKeys(encryption, id, ctx) {
-  if (!ctx?.key) return null
-  return derived.get(encryption)?.get(ctx.key)?.get(id) ?? null
-}
-
-function sameSource(kept, made, ctx) {
-  return (
-    kept.entropy === made.entropy &&
-    kept.key === made.key &&
-    kept.encryptionKey === made.encryptionKey &&
-    kept.manifest === ctx.manifest
-  )
-}
-
-function keepKeys(encryption, id, ctx, entry) {
-  let byCore = derived.get(encryption)
-  if (!byCore) {
-    byCore = new WeakMap()
-    derived.set(encryption, byCore)
-  }
-  let byEpoch = byCore.get(ctx.key)
-  if (!byEpoch) {
-    byEpoch = new Map()
-    byCore.set(ctx.key, byEpoch)
-  }
-  byEpoch.set(id, entry)
 }
 
 AutobeeEncryption.prototype.encrypt = function (index, block, fork, ctx) {
@@ -208,13 +191,8 @@ export class Keyring {
    * @param {number} [seq]  Apply-order sequence.
    */
   add(stamp, entropy, seq = 0) {
-    if (!Number.isInteger(stamp) || stamp <= 0 || stamp > 0xffffffff) {
-      throw CeroError.INVALID(`epoch stamp: ${stamp}`)
-    }
-    if (!b4a.isBuffer(entropy) || entropy.byteLength !== 32) {
-      throw CeroError.INVALID('epoch entropy must be 32 bytes')
-    }
-    this.entropies.set(stamp, entropy)
+    checkEpoch(stamp, entropy)
+    this.entropies.set(stamp, copyKey(entropy))
     this.commits.set(stamp, crypto.hash(entropy))
     if (seq) this.seqs.set(stamp, seq)
     this._all = null

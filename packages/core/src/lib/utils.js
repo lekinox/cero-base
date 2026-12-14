@@ -1,9 +1,8 @@
 import b4a from 'b4a'
-import { Readable } from 'streamx'
 
 import { ROLE_PERMS, RANK, WRITE, INVITE, ASSIGN, REMOVE } from './constants.js'
 import { CeroError } from './errors.js'
-import { coalesced } from './wait.js'
+import { follow } from './wait.js'
 
 export { inTurn, keyedTurn } from './wait.js'
 
@@ -75,30 +74,15 @@ export function isOptions(value) {
  * @returns {import('streamx').Readable<T>}
  */
 export function subscribe({ get, watch }) {
-  let stop = null
   let last
-  const stream = new Readable({
-    destroy(cb) {
-      Promise.resolve(stop?.()).then(() => cb(null), cb)
-    }
-  })
-
-  const push = coalesced(async () => {
-    if (stream.destroying) return
-    try {
-      const data = await get()
-      if (stream.destroying) return
-      const snap = JSON.stringify(data)
-      if (snap === last) return
-      last = snap
-      stream.push(data)
-    } catch (err) {
-      stream.destroy(err)
-    }
-  })
-  stop = watch(push)
-  push()
-  return stream
+  const snapshot = async () => {
+    const data = await get()
+    const current = JSON.stringify(data)
+    if (current === last) return null
+    last = current
+    return data
+  }
+  return follow(watch, snapshot, { eager: true })
 }
 
 /**

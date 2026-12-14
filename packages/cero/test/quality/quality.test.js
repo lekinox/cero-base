@@ -152,4 +152,17 @@ test('light: the entries a UI bundle pulls in import nothing native', (t) => {
     const heavy = reached(entry).filter((name) => !LIGHT.includes(name))
     t.alike([...new Set(heavy)], [], entry)
   }
+  const allowed = new Set([
+    ...LIGHT,
+    'events',
+    'framed-stream',
+    'hyperschema/runtime',
+    'protomux',
+    'safety-catch'
+  ])
+  for (const entry of ['call/index', 'rpc/index', 'lib/utils', 'lib/errors', 'lib/schema']) {
+    const file = path.join('..', '..', 'core', 'src', entry + '.js')
+    const heavy = reached(file).filter((name) => !allowed.has(name))
+    t.alike([...new Set(heavy)], [], entry)
+  }
 })

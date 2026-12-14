@@ -129,6 +129,52 @@ const applied = (db, op, name) =>
 
 // ─── construction ──────────────────────────────────────────────────────────
 
+test('key delivery: no requests releases old posts without reading the keyring', async (t) => {
+  const db = {
+    _writerId: 'me',
+    keyring: {
+      all() {
+        throw new Error('no keys needed')
+      }
+    }
+  }
+  const pairing = new Pairing({ db, mailbox: {} })
+  const closed = []
+  pairing._keys.set('old', {
+    invite: 'old',
+    async close() {
+      closed.push('post')
+    }
+  })
+  pairing._inbox = {
+    async close() {
+      closed.push('inbox')
+    }
+  }
+  await pairing._deliver([])
+  await pairing._deliver([])
+  t.alike(closed, ['post', 'inbox'])
+  t.is(pairing._keys.size, 0)
+  t.is(pairing._inbox, null)
+})
+
+test('key delivery cannot open a new inbox after close during a membership read', async (t) => {
+  const read = Promise.withResolvers()
+  const db = {
+    _writerId: 'me',
+    behind: null,
+    keyring: { all: () => [{ stamp: 1 }] },
+    get: () => read.promise,
+    off() {}
+  }
+  const pairing = new Pairing({ db, mailbox: {} })
+  const pending = pairing._deliver([{ id: 'me' }, { id: 'other' }])
+  await pairing.close()
+  read.resolve({ data: null })
+  await pending
+  t.is(pairing._inbox, null)
+})
+
 test('constructor: a mailbox and a database are required', async (t) => {
   t.exception.all(() => new Pairing(), /mailbox/)
   const testnet = await makeTestnet(t)

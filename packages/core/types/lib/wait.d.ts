@@ -1,3 +1,5 @@
+import { Readable } from 'streamx';
+export declare function destroy(resource: any): void;
 /**
  * Keep an operation visible to close() until it settles.
  * @template T
@@ -67,3 +69,14 @@ export declare function awaitEvent<T>(emitter: import('events').EventEmitter, ev
     onTimeout?: () => T;
     coalesce?: boolean;
 }): Promise<T>;
+/**
+ * Coalesce changes while reading or waiting for the consumer. A null result skips an update.
+ * @template T
+ * @param {(mark: () => void) => (() => void) | void} listen
+ * @param {() => Promise<T | null>} step
+ * @param {{ eager?: boolean }} [opts]
+ * @returns {Readable<T>}
+ */
+export declare function follow<T>(listen: (mark: () => void) => (() => void) | void, step: () => Promise<T | null>, { eager }?: {
+    eager?: boolean;
+}): Readable<T>;

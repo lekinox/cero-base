@@ -4,9 +4,8 @@ import crypto from 'hypercore-crypto'
 import b4a from 'b4a'
 import Hypercore from 'hypercore'
 
-import { Inbox, aged, erase } from './inbox.js'
+import { Inbox, aged, eraseMail } from './inbox.js'
 import { keyPair } from './keys.js'
-import { track } from '../lib/wait.js'
 import { Post } from './post.js'
 import { CeroError } from '../lib/errors.js'
 
@@ -121,19 +120,12 @@ export class Mailbox extends ReadyResource {
    * @returns {{ close: () => Promise<void> }}
    */
   receive(secret, onMessage, { keep = true, timeout } = {}) {
-    const address = keyPair(secret).publicKey
-    const atAddress = (resource) =>
-      resource instanceof Inbox && b4a.equals(resource.address, address)
-    const after = []
-    for (const resource of this._resources) {
-      if (resource.closing && atAddress(resource)) after.push(resource.closing)
-    }
-    const siblings = () => {
-      const found = []
-      for (const resource of this._resources) {
-        if (resource !== inbox && atAddress(resource)) found.push(resource)
+    const resources = this._resources
+    function* siblings() {
+      for (const other of resources) {
+        if (other === inbox || !(other instanceof Inbox)) continue
+        if (b4a.equals(other.address, inbox.address)) yield other
       }
-      return found
     }
     const inbox = new Inbox({
       network: this.network,
@@ -143,7 +135,6 @@ export class Mailbox extends ReadyResource {
       onerror: this.onerror,
       keep,
       timeout,
-      after,
       siblings
     })
     this._track(inbox)
@@ -166,17 +157,18 @@ export class Mailbox extends ReadyResource {
    */
   async send(address, message, { mirrors = this.network.mirrors, keep = true } = {}) {
     if (this.closing) throw CeroError.CLOSED('Mailbox')
-    if (!this.opened) await this.ready()
     const mail = {
       id: b4a.toHex(crypto.randomBytes(16)),
       name: b4a.toHex(crypto.randomBytes(32)),
-      address,
+      address: b4a.from(address),
       message: crypto.encrypt(message, address),
-      mirrors,
+      mirrors: mirrors.map((key) => b4a.from(key)),
       keep,
       sealed: true,
       createdAt: Date.now()
     }
+    if (!this.opened) await this.ready()
+    if (this.closing) throw CeroError.CLOSED('Mailbox')
     try {
       await this.outbox.put(mail)
     } catch (err) {
@@ -195,31 +187,23 @@ export class Mailbox extends ReadyResource {
       .wait()
       .then(() => this.outbox.del(id))
       .finally(() => post.close())
-      .then(() => keep || this._erase(post.key).catch(this.onerror))
+      .then(() => keep || eraseMail(this, post.key).catch(this.onerror))
       .catch(safetyCatch)
   }
 
   /** @private */
   async _drop({ id, name }) {
     try {
-      if (await this._erase(await sentKey(this.network.store, name))) await this.outbox.del(id)
+      if (await eraseMail(this, await sentKey(this.network.store, name))) await this.outbox.del(id)
     } catch (err) {
       this.onerror(err)
     }
   }
 
   /** @private */
-  _erase(key) {
-    return track(
-      this._erasing,
-      erase(this.network.store, key, () => !this.closing)
-    )
-  }
-
-  /** @private */
   async _owed({ id, address, handled }) {
     try {
-      if (await this._erase(b4a.from(id, 'hex'))) {
+      if (await eraseMail(this, b4a.from(id, 'hex'))) {
         await this.inbox.put({ id, address, message: EMPTY, handled })
       }
     } catch (err) {

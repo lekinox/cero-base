@@ -1,10 +1,11 @@
 import ReadyResource from 'ready-resource'
 import Protomux from 'protomux'
 import b4a from 'b4a'
+import hid from 'hypercore-id-encoding'
 import safetyCatch from 'safety-catch'
 
+import { clone } from '../lib/query.js'
 import { CeroError } from '../lib/errors.js'
-import { toKey } from '../lib/keys.js'
 import { getEncoding } from '../lib/spec/index.js'
 
 const KEEP_ALIVE = 1000
@@ -26,7 +27,8 @@ const UNPUNCHABLE = new Set([
 
 const hello = getEncoding('@cero/call-hello')
 
-export { toKey }
+/** @type {(key: string | Uint8Array) => Uint8Array} */
+export const toKey = hid.decode
 
 /** @type {(key: string | Uint8Array) => string} */
 export function toId(key) {
@@ -73,7 +75,7 @@ export class Peers extends ReadyResource {
     if (!keyPair) throw CeroError.REQUIRED('keyPair')
     /** @type {import('hyperdht')} */
     this.dht = dht
-    this.keyPair = keyPair
+    this.keyPair = clone(keyPair)
     /** @private */
     this._selfId = b4a.toString(keyPair.publicKey, 'hex')
     /** @type {Uint8Array[] | null} */
@@ -146,7 +148,6 @@ export class Peers extends ReadyResource {
     } catch (err) {
       this._started = false
       this.dht.off('network-update', this._onupdate)
-      this._clearTimers()
       await this._drop()
       throw err
     }
@@ -156,7 +157,6 @@ export class Peers extends ReadyResource {
   async _close() {
     this.dht.off('network-update', this._onupdate)
     this.keys.clear()
-    this._clearTimers()
     await this._drop()
     await this._server.close()
   }
@@ -178,7 +178,7 @@ export class Peers extends ReadyResource {
     if (!peer) {
       peer = {
         id,
-        key: remote,
+        key: b4a.from(remote),
         lower: b4a.compare(this.keyPair.publicKey, remote) < 0,
         attempts: 0,
         forced: false,
@@ -217,11 +217,12 @@ export class Peers extends ReadyResource {
    * @returns {void}
    */
   set(keys) {
+    if (this.closing) throw CeroError.CLOSED('Peers')
     const ids = new Set(keys.map(toId))
     for (const id of this.keys) {
       if (!ids.has(id)) this.remove(id)
     }
-    for (const key of keys) this.add(key)
+    for (const id of ids) if (!this.keys.has(id)) this.add(id)
   }
 
   /**
@@ -231,7 +232,6 @@ export class Peers extends ReadyResource {
    */
   async suspend() {
     this.suspended = true
-    this._clearTimers()
     await Promise.all([this._drop(), this._server.suspend()])
   }
 
@@ -248,14 +248,6 @@ export class Peers extends ReadyResource {
       peer.attempts = 0
       peer.down = now
       this._dial(peer)
-    }
-  }
-
-  /** @private */
-  _clearTimers() {
-    for (const peer of this._peers.values()) {
-      clearTimeout(peer.timer)
-      peer.timer = null
     }
   }
 
@@ -397,6 +389,8 @@ export class Peers extends ReadyResource {
   _drop() {
     const closing = []
     for (const peer of this._peers.values()) {
+      clearTimeout(peer.timer)
+      peer.timer = null
       for (const { stream } of peer.conns) {
         closing.push(new Promise((resolve) => stream.once('close', resolve)))
         stream.destroy()

@@ -892,6 +892,7 @@ test('two rotations while a device was off: it hears the last time on its key, t
   const again = await device(t, testnet, service, { dir: b.dir, maxIdleOpen: 16 })
   await until(() => following(service, fresh) === 2)
   t.ok(again.loads.includes(ctx.id), 'woken on the key it held, it learned both and moved')
+  await again.following._tracks.get(ctx.id).saved
   t.is((await row(again, ctx)).epoch, 2)
 })
 

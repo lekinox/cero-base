@@ -5,7 +5,8 @@ import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
 import { STATUS } from '../../src/lib/constants.js'
 import { clone } from '../../src/lib/query.js'
-import { follow, liveList } from '../../src/database/rows.js'
+import { follow } from '../../src/lib/wait.js'
+import { liveList, plan } from '../../src/database/rows.js'
 import { collect, makeStore, once, waitFor } from '../helpers/index.js'
 import { spec } from '../fixtures/spec/index.js'
 
@@ -32,6 +33,22 @@ function reads(t, view, path = '@cero/records') {
   t.teardown(() => (view.find = find))
   return paths
 }
+
+test('get: point filters and empty pages skip copying bytes the caller will never see', async (t) => {
+  const { db } = await bootstrapped(t)
+  const view = {
+    get: async () => ({
+      id: 'a',
+      text: 'kept',
+      get attachment() {
+        throw new Error('unused attachment copied')
+      }
+    })
+  }
+  const query = { id: 'a', text: 'other' }
+  t.alike(await db._read(view, 'messages', query), { data: [], total: 0, size: 0 })
+  t.alike(await db._read(view, 'messages', { id: 'a', limit: 0 }), { data: [], total: 1, size: 0 })
+})
 
 test('get and watch: an id in a filter reads one key and still returns a filtered list', async (t) => {
   const { db } = await bootstrapped(t)
@@ -128,9 +145,9 @@ test('get: a filtered range reads only the interval, then orders and counts its 
   t.is(result.total, 2)
   t.is(result.data[0].id, 'd', 'insertion order survives the bounded read')
   t.is((await db.get('records', { ...query, reverse: true })).data[0].id, 'c')
-  t.alike(db._plan('records', query).range, { gt: { id: 'a' }, lte: { id: 'd' } })
+  t.alike(plan(db.ref('records'), query).range, { gt: { id: 'a' }, lte: { id: 'd' } })
   const equality = { gte: 'b', lt: 'e', text: 'Café', limit: 1 }
-  t.alike(db._plan('records', equality).range, { gte: { id: 'b' }, lt: { id: 'e' } })
+  t.alike(plan(db.ref('records'), equality).range, { gte: { id: 'b' }, lt: { id: 'e' } })
   t.is((await db.get('records', equality)).total, 2)
 })
 
@@ -612,7 +629,7 @@ test('watch: a list goes on from a view built again, and does not say the same r
   stream.on('data', ({ data }) => seen.push(data.length))
   await waitFor(() => seen.length === 1 || null)
 
-  await db._rebuild()
+  await db._replica._rebuild()
   await db.put('records', { text: 'after' })
   await waitFor(() => seen.at(-1) === 4 || null)
   t.alike(seen, [3, 4])

@@ -11,7 +11,7 @@ import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
 import { toKey } from '../lib/keys.js'
-import { capped, inTurn } from '../lib/wait.js'
+import { capped, destroy, inTurn } from '../lib/wait.js'
 import { guard } from './purge.js'
 
 const SILENT_TIMEOUT = 3000
@@ -28,14 +28,6 @@ function stamp() {
 /** @type {(topic: Uint8Array, channel: string | null) => Uint8Array} */
 export function channelTopic(topic, channel) {
   return channel ? hash([topic, b4a.from(channel)]) : topic
-}
-
-function destroy(resource) {
-  try {
-    resource.destroy()
-  } catch (err) {
-    safetyCatch(err)
-  }
 }
 
 /**
@@ -490,7 +482,7 @@ export class Network extends ReadyResource {
     let entry = this._sessions.get(id)
     if (!entry) {
       const store = this.store.session()
-      const session = this._replicator.join(store, key, { deferSwarming: false })
+      const session = this._replicator.join(store, b4a.from(key), { deferSwarming: false })
       entry = {
         id,
         session,

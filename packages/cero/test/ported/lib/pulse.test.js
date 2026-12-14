@@ -569,8 +569,8 @@ test('a rotation after a removal moves the room to a key the removed member cann
   t.ok((await row(a, room)).since < bump, 'never by the removed one')
 })
 
-test('two rotations while a device was off: it hears the last time on its key, then follows the newest', async (t) => {
-  const { testnet, service, a, b, room } = await scene(t)
+test('two rotations while a device was off: closing after resubscription saves the newest epoch', async (t) => {
+  const { testnet, service, b, room } = await scene(t)
   const old = signer(room)
   await b.me.close()
   await cero.rotate(room)
@@ -586,7 +586,9 @@ test('two rotations while a device was off: it hears the last time on its key, t
   const again = await device(t, testnet, service, { dir: b.dir, maxIdleOpen: 16 })
   await waitUntil(() => following(service, fresh) === 2, 30000)
   t.ok(again.loads.includes(room.id), 'woken on the key it held, it learned both and moved')
-  t.is((await row(again, room)).epoch, 2)
+  await again.me.close()
+  const offline = await device(t, testnet, service, { dir: b.dir, extensions: [] })
+  t.is((await row(offline, room)).epoch, 2, 'saved before close, without Pulse running on reopen')
 })
 
 test('a write told on an old key is told again on the newest', async (t) => {

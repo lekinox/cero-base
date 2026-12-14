@@ -2,18 +2,18 @@
 
 [Docs](README.md) · Previous: [Errors](errors.md)
 
-Core (`@cero-base/core`) is the eight primitives Cero is built from, each a small wrapper over a [Pear](https://pears.com) module: reach for one to build a tool without the SDK.
+Core (`@cero-base/core`) provides the ten primitives Cero uses to build on [Pear](https://pears.com). Import one directly when you need a standalone tool, a protocol test or a relay.
 
 ```js
 import { Identity, Network, Database, Mailbox, Pairing, Storage, Blobs } from '@cero-base/core'
 import { RPCServer, RPCClient } from '@cero-base/core/rpc'
 ```
 
-Stay on Cero for an app. Drop to Core for a tool that speaks the same protocol without schemas and handles, a test of one primitive, or a mirror or relay that needs the network alone. Each has its subpath too: `@cero-base/core/identity`, `/network`, `/database`, `/mailbox`, `/pairing`, `/invite`, `/storage`, `/blobs`, `/rpc`.
+For apps, start with Cero. Core also exposes individual modules under `@cero-base/core`, including `/identity`, `/network`, `/database`, `/mailbox`, `/pairing`, `/invite`, `/storage`, `/blobs`, `/rpc`, `/call` and `/push`.
 
 ## One shape
 
-Every primitive is built the same way: `new` with one options object, `ready()` to open it, `close()` when you are done with it.
+Construct a resource with one options object. Call `ready()` to open it and `close()` when you are done. Push verification uses standalone functions.
 
 ```js
 const network = new Network({ store })
@@ -110,7 +110,11 @@ Two peers that join a topic at once meet right away. A connection whose peer nev
 
 ## Database
 
-A multi-writer database: permissions checked at apply time, hooks, writer admission and key rotation. It takes a Corestore, an identity, a network and a built spec.
+A multi-writer database checks permissions, runs hooks and manages membership as it applies each batch.
+Pass a Corestore, an identity and a built spec. Add a network for replication.
+
+`Database` opens its own private `Replica` to manage Autobee, including the writer, trusted views and replay.
+`Network` owns the Hyperjoin `Replicator` that connects peers. Apps can share one network across databases.
 
 ```js
 import HypercoreStorage from 'hypercore-storage'
@@ -164,11 +168,11 @@ const { data } = await db.get('messages', { limit: 10, reverse: true })
 | `set(name, row, { upsert })`                         | `{ data }`, or `null` when `{ upsert: false }` finds no row. Merges, keeping `createdAt`.                                                                                                                                                                                                                                                                                      |
 | `get(name, idOrQuery)`                               | `{ data }`, or `{ data, total, size }` for a query, as Cero's `get`.                                                                                                                                                                                                                                                                                                           |
 | `del(name, id)`                                      | Delete by id, or clear a single.                                                                                                                                                                                                                                                                                                                                               |
-| `watch(name, query)`                                 | A stream of `get` results, one per change.                                                                                                                                                                                                                                                                                                                                     |
+| `watch(name, query)`                                 | A stream of current `get` results. A slow reader may receive one snapshot for several changes.                                                                                                                                                                                                                                                                                 |
 | `changes(name, query)`                               | A stream of `{ changes, reset }`, the `{ prev, next }` rows since the last item.                                                                                                                                                                                                                                                                                               |
 | `since(name, mark)`                                  | `{ changes, reset, settle }`: rows changed since `settle()` last ran under `mark`, restarts included; all rows on `reset`. One caller.                                                                                                                                                                                                                                         |
 | `call(name, data)`                                   | Run an action. `INVALID` when no `after` hook is registered for it.                                                                                                                                                                                                                                                                                                            |
-| `tx(fn)`                                             | Writes `fn` makes through its argument land as one append. `fn` must take it. Atomic, not isolated: other writes can land while `fn` runs.                                                                                                                                                                                                                                     |
+| `tx(fn)`                                             | Writes through the provided transaction handle land in one atomic append. Other writes can land while the callback runs.                                                                                                                                                                                                                                                       |
 | `before(op, fn)`, `after(op, fn)`                    | Hooks on `'put'`, `'set'`, `'del'` or an action's name, for every ref, builtins included: check `ctx.name`. Each returns its remover.                                                                                                                                                                                                                                          |
 | `rotate()`                                           | `{ epoch }`: a new key sealed to every device. `INVALID` inside `tx`.                                                                                                                                                                                                                                                                                                          |
 | `bootstrap({ name, isMobile, recovering, timeout })` | Set this device up: the first writer and owner, or with `recovering: true` another device of an identity already in it.                                                                                                                                                                                                                                                        |
@@ -198,6 +202,28 @@ Who writes:
 - Only the genesis batch names a member directly. Everyone after comes in through a join, and a device seats only itself: an add-writer for another core is ignored.
 
 Keys: `db.rotate()` opens a new key sealed to every device row, and rotations on one device run one after another. A removal by a device that may remove carries its rotation: it resolves with the new key in place, sealed to the devices that stay, and the device's other writes wait until both are in the log. Such a device also rotates the key by itself when the devices change any other way, a database's first removal included. A device joining later reads the epochs it is handed, `epochs`, never the envelopes sealed to others. See [How it works](how-it-works.md).
+
+### Confirming delivery
+
+`await db.waitHeld()` waits for a peer or mirror to store this writer's blocks.
+The peer may still be applying them. For example, a leaving device can close a room while
+the host's view still lists the member. Watch the host's members to observe the change.
+
+`await db.waitHeld({ applied: true, timeout: 30000 })` waits for a write from another
+seated device that includes those blocks in its history. It returns `false` on timeout.
+
+### Editing a row twice
+
+Inside `db.tx`, partial edits through the same handle build on earlier writes in call order.
+Given a message with `text`, `status` and an attachment, the second edit keeps the new text and the existing attachment.
+A rejected callback discards the batch. Reads through `db.get` see committed rows.
+
+```js
+await db.tx(async (tx) => {
+  await tx.set('messages', { id, text: 'Edited' })
+  await tx.set('messages', { id, status: 1 })
+})
+```
 
 ## Mailbox
 
@@ -401,7 +427,8 @@ Both devices dial, and of two connections opening at once both keep the newer; a
 
 ## Storage
 
-Local tables on a Hyperbee or RocksDB, with the same operators as a `Database`, for device-only data.
+Storage keeps device-only tables on Hyperbee or RocksDB. Each queued write uses a separate local transaction.
+If a flush fails, the next write starts from committed data. The failed change stays out of later writes.
 
 ```js
 import { Storage } from '@cero-base/core'
@@ -472,7 +499,12 @@ await client.ready()
 await client.rpc.ping('hi') // 'pong:hi'
 ```
 
-Both take `(ipc, spec)`: `spec.rpc` is the hrpc class, `spec.schema` its hyperschema (`REQUIRED`). `.rpc` is the hrpc instance, whose commands are the ones your build declares. `bindCodec(spec)` adds `spec.codec`, the row encoders Cero's own channel uses. Cero's `serve(ipc, spec)` and its client's `cero(ipc, spec)` are this with Cero's handlers on one end and its operators on the other.
+Both constructors take `{ ipc, spec }`. Set `spec.rpc` to the generated hrpc class and `spec.schema` to its hyperschema.
+The constructor calls `bindCodec(spec)` when the codec is missing, before it attaches the stream.
+The commands declared by the build are available on `.rpc`. Decoded rows own their bytes, so callers can reuse the IPC buffer.
+
+For Cero apps, import `serve` from `./spec/worker.js` and `cero` from `./spec/client.js`.
+Call `serve(ipc, { storage })` in the worker and `cero(ipc, opts)` in the UI.
 
 ## How Cero puts them together
 

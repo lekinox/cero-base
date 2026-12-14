@@ -23,13 +23,13 @@ import { aged } from '../mailbox/inbox.js'
 import { Identity } from '../identity/index.js'
 import { wraps, opened } from '../database/encryption.js'
 import { wrap } from '../database/envelope.js'
-import { chainOf, linkOf } from '../database/dispatch.js'
+import { chainOf, linkOf } from '../database/membership.js'
 import { getEncoding } from '../lib/spec/index.js'
 import { CeroError } from '../lib/errors.js'
 import { keyId } from '../lib/keys.js'
 import { tryDecode } from '../lib/encoding.js'
 import { keyedTurn } from '../lib/wait.js'
-import { can, grants, isRank, isOptions, joining, INVITE, REMOVE } from '../lib/utils.js'
+import { can, grants, isRank, isOptions, joining, onAbort, INVITE, REMOVE } from '../lib/utils.js'
 import { STATUS, NAMESPACE, MEMBER, REFUSALS, SPENT, ASKS, MAX_PASS } from '../lib/constants.js'
 
 const Join = getEncoding('@cero/join')
@@ -170,12 +170,13 @@ function fits(devices, fields) {
   checkDevices(devices)
   const { key } = fields
   const widest = Number.MAX_SAFE_INTEGER
-  const address = Identity.randomKeyPair().publicKey
   const link = { key, length: widest }
   const stamped = { version: STAMPED, expires: widest, stamp: widest, own: true }
-  const invite = new Invite({ ...stamped, key, address, seed: key, link }).toString()
-  const message = wirePass(() => c.encode(PassEncoding, checkedPass({ ...fields, invite })))
-  const box = b4a.alloc(message.byteLength + sodium.crypto_box_SEALBYTES)
+  const invite = new Invite({ ...stamped, key, address: key, seed: key, link }).toString()
+  const message = c.state()
+  wirePass(() => PassEncoding.preencode(message, { ...fields, invite }))
+  const length = message.end + sodium.crypto_box_SEALBYTES
+  const box = { length, byteLength: length }
   const boxes = devices
     .filter((device) => Identity.sealable(device.key))
     .map((device) => ({ id: keyId(device.key), box }))
@@ -389,13 +390,15 @@ export class Pairing extends ReadyResource {
     if (me && !can(me.role, REMOVE)) {
       throw CeroError.DENIED(null, 'revoking an invite needs the remove permission')
     }
-    let id = (await this.db.get('invites', invite)).data ? invite : null
-    if (!id) {
+    let id = invite
+    if (!(await this.db.get('invites', id)).data) {
       try {
         id = b4a.toHex(Invite.parse(invite).id)
-      } catch {}
+      } catch {
+        return false
+      }
+      if (!(await this.db.get('invites', id)).data) return false
     }
-    if (!id || !(await this.db.get('invites', id)).data) return false
     await this.db.call('del-invite', { id })
     await this._sync()
     return true
@@ -430,14 +433,14 @@ export class Pairing extends ReadyResource {
    * @returns {Promise<void>}
    */
   async deny(id, reason = '') {
-    const { data: row } = await this.db.get('requests', id)
-    if (!row?.promised) await this._waiting(id)
+    await this._waiting(id, true)
     await this.db.call('deny', { id, reason })
   }
 
   /** @private */
-  async _waiting(id) {
+  async _waiting(id, allowPromised = false) {
     const { data: row } = await this.db.get('requests', id)
+    if (allowPromised && row?.promised) return
     const invite =
       row && row.status === STATUS.ASKING && (await this.db.get('invites', row.invite)).data
     if (!invite) throw CeroError.UNKNOWN('request', id)
@@ -527,6 +530,7 @@ export class Pairing extends ReadyResource {
 
   /** @private */
   async _answer(owed, refused, role, secrets) {
+    if (!owed.length && !refused.length && !this._replies.size && !this._denials.size) return
     const proofs = new Map()
     for (const { id, promised, proof } of owed) {
       const chain = promised ? linkOf(proof) : (await this.db.get('devices', id)).data?.proof
@@ -556,9 +560,9 @@ export class Pairing extends ReadyResource {
         epochs: null
       })
 
-    const unread = new Map(owed.map((row) => [row.id, row]))
     const expiredOwed = this._offer(this._replies, owed, keys, 'del-request')
     if (expiredOwed.length) {
+      const unread = new Map(owed.map((row) => [row.id, row]))
       const { data: devices } = await this.db.get('devices')
       for (const row of expiredOwed) {
         const memberId = keyId(row.identity)
@@ -580,36 +584,36 @@ export class Pairing extends ReadyResource {
   /** @private */
   async _deliver(asks) {
     if (this.closing || this.closed) return
+    if (!asks.length && !this._inbox && !this._keys.size) return
     const { db } = this
     const me = db._writerId || keyId(db.writerKey)
-    const epochs = db.keyring.all()
-    let seats = new Set()
-    if (asks.length > 0 && db.behind === null) {
-      const [{ data: members }, { data: devices }] = await Promise.all([
-        db.get('members'),
-        db.get('devices')
-      ])
-      const standing = new Set(members.map((member) => member.id))
-      const seated = devices.filter((device) => standing.has(device.memberId))
-      seats = new Set(seated.map((device) => device.id))
+    const others = db.behind === null ? asks.filter(({ id }) => id !== me) : []
+    const epochs = others.length ? db.keyring.all() : []
+    const rows = []
+    if (epochs.length && (await this._seat(me))) {
+      const invite = epochs.map((epoch) => epoch.stamp).join()
+      for (const { id, reply } of others) {
+        if (await this._seat(id)) rows.push({ id, reply, invite, promised: true, expiresAt: 0 })
+      }
     }
-    const heldStamps = epochs.map((epoch) => epoch.stamp).join()
-    const sends = epochs.length > 0 && seats.has(me)
-    const rows = asks
-      .filter((row) => sends && row.id !== me && seats.has(row.id))
-      .map(({ id, reply }) => ({ id, reply, invite: heldStamps, promised: true, expiresAt: 0 }))
-    const answer = c.encode(Response, {
-      status: STATUS_ACCEPTED,
-      reason: '',
-      key: db.key,
-      encryptionKey: null,
-      epochs
-    })
-    const { secretKey } = db.identity.device
-    const sign = (row) =>
-      signed(answer, { room: db.key, to: hid.decode(row.id), writer: db.writerKey, secretKey })
+    if (this.closing) return
+    let answer
+    const sign = ({ id }) => {
+      answer ??= c.encode(Response, {
+        status: STATUS_ACCEPTED,
+        reason: '',
+        key: db.key,
+        encryptionKey: null,
+        epochs
+      })
+      return signed(answer, {
+        room: db.key,
+        to: hid.decode(id),
+        writer: db.writerKey,
+        secretKey: db.identity.device.secretKey
+      })
+    }
     this._offer(this._keys, rows, sign, null)
-
     const mine = asks.some((row) => row.id === me)
     if (mine && !this._inbox) {
       this._inbox = this.mailbox.receive(db.keyPair.secretKey, (message) => this._onkeys(message), {
@@ -623,13 +627,17 @@ export class Pairing extends ReadyResource {
   }
 
   /** @private */
+  async _seat(id) {
+    const { data: device } = await this.db.get('devices', id)
+    if (!device?.memberId || !(await this.db.get('members', device.memberId)).data) return null
+    return device.key
+  }
+
+  /** @private */
   async _onkeys(message) {
+    if (message.byteLength <= 32) return false
     const { db } = this
-    let seated = null
-    if (message.byteLength > 32) {
-      const { data: device } = await db.get('devices', keyId(message.subarray(0, 32)))
-      if (device?.memberId && (await db.get('members', device.memberId)).data) seated = device.key
-    }
+    const seated = await this._seat(keyId(message.subarray(0, 32)))
     const sent = signer(message, { room: db.key, to: db.writerKey }, () => seated)
     const answer = sent && tryDecode(Response, sent.answer)
     if (!answer?.epochs) return false
@@ -639,6 +647,7 @@ export class Pairing extends ReadyResource {
 
   /** @private */
   _offer(posts, rows, answer, settled) {
+    if (this.closing) return []
     const live = new Map(rows.map((row) => [row.id, row.invite]))
     for (const [id, post] of posts) {
       if (live.get(id) === post.invite) continue
@@ -739,10 +748,9 @@ export class Pairing extends ReadyResource {
       inbox.close().catch(safetyCatch)
       fail(err)
     }
-    const onAbort = () => stop(CeroError.CLOSED('join'))
-    if (signal?.aborted) onAbort()
-    signal?.addEventListener('abort', onAbort)
-    mailbox.once('close', onAbort)
+    const abort = () => stop(CeroError.CLOSED('join'))
+    const off = onAbort(signal, abort)
+    mailbox.once('close', abort)
     const timer = timeout > 0 ? setTimeout(() => stop(CeroError.TIMEOUT('join')), timeout) : null
     const left = parsed.expires - Date.now()
     const expiry =
@@ -760,8 +768,8 @@ export class Pairing extends ReadyResource {
     } finally {
       clearTimeout(timer)
       clearTimeout(expiry)
-      signal?.removeEventListener('abort', onAbort)
-      mailbox.off('close', onAbort)
+      off?.()
+      mailbox.off('close', abort)
       await Promise.allSettled([inbox.close(), post.close()])
     }
   }

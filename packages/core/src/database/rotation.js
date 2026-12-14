@@ -4,10 +4,10 @@ import sodium from 'sodium-universal'
 import b4a from 'b4a'
 
 import { REMOVE, COUNTERS, OWED, ASKS } from '../lib/constants.js'
-import { keyId, keysOf, hasKey } from '../lib/keys.js'
+import { isStamp, keyId, keysOf, hasKey } from '../lib/keys.js'
 import { can, inTurn } from '../lib/utils.js'
 import { wraps, epochEntries, seal, opened } from './encryption.js'
-import { chainOf, seatChain } from './dispatch.js'
+import { chainOf, seatChain } from './membership.js'
 import { Identity } from '../identity/index.js'
 import { keyPair } from '../mailbox/keys.js'
 import { CeroError } from '../lib/errors.js'
@@ -38,14 +38,6 @@ function newest(rows) {
     if (!top || row.epoch > top.epoch) top = row
   }
   return top
-}
-
-/**
- * @param {unknown} stamp
- * @returns {boolean} Whether it is a nonzero 32-bit epoch stamp.
- */
-function isStamp(stamp) {
-  return Number.isInteger(stamp) && stamp > 0 && stamp <= 0xffffffff
 }
 
 /**
@@ -130,8 +122,8 @@ export class Rotation {
     if (entropy) this._met.delete(row.stamp)
     if (known) {
       const sequence = keyring.seqs.get(row.stamp) || 0
-      keyring.add(row.stamp, known, row.epoch)
       if (row.epoch && sequence !== row.epoch) {
+        keyring.add(row.stamp, known, row.epoch)
         await this._save().catch((err) => this.db._onerror(err))
       }
     } else if (

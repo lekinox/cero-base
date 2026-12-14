@@ -209,7 +209,8 @@ export function clone(value) {
   if (value === null || typeof value !== 'object') return value
   if (value instanceof Uint8Array) return b4a.from(value)
   if (Array.isArray(value)) return value.map(clone)
-  if (Object.getPrototypeOf(value) !== Object.prototype) return value
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== null && proto !== Object.prototype) return value
   const copy = { ...value }
   for (const key in copy) {
     if (typeof copy[key] === 'object') copy[key] = clone(copy[key])
@@ -234,11 +235,11 @@ export function byId(query) {
 export async function readById(view, col, query, limit) {
   const single = typeof query === 'string'
   const keeps = single ? null : matcher(clone(query))
-  const row = clone(await view.get(col, { id: single ? query : query.id }))
-  if (single) return { data: row ?? null }
-  const matched = row && keeps(row) ? [row] : []
-  const data = matched.slice(0, limit)
-  return { data, total: matched.length, size: data.length }
+  const row = await view.get(col, { id: single ? query : query.id })
+  if (single) return { data: clone(row ?? null) }
+  const total = row && keeps(row) ? 1 : 0
+  const data = total && (limit === undefined || limit >= 1) ? [clone(row)] : []
+  return { data, total, size: data.length }
 }
 
 /**

@@ -391,7 +391,7 @@ test('a room off the network hears a device that held it before at once: the dev
   await guest.me.close()
 
   await put(busy.messages, { text: 'busy' })
-  await waitUntil(() => quiet.database._discovery.state === 'inactive', 20000)
+  await waitUntil(() => quiet.database._replica._discovery.state === 'inactive', 20000)
 
   const back = await cero(guest.dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => back.close().catch(() => {}), { order: 5 })
@@ -2933,7 +2933,12 @@ test('leave: the row reads leaving, then is gone on every device of the identity
   for (const s of seen) {
     t.alike(s.slice(s[0] === STATUS.IN ? 1 : 0), [STATUS.LEAVING], 'leaving, then gone')
   }
-  t.is(await statusIn(room.database, a.identity.id), 'left', 'the room holds her leaving')
+  await waitUntil(async () => (await statusIn(room.database, a.identity.id)) === 'left')
+  t.is(
+    (await get(room.members, a.identity.id)).data?.status,
+    STATUS.LEFT,
+    'the room holds her leaving'
+  )
 })
 
 test('leave: alone in the room, with nobody to hold the leaving, the row goes', async (t) => {
@@ -3048,7 +3053,12 @@ test('leave: an app closed while leaving goes on at the next launch', async (t) 
   const again = await cero(dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => again.close().catch(() => {}), { order: 5 })
   await waitUntil(async () => !(await get(again.team, room.id)).data)
-  t.is(await statusIn(room.database, me.identity.id), 'left', 'the launch carried it out')
+  await waitUntil(async () => (await statusIn(room.database, me.identity.id)) === 'left')
+  t.is(
+    (await get(room.members, me.identity.id)).data?.status,
+    STATUS.LEFT,
+    'the launch carried it out'
+  )
 })
 
 test('removed: a removal by an admin reads removed with her id in by, and the row keeps no key', async (t) => {
