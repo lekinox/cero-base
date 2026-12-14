@@ -1,59 +1,71 @@
 # relay
 
-A [blind-relay](https://github.com/holepunchto/blind-relay) for cero apps — an always-on
-node that tunnels already-encrypted UDX streams between peers that can't holepunch
-(strict NATs, mobile networks). It never sees your data.
-
-This is a deploy artifact, not a package: `relay.js` is a few lines over `hyperdht` and
-`blind-relay` (there is no CLI), pinned in `package.json`. It's not an npm workspace.
-
-Deploy it, copy the public key it logs, and pass that to your apps' relay list
-(`RELAYS` / `EXPO_PUBLIC_RELAYS`, i.e. `relayThrough`).
+A [blind relay](https://github.com/holepunchto/blind-relay) forwards encrypted traffic when
+two devices cannot connect directly, for example on some mobile networks. Both devices
+must be online. Use a [mirror](../mirror/README.md) to keep data available while a peer is offline.
 
 ## Run locally
 
+From the repository root, run the following commands.
+
 ```sh
-cd services/relay && npm install
+cd services/relay
+npm install
 KEY_FILE=./key PORT=49738 node relay.js
-# → logs: "Listening at <z32-public-key>"   ← that's your relay key
-node test.mjs   # peers forced through a local relay connect; abuse caps hold
 ```
+
+Leave the process running. Copy the public key after `Listening at` in the startup log.
+
+To test connections and session limits, run `npm install` and
+`node services/relay/test.mjs` from the repository root. The test starts its own
+service on a private network.
+
+## Connect an app
+
+Give each device the same relay list. Replace `PASTE_PUBLIC_KEY_HERE` with the key you copied.
+
+```js
+import { cero } from '@cero-base/cero'
+import { spec } from './spec/index.js'
+
+const me = await cero('./data', spec, { relays: ['PASTE_PUBLIC_KEY_HERE'] })
+```
+
+For a worker, pass `relays` to `serve`. If you use [Core's Network](../../docs/core.md#network)
+directly, the corresponding option is `relayThrough`.
 
 ## Deploy on Coolify
 
-1. In Coolify: **+ New → Resource → Docker Compose** (or **Private Repository**,
-   build pack _Docker Compose_). Point it at this repo; set the base directory to
+1. Create a Docker Compose resource from this repository. Set the base directory to
    `/services/relay`.
-2. **No domain.** Publish the UDP port: keep the `ports` mapping `49738:49738/udp` from
-   `docker-compose.yml` (Coolify: _Ports Mappings_ `49738:49738/udp`).
-3. Open it in the host firewall: `ufw allow 49738/udp`. An unfirewalled relay means
-   peers reach it directly instead of holepunching.
-4. Keep the `blind-relay-data` volume **persistent**. It holds only the keypair seed;
-   wiping it changes the public key (and every app's relay entry).
-5. Deploy, open **Logs**, copy `Listening at <z32-public-key>` into your apps'
-   `RELAYS` / `EXPO_PUBLIC_RELAYS`.
+2. Keep the `49738:49738/udp` port mapping and allow UDP port 49738 through the
+   host firewall. The service needs no domain.
+3. Keep the `blind-relay-data` volume across deployments. It holds the relay key.
+4. Deploy and open **Logs**. Copy the public key after `Listening at` into the app's `relays` list.
 
-## Config
+## Configuration
 
-The relay is open to any key (each device has its own), so abuse is bounded. Env vars,
-set in the `Dockerfile` (positive integers; anything else refuses to start):
+Keep the seed in `KEY_FILE` private. The container uses `/data/key` and listens on
+UDP port `49738` by default. Set `PORT` to change it.
 
-- `MAX_PER_KEY` (8) open sessions per remote public key
-- `MAX_PER_IP` (256) per remote IP (IPv6: per /64), since keys are free to mint; high because phones that need a relay sit behind carrier-grade NAT, where many users share one IP; tune per host
-- `MAX_UNPAIRED_PER_IP` (16) of those per IP that haven't paired yet, so a shared IP is fine but idle slots stay limited
-- `MAX_SESSIONS` (2000) in total
-- `MAX_LINKS_PER_SESSION` (16) pairings per session
-- `PAIR_TIMEOUT` (10000 ms) a session that hasn't paired by then is dropped
-- `IDLE_TIMEOUT` (60000 ms) a session whose links carry no traffic for that long is closed (pairing alone does not count); a session pairing with itself is dropped at once
+Any device can connect. Set the following environment variables to limit resource use.
+The relay refuses to start if a limit is not a positive integer.
 
-A connection over a cap is closed at once; counts drop on close.
+| Variable                | Default  | What it limits                                                           |
+| ----------------------- | -------- | ------------------------------------------------------------------------ |
+| `MAX_SESSIONS`          | 2000     | Concurrent sessions on the relay.                                        |
+| `MAX_PER_KEY`           | 8        | Sessions for one device key.                                             |
+| `MAX_PER_IP`            | 256      | Sessions per IPv4 address or IPv6 /64. Many phones may share an address. |
+| `MAX_UNPAIRED_PER_IP`   | 16       | Sessions from that address still waiting for a peer.                     |
+| `MAX_LINKS_PER_SESSION` | 16       | Peer connections per session.                                            |
+| `PAIR_TIMEOUT`          | 10000 ms | Time to find a peer before the relay closes the session.                 |
+| `IDLE_TIMEOUT`          | 60000 ms | Time a session can go without forwarding traffic.                        |
 
-## Sizing
+The relay closes connections that exceed a limit and rejects devices that try to pair
+with themselves. Closing a session frees its slot.
 
-A box with ~1 GB RAM, low CPU, a few GB disk is plenty; it holds no data. Bandwidth is
-what scales with use.
+## Capacity and redundancy
 
-## Redundancy
-
-Run a second relay on a **separate** machine and list both keys in your apps. Copies on
-one server share a failure domain and add nothing.
+The relay forwards traffic without storing it. Size the server for the bandwidth your
+peers will use. For redundancy, run a second relay on a separate machine and include
+both public keys in the app's `relays` list.

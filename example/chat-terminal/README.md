@@ -1,60 +1,77 @@
-# chat-terminal
+# Terminal chat
 
-A p2p chat CLI on `@cero-base/cero` and `chat-backend`. One file, no transport, no UI framework: the best place to read the API in use.
+Run the same Cero app in two terminals. The [source](index.js) uses the
+[shared chat schema](../chat-backend/README.md) directly in Node.js.
 
-## Usage
+## Send your first message
 
-```
-node index.js [--name <name>] [--storage <dir>]                 create a room and print an invite
-node index.js --join <invite> [--name <name>] [--storage <dir>]  join a room
-node index.js --phrase --storage <dir>                             recover your identity, reading the phrase from stdin
-node index.js --help
-```
+From the repository root, install dependencies and build the shared spec once.
 
-Storage defaults to a fresh temporary directory, so each run is a fresh identity. Pass `--storage <dir>` to keep your identity and rooms across runs. `--bootstrap host:port,...` (or the `CERO_BOOTSTRAP` environment variable) points the DHT at custom bootstrap nodes; the test uses it with a local testnet.
-
-## Try it
-
-Terminal A:
-
-```
-node index.js --name alice
-# invite (share to add peers):
-yry15qszb93m...
+```sh
+npm install
+npm run build -w chat-backend
 ```
 
-Terminal B:
+**Terminal A.** Start Alice. Keep her process running and copy the full line after
+`# invite`. The recovery phrase is private. Never send it to a room member.
 
-```
-node index.js --join yry15qszb93m... --name bob
-```
-
-Type a line and press enter to send. `/invite` prints a fresh invite, `/quit` exits.
-
-## Recover on another machine
-
-The first run prints your phrase:
-
-```
-# phrase (keep it, it recovers you on another machine): word word word ...
+```sh
+node example/chat-terminal/index.js --name alice
 ```
 
-On another machine, with the first one still running, that phrase makes it your device too. It gets its own writer, pulls your rooms and messages, and reopens your room. Type the phrase at the `# phrase:` prompt, so it never lands in your shell history or the process list:
+**Terminal B.** From the same repository root, replace `PASTE_INVITE_HERE` with
+Alice's room invite.
 
+```sh
+node example/chat-terminal/index.js --name bob --join PASTE_INVITE_HERE
 ```
-node index.js --phrase --storage ./me --name alice
-# phrase:
-word word word ...
+
+Type a message and press Enter. You should see it in both terminals.
+
+| Command in the chat | What it does                                                      |
+| ------------------- | ----------------------------------------------------------------- |
+| `/invite`           | Create another invitation to this room.                           |
+| `/link`             | Invite another device to use your identity.                       |
+| `/approve ID`       | Accept the device request after comparing the ID on both devices. |
+| `/deny ID`          | Decline the device request.                                       |
+| `/quit`             | Close the store and exit.                                         |
+
+## Keep an identity between runs
+
+By default, each run uses a fresh temporary directory. For a persistent identity, pass
+`--storage` from the first run. Use a separate directory for each user and keep it private.
+
+```sh
+node example/chat-terminal/index.js --name alice --storage "$HOME/cero-alice"
 ```
 
-Keep the same `--name`: it is your name in the chat, on every device, not the machine's.
+Repeat that command to reopen the first room. Use `--help` for all startup flags.
 
-Nothing is created twice. If none of your machines is reachable the open fails with `TIMEOUT` rather than start a second history.
+## Link another device
+
+1. Type `/link` on the original device. Copy the **device invite** to your other device.
+2. On the new device, run the following command from the prepared checkout.
+3. Compare the request IDs. On the original device type `/approve ID` if they match,
+   replacing `ID` with the full request ID. Use `/deny ID` for an unexpected request.
+
+```sh
+node example/chat-terminal/index.js --link DEVICE_INVITE --storage "$HOME/cero-linked"
+```
+
+## Recover with a phrase
+
+Keep a device of that identity online. On the new machine, use a fresh storage directory.
+Type your phrase at the prompt so it stays out of shell history and the process list.
+
+```sh
+node example/chat-terminal/index.js --phrase --storage "$HOME/cero-recovered"
+```
+
+If recovery times out, bring another device online and retry with the same `--storage`
+directory, omitting `--phrase`. See [Your devices](../../docs/identity.md).
 
 ## Tests
 
-```
-npm test
-```
-
-Spawns two `chat-terminal` processes on a local hyperswarm testnet, pairs them through the invite, and checks that each side sees the other's message.
+Run `npm test -w chat-terminal` at the repository root. The tests exercise the guide
+and the CLI on a local network. For manual tests, pass `--bootstrap host:port,...`
+or set `CERO_BOOTSTRAP` to the same list on each device.

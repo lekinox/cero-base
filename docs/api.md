@@ -2,7 +2,10 @@
 
 [Docs](README.md) · Previous: [How it works](how-it-works.md) · Next: [Errors](errors.md)
 
-Every export of Cero (`@cero-base/cero`) and its subpaths: each operator, option, builtin ref and status field.
+[Upgrade to 4.0](#upgrading-from-311) · [Startup options](#cerodir-spec-opts) · [Built-in refs](#builtin-refs) · [Row status](#row-status) · [Worker and UI](#generated-entry-points) · [Push](#cero-baseceropush) · [Errors](errors.md)
+
+Use a **ref** to tell each verb which data to work on. In this example, `me.room` refers to
+your list of rooms and `room.messages` refers to the messages in one room.
 
 ```js
 import { cero } from '@cero-base/cero'
@@ -14,6 +17,11 @@ await cero.put(room.messages, { text: 'hi' })
 const { data } = await cero.get(room.messages, { limit: 20 })
 ```
 
+Use `get` for one row, `put` to replace it and `set` to edit fields. Each returns `{ data }`.
+A missing row has `data: null`. `del` resolves to `undefined`. A collection
+read returns `{ data, size, limit, offset, total }`. Ask for `total: true` when you need the
+exact count. [Watch](#watch) takes the same query and sends results as the data changes.
+
 ## The package
 
 Import `{ cero, t }` from `@cero-base/cero`. Start with `cero(dir, spec, opts)` and use
@@ -22,14 +30,14 @@ Import `{ cero, t }` from `@cero-base/cero`. Start with `cero(dir, spec, opts)` 
 for an existing store, and `LOGS` gives the four event levels. Import them by name or read
 `cero.STATUS`, `cero.SETUP` and `cero.LOGS` in the worker and UI.
 
-| Task                         | Verbs on `cero`                                                                       |
-| ---------------------------- | ------------------------------------------------------------------------------------- |
-| Data                         | `get`, `set`, `put`, `del`, `watch`                                                   |
-| Sharing                      | `open`, `close`, `invite`, `accept`, `decline`, `revoke`, `cancel`, `leave`, `rotate` |
-| Identity                     | `peek`, `reveal`, `switch`, `erase`                                                   |
-| Actions and rules            | `call`, `hook`, `tx`, `supports`                                                      |
-| Networking and app lifecycle | `activate`, `discover`, `suspend`, `resume`                                           |
-| Mail                         | `derive`, `send`, `receive`                                                           |
+| Task                                            | Verbs on `cero`                                                                       |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [Data](#data)                                   | `get`, `set`, `put`, `del`, `watch`                                                   |
+| [Sharing](#handles)                             | `open`, `close`, `invite`, `accept`, `decline`, `revoke`, `cancel`, `leave`, `rotate` |
+| [Identity](#devices)                            | `peek`, `reveal`, `switch`, `erase`                                                   |
+| Actions and [hooks](#hooks)                     | `call`, `hook`, [`tx`](#tx), `supports`                                               |
+| [Networking and app lifecycle](#app-and-device) | `activate`, `discover`, `suspend`, `resume`                                           |
+| [Mail](#mail)                                   | `derive`, `send`, `receive`                                                           |
 
 The optional [calls extension](calls.md) uses `cero.calls.dial`, `mute`, `share`, `decline`,
 `leave` and `end`. The [runnable example](https://github.com/lekinox/cero-base/blob/main/packages/cero/example/verbs.js)
@@ -43,8 +51,7 @@ and upgrade the worker, UI and cooperating peers together. There is no automatic
 of 3.x data. Use the old app to export anything you need before switching.
 For later builds of the same 4.x app, keep the generated directory so the builder can track its contract.
 
-Single reads and row writes resolve to `{ data }`, including `{ data: null }` on a miss.
-Lists include `size`, `limit`, `offset` and `total`. Unknown filters on declared rows reject with `INVALID`.
+Unknown filters on declared rows reject with `INVALID`.
 Shared app collections store `createdBy` and `updatedBy`. Files keep `memberId` for the uploader.
 Use `cero.decline(room, request, { reason })` for join requests and `cero.calls.decline(room, ring, { reason })` for calls.
 
@@ -70,7 +77,8 @@ use its current device for any later erase. Closing `me` leaves the store intact
 
 ## cero(dir, spec, opts)
 
-Opens the data under `dir/main`, creating it on the first run, and resolves `me`. `dir` must be a non-empty string (`INVALID`); `spec` is what `build` wrote (`REQUIRED`).
+Cero stores data under `dir/main` and returns `me`. Pass a directory and the spec generated by `build`.
+A missing directory argument or spec raises `REQUIRED`. A stale or unbuilt spec raises `INVALID`.
 
 | Option           | Default                                                 | Meaning                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -461,12 +469,23 @@ const me = await cero('./data', spec, { phrase: known ? null : phrase })
 
 ## Extensions
 
-An extension is `{ name, schema, setup, open }`, and a bare function is `{ setup }`. `schema` adds refs, or `t.extend` on a builtin, nested by handle type like the app schema; the app's own entries win. A function `(types) => schema` gets the names of the app's handle types first. `setup(me)` runs before the root opens, and an operator it calls waits for the open, so it may write. It may return a function to run on close. `open(handle)` runs each time a handle opens on this device, created, joined or loaded, before it opens, so a hook or a watch it starts misses nothing; a function it returns runs when that handle closes. It is not awaited.
+An [extension](extensions.md) can provide a name and any of these fields. Passing a
+function alone is shorthand for `{ setup: fn }`.
+
+- **`schema`** adds refs or extends a built-in with `t.extend`. Use an object or a
+  function that receives the app's handle types. App declarations take precedence.
+- **`setup(me)`** runs once per root. Register hooks here so they see the first write.
+  Operators called during setup wait for the root to open.
+- **`open(handle)`** runs when this device creates, joins or reopens a handle.
+  Concurrent opens of the same handle share one initialization.
+
+Both callbacks can be async. Return a cleanup function or an object with `close()`.
+Cero waits for initialization before returning the context and for cleanup when closing it.
 
 | Where the list goes                                      | What runs                                                                                                                                           |
 | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `build(dir, schema, { extensions: '../extensions.js' })` | A module path, relative to `dir`, exporting `extensions`. The schema folds in and the spec imports the module, so every process runs the same list. |
-| `build(dir, schema, { extensions: [list] })`             | Folds the schema and records the list's names. Pass the same list to `cero(dir, spec, { extensions })`: without one, `cero()` throws `INVALID`.     |
+| `build(dir, schema, { extensions })`                     | Folds the schema and records the list's names. Pass the same list to `cero(dir, spec, { extensions })`: without one, `cero()` throws `INVALID`.     |
 | `build(dir, schema, { extensions: [] })`                 | None, at build and at open.                                                                                                                         |
 | neither                                                  | the bundled sync extensions.                                                                                                                        |
 
@@ -479,7 +498,12 @@ import { schema } from './schema.js' // your plain object of declarations
 await build('./spec', schema, { extensions: '../extensions.js' })
 ```
 
-`build(specDir, schema, { ns, extensions })` compiles a schema into `specDir` and writes an `index.js` there exporting `spec` and `meta`. `schema` is a plain object of declarations. `ns` prefixes the schema ids, `'cero'` by default. It throws `INVALID` on a builtin name (`status` anywhere, `nearby` or `topics` at the root), on `t.extend` of anything but a builtin, and on a redeclared base field. Run it again after every schema change.
+Run `build(specDir, schema, { ns, extensions })` after each schema change. It writes
+`index.js` with named exports `spec` and `meta`. The `ns` prefix for schema IDs defaults
+to `'cero'`.
+
+A build fails with `INVALID` if you reuse a [reserved name](schema.md#reserved-names),
+apply `t.extend` to a custom ref or redeclare a built-in field.
 
 ### Generated entry points
 
@@ -502,7 +526,15 @@ import { serve } from '@cero-base/cero/server'
 const server = await serve(ipc, spec, { storage: './data', name: 'laptop' })
 ```
 
-`serve(ipc, spec, opts)` resolves a ready `Server` that bridges a framed duplex to a Cero instance. `opts.storage` is the data dir (`REQUIRED`); every other option goes to `cero()`. A `storage` that holds an identity, or a recovery or a link still waiting, opens at once, and a client's connect waits for it; an open that fails there reaches `onerror`, and the next connect opens it again. A new one opens as the first client says. The worker's `onerror` gets background errors only while no client is connected; otherwise each client gets them. `Server` is exported too.
+`serve(ipc, spec, opts)` returns a ready `Server` connected to the UI by a two-way
+stream. Set `opts.storage` to the data directory. Omitting it throws `REQUIRED`.
+Cero receives the remaining options.
+
+- **New store.** The first client chooses how to create or recover the identity.
+- **Existing store or unfinished setup.** The worker opens it immediately. Connecting
+  clients wait. If opening fails, `onerror` receives the error and the next connection retries.
+- **Background errors.** Each connected client receives them. When no clients are
+  connected, they go to the worker's `onerror`.
 
 ## @cero-base/cero/client
 
@@ -514,14 +546,32 @@ const held = await cero.peek(ipc, spec)
 const me = await cero(ipc, spec, { onerror: (err) => console.error(err.code) })
 ```
 
-`cero.peek(ipc, spec)` returns the same value as a directory check without creating an identity.
-Use `cero(ipc, spec, opts)` on the same pipe to connect the UI to a worker. On first launch, provide `phrase` to recover, `invite` and optionally `onpairing` to link, or neither to create an identity. Connecting to an existing store cannot switch identities. Call `cero.switch` explicitly to replace one. `onerror` handles background errors and `webrtc` supplies the UI's WebRTC implementation. The client also exports `t`, `Client` and the supported verbs.
+`cero.peek(ipc, spec)` checks the store without creating an identity. Reuse that
+connection for `cero(ipc, spec, opts)`. On first launch, choose how to start.
 
-- A client root has `id`, `device`, its refs and `local`. A handle has `id`, `type`, `name` and its refs. A line has `id`, `signal` and its refs. Its media runs in the UI: a `MediaStream` never crosses to the worker, and `share` and `mute` act on the UI's tracks at once.
-- `hook`, `tx`, `derive` and `receive` stay in the worker. `status`, `nearby`, `requests` and `cero.reveal(me)` read as in process.
-- Every other verb runs in the worker as the same operator, on the context it is given: the same result, the same refusal. The worker runs only the operators, so nothing else on a context is reachable from the UI.
-- Failed operations reject in the UI. Background failures reach `onerror`. Both carry the worker's `message` and `stack` when available, a `level` and any `code`, `reason`, `rule` and `fatal` flag. Treat these as private. Use [structured logs](errors.md#structured-logs) for diagnostics.
-- Opening or joining a handle from inside a handle is `UNSUPPORTED`.
+| Goal                | Client options                                |
+| ------------------- | --------------------------------------------- |
+| Create an identity  | Omit `phrase` and `invite`.                   |
+| Recover an identity | Pass `{ phrase }`.                            |
+| Link a new device   | Pass `{ invite }` and optionally `onpairing`. |
+
+To change an existing identity, use `cero.switch`. The package also exports `t`,
+`Client` and the supported verbs.
+
+**What runs where?**
+
+- **UI.** A root exposes `id`, `device`, `local` and its refs. A handle exposes `id`,
+  `type`, `name` and its refs. A line exposes `id`, `signal` and its refs. Pass `webrtc`
+  to supply a WebRTC implementation. Media streams stay in the UI, where `share` and
+  `mute` act on the tracks immediately.
+- **Worker.** Keep `hook`, `tx`, `derive` and `receive` here. Other supported verbs use
+  the same operators and return values as in-process calls. The UI can read `status`,
+  `nearby` and `requests` and call `cero.reveal(me)`. Open rooms from the root.
+  Opening a handle from inside another handle returns `UNSUPPORTED`.
+- **Errors.** Failed operations reject in the UI. Background errors reach `onerror`.
+  Both carry a `level` and, when available, `message`, `stack`, `code`, `reason`,
+  `rule` and `fatal`. Keep these private. Use [structured logs](errors.md#structured-logs)
+  for diagnostics.
 
 ## @cero-base/cero/extensions
 
@@ -542,29 +592,14 @@ Use this entry point in an extension bundled with a spec. It exports `cero`, `t`
 
 ## @cero-base/cero/push
 
-```js
-import { cero } from '@cero-base/cero/client'
-import { push, receive, verify } from '@cero-base/cero/push'
-import { firebase } from '@cero-base/cero/push/firebase'
-```
+For the complete setup, see [Push notifications](network.md#push-notifications).
+It covers the mirror, gateway, schema, UI subscription and notification worker.
 
-The three parts of a push, in the order they are written:
-
-```js
-// the schema: which refs notify
-const schema = {
-  room: { messages: t.collection({ text: t.string }, { push: true }) }
-}
-
-// the app: the platform's messaging service
-const me = await cero(ipc, spec, { push: firebase(messaging()) })
-
-// worklets/push.js: the show handler says what a notification reads
-export default push(spec, ({ name, ref, row }) => {
-  if (ref !== 'messages') return
-  return { title: name, body: row?.text ?? 'New message' }
-})
-```
+- In the UI, import `firebase` from `@cero-base/cero/push/firebase` and use the generated
+  client with `cero(ipc, { push: firebase(messaging()) })`.
+- In the notification worker, import `push` from `@cero-base/cero/push` and export the handler
+  returned by `push(spec, show)`.
+- For a custom integration, choose `verify` or `receive` based on whether the store is open.
 
 | Export                                        | What it is                                                                                                                                                                                                                                                                                                                                                                                                              |
 | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -572,8 +607,6 @@ export default push(spec, ({ name, ref, row }) => {
 | `verify(me, payload)`                         | Verify a push in a running app. Returns `{ id, type, name, newer, ref, row }` or `null` for an unknown or invalid push.                                                                                                                                                                                                                                                                                                 |
 | `receive(dir, spec, payload, { storageKey })` | What `verify` does, from the storage of an app that is not running, opened read-only. `storageKey` as `cero()` took it.                                                                                                                                                                                                                                                                                                 |
 | `firebase(messaging)`                         | `@react-native-firebase/messaging` as the messaging service for the client's `push` option: pass `messaging()`. It hands over the pushes the app receives in front; the push worker answers the rest. A messaging service is any `{ subscribe(topic), unsubscribe(topic), on('push', fn) }`.                                                                                                                            |
-
-See [Push while the app is dead](network.md#push-while-the-app-is-dead).
 
 ## Schema types
 

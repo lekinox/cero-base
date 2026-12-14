@@ -121,6 +121,7 @@ jobs:
           node-version: 22
           cache: npm
       # The mobile worker runs under Bare with the same backend as the desktop app.
-      - run: npm ci -w packages/core -w packages/cero -w example/chat-backend -w example/chat-desktop -w e2e --include-workspace-root
+      - run: npm ci -w packages/core -w packages/cero -w example/chat-backend -w example/chat-desktop -w example/chat-terminal -w e2e --include-workspace-root
       - run: npm test -w chat-mobile
+      - run: npm test -w chat-terminal
       - run: xvfb-run -a npm run test:e2e

@@ -1,19 +1,25 @@
 # Data
 
-Write, query and watch rows, react to every write with a rule, batch writes and attach files.
+The examples use `me.todos` from the [schema guide](schema.md). The first argument
+to each verb is a **ref**, such as `me.todos` or `room.messages`.
 
 ```js
-import { cero } from '@cero-base/cero'
-
-// me from cero('./data', spec), with the schema from the Schema page
-const { data: todo } = await cero.put(me.todos, { text: 'buy milk' })
+const { data: todo } = await cero.put(me.todos, { text: 'Buy milk' })
 await cero.set(me.todos, { id: todo.id, done: true })
-const { data: open } = await cero.get(me.todos, { done: false })
+const { data } = await cero.get(me.todos, todo.id)
+console.log(data.text, data.done) // Buy milk true
 await cero.del(me.todos, todo.id)
 ```
 
-The data operators take a ref first: `me.todos` on the root, `room.messages` in a handle. The same
-calls work in the worker and over RPC.
+| To…                                          | Use                                                        |
+| -------------------------------------------- | ---------------------------------------------------------- |
+| Add a row or replace all app fields          | [`put`](#add-a-row)                                        |
+| Edit only some fields                        | [`set`](#change-a-row)                                     |
+| Read a single row or a page                  | [`get`](#read-rows) and [queries](#filter-search-and-page) |
+| Receive the current result and later updates | [`watch`](#follow-changes)                                 |
+| Remove a row                                 | [`del`](#delete-a-row)                                     |
+| Commit related writes together               | [`tx`](#batch-writes) in process or in the worker          |
+| Add a file to a row                          | [Files](#files)                                            |
 
 ## Add a row
 

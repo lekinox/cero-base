@@ -1,10 +1,17 @@
 # Calls
 
-The `calls()` extension puts calls in your handles: start one and ring the members you name, talk
-and see each other, share a screen, see who is on it and what they muted, turn one down, leave it
-or end it for everyone. Every device on a call agrees on who is on it, because the call is rows in
-the handle that every device writes under the same rules. Audio and video travel between the
-devices directly, or through one of your relays, with no media server.
+Use `cero.calls.dial(room)` to start or join a call. It returns a **line**, the connection
+for this device. Call and participant rows sync through the room. Camera, microphone and
+screen streams stay in the UI. Media travels between devices directly or through a relay.
+
+| Question                            | Read or watch                                         |
+| ----------------------------------- | ----------------------------------------------------- |
+| Which calls are ongoing?            | `room.calls` with `{ endedAt: 0 }`                    |
+| What is the status of my call?      | `line.call`                                           |
+| Which remote devices are connected? | `line.peers` with `{ status: cero.STATUS.CONNECTED }` |
+| Who is calling me?                  | `me.local.rings`                                      |
+
+[Join a call](#make-a-call) · [Watch a call](#follow-a-call) · [Mute and share](#mute-and-share) · [Leave or end](#leave-or-end)
 
 ## Add it
 
@@ -15,12 +22,16 @@ import { bundled, calls } from '@cero-base/cero/extensions'
 export const extensions = [...bundled, calls()]
 ```
 
-Every handle type of your schema gets calls; `calls({ types: ['room'] })` gives them to the types
-named only, and a name that is no handle type fails the build with `INVALID`. Each of those types
-gets `calls` and `participants`, the actions that write them, and the device gets `me.local.rings`
-and `me.local.lines`.
-Rebuild the spec: like any schema change, it raises the app's contract once. On a handle without
-calls, `cero.calls.dial` is `INVALID`.
+Add `extensions.js` beside `build.js` and rebuild the spec.
+
+```js
+await build('./spec', schema, { extensions: '../extensions.js' })
+```
+
+`calls()` enables calls for all handle types. Use `calls({ types: ['room'] })` to enable
+one type. The extension adds `calls` and `participants` to each enabled handle, plus
+`me.local.rings` and `me.local.lines` on this device. An unknown type fails the build
+with `INVALID`. Dialing a handle without the extension also returns `INVALID`.
 
 ## Make a call
 
@@ -33,21 +44,21 @@ for await (const { data } of cero.watch(line.peers)) {
 }
 ```
 
-`cero.calls.dial(room, { to })` joins the call going in the room, or starts one, ringing the members `to`
-names by id, or every other member who may write without it. With a call going, `to` rings those
-members too. The same room gives the same line until it closes; two rooms give two lines, so a
-device can be on two calls, and one call at a time is your app's rule to keep, if it wants one.
-`stream` is your camera and microphone, as your platform gives it: Cero never opens a camera, and
-never turns on a track you turned off; only `cero.calls.mute(lane, false)` turns a lane on. A kind the stream has
-no track of turned on starts muted: the others see it so from the first moment. A
-reader cannot dial: `NOT_WRITABLE`. A room still at a version of your app from before calls has
-none yet: `UNSUPPORTED`, until an owner's or an admin's device on the new build opens it. `to` that is not a list of ids, or a `stream` that is no
-`MediaStream`, is `INVALID`, and an id that is no member of the room `UNKNOWN`.
+- **Who rings?** Pass member IDs in `to`. Omit it when starting a call to ring the other
+  members who can write. During a call, pass `to` to ring additional members.
+- **Who controls the camera?** Your app requests media. Cero starts a lane muted if it has
+  no enabled track. Use `cero.calls.mute(line.audio, false)` to unmute the microphone.
+- **Can one device join two calls?** Calling `dial` again in the same room returns the same
+  open line. Different rooms have separate lines. Your UI can limit the user to one at a time.
+- **What if two devices dial at once?** Both converge on one call. If the call ended before
+  a join could complete, the line closes and `onerror` receives `REFUSED`.
 
-`dial` decides on what this device sees: a call with another device heard on it is joined, any
-other started. Devices that dial at the same moment end on one call, whichever of them started it
-or joined it. When the call it joined turns out to have ended first, the join is refused on every
-device: this device's `onerror` gets `REFUSED`, its line closes, and nothing rings.
+| Error          | What to check                                                                     |
+| -------------- | --------------------------------------------------------------------------------- |
+| `NOT_WRITABLE` | Readers cannot dial. Check your role.                                             |
+| `UNSUPPORTED`  | An owner or admin must open this room with the updated build.                     |
+| `INVALID`      | Check that `to` is an array of IDs and `stream` is a `MediaStream` when supplied. |
+| `UNKNOWN`      | One of the IDs is not a member of the room.                                       |
 
 ## Follow a call
 

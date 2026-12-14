@@ -1,69 +1,82 @@
 # pulse
 
-A service for cero apps: a device tells it when it writes in a room, and it tells the room's other devices, so each brings the room up to
-date even while the app keeps it closed. It keeps one time per room, under a key the room's
-members derive from the room's newest key, so a member removed before a rotation loses it. It never sees a room, its data, its topic or its
-members.
+Pulse helps a running app sync rooms it has closed. When a member writes, the service
+sends other devices a timestamp. The devices fetch the data from peers or a mirror.
+The service stores one timestamp per room under a key derived from the room's current
+encryption key. It cannot read the messages.
 
-This is a deploy artifact, not a package: `pulse.js` is a few lines over `hyperdht` and the
-[`hypertracker`](https://github.com/holepunchto/hypertracker) module, pinned in `package.json`. It's
-not an npm workspace.
-
-Deploy it, copy the public key it logs, and give that key to your apps' `pulse` extension:
-
-```js
-import { profileSync, handleSync, pulse } from '@cero-base/cero/extensions'
-
-export const extensions = [profileSync(), handleSync(), pulse('<public-key-from-logs>')]
-```
-
-The app side is in `docs/network.md`, under "Bring closed handles up to date".
+For notifications while the app is closed, see the [push gateway](../push/README.md).
 
 ## Run locally
 
+From the repository root, run the following commands.
+
 ```sh
-cd services/pulse && npm install
-STORAGE=./data PORT=49739 node pulse.js
-# → logs: "Listening at <z32-public-key>"   ← that's your pulse key
-node test.mjs   # times pass between devices through it; key and times survive a restart
+cd services/pulse
+npm install
+STORAGE="$HOME/cero-pulse" PORT=49739 node pulse.js
 ```
+
+Leave the process running. Copy the public key after `Listening at` in the startup log.
+
+To test sync and recovery after a restart, run `npm install` and
+`node services/pulse/test.mjs` from the repository root. The test starts its own
+service on a private network.
+
+## Connect an app
+
+Replace `PASTE_PUBLIC_KEY_HERE` with the key you copied. Add Pulse to the app's
+`extensions.js` beside `build.js`. The `bundled` list keeps the default sync rules.
+
+```js
+// extensions.js
+import { bundled, pulse } from '@cero-base/cero/extensions'
+
+export const extensions = [...bundled, pulse('PASTE_PUBLIC_KEY_HERE')]
+```
+
+Rebuild the spec so the app has the local `me.local.pulses` collection.
+
+```js
+// build.js
+import { build } from '@cero-base/cero/build'
+import { schema } from './schema.js'
+
+await build('./spec', schema, { extensions: '../extensions.js' })
+```
+
+The module path is relative to `spec/`. See [Sync closed rooms](../../docs/network.md#bring-closed-handles-up-to-date)
+for inline extensions and how to show unread activity.
 
 ## Deploy on Coolify
 
-1. In Coolify: **+ New → Resource → Docker Compose** (or **Private Repository**,
-   build pack _Docker Compose_). Point it at this repo; set the base directory to
+1. Create a Docker Compose resource from this repository. Set the base directory to
    `/services/pulse`.
-2. **No domain.** Publish the UDP port: keep the `ports` mapping `49739:49739/udp` from
-   `docker-compose.yml` (Coolify: _Ports Mappings_ `49739:49739/udp`).
-3. Open it in the host firewall: `ufw allow 49739/udp`. An unfirewalled service means
-   devices reach it directly instead of holepunching.
-4. Keep the `pulse-data` volume **persistent**. It holds the key and the times; wiping it
-   changes the public key (and every app's `pulse` key).
-5. Deploy, open **Logs**, copy `Listening at <z32-public-key>` into your apps' `pulse(key)`.
+2. Keep the `49739:49739/udp` port mapping and allow UDP port 49739 through the
+   host firewall. The service needs no domain.
+3. Keep the `pulse-data` volume across deployments. It holds the service key and room timestamps.
+4. Deploy and open **Logs**. Copy the public key after `Listening at` into `pulse(key)` and rebuild the app spec.
 
-## Config
+## Configuration
 
-Env vars, set in the `Dockerfile`:
+| Variable    | Default        | Purpose                                                    |
+| ----------- | -------------- | ---------------------------------------------------------- |
+| `STORAGE`   | `/data`        | Private directory for the key and room timestamps.         |
+| `PORT`      | `49739`        | UDP port to listen on.                                     |
+| `BOOTSTRAP` | Public network | Comma-separated `host:port` entries for a private network. |
 
-- `STORAGE` (`/data`) where the key and the times live
-- `PORT` (`49739`) its UDP port
-- `BOOTSTRAP` (unset) `host:port` DHT nodes, comma separated, in place of the public ones; the test
-  points it at a local testnet
+## Restarts and outages
 
-## Stopping
+Use `docker stop` or Ctrl+C to save pending timestamps before exit. A crash can lose
+recent timestamps. The actual messages stay on members' devices.
 
-SIGTERM or SIGINT writes the times out and exits; `docker stop` sends SIGTERM. A kill or a crash
-loses the times told in the last two minutes. A device that missed one of those while offline
-hears of the room's next write instead.
+Apps keep writing and syncing open rooms while Pulse is offline. They reconnect
+automatically. If Pulse missed a timestamp for a closed room, opening the room or
+receiving the next update lets the device catch up.
 
-## Sizing
+## Capacity
 
-Each room a connected device follows costs it a few hundred bytes of memory: 10,000 followed from
-one device took ~4 MB of heap (~65 MB of RSS) in a test. The times it keeps are on disk, one small
-record per room told. Its bandwidth is one small message per write and per device following that
-room. A box with ~1 GB RAM, low CPU and a few GB disk is plenty.
-
-## Down
-
-A device's writes, opens and closes never wait for the service. While it is down, devices keep
-syncing the rooms they have open; once it is back they reconnect on their own and catch up.
+Pulse stores one timestamp per room on disk. Memory use grows with the number of
+rooms each connected device follows. In one test, following 10,000 rooms from a single
+device used about 4 MB of heap and 65 MB of process memory. Each write sends one
+small update to each device following that room.
