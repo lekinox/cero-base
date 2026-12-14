@@ -2,15 +2,23 @@
 
 Cero Base is a decentralized peer-to-peer (P2P) toolkit for building **unstoppable apps**.
 
-Devices store their own data and exchange encrypted updates directly. Your app can
-run without a central server. The [Cero SDK](packages/cero/README.md) runs on Node.js and Bare.
+Devices store their own data and exchange encrypted updates directly, without a
+central app server. The [Cero SDK](packages/cero/README.md) runs on Node.js and Bare.
 
-[Quick start](#quick-start) · [Options](#options) · [Cheat sheet](docs/cheatsheet.md) · [Printable PDF](output/pdf/cero-cheat-sheet.pdf) · [All guides](docs/README.md)
+[Quick start](#quick-start) · [Cheat sheet](docs/cheatsheet.md) · [Printable PDF](output/pdf/cero-cheat-sheet.pdf) · [All guides](docs/README.md)
 
 ## Quick start
 
-Create a room, save a message and read it back. Then connect two peers in code
-or [chat in two terminals](#chat-in-two-terminals).
+Build a small chat with one schema. Run each example independently after setup.
+
+| Try it                                      | What you'll see                                       |
+| ------------------------------------------- | ----------------------------------------------------- |
+| [Create, read, update and delete](#crud)    | Pin a message, check its text and delete it.          |
+| [Invite another person](#invite-a-peer)     | Bob sees Alice's message arrive through a live watch. |
+| [Pair your own devices](#pair-your-devices) | A laptop and a phone share one identity.              |
+| [Configure Cero](#options)                  | Set a channel, limit an invite or filter messages.    |
+
+Prefer to try the app first? [Chat in two terminals](#chat-in-two-terminals).
 
 ### 1. Install Cero
 
@@ -30,15 +38,15 @@ Keep `data/` private. It holds your identity and messages.
 
 ### 2. Define a message
 
-Save this as **`build.js`**. Each room has a collection of messages. Each message
-has one field, `text`.
+Save this as **`build.js`**. A room has its own members and encryption key.
+Each message has text and a flag for pinning it.
 
 ```js
 // build.js
 import { t } from '@cero-base/cero'
 import { build } from '@cero-base/cero/build'
 
-const messages = t.collection({ text: t.string })
+const messages = t.collection({ text: t.string, pinned: t.bool })
 await build('./spec', { room: { messages } })
 ```
 
@@ -48,9 +56,10 @@ node build.js
 
 Keep the generated `spec/` folder. Run the build again when you change the [schema](docs/schema.md).
 
-### 3. Send your first message
+## CRUD
 
-Save this as **`app.js`** next to `build.js`.
+Save **`app.js`** beside `build.js`. Here `me` is your identity, `room` is the
+space you share, and `messages` points to the collection inside it.
 
 ```js
 // app.js
@@ -59,10 +68,25 @@ import { spec } from './spec/index.js'
 
 const me = await cero('./data', spec)
 const room = await cero.open(me.room, { name: 'general' })
-await cero.put(room.messages, { text: 'Hello, Cero!' })
+const messages = room.messages
 
-const { data } = await cero.get(room.messages)
-console.log(data[0].text)
+// Create
+const { data: message } = await cero.put(messages, { text: 'Hello, Cero!' })
+const { id } = message
+
+// Read
+const { data } = await cero.get(messages, id)
+console.log(data.text) // Hello, Cero!
+
+// Update
+const { data: edited } = await cero.set(messages, { id, pinned: true })
+console.log(edited.text, edited.pinned) // Hello, Cero! true
+
+// Delete
+await cero.del(messages, id)
+const { data: deleted } = await cero.get(messages, id)
+console.log(deleted) // null
+
 await cero.close(me)
 ```
 
@@ -70,13 +94,14 @@ await cero.close(me)
 node app.js
 ```
 
-You should see **`Hello, Cero!`**. Each run creates a new room. To keep chatting
-in the same room, [reopen it by ID](docs/handles.md#open-a-handle).
+`put` creates a row or replaces the app fields for an existing ID. `set` keeps
+fields you omit. `get` returns `data: null` after deletion.
+Each run creates a new room. [Reopen a room by ID](docs/handles.md#open-a-handle) to reuse it.
 
-### 4. Connect two peers
+## Invite a peer
 
-Save **`peers.js`** next to `app.js`. Alice creates a room and invites Bob. Each
-peer gets its own directory. In a real app, share the invite privately.
+Save **`peers.js`** next to `app.js`. Alice and Bob have separate identities.
+A room invite gives Bob access to this room only. Share it privately.
 
 ```js
 // peers.js
@@ -104,6 +129,43 @@ try {
 
 Run `node peers.js`. Bob prints **`See you on Saturday!`**. The watch sends the
 current result first, then updates as messages arrive. `break` stops the watch.
+
+## Pair your devices
+
+Use `cero.invite(laptop)` to link **your own device**. A linked device shares
+your identity and private data. Never send this invite to someone else.
+
+Save **`pair.js`** in the same folder. This demo runs both devices on one computer.
+The phone sends its request ID back to the laptop so it can approve that exact request.
+
+```js
+// pair.js
+import { cero } from '@cero-base/cero'
+import { spec } from './spec/index.js'
+
+const laptop = await cero('./laptop/data', spec)
+const invite = await cero.invite(laptop)
+
+const pairing = Promise.withResolvers()
+const linking = cero('./phone/data', spec, { invite, onpairing: pairing.resolve })
+const id = await pairing.promise
+
+for await (const { data: request } of cero.watch(laptop.requests, id)) {
+  if (!request) continue
+  await cero.accept(laptop, request)
+  break
+}
+
+const phone = await linking
+console.log(phone.id === laptop.id) // true
+console.log(phone.device.id !== laptop.device.id) // true
+await cero.close(phone)
+await cero.close(laptop)
+```
+
+Run `node pair.js` with a fresh phone directory. Both checks print `true`.
+On separate devices, [compare the request IDs on both screens](docs/identity.md#link-a-device)
+before approving. After pairing, reopen the phone with `await cero('./phone/data', spec)`.
 
 ## Options
 
