@@ -40,6 +40,41 @@ async function make(t, backend) {
 
 // ─── construction ────────────────────────────────────────────────────────────
 
+test('a failed commit cannot delete a row on the next write or reopen', async (t) => {
+  for (const backend of backends) {
+    const { storage, dir } = await make(t, backend)
+    await storage.put('drafts', { id: 'old', text: 'kept' })
+    const { engine } = storage.db
+    const commit = engine.commit
+    engine.commit = async () => {
+      engine.commit = commit
+      throw new Error('commit failed')
+    }
+    await t.exception(storage.del('drafts', 'old'), /commit failed/)
+    t.is((await storage.get('drafts', 'old')).data?.text, 'kept')
+    await storage.put('drafts', { id: 'new', text: 'new' })
+    await storage.close()
+    const reopened = new Storage({ dir, spec, backend })
+    t.teardown(() => reopened.close())
+    await reopened.ready()
+    t.alike((await reopened.get('drafts')).data.map((row) => row.text).sort(), ['kept', 'new'])
+  }
+})
+
+test('set: a record with no prototype is captured before the write waits its turn', async (t) => {
+  for (const backend of backends) {
+    const { storage } = await make(t, backend)
+    const input = Object.create(null)
+    input.entropy = b4a.from('kept')
+    const pending = storage.set('settings', input)
+    input.entropy.fill(0)
+    const { data } = await pending
+    t.alike(data.entropy, b4a.from('kept'))
+    data.entropy.fill(1)
+    t.alike((await storage.get('settings')).data.entropy, b4a.from('kept'))
+  }
+})
+
 test('constructor: a spec, a backend and a dir, a root or a store are required', (t) => {
   const dir = '/tmp/x'
   t.exception.all(() => new Storage(), /dir, root, or store is required/)
@@ -495,7 +530,9 @@ test('bee: storageKey encrypts rows at rest', async (t) => {
 test('bee: encrypted rows survive restarts, deletes and new writes', async (t) => {
   const dir = await t.tmp()
   const key = b4a.alloc(32, 7)
-  const first = new Storage({ dir, spec, storageKey: key, backend: 'bee' })
+  const input = b4a.from(key)
+  const first = new Storage({ dir, spec, storageKey: input, backend: 'bee' })
+  input.fill(0)
   await first.ready()
   await first.put('tasks', { id: 'a', title: 'task a' })
   await first.put('tasks', { id: 'b', title: 'task b' })

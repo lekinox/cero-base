@@ -1,8 +1,9 @@
 import test from 'brittle'
 import b4a from 'b4a'
 import z32 from 'z32'
-
 import c from 'compact-encoding'
+import { Readable } from 'streamx'
+
 import { Blobs, encodeId, decodeId } from '../../src/blobs/index.js'
 import { getEncoding } from '../../src/lib/spec/index.js'
 import { Identity } from '../../src/identity/index.js'
@@ -29,6 +30,66 @@ async function makeBlobs(t, opts = {}) {
 }
 
 // ─── construction ─────────────────────────────────────────────────────────
+
+test('a failed network attachment closes the blob session and leaves the parent store open', async (t) => {
+  const { store } = await makeStore(t)
+  const network = {
+    replicates: () => true,
+    async ready() {},
+    attach() {
+      throw new Error('attach failed')
+    }
+  }
+  const blobs = new Blobs({ store, network, encryptionKey: Identity.randomBytes(32) })
+  await t.exception(blobs.ready(), /attach failed/)
+  await blobs.close()
+  t.ok(blobs.core.closed)
+  t.ok(blobs._ns.closed)
+  t.absent(store.closing)
+})
+
+test('a writer and a reader keep the original keys while opening', async (t) => {
+  const { store } = await makeStore(t)
+  const encryptionKey = Identity.randomBytes(32)
+  const input = b4a.from(encryptionKey)
+  const writer = new Blobs({ store, encryptionKey: input })
+  const opening = writer.ready()
+  input.fill(0)
+  await opening
+  const id = await writer.put(b4a.from('kept'))
+  const key = b4a.from(writer.key)
+  await writer.close()
+  const reader = new Blobs({ store, encryptionKey, key })
+  t.teardown(() => reader.close(), { order: 1 })
+  key.fill(0)
+  await reader.ready()
+  t.alike(await reader.get(id, { wait: false }), b4a.from('kept'))
+})
+
+test('put: a buffered upload keeps its input bytes even when the caller reuses them', async (t) => {
+  const { blobs } = await makeBlobs(t)
+  const bytes = b4a.alloc(65537, 7)
+  const pending = blobs.put(bytes)
+  bytes.fill(2)
+  const id = await pending
+  const saved = await blobs.get(id)
+  t.ok(saved.every((byte) => byte === 7))
+  saved.fill(3)
+  t.ok((await blobs.get(id)).every((byte) => byte === 7))
+})
+
+test('put: a source failure releases the blob writer before the next upload', async (t) => {
+  const { blobs } = await makeBlobs(t)
+  const input = new Readable({
+    read(cb) {
+      cb(new Error('upload stopped'))
+    }
+  })
+  await t.exception(blobs.put(input), /upload stopped/)
+  t.absent(blobs.hyperblobs.locked)
+  const id = await blobs.put(b4a.from('next'))
+  t.alike(await blobs.get(id), b4a.from('next'))
+})
 
 test('constructor: store is required', (t) => {
   t.exception.all(() => new Blobs(), /store is required/)

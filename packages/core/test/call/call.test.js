@@ -151,6 +151,29 @@ function deaf(dht) {
 
 // ─── construction ─────────────────────────────────────────────────────────
 
+test('set: a peer keeps its key when the caller reuses the input buffer', async (t) => {
+  const dht = await makeDHT(t, await makeTestnet(t))
+  const keyPair = HyperDHT.keyPair()
+  const self = hex(keyPair.publicKey)
+  const peers = new Peers({ dht, keyPair })
+  t.teardown(() => peers.close(), { order: 0 })
+  keyPair.publicKey.fill(0)
+  keyPair.secretKey.fill(0)
+  t.is(hex(peers.keyPair.publicKey), self)
+  t.ok(peers.keyPair.secretKey.some((byte) => byte !== 0))
+  const key = HyperDHT.keyPair().publicKey
+  const id = hex(key)
+  peers.set([key, id, peers.keyPair.publicKey])
+  key.fill(0)
+  t.alike([...peers.keys], [id])
+  t.is(hex(peers._peers.get(id).key), id)
+  t.exception(() => peers.set([key, 'invalid']))
+  t.exception(() => peers.set([key, b4a.alloc(31)]))
+  t.alike([...peers.keys], [id], 'a rejected change keeps the last list')
+  peers.set([])
+  t.is(peers.keys.size, 0)
+})
+
 test(`lifecycle: new Peers({ … }), ready opens it and close closes it, each once`, async (t) => {
   const dht = await makeDHT(t, await makeTestnet(t))
   await lifecycle(t, new Peers({ dht, keyPair: HyperDHT.keyPair() }))
@@ -158,7 +181,11 @@ test(`lifecycle: new Peers({ … }), ready opens it and close closes it, each on
 
 test(`lifecycle: new Call({ … }), ready opens it and close closes it, each once`, async (t) => {
   const dht = await makeDHT(t, await makeTestnet(t))
-  await lifecycle(t, new Call({ dht, keyPair: HyperDHT.keyPair(), id: 'call' }))
+  const id = b4a.from('call')
+  const call = new Call({ dht, keyPair: HyperDHT.keyPair(), id })
+  id.fill(0)
+  t.is(b4a.toString(call.id), 'call')
+  await lifecycle(t, call)
 })
 
 test('constructor: each names what is missing', async (t) => {
@@ -813,7 +840,10 @@ test('bridge: a second bridge with one id on one connection is refused', async (
   const a = await makePeers(t, testnet)
   const b = await makePeers(t, testnet)
   const [sa] = await connect(a, b)
-  const x = bridge(t, sa, 'x', a.dht.udx)
+  const id = b4a.from('x')
+  const x = new Bridge({ stream: sa, id, udx: a.dht.udx })
+  id.fill(0)
+  t.is(b4a.toString(x.id), 'x')
   t.exception(() => new Bridge({ stream: sa, id: b4a.from('x'), udx: a.dht.udx }), /CONFLICT/)
 
   sa.destroy()

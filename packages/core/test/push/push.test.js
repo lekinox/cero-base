@@ -1,4 +1,5 @@
 import test from 'brittle'
+import pkg from '../../package.json' with { type: 'json' }
 import b4a from 'b4a'
 import HypercoreStorage from 'hypercore-storage'
 
@@ -20,6 +21,14 @@ import {
 } from '../helpers/index.js'
 
 test.configure({ timeout: 60000 })
+
+test('push: bundlers keep epoch decryption when only the push entry is imported', (t) => {
+  const encryption = pkg.exports['./database/encryption'].default
+  t.ok(
+    Array.isArray(pkg.sideEffects) && pkg.sideEffects.includes(encryption),
+    'the module installs the Autobee epoch handlers'
+  )
+})
 
 const handle = (db) => ({ id: 'room', key: db.key, writers: [db.writerKey] })
 
@@ -58,10 +67,15 @@ test('push: a write reaches the gateway, the reader verifies it as newer, then a
   t.is(gateway.sent.at(-1).topic, b4a.toHex(a.db.discoveryKey), 'sent to the handle topic')
   const payload = last(gateway)
 
-  const hit = await verify(b.store.storage, payload, [handle(a.db)])
+  const room = { ...handle(a.db), key: b4a.alloc(32) }
+  t.is(await verify(b.store.storage, payload, [room]), null)
+  room.key.set(a.db.key)
+  const hit = await verify(b.store.storage, payload, [room])
   t.is(hit.id, 'room')
   t.ok(hit.newer, 'the reader is behind')
   t.is(hit.ref, 'messages', 'the push names the ref')
+  room.key.fill(0)
+  t.is(await verify(b.store.storage, payload, [room]), null, 'a reused key no longer matches')
 
   await b.network.resume()
   await waitFor(async () => (await b.db.get('messages')).data.length === 1)
@@ -201,6 +215,7 @@ test('push: the block rides when it fits and decrypts to the op for a holder of 
   await a.db.put('messages', { text: 'hi' })
   await waitFor(() => gateway.sent.length === gateway.before + 1)
   const first = await verify(b.store.storage, last(gateway), [handle(a.db)])
+  t.is(await decrypt(b.store.storage, null, keys()), null)
   t.is(first.block?.index, a.db.bee.local.length - 1, 'the block rode along, at its index')
   const decoded = await op(last(gateway))
   t.ok(decoded.name.endsWith('/add-messages'), 'the op')
@@ -215,6 +230,18 @@ test('push: the block rides when it fits and decrypts to the op for a holder of 
   await a.db.put('messages', { text: 'after' })
   await waitFor(() => gateway.sent.length === gateway.before + 2)
   t.is((await op(last(gateway))).value.text, 'after', 'a rotated epoch decrypts with its entropy')
+  const { encryptionKey, epochs } = keys()
+  const stale = { ...epochs.at(-1), entropy: b4a.alloc(32) }
+  t.is((await op(last(gateway), { encryptionKey, epochs: [stale, ...epochs] })).value.text, 'after')
+  t.is(await op(last(gateway), { encryptionKey, epochs: [...epochs, stale] }), null)
+  await t.exception(
+    op(last(gateway), { encryptionKey, epochs: [{ ...stale, stamp: 0 }] }),
+    /INVALID/
+  )
+  await t.exception(
+    op(last(gateway), { encryptionKey, epochs: [{ ...stale, entropy: b4a.alloc(31) }] }),
+    /INVALID/
+  )
   t.is(
     await op(last(gateway), { encryptionKey: a.db.encryptionKey, epochs: [] }),
     null,

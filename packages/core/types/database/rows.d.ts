@@ -1,8 +1,68 @@
-import { Readable } from 'streamx';
+import * as queries from '../lib/query.js';
 export type Row = Record<string, unknown> & {
     id: string;
     index?: number;
 };
+/**
+ * @typedef {Record<string, unknown> & { id: string, index?: number }} Row
+ */
+export declare function plan({ col, meta }: {
+    col: any;
+    meta: any;
+}, query: any): {
+    path: any;
+    range: any;
+    rest: any;
+    countFrom: any;
+} | {
+    path: any;
+    range: {
+        gte?: undefined;
+        lte?: undefined;
+    };
+    rest: any;
+    sort?: undefined;
+} | {
+    path: string;
+    range: {
+        gte: {
+            [k: string]: any;
+        };
+        lte: {
+            [k: string]: any;
+        };
+    };
+    rest: any;
+    sort?: undefined;
+} | {
+    path: string;
+    range: {
+        gte: {
+            index: any;
+        };
+        lte: {
+            index: any;
+        };
+    };
+    rest: any;
+    sort?: undefined;
+} | {
+    path: any;
+    range: {};
+    rest: any;
+    sort: typeof queries.byIndex;
+};
+/**
+ * @param {object} view
+ * @param {import('../lib/refs.js').Ref} ref
+ * @param {string | import('./index.js').Query} [query]
+ * @param {Map<string | symbol, { rows: ReturnType<typeof liveList> }>} [lists]
+ * @returns {Promise<import('./index.js').SingleResult | import('./index.js').ListResult>}
+ */
+export declare function readRows(view: object, ref: import('../lib/refs.js').Ref, query?: string | import('./index.js').Query, lists?: Map<string | symbol, {
+    rows: ReturnType<typeof liveList>;
+}>): Promise<import('./index.js').SingleResult | import('./index.js').ListResult>;
+export declare function watchRows(db: any, ref: any, query: any, lists: any): import("streamx").Readable<any>;
 /**
  * @param {{ diff: (col: string, opts: { from?: { key: Uint8Array, length: number } }) => AsyncIterable<{ left: Row | null, right: Row | null }> & { destroy: () => void } }} snapshot
  * @param {string} col
@@ -30,17 +90,6 @@ export declare function diffRows(snapshot: {
     prev: Row | null;
     next: Row | null;
 }> | null>;
-/**
- * A stream fed by a collection as it changes. `step` runs once at the start and once after every touch, one run
- * at a time, and what it answers is pushed unless it is null. Touches during a run, or while the reader is
- * behind, fold into the next run.
- *
- * @template T
- * @param {(mark: () => void) => () => void} listen  Calls `mark` on every touch; answers how to stop.
- * @param {() => Promise<T | null>} step
- * @returns {Readable}
- */
-export declare function follow<T>(listen: (mark: () => void) => () => void, step: () => Promise<T | null>): Readable;
 /**
  * The rows of a collection a query keeps, in order, held as the view moves: the first read takes every row, each
  * one after takes only the rows that changed since, so a read costs what changed and not what the collection

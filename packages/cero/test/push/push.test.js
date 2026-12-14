@@ -8,6 +8,7 @@ import HyperDHT from 'hyperdht'
 import { Duplex } from 'streamx'
 import { cero } from '../../src/index.js'
 import * as push from '../../src/push/index.js'
+import { Topics } from '../../src/push/topics.js'
 import { firebase } from '../../src/push/firebase.js'
 import * as operators from '../../src/operators/index.js'
 import { makeTestnet, spec, waitFor, second, joined, member } from '../utils.js'
@@ -16,6 +17,36 @@ const { get, put, set, del, open, close, leave, suspend, resume, rotate, invite 
 
 const topicOf = (ctx) => b4a.toHex(ctx.database.discoveryKey)
 const listed = async (me) => (await get(me.topics)).data
+
+test('push verification waits for the pending topic refresh before reading writers', async (t) => {
+  const order = []
+  const storage = {
+    store: {},
+    async get() {
+      order.push('read')
+      return { data: null }
+    }
+  }
+  const database = { since: async () => ({ changes: [], settle: () => order.push('saved') }) }
+  const topics = new Topics({ database, handles: { name: 'handles' }, device: { storage } })
+  const payload = encode({ version: 1, payload: b4a.alloc(1), discoveryKey: b4a.alloc(32) })
+  const reading = Promise.all([topics.follow(), topics.read(payload)])
+  payload.fill(0)
+  await reading
+  t.alike(order, ['saved', 'read'])
+  t.is(await topics.read(null), null, 'a missing payload has no match')
+  t.is(await topics.read(b4a.alloc(0)), null, 'an empty payload has no match')
+
+  const failure = new Error('topic refresh failed')
+  database.since = async () => {
+    throw failure
+  }
+  t.is(await topics.follow().catch((err) => err), failure, 'the refresh reports its own error')
+  const valid = encode({ version: 1, payload: b4a.alloc(1), discoveryKey: b4a.alloc(32) })
+  t.is(await topics.read(valid), null)
+  t.alike(order, ['saved', 'read', 'read'], 'verification can still read committed writer changes')
+})
+
 // the push a mirror builds for what `writer` last wrote, about `ctx`
 const pushOf = async (writer, ctx) => {
   const about = { roomKey: ctx.database.key, extra: b4a.from('messages') }

@@ -128,7 +128,7 @@ for (const name of picked) {
       for (const room of rooms) follow(room)
       // no room is on the network for having just been used
       await waitUntil(
-        () => rooms.every((room) => room.database._discovery.state !== 'pinned'),
+        () => rooms.every((room) => room.database._replica._discovery.state !== 'pinned'),
         120000
       )
     }

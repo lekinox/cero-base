@@ -46,7 +46,7 @@ export function resolveRef(byName, name) {
  * @param {boolean} merge
  */
 export function prepareRow(ref, row, existing, merge) {
-  const base = merge ? { ...existing, ...row } : { ...row, id: row.id || genId() }
+  const base = merge ? { ...existing, ...row } : { ...row }
   if (ref.kind === COLLECTION && !base.id) base.id = genId()
   const stored = ref.kind === SINGLE ? base : stamp(base, existing?.createdAt)
   checkRequired(ref.name, ref.meta, stored)

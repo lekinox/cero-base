@@ -1891,15 +1891,34 @@ async function hostedRoom(t) {
   return { me, client, host, room, joined }
 }
 
-test('rpc: leave reads leaving, then the row is gone in the UI once the room holds the removal', async (t) => {
+test('rpc: a stored leave survives closing the handle while the host is still applying it', async (t) => {
   const { me, client, room, joined } = await hostedRoom(t)
-  await cero.leave(joined)
-  t.ok(
-    [undefined, STATUS.LEAVING].includes((await get(client.team, room.id)).data?.status),
-    'leaving'
-  )
-  await waitUntil(async () => !(await get(client.team, room.id)).data)
-  t.is(await statusIn(room.database, me.identity.id), 'left', 'the room holds her leaving')
+  const id = me.identity.id
+  const resume = Promise.withResolvers()
+  let received = false
+  const off = room.database.before('del', (ctx) => {
+    if (ctx.name !== 'members' || ctx.id !== id) return
+    received = true
+    return resume.promise
+  })
+  try {
+    await cero.leave(joined)
+    t.ok(
+      [undefined, STATUS.LEAVING].includes((await get(client.team, room.id)).data?.status),
+      'leaving'
+    )
+    await waitUntil(async () => received && !(await get(client.team, room.id)).data)
+    t.is(
+      await statusIn(room.database, id),
+      'member',
+      'the host has the block and its view is paused'
+    )
+  } finally {
+    off()
+    resume.resolve()
+  }
+  await waitUntil(async () => (await statusIn(room.database, id)) === 'left')
+  t.is((await get(room.members, id)).data?.status, STATUS.LEFT, 'the host applied the stored leave')
 })
 
 test('rpc: a removal by an admin reads removed in the UI, with her id in by', async (t) => {

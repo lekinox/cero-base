@@ -4,7 +4,7 @@ import Corestore from 'corestore'
 import b4a from 'b4a'
 import { Storage, CeroError } from '@cero-base/core'
 import { ROUTES } from '../operators/routed.js'
-import { read, shown } from './topics.js'
+import { read } from './topics.js'
 
 /**
  * A push the platform delivered while the app is dead, verified from its storage opened

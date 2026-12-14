@@ -109,6 +109,26 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
 - New and resumed inbox messages share the same delivery path. A restart still preserves
   cores the device already owned and keeps unhandled messages available for retry.
 
+### Core performance and data integrity
+
+- `Database` manages Autobee through a private `Replica`. Hyperjoin remains the network's
+  `Replicator`. Opening a database releases its sessions if writer setup or key loading fails.
+  The caller receives the original error and can retry with the same store.
+- Replay decodes plaintext joins and cancellations once. It still rejects other plaintext
+  operations. Handle edits reuse the row read for lifecycle checks. Reads and watches
+  share the same index selection and pagination rules.
+- Within `db.tx`, later partial edits preserve earlier fields on the same row, including
+  writes started together. Local storage rolls back failed flushes so a later write
+  cannot accidentally commit a failed change. Slow watchers coalesce pending snapshots.
+- Database, Identity, Mailbox, Call, Blobs and RPC copy keys or payloads they keep. Reusing a
+  public key buffer for another peer refreshes the cached identity and encryption keys.
+  Failed blob opens release their sessions. Concurrent purges of the same core share work.
+- Pairing checks the encoded pass size without encrypting a throwaway invite. Epoch
+  lookup avoids repeated scans during key import and avoids building a full keyring
+  for each push. Push verification waits for pending topic and writer updates. If a
+  refresh fails, the app receives the error and later verification reads the committed
+  writer list. Bundlers keep the epoch decryption code when importing only the push module.
+
 ### Worker and diagnostics
 
 - Import `serve` from `./spec/worker.js` and `cero` from `./spec/client.js`. Replace

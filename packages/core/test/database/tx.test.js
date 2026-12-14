@@ -1,4 +1,5 @@
 import test from 'brittle'
+import b4a from 'b4a'
 
 import { Identity } from '../../src/identity/index.js'
 import { withRole } from '../helpers/index.js'
@@ -12,6 +13,26 @@ const texts = async (db) =>
   (await db.get('messages')).data.sort((a, b) => a.index - b.index).map((r) => r.text)
 
 // ─── atomic at the append ─────────────────────────────────────────────────
+
+test('tx: partial edits compose and returned rows cannot change queued writes', async (t) => {
+  const { db } = await withRole(t, 'owner')
+  await db.put('messages', { id: 'msg', text: 'before', attachment: b4a.from([4]) })
+  await db.tx(async (tx) => {
+    const { data } = await tx.set('messages', { id: 'msg', text: 'after' })
+    data.text = 'changed by caller'
+    await tx.set('messages', { id: 'msg', attachment: b4a.from([6]) })
+    const added = await tx.put('messages', { text: 'new' })
+    const row = { id: added.data.id, attachment: b4a.from([7]) }
+    const edit = await tx.set('messages', row, { upsert: false })
+    t.is(edit?.data.text, 'new')
+    await tx.del('messages', added.data.id)
+    t.is(await tx.set('messages', row, { upsert: false }), null)
+  })
+  const { data } = await db.get('messages', 'msg')
+  t.is(data.text, 'after')
+  t.alike(data.attachment, b4a.from([6]))
+  t.alike(await texts(db), ['after'])
+})
 
 test('tx: every op lands, in one append, and the callback result comes back', async (t) => {
   const { db } = await withRole(t, 'owner')
@@ -27,6 +48,29 @@ test('tx: every op lands, in one append, and the callback result comes back', as
   t.is(result, 'done', 'tx resolves to what the callback returned')
   t.alike(await texts(db), ['one', 'two', 'three'], 'all three rows landed')
   t.is(len(db), before + 3, 'appended together')
+})
+
+test('tx: simultaneous edits of one row keep each field in submission order', async (t) => {
+  const { db } = await withRole(t, 'owner')
+  const id = 'target'
+  await db.put('messages', { id, text: 'before' })
+  await db.tx((tx) =>
+    Promise.all([
+      tx.set('messages', { id, text: 'after' }),
+      tx.set('messages', { id, attachment: b4a.from([1]) })
+    ])
+  )
+  const { data } = await db.get('messages', id)
+  t.is(data.text, 'after')
+  t.alike(data.attachment, b4a.from([1]))
+  await db.tx((tx) =>
+    Promise.all([
+      tx.put('messages', { id, text: 'replacement' }),
+      tx.set('messages', { id, attachment: b4a.from([2]) }),
+      tx.del('messages', id)
+    ])
+  )
+  t.is((await db.get('messages', id)).data, null)
 })
 
 test('tx: a nested tx joins the outer batch', async (t) => {

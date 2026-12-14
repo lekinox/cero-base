@@ -13,10 +13,11 @@ const keyPairs = new WeakMap()
  */
 export function keyPair(secret) {
   if (!b4a.isBuffer(secret)) throw CeroError.INVALID('secret must be a buffer')
+  const seed = crypto.hash([NS, secret])
   let pair = keyPairs.get(secret)
-  if (!pair) {
-    pair = crypto.encryptionKeyPair(crypto.hash([NS, secret]))
+  if (!pair || !b4a.equals(pair.seed, seed)) {
+    pair = { seed, ...crypto.encryptionKeyPair(seed) }
     keyPairs.set(secret, pair)
   }
-  return pair
+  return { publicKey: b4a.from(pair.publicKey), secretKey: b4a.from(pair.secretKey) }
 }

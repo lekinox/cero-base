@@ -62,11 +62,7 @@ export function proven(message, secretKey, publicKey) {
  */
 export function signed(answer, { room, to, writer, secretKey }) {
   const signature = crypto.sign(crypto.hash([NS_KEYS, room, to, answer]), secretKey)
-  const message = b4a.allocUnsafe(SIGNED + answer.byteLength)
-  message.set(writer, 0)
-  message.set(signature, 32)
-  message.set(answer, SIGNED)
-  return message
+  return b4a.concat([writer, signature, answer])
 }
 
 /**

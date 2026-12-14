@@ -8,11 +8,25 @@ import { pair, lifecycle } from '../helpers/index.js'
 // ─── helpers ──────────────────────────────────────────────────────────────
 
 function freshSpec() {
-  // Re-export a fresh shallow copy so each test gets an unbound codec.
   return { rpc: echoSpec.rpc, schema: echoSpec.schema, meta: echoSpec.meta }
 }
 
 // ─── codec ────────────────────────────────────────────────────────────────
+
+test('binary results do not alias the encoded RPC frame', (t) => {
+  const schema = {
+    encode: (_, row) => row.bytes,
+    decode: (_, bytes) => ({ bytes })
+  }
+  const { codec } = bindCodec({ schema })
+  const row = { bytes: b4a.from('private') }
+  const single = codec.encodeRow('row', row)
+  const batch = codec.encodeRows('row', [row])
+  codec.decodeRow('row', single).bytes.fill(0)
+  codec.decodeRows('row', batch)[0].bytes.fill(0)
+  t.alike(codec.decodeRow('row', single).bytes, b4a.from('private'))
+  t.alike(codec.decodeRows('row', batch)[0].bytes, b4a.from('private'))
+})
 
 test('bindCodec: attaches all codec methods', async (t) => {
   const spec = freshSpec()
@@ -65,9 +79,14 @@ test('encodeRows / decodeRows: round-trip preserves order', async (t) => {
     { id: '3', text: 'three' }
   ]
   const buf = spec.codec.encodeRows(T.ROW, rows)
+  const original = b4a.from(buf)
   const back = spec.codec.decodeRows(T.ROW, buf)
   t.is(back.length, 3)
   t.alike(back, rows)
+  back[0].text = 'edited'
+  back.pop()
+  t.alike(buf, original)
+  t.alike(spec.codec.decodeRows(T.ROW, buf), rows)
 })
 
 test('encodeRows / decodeRows: empty array round-trip', async (t) => {
@@ -137,6 +156,9 @@ for (const RPC of [RPCServer, RPCClient]) {
     t.exception.all(() => new RPC({ spec: freshSpec() }), /ipc is required/)
     t.exception.all(() => new RPC({ ipc }), /spec is required/)
     t.exception.all(() => new RPC({ ipc, spec: { schema: {} } }), /spec\.rpc is required/)
+    const listeners = ipc.listenerCount('data')
+    t.exception(() => new RPC({ ipc, spec: { rpc: freshSpec().rpc } }), /spec\.schema is required/)
+    t.is(ipc.listenerCount('data'), listeners)
   })
 
   test(`lifecycle: new ${RPC.name}({ … }), ready opens it and close closes it, each once`, async (t) => {

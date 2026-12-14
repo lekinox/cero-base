@@ -5,6 +5,15 @@ import { CeroError } from '../lib/errors.js'
 
 const turns = new WeakMap()
 
+function pending(held, id) {
+  let turn = held.get(id)
+  if (!turn) {
+    turn = { asking: new Set(), purging: null }
+    held.set(id, turn)
+  }
+  return turn
+}
+
 /**
  * Purge a core of a store a network replicates, never while a peer's request for it is under way.
  * One purge of a core at a time.
@@ -14,15 +23,13 @@ const turns = new WeakMap()
  * @returns {Promise<Uint8Array[]>} The discovery keys purged, as `store.purge`.
  */
 export async function purge(store, key) {
+  const core = { discoveryKey: discoveryKey(key) }
   const held = turns.get(store)
-  if (!held) return store.purge(key)
-  const id = b4a.toHex(discoveryKey(key))
-  let turn = held.get(id)
-  if (!turn) {
-    turn = { asking: new Set(), purging: null }
-    held.set(id, turn)
-  }
-  turn.purging = Promise.allSettled([...turn.asking]).then(() => store.purge(key))
+  if (!held) return store.purge(core)
+  const id = b4a.toHex(core.discoveryKey)
+  const turn = pending(held, id)
+  if (turn.purging) return turn.purging
+  turn.purging = Promise.allSettled(turn.asking).then(() => store.purge(core))
   try {
     return await turn.purging
   } finally {
@@ -40,11 +47,7 @@ export function guard(store) {
   store._attachMaybe = async function (muxer, coreDiscoveryKey) {
     const id = b4a.toHex(coreDiscoveryKey)
     while (held.get(id)?.purging) await held.get(id).purging.then(noop, noop)
-    let turn = held.get(id)
-    if (!turn) {
-      turn = { asking: new Set(), purging: null }
-      held.set(id, turn)
-    }
+    const turn = pending(held, id)
     const asking = attach.call(this, muxer, coreDiscoveryKey)
     turn.asking.add(asking)
     try {

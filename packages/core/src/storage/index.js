@@ -10,6 +10,7 @@ import { ROCKS, BEE, SINGLE, WRITE_BUFFER } from '../lib/constants.js'
 import { buildRefs, prepareRow, resolveRef } from '../lib/refs.js'
 import { byId, equalFields, idRange, clone, readById, readList, windowed } from '../lib/query.js'
 import { subscribe, checkFields, inTurn } from '../lib/utils.js'
+import { copyKey } from '../lib/secret.js'
 import { CeroError } from '../lib/errors.js'
 
 Hypercore.enable(Hypercore.SMALL_WANTS)
@@ -54,7 +55,7 @@ export class Storage extends ReadyResource {
     this.dir = dir
     this.spec = spec
     this.backend = backend
-    this.storageKey = storageKey || null
+    this.storageKey = copyKey(storageKey) ?? null
     this.ns = spec.meta?.ns || 'cero'
     this.refs = spec.meta?.refs || {}
     /** @private @type {Map<string, Ref>} */
@@ -107,7 +108,6 @@ export class Storage extends ReadyResource {
   async _close() {
     if (this.db) {
       await this._writing
-      await this.db.flush?.()
       await this.db.close()
       this.db = null
     }
@@ -180,11 +180,12 @@ export class Storage extends ReadyResource {
     checkFields(ref.name, ref.meta, row)
     const input = clone(row)
     // Queue the read with the write so a merge sees all earlier inserts and deletes.
-    return this._enqueue(async () => {
-      const existing = await this._read(ref, input?.id)
+    return this._enqueue(async (tx) => {
+      const key = ref.kind === SINGLE ? {} : input?.id && { id: input.id }
+      const existing = key ? await tx.get(ref.col, key) : null
       if (!upsert && !existing) return null
       const stored = prepareRow(ref, input, existing, merge)
-      await this.db.insert(ref.col, stored)
+      await tx.insert(ref.col, stored)
       return { data: clone(stored) }
     })
   }
@@ -199,7 +200,7 @@ export class Storage extends ReadyResource {
   async del(name, id) {
     this._guard()
     const { col } = resolveRef(this._refMap, name)
-    await this._enqueue(() => this.db.delete(col, id != null ? { id } : {}))
+    await this._enqueue((tx) => tx.delete(col, id != null ? { id } : {}))
   }
 
   /**
@@ -214,7 +215,7 @@ export class Storage extends ReadyResource {
     this._guard()
     const ref = resolveRef(this._refMap, name)
     const { kind, col } = ref
-    if (kind === SINGLE) return { data: clone(await this._read(ref)) }
+    if (kind === SINGLE) return { data: clone(await this.db.get(col, {})) }
     if (byId(query)) return readById(this.db, col, query, query.limit ?? undefined)
 
     const { reverse, limit, total = false, ...where } = query ?? {}
@@ -256,19 +257,15 @@ export class Storage extends ReadyResource {
   }
 
   /** @private */
-  _read({ kind, col }, id) {
-    if (kind === SINGLE) return this.db.get(col, {})
-    return id == null ? null : this.db.get(col, { id })
-  }
-
-  /** @private */
   _enqueue(write) {
     const pending = inTurn(this._writing, async () => {
+      const tx = this.db.transaction()
       try {
-        const result = await write()
-        if (this.db.updated()) await this.db.flush()
+        const result = await write(tx)
+        await tx.flush()
         return result
       } catch (err) {
+        await tx.close()
         this._guard()
         throw err
       }

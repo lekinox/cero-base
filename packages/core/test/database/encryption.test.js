@@ -55,6 +55,16 @@ function fakeCtx() {
 
 // ─── seam canaries — fail loudly if an autobee upgrade moves our hooks ──────
 
+test('learn: a pending epoch owns its entropy before and after the storage read', async (t) => {
+  const { a } = await makeRoom(t)
+  const epoch = { stamp: 333, epoch: 1, entropy: b4a.alloc(32, 7) }
+  const pending = a.db.learn([epoch], 'sender')
+  epoch.entropy.fill(8)
+  await pending
+  epoch.entropy.fill(9)
+  t.alike(a.db.rotation._kept.get('sender').get(333), [b4a.alloc(32, 7)])
+})
+
 test('canary: the autobee seams EpochAutobee relies on still exist', (t) => {
   t.is(typeof Autobee.prototype._bumpPendingWriters, 'function', 'drain seam (overridden)')
   t.is(typeof Autobee.prototype._applyWakeupHints, 'function', 'wakeup-hint seam (overridden)')
@@ -2135,7 +2145,7 @@ test('rotate: a remover demoted while away removes and rotates: the removal is r
   t.alike(await epochRows(kept.db), rows, 'the same rows on every device')
   await waitFor(async () => (await epochRows(back)).every((r) => r.aside))
   t.alike(await epochRows(back), rows)
-  await a.db._rebuild()
+  await a.db._replica._rebuild()
   await waitFor(async () => (await epochRows(a.db)).length === 1)
   t.alike(await epochRows(a.db), rows, 'and once the view is applied again')
 })
@@ -2266,7 +2276,7 @@ test('rotate: a counted rotation takes its stamp from one set aside: that row go
   t.pass('and read')
 
   const rows = await epochRows(a.db)
-  await a.db._rebuild()
+  await a.db._replica._rebuild()
   await waitFor(async () => only(await epochRows(a.db)))
   t.alike(await epochRows(a.db), rows, 'the same row once the view is applied again')
   t.alike(a.db.keyring.entropy(stamp), counted)

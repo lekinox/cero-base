@@ -14,7 +14,7 @@ const topical = (row) => !!row?.encryptionKey && [STATUS.IN, STATUS.JOINING].inc
 const topicOf = ({ key }) => b4a.toHex(crypto.discoveryKey(key))
 const shown = (row) => row && { id: row.id, handle: row.handle, type: row.type, name: row.name }
 
-class Topics extends Live {
+export class Topics extends Live {
   constructor(me) {
     super()
     this.me = me
@@ -29,9 +29,12 @@ class Topics extends Live {
   }
 
   async read(payload) {
+    if (!b4a.isBuffer(payload)) return null
+    const bytes = b4a.from(payload)
+    await this._turn?.catch(() => {})
     if (this.me.suspended) throw CeroError.INVALID('suspended')
     const { storage, spec } = this.me.device
-    return read(storage.store.storage, spec, payload, storage)
+    return read(storage.store.storage, spec, bytes, storage)
   }
 
   follow(ctx = null) {
@@ -66,15 +69,13 @@ class Topics extends Live {
   }
 
   async _list() {
-    const { storage } = this.me.device
-    const { name } = this.me.handles
-    const { changes, reset, settle } = await this.me.database.since(name, TOPICS_TABLE)
+    const { device, database, handles } = this.me
+    const { changes, reset, settle } = await database.since(handles.name, TOPICS_TABLE)
     let rows = null
     if (reset) {
-      const listed = new Set(
-        changes.filter(({ next }) => topical(next)).map(({ next }) => topicOf(next))
-      )
-      rows = new Map((await storage.get(TOPICS_TABLE)).data.map((row) => [row.id, row]))
+      const listed = new Set()
+      for (const { next } of changes) if (topical(next)) listed.add(topicOf(next))
+      rows = new Map((await device.storage.get(TOPICS_TABLE)).data.map((row) => [row.id, row]))
       for (const id of rows.keys()) if (!listed.has(id)) await this._write('del', id)
     }
     for (const { prev, next } of changes) {
@@ -134,7 +135,7 @@ async function writersOf({ database, members, devices }) {
   }
 }
 
-async function read(storage, spec, payload, local) {
+export async function read(storage, spec, payload, local) {
   const id = topic(payload)
   const kept = id && (await local.get(TOPICS_TABLE, id)).data
   if (!kept) return null
@@ -151,5 +152,3 @@ async function rowOf(storage, spec, hit, { type, encryptionKey, epochs }) {
   const body = await decrypt(storage, hit, keys)
   return body ? (spec.handles[type].dispatch.decode(body).value ?? null) : null
 }
-
-export { Topics, shown, read }

@@ -3,7 +3,7 @@ import b4a from 'b4a'
 import c from 'compact-encoding'
 
 import { Identity } from '../../src/identity/index.js'
-import { Invite } from '../../src/pairing/invite.js'
+import { Invite, STAMPED } from '../../src/pairing/invite.js'
 import { Pass } from '../../src/pairing/index.js'
 import { wraps } from '../../src/database/encryption.js'
 import { MAX_PASS } from '../../src/lib/constants.js'
@@ -19,6 +19,20 @@ const fields = (extra = {}) => ({
   ...extra
 })
 const device = (identity) => ({ key: identity.device.publicKey })
+
+test('pass: reusing a device key buffer seals and addresses the next pass to the new device', async (t) => {
+  const phone = new Identity({ bare: true })
+  const laptop = new Identity({ bare: true })
+  await Promise.all([phone.ready(), laptop.ready()])
+  const key = b4a.from(phone.device.publicKey)
+  const data = fields()
+  const first = Pass.seal([{ key }], data)
+  key.set(laptop.device.publicKey)
+  const second = Pass.seal([{ key }], data)
+  t.alike(Pass.open(phone, first), data)
+  t.is(Pass.open(phone, second), null)
+  t.alike(Pass.open(laptop, second), data)
+})
 
 test('pass: each device it is sealed to opens what it carries, and a device it is not sealed to nothing', async (t) => {
   const [phone, laptop, other] = [new Identity(), new Identity(), new Identity()]
@@ -55,6 +69,29 @@ test('pass: what is not one is INVALID, sealed or opened', async (t) => {
   const box = Identity.seal(phone.device.publicKey, b4a.from('junk'))
   const junk = c.encode(wraps, [{ id: phone.device.id, box }])
   t.exception(() => Pass.open(phone, junk), /INVALID/, 'a box that opens to junk')
+})
+
+test('pass sizing agrees with sealing at the exact room limit', (t) => {
+  const devices = [{ key: Identity.randomKeyPair().publicKey }]
+  const max = Number.MAX_SAFE_INTEGER
+  const invite = new Invite({
+    key,
+    version: STAMPED,
+    expires: max,
+    stamp: max,
+    own: true,
+    address: Identity.randomKeyPair().publicKey,
+    seed: key,
+    link: { key, length: max }
+  }).toString()
+  const keys = { key, encryptionKey: Identity.randomBytes(32), data: b4a.alloc(1024) }
+  const size = Pass.seal(devices, { ...keys, invite }).byteLength
+  const limit = MAX_PASS - size + keys.data.byteLength
+  for (const extra of [-1, 0, 1]) {
+    const input = { ...keys, data: b4a.alloc(limit + extra) }
+    t.is(Pass.seal(devices, { ...input, invite }).byteLength, MAX_PASS + extra)
+    t.is(Pass.fits(devices, input), extra <= 0)
+  }
 })
 
 test('pass: whether one fits what a room keeps is known before its invite exists, and holds once it does', async (t) => {

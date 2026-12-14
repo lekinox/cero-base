@@ -112,7 +112,7 @@ export class Bridge extends EventEmitter {
     if (link.ids.has(key)) throw CeroError.CONFLICT('this connection has a bridge for this id')
     /** @type {import('@hyperswarm/secret-stream')} */
     this.stream = stream
-    this.id = id
+    this.id = b4a.from(id)
     /** This side's alias, at the head of each datagram it sends. */
     this.alias = link.alias()
     /** The other side's, -1 until the channel opens. */
@@ -158,7 +158,7 @@ export class Bridge extends EventEmitter {
       else keep(this._out, datagram, DATAGRAMS)
     })
     stream.once('close', this._onclose)
-    this._mux.pair({ protocol: PROTOCOL, id }, () => this._connect())
+    this._mux.pair({ protocol: PROTOCOL, id: this.id }, () => this._connect())
     this._connect()
   }
 
@@ -279,7 +279,7 @@ export class Call extends ReadyResource {
     this._peers = new Peers({ dht, keyPair, relayThrough })
     /** @type {import('hyperdht')} */
     this.dht = dht
-    this.id = typeof id === 'string' ? b4a.from(id) : id
+    this.id = b4a.from(id)
     /** @type {Map<string, number>} The local port of each device, by key in hex, from its `'peer'` to its `'peer-close'`. */
     this.peers = new Map()
     /** @private @type {Map<Bridge, string>} Oldest first. */

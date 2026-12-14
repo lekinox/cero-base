@@ -322,15 +322,15 @@ test('hold: a pass that holds a room stops once its bee was swapped, as a view a
   bee.system.list = async function* () {
     for await (const writer of list()) {
       // the bee that takes its place is not ready yet
-      db.bee = { local: null }
+      db._replica.bee = { local: null }
       yield writer
     }
   }
-  const held = await db._holdRoom().then(
+  const held = await db._replica._holdRoom().then(
     () => true,
     (err) => err
   )
-  db.bee = bee
+  db._replica.bee = bee
   t.is(held, true, 'no writer of the old bee is held against the new one')
 })
 
@@ -452,8 +452,8 @@ test('landing: what the update hook reads of a view a peer hands over is on the 
   // the peer leaves as her view lands: from here no block reaches this device
   let landed = null
   let warmed = null
-  const update = b._update
-  b._update = async function (view) {
+  const update = b._replica._update
+  b._replica._update = async function (view) {
     if (landed || !(this.bee.flushes > 0)) return update.call(this, view)
     let done = null
     landed = new Promise((resolve) => (done = resolve))
@@ -548,4 +548,102 @@ test('landing: a device that tracks an admin lands on her head once the owner wh
     waitFor(() => has(late, last)),
     "it holds the member's last write, through the admin"
   )
+})
+
+test('open: writer failures reach the caller, release every session and allow a retry', async (t) => {
+  const { store } = await makeStore(t)
+  const original = new Database({
+    store,
+    identity: new Identity(),
+    spec,
+    encryptionKey: Identity.randomBytes(32)
+  })
+  const { namespace } = store
+  const before = store.corestores.size
+  await original.ready()
+  await original.bootstrap({ name: 'original' })
+  await original.put('messages', { id: 'one', text: 'before' })
+  const { identity, key, keyPair, encryptionKey } = original
+  await original.close()
+
+  const options = { store, identity, spec, encryptionKey, key, keyPair }
+  for (const step of ['get', 'ready', 'autobee', 'hydrate']) {
+    const failure = new Error(step + ' failed')
+    const db = new Database(options)
+    const fail = () => {
+      throw failure
+    }
+    if (step === 'hydrate') db.rotation.hydrate = fail
+    else {
+      let opened = 0
+      store.namespace = function (...args) {
+        const session = namespace.apply(this, args)
+        if (step === 'autobee') {
+          if (++opened === 2) session.session = fail
+        } else session.get = step === 'get' ? fail : () => ({ ready: async () => fail() })
+        return session
+      }
+    }
+    try {
+      t.is(await db.ready().catch((err) => err), failure, step + ' keeps its original error')
+      t.is(db.bee, null)
+      t.is(store.corestores.size, before, step + ' leaves no store session behind')
+    } finally {
+      store.namespace = namespace
+      await db.close().catch(() => {})
+    }
+  }
+
+  const next = new Database(options)
+  t.teardown(() => next.close(), { order: 5 })
+  await next.ready()
+  t.is((await next.get('messages', 'one')).data.text, 'before')
+  await next.put('messages', { id: 'two', text: 'after' })
+  t.is((await next.get('messages', 'two')).data.text, 'after')
+  await next.close()
+  t.is(store.corestores.size, before, 'the retry also released its sessions')
+})
+
+test('open: reusing input buffers cannot change a room, writer or epoch', async (t) => {
+  const { store } = await makeStore(t)
+  const identity = new Identity()
+  const encryptionKey = Identity.randomBytes(32)
+  const keyPair = Identity.randomKeyPair()
+  const first = new Database({ store, identity, spec, encryptionKey, keyPair })
+  await first.ready()
+  await first.bootstrap({ name: 'original' })
+  await first.put('messages', { id: 'one', text: 'still here' })
+  const { key, writerKey } = first
+  await first.close()
+
+  const options = {
+    store,
+    identity,
+    spec,
+    key: b4a.from(key),
+    encryptionKey: b4a.from(encryptionKey),
+    keyPair: {
+      ...keyPair,
+      publicKey: b4a.from(keyPair.publicKey),
+      secretKey: b4a.from(keyPair.secretKey)
+    },
+    epochs: [{ stamp: 7, epoch: 1, entropy: b4a.alloc(32, 42) }]
+  }
+  const db = new Database(options)
+  t.teardown(() => db.close().catch(() => {}), { order: 4 })
+  options.key.fill(0)
+  options.encryptionKey.fill(0)
+  options.keyPair.publicKey.fill(0)
+  options.keyPair.secretKey.fill(0)
+  options.epochs[0].entropy.fill(0)
+  t.ok(b4a.equals(db.key, key), 'room key')
+  t.ok(b4a.equals(db.encryptionKey, encryptionKey), 'encryption key')
+  t.ok(b4a.equals(db.keyPair.publicKey, keyPair.publicKey), 'writer public key')
+  t.ok(b4a.equals(db.keyPair.secretKey, keyPair.secretKey), 'writer secret key')
+  t.alike(db.keyring.entropy(7), b4a.alloc(32, 42))
+  await db.ready()
+  t.alike(db.writerKey, writerKey)
+  t.is((await db.get('messages', 'one')).data.text, 'still here')
+  await db.set('messages', { id: 'one', text: 'edited' })
+  t.is((await db.get('messages', 'one')).data.text, 'edited')
 })
