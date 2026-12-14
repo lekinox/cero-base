@@ -1,3 +1,6 @@
+import { onAbort } from '@cero-base/core/utils'
+import { CeroError } from '@cero-base/core/errors'
+
 /**
  * @typedef {import('../lib/types.js').Context} Context
  */
@@ -8,14 +11,12 @@
  * this device's copy once a device or a mirror stored it.
  *
  * @param {Context} ctx
- * @param {string} to  As `cero.address(secret)` gives it.
+ * @param {string} to  As `cero.derive(secret)` gives it.
  * @param {unknown} value
  * @param {{ keep?: boolean }} [opts]
  * @returns {Promise<void>}
  */
-function send(ctx, to, value, opts) {
-  return ctx.device.mail.send(ctx.identity, to, value, opts)
-}
+const send = (ctx, to, value, opts) => ctx.entry.me.device.mail.send(ctx.identity, to, value, opts)
 
 /**
  * Receive what is sent to the address `secret` owns, with its id and who sent it. A message stays
@@ -26,11 +27,21 @@ function send(ctx, to, value, opts) {
  * @param {Context} ctx
  * @param {Uint8Array} secret
  * @param {(data: unknown, mail: { id: string, from: string, device: string }) => unknown} fn
- * @param {{ keep?: boolean }} [opts]
+ * @param {{ keep?: boolean, signal?: AbortSignal }} [opts]
  * @returns {() => Promise<void>}  Stops receiving.
  */
-function inbox(ctx, secret, fn, opts) {
-  return ctx.device.mail.inbox(secret, fn, opts)
+function receive(ctx, secret, fn, { signal, ...opts } = {}) {
+  if (typeof fn !== 'function') throw CeroError.INVALID('receive takes a mail handler')
+  if (signal?.aborted) return async () => {}
+  const close = ctx.entry.me.device.mail.inbox(secret, fn, opts)
+  if (!signal) return close
+  let closing
+  const stop = () => {
+    off()
+    return (closing ??= Promise.resolve(close()))
+  }
+  const off = onAbort(signal, () => stop().catch(ctx.onerror))
+  return stop
 }
 
-export { send, inbox }
+export { send, receive }

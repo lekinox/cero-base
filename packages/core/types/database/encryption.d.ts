@@ -126,6 +126,22 @@ export declare class EpochAutobee extends Autobee {
     constructor(store: import('corestore'), key: Uint8Array | null, handlers?: {
         keyring?: Keyring;
     } & Record<string, unknown>);
+    /**
+     * Blind Peering requests all local cores, even before the room has a trusted head.
+     * @param {{ wait?: boolean, local?: boolean, all?: boolean, recursive?: boolean, timeout?: number }} [opts]
+     * @returns {Promise<{ key: Uint8Array, writers: Uint8Array[], views: Uint8Array[] }>}
+     */
+    cores(opts?: {
+        wait?: boolean;
+        local?: boolean;
+        all?: boolean;
+        recursive?: boolean;
+        timeout?: number;
+    }): Promise<{
+        key: Uint8Array;
+        writers: Uint8Array[];
+        views: Uint8Array[];
+    }>;
     /** @returns {number} the key id new blocks are written with */
     get keyId(): number;
     /** @param {number} id @param {{ key?: Uint8Array }} [ctx] @returns {Promise<Uint8Array>} */

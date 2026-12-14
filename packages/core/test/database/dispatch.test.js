@@ -8,8 +8,8 @@ import encoding from 'autobee/lib/encoding.js'
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
 import { wrap } from '../../src/database/envelope.js'
-import { chainOf, leftId, linkOf, toldId } from '../../src/database/dispatch.js'
-import { wraps } from '../../src/database/encryption.js'
+import { chainOf, leftId, linkOf, toldId } from '../../src/database/membership.js'
+import { plainId, wraps } from '../../src/database/encryption.js'
 import {
   makeStore,
   makeTestnet,
@@ -22,7 +22,7 @@ import {
   unchecked
 } from '../helpers/index.js'
 import hid from 'hypercore-id-encoding'
-import { MAX_PASS } from '../../src/lib/constants.js'
+import { MAX_PASS, STATUS } from '../../src/lib/constants.js'
 import { genId } from '../../src/lib/ids.js'
 import { admission, joining } from '../../src/lib/utils.js'
 import { getEncoding } from '../../src/lib/spec/index.js'
@@ -486,7 +486,7 @@ test('removal: who removed is the same on every device, and after the view is ap
     'the owner reads who'
   )
   t.alike(await rows(b.db), seen, 'as the device that wrote them does')
-  await a.db._rebuild()
+  await a.db._replica._rebuild()
   t.alike(await rows(a.db), seen, 'and the same log gives the same records')
 })
 
@@ -906,7 +906,7 @@ test('revoke: the joins that wait or were promised through a key told removed go
   const cut = await join(open, laptop)
   const kept = await join(open, await linked(tablet.identity))
   const waiting = await promise(db, waits)
-  t.is(waiting?.admitted, false, 'one waits')
+  t.is(waiting?.status, STATUS.ASKING, 'one waits')
   t.ok((await promise(db, cut))?.promised, 'one is promised')
 
   const lists = { removed: keys(phone), standing: keys(tablet) }
@@ -1022,7 +1022,7 @@ test('revoke: what a room was told is the same on every device, and after the vi
   t.alike(seen[0].standing, keys(tablet), 'the device that told reads it')
   t.is(seen[1].length, 2, 'with every seat')
   t.alike(await rows(b.db), seen, 'as another member does')
-  await a.db._rebuild()
+  await a.db._replica._rebuild()
   t.alike(await rows(a.db), seen, 'and the same log gives the same rows')
 })
 
@@ -1106,14 +1106,18 @@ test('fast-forward: a device vouches for the newest node a trusted device wrote,
   await seat(db, member)
   await seat(db, admin)
   const node = ({ writer }, length) => ({ key: writer.publicKey, length })
-  await db._vouch([node(admin, 3), node(member, 4), node(member, 5)], db.view)
-  await db._vouch([node(member, 6)], db.view)
+  await db._replica._vouch([node(admin, 3), node(member, 4), node(member, 5)], db.view)
+  await db._replica._vouch([node(member, 6)], db.view)
   t.alike(
-    db._vouched,
+    db._replica._vouched,
     node(admin, 3),
     "an admin's node, which a member's after it does not replace"
   )
-  t.is(await db._mostRecentTrusted({}, db.view), null, "a candidate's view is never read for one")
+  t.is(
+    await db._replica._mostRecentTrusted({}, db.view),
+    null,
+    "a candidate's view is never read for one"
+  )
 })
 
 test('fast-forward: a core with no member cannot write itself a device row', async (t) => {
@@ -1172,7 +1176,7 @@ function bounds(t) {
 test('fast-forward: a trust read that settles clears its bound', async (t) => {
   const { db } = await withRole(t, 'owner')
   const { armed, cleared, restore } = bounds(t)
-  const trusted = await db._isTrusted(db.writerKey, db.view)
+  const trusted = await db._replica._isTrusted(db.writerKey, db.view)
   restore()
   t.ok(trusted, 'the owner device is trusted')
   t.ok(armed.length > 0, 'each read was bounded')
@@ -1187,7 +1191,7 @@ test('fast-forward: a trust read that never settles keeps no process alive', asy
   const { armed, restore } = bounds(t)
   const stuck = { get: () => new Promise(() => {}) }
   let trusted = null
-  db._isTrusted(db.writerKey, stuck).then((v) => (trusted = v))
+  db._replica._isTrusted(db.writerKey, stuck).then((v) => (trusted = v))
   restore()
   t.is(armed.length, 1, 'the read is bounded')
   t.absent(armed[0].hasRef(), 'by a timer that holds no ref')
@@ -1284,7 +1288,7 @@ test('collections: memberId is derived from the signer, never merged off the wir
 
   const { data: after } = await db.get('messages', mine.id)
   t.is(after.text, 'edited', 'the edit itself is allowed — they may write')
-  t.is(after.memberId, b.id, 'but it is credited to the signer, not the victim')
+  t.is(after.updatedBy, b.id, 'but it is credited to the signer, not the victim')
 })
 
 // ─── set-member takes an intent, not a row ────────────────────────────────
@@ -1725,7 +1729,7 @@ test('join: apply admits the member, seats its writer and spends the invite', as
   t.alike(seated, [hid.encode(writer)], 'the device seats itself: the join is in its own core')
   t.absent((await db.get('invites', b4a.toHex(invite.id))).data, 'single-use: spent')
   const { data: owed } = await db.get('requests', hid.encode(writer))
-  t.is(owed?.admitted, true, 'and it is owed its keys until a member delivers them')
+  t.is(owed?.status, STATUS.ADMITTED, 'and it is owed its keys until a member delivers them')
 })
 
 test('join: removing a member drops the keys it was still owed', async (t) => {
@@ -1930,7 +1934,7 @@ test('promise: a join on an invite with its own address writes no member and no 
   t.alike(seated, [], 'no seat')
   const owed = await promise(db, writer)
   t.is(owed?.promised, true, 'a promise')
-  t.is(owed.admitted, true, 'no longer waiting for a member')
+  t.is(owed.status, STATUS.ADMITTED, 'no longer waiting for a member')
   t.is(owed.role, 'member', "at the invite's role")
   t.absent((await db.get('invites', b4a.toHex(invite.id))).data, 'single-use: spent')
 
@@ -2317,7 +2321,7 @@ test('removal: the invite it spends is spent on every device, a join under it tu
   }
   const seen = await rows(a.db)
   t.alike(await rows(b.db), seen, 'every device holds the same rows')
-  await a.db._rebuild()
+  await a.db._replica._rebuild()
   await waitFor(async () => refusal(a.db, writer))
   t.alike(await rows(a.db), seen, 'and so does the view applied again')
 })
@@ -2410,7 +2414,7 @@ test('promise: a device removed takes the requests that stand on its key, linked
   await apply(db, waits, 'join', named(db, invite, { identity: stranger, writer: waits }))
   await apply(db, sits, 'join', named(db, open, { identity: stranger, writer: sits }))
   t.is(await claimed(db, stranger, sits), null)
-  t.absent((await promise(db, waits))?.admitted, 'still waiting')
+  t.absent((await promise(db, waits))?.status === STATUS.ADMITTED, 'still waiting')
 
   t.is(await apply(db, db.writerKey, 'del-device', { id: phone.writer.id }), null)
   t.absent(await promise(db, through.writer), 'the promise linked through it goes')
@@ -2437,7 +2441,7 @@ test('accept: a waiting join whose device key was removed since is refused', asy
   const key = hid.encode(identity.device.publicKey)
   await db.view.insert(`@${db.ns}/removals`, { id: key, index: 0 })
   t.is((await apply(db, db.writerKey, 'accept', { id }))?.rule, 'removed')
-  t.absent((await promise(db, writer))?.admitted, 'it is let in nowhere')
+  t.absent((await promise(db, writer))?.status === STATUS.ADMITTED, 'it is let in nowhere')
 })
 
 test('accept: a waiting join stands on the chain it proved: a device earlier on it removed, the accept is refused and the request goes with the removal', async (t) => {
@@ -2456,13 +2460,13 @@ test('accept: a waiting join stands on the chain it proved: a device earlier on 
   const sits = Identity.randomKeyPair().publicKey
   await apply(db, sits, 'join', named(db, open, { identity: stranger, writer: sits }))
   t.is(await claimed(db, stranger, sits), null)
-  t.absent((await promise(db, waits))?.admitted, 'still waiting')
+  t.absent((await promise(db, waits))?.status === STATUS.ADMITTED, 'still waiting')
 
   // the removal recorded and the request still there, as a reorder leaves them
   const removal = { id: hid.encode(first), index: 0 }
   await db.view.insert(`@${db.ns}/removals`, removal)
   t.is((await apply(db, db.writerKey, 'accept', { id }))?.rule, 'removed')
-  t.absent((await promise(db, waits))?.admitted, 'it is let in nowhere')
+  t.absent((await promise(db, waits))?.status === STATUS.ADMITTED, 'it is let in nowhere')
   await db.view.delete(`@${db.ns}/removals`, removal)
 
   t.is(await apply(db, db.writerKey, 'del-device', { id: hid.encode(sits) }), null)
@@ -2576,7 +2580,7 @@ test('confirm: a join waits as a request; accepting it is capped by the invite a
   t.is(await as('accept', { id, role: 'reader' }), null, 'within it')
   t.is((await db.get('members', identity.id)).data?.role, 'reader')
   t.alike((await db.get('devices', id)).data?.key, identity.device.publicKey, 'its device key kept')
-  t.is((await db.get('requests', id)).data?.admitted, true, 'admitted, owed its keys')
+  t.is((await db.get('requests', id)).data?.status, STATUS.ADMITTED, 'admitted, owed its keys')
   t.absent((await db.get('invites', b4a.toHex(invite.id))).data, 'spent')
   t.is(await as('accept', { id, role: 'member' }), null, 'accepting it again does nothing')
   t.is((await db.get('members', identity.id)).data?.role, 'reader')
@@ -2643,8 +2647,8 @@ test("cancel-join: the joiner takes its waiting join back from its own core, nev
   t.is(await as('accept', { id: admitted.id }), null)
   t.is(await apply(db, admitted.writer, 'cancel-join', { id: admitted.id }), null)
   t.is(
-    (await db.get('requests', admitted.id)).data?.admitted,
-    true,
+    (await db.get('requests', admitted.id)).data?.status,
+    STATUS.ADMITTED,
     'an accept that landed first stands'
   )
   t.ok((await db.get('members', admitted.identity.id)).data, 'and its member')
@@ -2702,7 +2706,7 @@ test('join: a reader writes nothing, not through an optimistic op either', async
 
 test('confirm: revoking the invite turns its waiting joins away', async (t) => {
   const { db } = await withRole(t, 'owner')
-  const invite = await minted(db, { confirm: true, reuse: true, expires: 99 })
+  const invite = await minted(db, { confirm: true, reuse: true, expiresAt: 99 })
   const identity = new Identity()
   await identity.ready()
   const writer = Identity.randomKeyPair().publicKey
@@ -2711,7 +2715,7 @@ test('confirm: revoking the invite turns its waiting joins away', async (t) => {
   t.alike((await db.get('requests')).data, [])
   const refused = await refusal(db, hid.encode(writer))
   t.is(refused?.reason, 'revoked', 'told why')
-  t.is(refused?.expires, 99, 'until the invite would have run out')
+  t.is(refused?.expiresAt, 99, 'until the invite would have run out')
 })
 
 test('join: a spent or revoked invite turns its joins away; one the room never held is ignored', async (t) => {
@@ -2761,7 +2765,7 @@ test('join: a writer has a request or a refusal, never both', async (t) => {
   await joiner(admitted)(revoked)
   await joiner(admitted)(open)
   t.absent(await refusal(db, hid.encode(admitted)), 'an admission takes over too')
-  t.is((await db.get('requests', hid.encode(admitted))).data?.admitted, true)
+  t.is((await db.get('requests', hid.encode(admitted))).data?.status === STATUS.ADMITTED, true)
 })
 
 const refused = (db) => db.view.find(`@${db.ns}/refusals`, {}).toArray()
@@ -2891,7 +2895,7 @@ test('refusal: the joins a spent invite turned away leave the same row on every 
     'one row, of the newest join'
   )
   t.alike(await refused(b.db), seen, 'the same on another device')
-  await a.db._rebuild()
+  await a.db._replica._rebuild()
   await waitFor(() => refusal(a.db, newest))
   t.alike(await refused(a.db), seen, 'and once the view is applied again')
 })
@@ -2972,7 +2976,7 @@ test('accept: with a proof, the joiner is admitted as a device of the accepter, 
   t.alike(row?.key, device.publicKey)
   t.alike(row?.proof, proof, 'with the chain its reply will carry')
   t.is((await db.get('members')).data.length, 1, 'no member was added')
-  t.is((await db.get('requests', id)).data?.admitted, true)
+  t.is((await db.get('requests', id)).data?.status === STATUS.ADMITTED, true)
   t.absent((await db.get('invites', b4a.toHex(invite.id))).data, 'spent')
 })
 
@@ -3036,7 +3040,7 @@ test('del-refusal: answering a refused join needs INVITE', async (t) => {
 test('del-invite: a spent invite is forgotten once it ran out, by a member who can remove', async (t) => {
   const { db, as } = await withMember(t)
   const expires = Date.now() + 60000
-  const invite = await minted(db, { reuse: true, expires })
+  const invite = await minted(db, { reuse: true, expiresAt: expires })
   const id = b4a.toHex(invite.id)
   t.is(await apply(db, db.writerKey, 'del-invite', { id }), null)
   t.is((await spent(db, id))?.reason, 'revoked')
@@ -3050,7 +3054,7 @@ test('del-invite: a spent invite is forgotten once it ran out, by a member who c
 
 test('del-invite: a join under an invite revoked twice is still turned away as revoked', async (t) => {
   const { db, identity } = await withRole(t, 'owner')
-  const invite = await minted(db, { expires: Date.now() + 60000 })
+  const invite = await minted(db, { expiresAt: Date.now() + 60000 })
   const id = b4a.toHex(invite.id)
   t.is(await apply(db, db.writerKey, 'del-invite', { id }), null)
   t.is(await apply(db, db.writerKey, 'del-invite', { id }, noHost, Date.now()), null)
@@ -4013,7 +4017,10 @@ test('removal: one who left, let back in by an accept on a single-use invite old
 
   const again = Identity.randomKeyPair().publicKey
   await apply(db, again, 'join', named(db, once, { identity, writer: again }))
-  t.absent((await promise(db, again))?.admitted, 'she waits, though the invite asks for no accept')
+  t.absent(
+    (await promise(db, again))?.status === STATUS.ADMITTED,
+    'she waits, though the invite asks for no accept'
+  )
   t.is(await apply(db, db.writerKey, 'accept', { id: hid.encode(again) }), null)
   t.ok((await promise(db, again))?.promised)
   t.is((await spent(db, b4a.toHex(once.id)))?.confirm, true, 'the invite is spent by an accept')
@@ -4178,7 +4185,7 @@ test('ask-key: the same log gives the same rows on every device, a reader asking
   t.alike(seen.map((row) => row.id).sort(), [mine, reads].sort(), 'both asked')
   t.alike(await rows(b.db), seen, 'the same on the device that asked')
   t.alike(await rows(r.db), seen, 'and on one that only reads')
-  await a.db._rebuild()
+  await a.db._replica._rebuild()
   await waitFor(async () => (await rows(a.db)).length === 2)
   t.alike(await rows(a.db), seen, 'and once the view is applied again')
 
@@ -4200,7 +4207,10 @@ test('removal: one who left, let back in by an accept on a reusable invite older
 
   const back = Identity.randomKeyPair().publicKey
   await apply(db, back, 'join', named(db, again, { identity, writer: back }))
-  t.absent((await promise(db, back))?.admitted, 'she waits, though the invite asks for no accept')
+  t.absent(
+    (await promise(db, back))?.status === STATUS.ADMITTED,
+    'she waits, though the invite asks for no accept'
+  )
   t.is(await apply(db, db.writerKey, 'accept', { id: hid.encode(back) }), null)
   t.ok((await promise(db, back))?.accepted, 'the promise says a member made it')
 
@@ -4324,7 +4334,11 @@ test('to: a room below the version that brings it keeps none on an invite, which
   await add(early, 1)
   t.absent((await live(db, early))?.to, 'one in the log all the same keeps none')
   const anyone = await joined(db, early)
-  t.is((await db.get('requests', anyone)).data?.admitted, true, 'and lets in whoever holds it')
+  t.is(
+    (await db.get('requests', anyone)).data?.status,
+    STATUS.ADMITTED,
+    'and lets in whoever holds it'
+  )
 
   t.is(await apply(db, db.writerKey, 'upgrade', { version: 2 }), null)
   const late = Invite.create({ key: db.key, address: db.address })
@@ -4398,4 +4412,130 @@ test('del-pass: by the member it is to, by its author or by one who may remove, 
     (await passes(db)).map((row) => row.id),
     ['kept']
   )
+})
+
+test('apply: only the cancel and the encrypted write survive a mixed batch, each decoded once', async (t) => {
+  const errors = []
+  const decoded = []
+  const dispatch = {
+    ...spec.dispatch,
+    decode(bytes) {
+      const op = spec.dispatch.decode(bytes)
+      decoded.push(op.name)
+      return op
+    }
+  }
+  const { db } = await bootstrapped(t, {
+    spec: { ...spec, dispatch },
+    onerror: (err) => errors.push(err)
+  })
+  const op = (name, row) => wrap(db.version, dispatch.encode('@cero/' + name, row))
+  const message = (id) => op('add-messages', { id, text: id, createdAt: 1, updatedAt: 1 })
+  const values = [
+    op('cancel-join', { id: hid.encode(db.writerKey) }),
+    wrap(db.version, b4a.alloc(0)),
+    message('rejected'),
+    message('accepted')
+  ]
+  const before = values.map((bytes) => b4a.from(bytes))
+  const applied = []
+  db.on('apply', ({ op, name }) => applied.push([op, name]))
+  for (let i = 0; i < 3; i++) db.bee.plain.add(plainId(db.writerKey, db.length + i))
+  decoded.length = 0
+  await db.bee.append(values)
+
+  t.alike(decoded, ['@cero/cancel-join', '@cero/add-messages', '@cero/add-messages'])
+  t.alike(
+    errors.map((err) => err.code),
+    ['REFUSED', 'REFUSED']
+  )
+  t.alike(applied, [
+    ['cancel', 'join'],
+    ['add', 'messages']
+  ])
+  t.alike(
+    (await db.get('messages')).data.map((row) => row.id),
+    ['accepted']
+  )
+  t.alike(values, before, 'the original blocks are intact')
+})
+
+test('handles: one read validates an edit and preserves the pending request', async (t) => {
+  const { db } = await bootstrapped(t)
+  const row = { id: 'room', type: 'team', key: b4a.alloc(32, 12), status: STATUS.ASKING }
+  await db.put('handles', row)
+  const tx = db.view.transaction()
+  const { get } = tx
+  let reads = 0
+  tx.get = function (path, ...args) {
+    if (path === '@cero/handles') reads++
+    return get.call(this, path, ...args)
+  }
+  try {
+    const value = db.spec.dispatch.encode('@cero/set-handle', {
+      ...row,
+      name: 'new name',
+      status: 0,
+      createdAt: 1,
+      updatedAt: 2
+    })
+    await db.dispatcher.dispatch(value, { view: tx, key: db.writerKey, stamp: db.version })
+    t.is(reads, 1)
+    const edited = await tx.get('@cero/handles', row)
+    t.is(edited.status, STATUS.ASKING)
+    t.is(edited.name, 'new name')
+  } finally {
+    await tx.close()
+  }
+  const pending = await db.get('handles', row.id)
+  const length = db.length
+  await t.exception(db.del('handles', row.id), /status/)
+  await t.exception(db.set('handles', { id: row.id, status: STATUS.IN }), /status/)
+  t.is(db.length, length, 'refused changes never reached the writer')
+  t.alike(await db.get('handles', row.id), pending)
+  await db.set('handles', { id: row.id, status: STATUS.JOINING })
+  await db.set('handles', { id: row.id, status: STATUS.IN })
+  t.is((await db.get('handles', row.id)).data.status, STATUS.IN)
+})
+
+test('replay: derived ids, attachment bytes and row metadata survive rebuild and reopen', async (t) => {
+  const { db, identity, store } = await bootstrapped(t)
+  const { key, encryptionKey, keyPair } = db
+  const derive = ({ name, row, put }) => {
+    if (name === 'messages') return put('records', { text: row.text })
+  }
+  db.after('put', derive)
+  const attachment = b4a.from('saved')
+  await db.tx(async (tx) => {
+    await tx.put('messages', { id: 'one', text: 'first', attachment })
+    await tx.put('messages', { id: 'two', text: 'second' })
+  })
+  attachment.fill(0)
+  const snapshot = (room) => Promise.all([room.get('messages'), room.get('records')])
+  const expected = await snapshot(db)
+  t.is(expected[0].data[0].text, 'first')
+  t.alike(expected[0].data[0].attachment, b4a.from('saved'))
+  t.is(expected[1].size, 2)
+  t.not(expected[1].data[0].id, expected[1].data[1].id)
+  const originalLength = db.length
+  const copy = await snapshot(db)
+  copy[0].data[0].attachment.fill(0)
+  copy[1].data[0].text = 'changed by caller'
+  t.alike(await snapshot(db), expected)
+  await db._replica._rebuild()
+  t.alike(await snapshot(db), expected, 'replaying the same blocks derives the same rows')
+  await db.close()
+
+  const reopened = new Database({ store, identity, spec, key, keyPair, encryptionKey })
+  t.teardown(() => reopened.close(), { order: 5 })
+  reopened.after('put', derive)
+  await reopened.ready()
+  t.is(reopened.length, originalLength)
+  t.alike(await snapshot(reopened), expected)
+  await reopened.set('messages', { id: 'one', text: 'edited' })
+  t.alike((await reopened.get('messages', 'one')).data.attachment, b4a.from('saved'))
+  const after = await reopened.get('records')
+  t.is(after.size, 3, 'the new write runs its hook once')
+  t.alike(after.data.slice(0, 2), expected[1].data, 'the previous rows are unchanged')
+  t.is(after.data[2].text, 'edited')
 })

@@ -1,4 +1,9 @@
 import { Readable } from 'streamx';
+export declare class Live {
+    _told: Set<any>;
+    watch(name: any, query: any): Readable<any>;
+    _changed(): void;
+}
 declare class Snapshots extends Readable {
     show: (item: any) => any;
     _source: any;

@@ -1,15 +1,5 @@
 import ReadyResource from 'ready-resource';
 /**
- * The keypair behind the address a secret owns.
- *
- * @param {Uint8Array} secret
- * @returns {{ publicKey: Uint8Array, secretKey: Uint8Array }}
- */
-export declare function keyPair(secret: Uint8Array): {
-    publicKey: Uint8Array;
-    secretKey: Uint8Array;
-};
-/**
  * A time over MAX_AGE ago, so what waits on it is given up; a value that is no time is not.
  *
  * @param {number} [time]
@@ -28,16 +18,7 @@ export declare function aged(time?: number, now?: number): boolean;
  * @returns {Promise<boolean>}
  */
 export declare function erase(store: import('corestore'), key: Uint8Array, live?: () => boolean): Promise<boolean>;
-/**
- * Erase as `erase` does, holding the erase in `pending` until it settles, so a close can wait for it.
- *
- * @param {Set<Promise<boolean>>} pending
- * @param {import('corestore')} store
- * @param {Uint8Array} key
- * @param {() => boolean} [live]
- * @returns {Promise<boolean>}
- */
-export declare function trackErase(pending: Set<Promise<boolean>>, store: import('corestore'), key: Uint8Array, live?: () => boolean): Promise<boolean>;
+export declare function eraseMail(owner: any, key: any): Promise<boolean>;
 /**
  * Receives at the address a secret owns, direct from the sender or from a mirror. A message is
  * kept in `box` from before its block is read until `onmessage` resolves, as a row naming its
@@ -83,8 +64,6 @@ export declare class Inbox extends ReadyResource {
     /** @private */
     _waiting;
     /** @private */
-    _after;
-    /** @private */
     _siblings;
     /** @private */
     _session;
@@ -93,9 +72,9 @@ export declare class Inbox extends ReadyResource {
     /** @private */
     _core;
     /**
-     * @param {{ network: import('../network/index.js').Network, secret: Uint8Array, box: import('./index.js').Box, onmessage: (message: Uint8Array) => unknown, onerror: (err: Error) => void, keep?: boolean, timeout?: number, after?: Promise<void>[], siblings?: () => Inbox[] }} opts  `after`: closes to wait for before it opens. `siblings`: the other inboxes on its box at its address, as of the call.
+     * @param {{ network: import('../network/index.js').Network, secret: Uint8Array, box: import('./index.js').Box, onmessage: (message: Uint8Array) => unknown, onerror: (err: Error) => void, keep?: boolean, timeout?: number, siblings?: () => Iterable<Inbox> }} opts  `siblings`: the other inboxes on its box at its address, as of the call.
      */
-    constructor({ network, secret, box, onmessage, onerror, keep, timeout, after, siblings }: {
+    constructor({ network, secret, box, onmessage, onerror, keep, timeout, siblings }: {
         network: import('../network/index.js').Network;
         secret: Uint8Array;
         box: import('./index.js').Box;
@@ -103,8 +82,7 @@ export declare class Inbox extends ReadyResource {
         onerror: (err: Error) => void;
         keep?: boolean;
         timeout?: number;
-        after?: Promise<void>[];
-        siblings?: () => Inbox[];
+        siblings?: () => Iterable<Inbox>;
     });
     /**
      * @param {string} id
@@ -143,8 +121,6 @@ export declare class Inbox extends ReadyResource {
     private _read;
     /** @private */
     private _land;
-    /** @private */
-    private _resume;
     /** @private */
     private _unseal;
     /** @private */

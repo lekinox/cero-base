@@ -1,31 +1,37 @@
 # Data
 
-Write, query and watch rows, react to every write with a rule, batch writes and attach files.
+The examples use `me.todos` from the [schema guide](schema.md). The first argument
+to each verb is a **ref**, such as `me.todos` or `room.messages`.
 
 ```js
-import { cero } from '@cero-base/cero'
-
-// me from cero('./data', spec), with the schema from the Schema page
-const { data: todo } = await cero.put(me.todos, { text: 'buy milk' })
+const { data: todo } = await cero.put(me.todos, { text: 'Buy milk' })
 await cero.set(me.todos, { id: todo.id, done: true })
-const { data: open } = await cero.get(me.todos, { done: false })
+const { data } = await cero.get(me.todos, todo.id)
+console.log(data.text, data.done) // Buy milk true
 await cero.del(me.todos, todo.id)
 ```
 
-The data operators take a ref first: `me.todos` on the root, `room.messages` in a handle. The same
-calls work in the worker and over RPC.
+| To…                                          | Use                                                        |
+| -------------------------------------------- | ---------------------------------------------------------- |
+| Add a row or replace all app fields          | [`put`](#add-a-row)                                        |
+| Edit only some fields                        | [`set`](#change-a-row)                                     |
+| Read a single row or a page                  | [`get`](#read-rows) and [queries](#filter-search-and-page) |
+| Receive the current result and later updates | [`watch`](#follow-changes)                                 |
+| Remove a row                                 | [`del`](#delete-a-row)                                     |
+| Commit related writes together               | [`tx`](#batch-writes) in process or in the worker          |
+| Add a file to a row                          | [Files](#files)                                            |
 
 ## Add a row
 
 ```js
 const { data: row } = await cero.put(me.todos, { text: 'call mum' })
-// row: { id, text, createdAt, updatedAt }
+// row includes id, index, createdAt, createdBy, updatedAt and updatedBy
 await cero.put(me.todos, { id: 'weekly', text: 'water the plants' }) // your own id
 ```
 
-`memberId` and `index` appear when you read the row back. A `put` over an existing id replaces the
-whole row, keeping only its `createdAt`: fields you leave out are cleared. The database stamps
-`createdAt` and `updatedAt` and ignores any you pass. A field the schema does not declare, or a
+A `put` over an existing id keeps its `index`, `createdAt` and `createdBy`. It replaces the
+app fields, clearing omitted optional values. Cero records the time and authenticated author
+of the last write in `updatedAt` and `updatedBy`. A field the schema does not declare, or a
 row missing a `t.required` one, throws `INVALID` naming the field. Written through a hook's `ctx`,
 it refuses the op that ran the hook.
 
@@ -34,21 +40,40 @@ it refuses the op that ran the hook.
 ```js
 await cero.set(me.todos, { id: row.id, done: true }) // row from the block above
 await cero.set(me.profile, { name: 'Ana' })
-const none = await cero.set(me.todos, { id: 'nope', done: true }, { upsert: false }) // null
+const { data: none } = await cero.set(me.todos, { id: 'nope' }, { upsert: false }) // null
 ```
 
 `set` reads the row on this device, lays your fields over it, keeps `createdAt` and writes the
 whole row. When two devices set the same row at once, the write that ends up last wins every
 field, not only the ones it changed. Without an id on a collection, `set` adds a row like `put`.
-With `{ upsert: false }` it only changes a row that exists, and resolves `null` when there is
-none.
+With `{ upsert: false }` a miss resolves to `{ data: null }`.
+
+### Extra data
+
+Use explicit fields for anything you filter or index. Declare `metadata: t.json` for optional
+app data. A supplied JSON value replaces the whole field. Spread the previous value to keep
+other keys. A missing field in a `set` keeps its previous value.
+
+```js
+// notes: t.collection({ text: t.string, status: t.uint, metadata: t.json })
+const { data: note } = await cero.put(room.notes, {
+  text: 'Visit the library',
+  status: 1,
+  metadata: { color: 'blue' }
+})
+await cero.set(room.notes, {
+  id: note.id,
+  metadata: { ...note.metadata, pinned: true }
+})
+const { data: open } = await cero.get(room.notes, { status: 1 })
+```
 
 ## Read rows
 
 ```js
 const { data: profile } = await cero.get(me.profile) // the record, or null
 const { data: one } = await cero.get(me.todos, row.id) // the row, or null
-const { data, total, size } = await cero.get(me.todos) // a list
+const { data, size, limit, offset, total } = await cero.get(me.todos)
 ```
 
 A list comes back in the order rows were added. Through an index, it comes back ordered by the
@@ -58,26 +83,28 @@ index fields, then id; a range on the id comes back in id order and reads only t
 ## Filter, search and page
 
 ```js
-await cero.get(me.todos, { done: false, limit: 20 })
+await cero.get(me.todos, { done: false, limit: 20, offset: 20 }) // second page
 await cero.get(me.todos, { reverse: true, limit: 20 }) // the newest 20
 await cero.get(me.todos, { search: 'milk', fields: ['text'] })
 ```
 
-Any key not in this table is an equality filter on that field.
+Use declared fields for equality filters. A `status` filter also accepts a list of numbers.
+Unknown fields on a declared collection reject with `INVALID`. The same query works with `watch`.
 
-| Key                      | Does                                                                                                                                            |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `limit`                  | At most this many rows.                                                                                                                         |
-| `reverse`                | The other way round: newest first on a plain list.                                                                                              |
-| `total`                  | `true` counts every match even when `limit` filled the page.                                                                                    |
-| `search`                 | Case and accent insensitive; every word must appear in a string field other than `id` and `memberId`; name `id` in `fields` when ids are codes. |
-| `fields`                 | The string fields `search` looks at.                                                                                                            |
-| `gt`, `gte`, `lt`, `lte` | Bounds on `id`, compared as strings.                                                                                                            |
+| Key                      | Does                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `limit`                  | Maximum rows returned, or `null` in an uncapped result.                                                                              |
+| `offset`                 | Skip this many matches, default `0`. Both values must be nonnegative safe integers.                                                  |
+| `reverse`                | The other way round: newest first on a plain list.                                                                                   |
+| `total`                  | `true` counts every match even when `limit` filled the page.                                                                         |
+| `search`                 | Every word must match a string field, ignoring case and accents. Default search skips `id`, `memberId`, `createdBy` and `updatedBy`. |
+| `fields`                 | The string fields `search` looks at.                                                                                                 |
+| `gt`, `gte`, `lt`, `lte` | Bounds on `id`, compared as strings.                                                                                                 |
 
-`total` is how many rows matched and `size` how many came back. When `limit` filled the page,
-`total` can be `null`; ask with `total: true` to count. There is no sort and no range on fields
-other than `id`: read the rows and sort them in memory. Generated ids are random, so `gt` and `lt`
-are not a cursor: for more rows, raise `limit`.
+`size` is the number of rows in this page. `total` counts all matches. It can be `null` when
+the page fills and the count was skipped. Pass `total: true` to count anyway. Ranges compare ids
+as strings. Auto-generated ids are random. Page through insertion order with `offset` and `limit`.
+Rows added or deleted between reads can move the page boundary.
 
 ## Delete a row
 
@@ -127,13 +154,15 @@ import { cero } from '@cero-base/cero/extensions'
 
 // room: { messages: t.collection({ text: t.string }), seen: t.collection({ at: t.int }) }
 export const rules = (me) => {
-  cero.before(me.room.messages, ({ op, row }) => {
-    if (op === 'del') return // row is null on a delete
-    if (!row.text?.trim()) return false // refused, on every device
-    row.text = row.text.trim() // what every device stores
-  })
-  cero.after(me.room.messages, ({ op, row, memberId, put }) => {
-    if (op !== 'del') return put(me.room.seen, { id: memberId, at: row.updatedAt })
+  return cero.hook(me.room.messages, {
+    before: ({ op, row }) => {
+      if (op === 'del') return // row is null on a delete
+      if (!row.text?.trim()) return false // refused, on every device
+      row.text = row.text.trim() // what every device stores
+    },
+    after: ({ op, row, memberId, put }) => {
+      if (op !== 'del') return put(me.room.seen, { id: memberId, at: row.updatedAt })
+    }
   })
 }
 ```
@@ -177,28 +206,29 @@ and a rank must be one cero names. The last owner is never removed nor demoted, 
 grants.
 
 ```js
-cero.before(me.room.members, async ({ op, row, existing, ranked, memberId, get }) => {
-  if (op !== 'del' && row?.role === existing?.role) return // a name, a profile: not this rule's
-  const { data: team } = await get(me.room.team, memberId)
-  if (team?.role === 'admin') return 'grant' // an admin by the app's own record
-  if (!ranked) return false
+cero.hook(me.room.members, {
+  before: async ({ op, row, existing, ranked, memberId, get }) => {
+    if (op !== 'del' && row?.role === existing?.role) return // a name, a profile: not this rule's
+    const { data: team } = await get(me.room.team, memberId)
+    if (team?.role === 'admin') return 'grant' // an admin by the app's own record
+    if (!ranked) return false
+  }
 })
 ```
 
 ## Batch writes
 
 ```js
-await cero.tx(me, async (tx) => {
-  await cero.put(tx.todos, { text: 'a' })
-  await cero.put(tx.todos, { text: 'b' })
+await cero.tx(me, async (batch) => {
+  await cero.put(batch.todos, { text: 'a' })
+  await cero.put(batch.todos, { text: 'b' })
 })
 ```
 
-Writes through `tx`, which the function must take, land together or not at all; a write through
-`me` inside it lands on its own. Reads through `tx` see what has landed, not the batch's own
-writes, so two `set`s on one row both merge over the old row, and the second wins. A batch is
-atomic, not isolated: other writes can land between its reads and its commit. `cero.tx` runs in
-the worker only, not over RPC.
+Writes through `batch` commit together. A write through `me` commits independently.
+Reads show committed data. Two `set` calls on the same row keep both edits. If both change
+the same field, the later value wins. Other writers can commit during the callback.
+Run [`cero.tx`](api.md#tx) in the worker or in process.
 
 ## Files
 
@@ -217,17 +247,53 @@ optional. To put a file on a row, store its id in a `t.file` field, which reads 
 `{ id, type, size, url }`:
 
 ```js
-// room from cero.open(me.room), bytes a Buffer of the photo
+// room from cero.open(me.room, { name }), bytes a Buffer of the photo
 // messages: t.collection({ text: t.string, photo: t.file })
 const { data: photo } = await cero.put(room.files, { data: bytes, type: 'image/jpeg' })
-await cero.put(room.messages, { text: 'look', photo: photo.id })
-const { data: messages } = await cero.get(room.messages) // messages[0].photo.url
+const { data: message } = await cero.put(room.messages, { text: 'look', photo: photo.id })
+const { data: saved } = await cero.get(room.messages, message.id)
+await cero.set(room.messages, { ...saved, text: 'Look again' }) // keeps the same file
+await cero.set(room.messages, { id: saved.id, photo: null }) // clears the reference
 ```
+
+A `t.file` accepts an id or a resolved file object. Cero stores its id. Editing a row does
+not upload bytes again or modify the object you passed. Keep per-message details such as
+captions in the message schema.
+
+### File metadata
+
+Declare extra fields on `files` once at the top level. They apply to the root and each handle.
+
+```js
+export const schema = {
+  files: t.extend({ metadata: t.json }),
+  room: { messages: t.collection({ photo: t.file, caption: t.string }) }
+}
+```
+
+```js
+const { data: photo } = await cero.put(room.files, {
+  data: bytes,
+  type: 'image/jpeg',
+  metadata: { width: 1200, height: 800 }
+})
+const { data: edited } = await cero.set(room.files, {
+  id: photo.id,
+  metadata: { ...photo.metadata, alt: 'A red bus' }
+})
+await cero.put(room.messages, { photo: edited, caption: 'Our ride' })
+```
+
+`set` updates the file row without uploading new bytes. The id, uploader, encryption epoch
+and creation time stay the same. Omitting `metadata` preserves it, passing a value replaces
+the whole JSON field and `null` clears it. A missing id is an error. An unknown id returns
+`{ data: null }`. Use `get(room.files, id)` or `watch(room.files, id)` for the full row.
+A photo in a message still resolves to just `{ id, type, size, url }`.
 
 - A `url` works on this device, for this run: it changes on every start. Store the id and read
   the row again for a fresh url.
 - A `t.file` field resolves only for a file in the same handle's `files`, or the root's for a root
-  row: to use a file in another handle, put its bytes there. profileSync and handleSync do that for
+  row: to use a file in another handle, put its bytes there. the bundled sync extensions do that for
   a `t.file` avatar. A string that is not a file id is refused: the write rejects with `REFUSED`.
 - Files have no timestamps, they read `0`: order them by `index`.
 - `cero.del(me.files, id)` removes the row, not the bytes. Files are `own`: only the uploader, an

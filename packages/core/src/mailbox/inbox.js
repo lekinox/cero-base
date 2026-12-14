@@ -4,11 +4,11 @@ import crypto from 'hypercore-crypto'
 import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
-import { keyedTurn } from '../lib/wait.js'
+import { bounded, keyedTurn, track } from '../lib/wait.js'
 import { MAX_AGE } from '../lib/constants.js'
+import { keyPair } from './keys.js'
 import { purge } from '../network/purge.js'
 
-const NS = b4a.from('cero/mailbox')
 const READS = 16
 const PER_PEER = 4
 const QUEUED = 32
@@ -18,23 +18,6 @@ const EMPTY = b4a.alloc(0)
 
 const using = new WeakMap()
 const remoteKeys = new WeakMap()
-const keyPairs = new WeakMap()
-
-/**
- * The keypair behind the address a secret owns.
- *
- * @param {Uint8Array} secret
- * @returns {{ publicKey: Uint8Array, secretKey: Uint8Array }}
- */
-export function keyPair(secret) {
-  if (!b4a.isBuffer(secret)) throw CeroError.INVALID('secret must be a buffer')
-  let pair = keyPairs.get(secret)
-  if (!pair) {
-    pair = crypto.encryptionKeyPair(crypto.hash([NS, secret]))
-    keyPairs.set(secret, pair)
-  }
-  return pair
-}
 
 /**
  * A time over MAX_AGE ago, so what waits on it is given up; a value that is no time is not.
@@ -67,32 +50,20 @@ function exclusive(store, key, task) {
  * @returns {Promise<boolean>}
  */
 export function erase(store, key, live = () => true) {
+  key = b4a.from(key)
   return exclusive(store, key, async () => {
     if (!live() || store.closing) return false
-    if (!(await store.storage.hasCore(crypto.discoveryKey(key)))) return true
     const [gone] = await purge(store, key)
-    if (!gone) throw CeroError.CONFLICT(`mailbox: ${b4a.toHex(key)} is still open, not erased`)
-    return true
+    if (gone || !(await store.storage.hasCore(crypto.discoveryKey(key)))) return true
+    throw CeroError.CONFLICT(`mailbox: ${b4a.toHex(key)} is still open, not erased`)
   })
 }
 
-/**
- * Erase as `erase` does, holding the erase in `pending` until it settles, so a close can wait for it.
- *
- * @param {Set<Promise<boolean>>} pending
- * @param {import('corestore')} store
- * @param {Uint8Array} key
- * @param {() => boolean} [live]
- * @returns {Promise<boolean>}
- */
-export async function trackErase(pending, store, key, live) {
-  const erasing = erase(store, key, live)
-  pending.add(erasing)
-  try {
-    return await erasing
-  } finally {
-    pending.delete(erasing)
-  }
+export function eraseMail(owner, key) {
+  return track(
+    owner._erasing,
+    erase(owner.network.store, key, () => !owner.closing)
+  )
 }
 
 /**
@@ -107,7 +78,7 @@ export async function trackErase(pending, store, key, live) {
  */
 export class Inbox extends ReadyResource {
   /**
-   * @param {{ network: import('../network/index.js').Network, secret: Uint8Array, box: import('./index.js').Box, onmessage: (message: Uint8Array) => unknown, onerror: (err: Error) => void, keep?: boolean, timeout?: number, after?: Promise<void>[], siblings?: () => Inbox[] }} opts  `after`: closes to wait for before it opens. `siblings`: the other inboxes on its box at its address, as of the call.
+   * @param {{ network: import('../network/index.js').Network, secret: Uint8Array, box: import('./index.js').Box, onmessage: (message: Uint8Array) => unknown, onerror: (err: Error) => void, keep?: boolean, timeout?: number, siblings?: () => Iterable<Inbox> }} opts  `siblings`: the other inboxes on its box at its address, as of the call.
    */
   constructor({
     network,
@@ -117,7 +88,6 @@ export class Inbox extends ReadyResource {
     onerror,
     keep = true,
     timeout = 30000,
-    after = [],
     siblings = () => []
   }) {
     super()
@@ -152,8 +122,6 @@ export class Inbox extends ReadyResource {
     /** @private */
     this._waiting = new Set()
     /** @private */
-    this._after = after
-    /** @private */
     this._siblings = siblings
     /** @private */
     this._session = null
@@ -175,19 +143,21 @@ export class Inbox extends ReadyResource {
 
   /** @private */
   async _open() {
-    await Promise.allSettled(this._after)
+    const closing = []
+    for (const other of this._siblings()) if (other.closing) closing.push(other.closing)
+    await Promise.allSettled(closing)
     const handled = []
-    for (const mail of await this.box.list()) {
+    for (let mail of await this.box.list()) {
       if (!b4a.equals(mail.address, this.address)) continue
-      if (mail.handled) {
-        if (!isTime(mail.handled)) {
-          mail.handled = Date.now()
-          await this._putRow(mail.id, { handled: mail.handled, fetched: mail.fetched })
-        }
-        handled.push(mail)
-      } else {
+      if (!mail.handled) {
         this._keep(mail)
+        continue
       }
+      if (!isTime(mail.handled)) {
+        mail = { ...mail, handled: Date.now() }
+        await this._putRow(mail.id, { handled: mail.handled, fetched: mail.fetched })
+      }
+      handled.push(mail)
     }
     this._next()
     handled.sort((a, b) => a.handled - b.handled)
@@ -212,11 +182,7 @@ export class Inbox extends ReadyResource {
     this._discovery = this.network.join(this._dk)
     if (mirrors.length) {
       this._core = this.network.store.get({ key: this.address })
-      this.network.peering().addCoreBackground(this._core, {
-        keys: mirrors,
-        pick: mirrors.length,
-        referrer: this.address
-      })
+      this.network.peering().addCoreBackground(this._core, mirrors, { referrer: this.address })
     }
   }
 
@@ -247,8 +213,9 @@ export class Inbox extends ReadyResource {
     for (const sibling of this._siblings()) {
       for (const read of sibling._landing.values()) if (read === id) return
     }
-    this._mail.set(id, { key: b4a.from(id, 'hex'), queued: 0, busy: true })
-    this._kept.push({ id, fetched, wait })
+    const key = b4a.from(id, 'hex')
+    this._mail.set(id, { key, queued: 0, busy: true })
+    this._kept.push({ id, key, fetched, wait })
   }
 
   /** @private */
@@ -295,7 +262,7 @@ export class Inbox extends ReadyResource {
   _next() {
     while (this._kept.length && this._reading < READS && !this.closing) {
       const mail = this._kept.shift()
-      this._runRead(mail.id, this._resume(mail))
+      this._runRead(mail.id, this._land(mail.id, mail.key, mail))
     }
     for (const [peer, ids] of this._turns) {
       if (this._reading >= READS || this.closing) return
@@ -337,44 +304,27 @@ export class Inbox extends ReadyResource {
   async _read(id, landing) {
     this._landing.set(landing, id)
     const mail = await landing.finally(() => this._landing.delete(landing))
-    if (!mail) return
-    await new Promise((resolve) => {
-      const timer = setTimeout(resolve, this.timeout)
-      timer.unref()
-      this._handle(mail).finally(() => {
-        clearTimeout(timer)
-        resolve()
-      })
-    })
+    if (mail) await bounded(this._handle(mail), this.timeout)
   }
 
   /** @private */
-  async _land(id, key) {
-    const row = await this.box.get(id)
-    if ((row && !b4a.equals(row.address, this.address)) || this.closing) return this._settle(id)
-    await this._putRow(id)
-    const { held, message } = await this._unseal(key, { timeout: this.timeout })
-    const fetched = !held
-    if (!message) {
-      if (this.closing) return this._settle(id)
-      await this.box.del(id)
-      await this._drop(id, fetched, true)
-      return null
+  async _land(id, key, saved) {
+    if (!saved) {
+      const row = await this.box.get(id)
+      if ((row && !b4a.equals(row.address, this.address)) || this.closing) return this._settle(id)
+      await this._putRow(id)
     }
-    await this._putRow(id, { fetched })
-    return { id, message, fetched }
-  }
-
-  /** @private */
-  async _resume({ id, fetched, wait }) {
-    const { held, message } = await this._unseal(
-      b4a.from(id, 'hex'),
-      wait ? { timeout: this.timeout } : { wait: false }
-    )
-    if (message) return { id, message, fetched }
+    const opts = saved && !saved.wait ? { wait: false } : { timeout: this.timeout }
+    const { held, message } = await this._unseal(key, opts)
+    // Only a durable fetched flag lets a restarted inbox erase a core.
+    const fetched = saved ? saved.fetched : !held
+    if (message) {
+      if (!saved) await this._putRow(id, { fetched })
+      return { id, message, fetched }
+    }
     if (this.closing) return this._settle(id)
     await this.box.del(id)
-    await this._drop(id, fetched && held, true)
+    await this._drop(id, fetched && (!saved || held), true)
   }
 
   /** @private */
@@ -400,14 +350,7 @@ export class Inbox extends ReadyResource {
   /** @private */
   async _drop(id, fetched, retry) {
     try {
-      if (fetched) {
-        await trackErase(
-          this._erasing,
-          this.network.store,
-          b4a.from(id, 'hex'),
-          () => !this.closing
-        )
-      }
+      if (fetched) await eraseMail(this, b4a.from(id, 'hex'))
     } finally {
       this._settle(id, retry)
     }
@@ -432,15 +375,9 @@ export class Inbox extends ReadyResource {
       await this._putRow(id, { handled, fetched: erasing })
       this._handled.set(id, handled)
       await this._prune()
-      const erased =
-        erasing &&
-        (await trackErase(
-          this._erasing,
-          this.network.store,
-          b4a.from(id, 'hex'),
-          () => !this.closing
-        ))
-      if (erased) await this._putRow(id, { handled })
+      if (erasing && (await eraseMail(this, b4a.from(id, 'hex')))) {
+        await this._putRow(id, { handled })
+      }
       this._settle(id)
     } catch (err) {
       if (!this.closed) this.onerror(err)

@@ -8,9 +8,10 @@ import { get, put, set, del } from '../operators/crud.js'
 import { create } from '../operators/create.js'
 import { join } from '../operators/join.js'
 import { cancelAsk } from '../operators/asks.js'
-import { Members, promised } from '../lib/members.js'
+import { Members } from '../lib/members.js'
+import { promised } from '../lib/passes.js'
 import { Context } from './context.js'
-import { JOIN_WAIT, REFUSALS, WAITS } from '../lib/constants.js'
+import { STATUS, JOIN_WAIT, REFUSALS, WAITS } from '../lib/constants.js'
 import { within, until } from '../lib/wait.js'
 
 class SharedContext extends Context {
@@ -43,7 +44,7 @@ class SharedContext extends Context {
       if (!row?.encryptionKey) throw CeroError.UNKNOWN('shared context', id)
       if (row.type !== type) throw CeroError.INVALID('not a ' + type)
       this.name = row.name ?? null
-      this._joining = row.state === 'joining'
+      this._joining = row.status === STATUS.JOINING
       ;({ key, encryptionKey } = row)
       if (row.epochs) epochs = c.decode(epochEntries, row.epochs)
       const keys = me.local['handle-keypairs']
@@ -70,6 +71,15 @@ class SharedContext extends Context {
     this._stopWith(this.pair.takeInvites())
   }
 
+  _arrive() {
+    const { me } = this.entry
+    if (!this._arrived) {
+      this._stopWith(me.topics.store.track(this))
+      this._arrived = this._extend(me.device.options.extensions)
+    }
+    return this._arrived
+  }
+
   async _seat(served = 0) {
     const { database } = this
     if (this._joining && !database.writable) await this._carry()
@@ -82,15 +92,6 @@ class SharedContext extends Context {
     const peopled = async () => (await get(this.members, { limit: 1 })).data.length > 0
     if (served) await within(until([database], peopled, this.signal), served, 'nobody serves it')
     await database.claim({ own: true })
-  }
-
-  _arrive() {
-    if (this._arrived) return
-    this._arrived = this._arriving = true
-    this._stopWith(this.entry.me.topics.store.track(this))
-    const { extensions } = this.entry.me.device.options
-    for (const extension of extensions) this._stopWith(extension.open?.(this))
-    this._arriving = false
   }
 
   async _carry() {
@@ -123,31 +124,30 @@ class Reader extends Context {
 async function markRemoved(ctx, out = false) {
   const { me } = ctx.entry
   const { data: listed } = await get(me.handles, ctx.id)
-  if (!listed || !['in', 'leaving'].includes(listed.state ?? 'in')) return
+  if (!listed || ![STATUS.IN, STATUS.LEAVING].includes(listed.status)) return
   const member = await ctx.database.getMember(ctx.identity.id)
   const removal = member?.status === 'removed' ? member : null
-  const refusal = removal ? null : await refused(ctx)
+  const refusal = member?.status === 'member' || removal ? null : await refused(ctx)
   if (!removal && !refusal && !out) return
-  const why = { by: removal?.by ?? null, reason: refusal?.reason ?? null }
-  const ended = { id: ctx.id, state: 'removed', ...why, encryptionKey: null, epochs: null }
+  const why = { removedBy: removal?.by ?? null, reason: refusal?.reason ?? null }
+  const ended = { id: ctx.id, status: STATUS.REMOVED, ...why, encryptionKey: null, epochs: null }
   await set(me.handles, ended, { upsert: false })
 }
 
 async function refused(ctx) {
   const { database } = ctx
-  if ((await get(ctx.members, ctx.identity.id)).data) return null
   const refusals = `@${database.ns}/${REFUSALS}`
   return database.view.get(refusals, { id: hid.encode(database.writerKey) })
 }
 
 function trackRemoved(ctx) {
-  const check = () => markRemoved(ctx).catch((err) => ctx.closing || ctx.onerror(err))
+  const check = () => markRemoved(ctx).catch((err) => !ctx.closing && ctx.onerror(err))
   const offs = ['members', REFUSALS].map((name) => ctx.database.onUpdate(name, check))
   return () => offs.forEach((off) => off())
 }
 
 async function left(me, id) {
-  const gone = async () => (await get(me.handles, id)).data?.state !== 'leaving'
+  const gone = async () => (await get(me.handles, id)).data?.status !== STATUS.LEAVING
   await until([me.database], gone, me.signal)
   if (me.signal.aborted) throw CeroError.CLOSED('shared context')
 }
@@ -172,8 +172,9 @@ function carry(ctx) {
     await set(me.handles, { id: row.id, epochs })
   }
   const learn = async () => {
+    await ctx.database.ready()
     const { data: row } = await get(me.handles, ctx.id)
-    if (row?.epochs) await ctx.database.learn(c.decode(epochEntries, row.epochs))
+    if (row?.epochs && !ctx.closing) await ctx.database.learn(c.decode(epochEntries, row.epochs))
   }
   const quiet = (err) => err.code === 'CLOSED' || ctx.onerror(err)
   const onEpoch = () => save().catch(quiet)
@@ -244,7 +245,7 @@ class SharedContexts {
         else if (err.code !== 'CLOSED') throw err
       }
     }
-    const report = (err) => me.closing || me.onerror(err)
+    const report = (err) => !me.closing && me.onerror(err)
     for (const row of (await get(me.local.serving)).data) serve(row).catch(report)
   }
 
@@ -255,8 +256,8 @@ class SharedContexts {
       id = hid.encode(Invite.parse(invite).key)
       await left(me, id)
       const { data: row } = await get(me.handles, id)
-      const seated = row?.state === 'in' && (await this._seated(type, id))
-      const older = row?.state === 'asking' && row.invite !== invite
+      const seated = row?.status === STATUS.IN && (await this._seated(type, id))
+      const older = row?.status === STATUS.ASKING && row.invite !== invite
       if (older && !(await get(me.local.joins, id)).data?.key) await cancelAsk(me, invite)
       if (!seated) await this._join(type, invite, timeout)
     } else if (!id) {
@@ -281,11 +282,13 @@ class SharedContexts {
     const held = await this.open(type, { id })
     try {
       const { data: you } = await get(held.members, this.me.identity.id)
+      if (you?.status !== STATUS.IN) {
+        await markRemoved(held)
+        return false
+      }
       const { data: seat } = await get(held.devices, hid.encode(held.database.writerKey))
-      if (you && (seat || you.role === 'reader')) return true
-      if (you) throw CeroError.DENIED('removed')
-      await markRemoved(held)
-      return false
+      if (seat || you.role === 'reader') return true
+      throw CeroError.DENIED('removed')
     } finally {
       await held.close()
     }
@@ -295,22 +298,19 @@ class SharedContexts {
     return this.arrive(await this.hold(type, opts))
   }
 
-  cancel(invite) {
-    return cancelAsk(this.me, invite)
+  arrive(context) {
+    return context._arrive()
   }
 
-  arrive(context) {
-    context._arrive()
-    return context
+  cancel(invite) {
+    return cancelAsk(this.me, invite)
   }
 
   read(type, keys) {
     return new Reader(this.me, this.spec.handles[type], keys)
   }
 
-  markRemoved(context, out) {
-    return markRemoved(context, out)
-  }
+  markRemoved = markRemoved
 
   async hold(type, opts = {}) {
     if (this.me.closing) throw CeroError.CLOSED('shared context')
@@ -359,9 +359,9 @@ class SharedContexts {
   }
 
   _letGo(context) {
-    const { maxIdleOpen, onerror } = this.me.device.options
+    const { handles, onerror } = this.me.device.options
     this._idle.add(context)
-    if (this._idle.size <= maxIdleOpen) return Promise.resolve()
+    if (this._idle.size <= handles.idle) return Promise.resolve()
     const [oldest] = this._idle
     this._idle.delete(oldest)
     if (oldest === context) return context.close({ all: true })

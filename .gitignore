@@ -20,6 +20,8 @@ packages/*/package-lock.json
 example/*/package-lock.json
 
 # secrets the services read
+services/push/service-account.json
+services/push/config.json
 services/mirror/gateway/service-account.json
 services/mirror/gateway/config.json
 services/relay/key
@@ -34,4 +36,3 @@ services/relay/key
 e2e/test-results/
 e2e/playwright-report/
 packages/cero/test/fixtures/*-spec/
-packages/cero/test/ported/fixtures/spec/

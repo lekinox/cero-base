@@ -1,6 +1,32 @@
+/** Stable public codes for row filters and snapshots. Zero is a valid status. */
+export const STATUS = Object.freeze({
+  CONNECTING: 0,
+  CONNECTED: 1,
+  RECONNECTING: 2,
+  RINGING: 3,
+  ANSWERED: 4,
+  ENDED: 5,
+  MISSED: 6,
+  ASKING: 7,
+  ADMITTED: 8,
+  JOINING: 9,
+  IN: 10,
+  LEAVING: 11,
+  LEFT: 12,
+  REMOVED: 13,
+  DENIED: 14,
+  EXPIRED: 15,
+  CANCELLED: 16,
+  OFF: 17,
+  ON: 18,
+  WAITING: 19,
+  STARTING: 20,
+  UNAUTHORIZED: 21,
+  UNSUPPORTED: 22
+})
+
 export const SINGLE = 'single'
 export const COLLECTION = 'collection'
-export const HANDLE = 'handle'
 export const ACTION = 'action'
 
 export const ROCKS = 'rocks'

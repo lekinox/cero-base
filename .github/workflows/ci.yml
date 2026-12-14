@@ -31,6 +31,7 @@ jobs:
           cache: npm
       - run: npm ci -w packages/core -w packages/cero -w packages/tools --include-workspace-root --ignore-scripts
       - run: npm run lint
+      - run: node services/push/test.mjs
       # the skill's references are docs/, regenerated
       - run: npm run build:skill
       - run: git diff --exit-code -- skills
@@ -119,6 +120,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # the desktop example and the backend under it, driven by Playwright
-      - run: npm ci -w packages/core -w packages/cero -w example/chat-backend -w example/chat-desktop -w e2e --include-workspace-root
+      # The mobile worker runs under Bare with the same backend as the desktop app.
+      - run: npm ci -w packages/core -w packages/cero -w example/chat-backend -w example/chat-desktop -w example/chat-terminal -w e2e --include-workspace-root
+      - run: npm test -w chat-mobile
+      - run: npm test -w chat-terminal
       - run: xvfb-run -a npm run test:e2e

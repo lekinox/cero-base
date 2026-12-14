@@ -1,12 +1,20 @@
 import b4a from 'b4a'
+import { STATUS } from '@cero-base/core/utils'
+
+export { STATUS }
+
+export const LOGS = Object.freeze({
+  INFO: 'info',
+  WARN: 'warn',
+  ERROR: 'error',
+  CRITICAL: 'critical'
+})
+export const SETUP = Object.freeze({ READY: 'ready', RECOVERING: 'recovering', LINKING: 'linking' })
 
 export const NS = 'cero'
-export const COUNTERS = 'counters'
-export const EPOCHS = 'epochs'
-export const REMOVALS = 'removals'
+export const RULES = 11
 export const REFUSALS = 'refusals'
 export const SPENT = 'spent'
-export const ASKS = 'owed'
 export const PASSES = 'seats'
 export const PASS_LOOKS = 16
 
@@ -15,7 +23,6 @@ export const TASKS_TABLE = 'pending-tasks'
 export const TOPICS_TABLE = 'topics'
 
 export const ACTION_REVOKE = 'revoke'
-export const ACTION_ADD_FILE = 'add-file'
 
 export const MAIL_PROOF = b4a.from('cero/mail')
 export const DEVICE_PROOF = b4a.from('cero/device')
@@ -26,7 +33,7 @@ export const SWAP_NEXT = 'main.next'
 export const SWAP_OLD = 'main.old'
 export const SUSPEND_HANDOFF = 2000
 export const JOIN_WAIT = 30000
-export const JOIN_ENDS = { DENIED: 'denied', EXPIRED: 'expired' }
+export const JOIN_ENDS = { DENIED: STATUS.DENIED, EXPIRED: STATUS.EXPIRED }
 export const WAITS = { carry: 30000, close: 10000, file: 30000 }
 export const FILE_UNSERVED = '\n'
 export const ENDED_KEPT = 2 * 24 * 60 * 60 * 1000
@@ -55,9 +62,15 @@ export const CLIENT = Symbol('cero.client')
 
 export const RPC_VERBS = [
   ...['get', 'put', 'set', 'del', 'call', 'supports'],
-  ...['open', 'close', 'suspend', 'resume', 'activate', 'nearby'],
-  ...['invite', 'accept', 'deny', 'revoke', 'cancel', 'leave', 'rotate'],
-  ...['phrase', 'send', 'receive'],
-  ...['dial', 'end', 'lane', 'signal', 'level']
+  ...['open', 'close', 'suspend', 'resume', 'activate', 'discover'],
+  ...['invite', 'accept', 'decline', 'revoke', 'cancel', 'leave', 'erase', 'rotate'],
+  ...['reveal', 'send', 'verify'],
+  ...['dial', 'declineCall', 'end', 'lane', 'signal', 'level']
 ]
-export const HANDLE_ENDED = ['left', 'removed', 'denied', 'expired', 'cancelled']
+export const HANDLE_ENDED = [
+  STATUS.LEFT,
+  STATUS.REMOVED,
+  STATUS.DENIED,
+  STATUS.EXPIRED,
+  STATUS.CANCELLED
+]

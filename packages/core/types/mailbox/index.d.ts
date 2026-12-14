@@ -171,8 +171,6 @@ export declare class Mailbox extends ReadyResource {
     /** @private */
     private _drop;
     /** @private */
-    private _erase;
-    /** @private */
     private _owed;
     /** @private */
     private _track;

@@ -1,11 +1,12 @@
 import { CeroError } from '@cero-base/core/errors'
 import { isOptions } from '@cero-base/core/utils'
+import { reason } from './invite.js'
 import { CALL_LANES } from '../lib/constants.js'
 import { Lanes, media } from '../calls/lanes.js'
 
 /**
  * @typedef {import('../lib/types.js').Context} Context
- * @typedef {import('../calls/line.js').Line} Line
+ * @typedef {import('../calls/line.js').Line & Record<'audio' | 'video' | 'screen' | 'peers' | 'call', Ref>} Line
  * @typedef {import('../lib/types.js').Ref} Ref
  */
 
@@ -33,31 +34,42 @@ async function dial(ctx, opts = {}) {
  * @param {Line} line
  * @returns {Promise<void>}
  */
-function end(line) {
-  return lined(line, 'end takes a line').finish()
-}
+const end = (line) => lined(line, 'end takes a line').finish()
 
 /**
  * Send a stream on a line where WebRTC runs: on `line` the camera and microphone, in place of the
  * ones before; on `line.screen` a screen, beside them. In a worker with no UI it does nothing.
  *
  * @param {Line | Ref} given  A line, or its `screen`.
- * @param {MediaStream} stream
+ * @param {MediaStream | null} stream  Pass null to stop sharing.
  * @returns {Promise<void>}
  */
 function share(given, stream) {
-  return present(given, media(stream))
+  const screen = given?.name === 'screen'
+  const line = lined(screen ? given.ctx : given, 'share takes a line or screen')
+  return line.share(screen ? 'screen' : 'camera', stream === null ? null : media(stream))
 }
 
 /**
- * Stop the stream `share` or `dial` sent on `line`, or the screen on `line.screen`. The app's tracks
- * stay as they are.
- *
- * @param {Line | Ref} given
+ * Leave the call on this device. Other participants can keep talking.
+ * @param {Line} line
  * @returns {Promise<void>}
  */
-function unshare(given) {
-  return present(given, null)
+const leave = (line) => lined(line, 'leave takes a line').close()
+
+/**
+ * Decline an incoming call using its row in me.local.rings.
+ * @param {Context} ctx
+ * @param {{ id: string, rungAt: number }} ring
+ * @param {{ reason?: string }} [opts]
+ * @returns {Promise<void>}
+ */
+async function decline(ctx, ring, opts) {
+  const calls = ctx.entry.me.device.calls
+  if (!calls || ring?.id !== ctx.id || typeof ring.rungAt !== 'number') {
+    throw CeroError.INVALID('expected a matching ring')
+  }
+  return calls.deny(ctx, reason(opts))
 }
 
 /**
@@ -69,19 +81,15 @@ function unshare(given) {
  * @returns {Promise<void>}
  */
 function mute(lane, flag = true) {
-  return toggle(lane, !flag)
+  const line = lined(CALL_LANES.includes(lane?.name) && lane.ctx, 'mute takes line.audio or video')
+  return line.lane(lane.name, !flag)
 }
 
 const BRIDGE = {
-  lane(line, name, on) {
-    return lined(line).lane(name, on)
-  },
-  signal(line, id, port, data) {
-    return lined(line).send(id, port, data)
-  },
-  level(line, loud) {
-    return lined(line).say(loud)
-  }
+  end,
+  lane: (line, name, on) => lined(line).lane(name, on),
+  signal: (line, id, port, data) => lined(line).send(id, port, data),
+  level: (line, loud) => lined(line).say(loud)
 }
 
 function lined(given, why = 'not a line') {
@@ -89,15 +97,4 @@ function lined(given, why = 'not a line') {
   return given
 }
 
-function toggle(lane, on) {
-  const line = lined(CALL_LANES.includes(lane?.name) && lane.ctx, 'mute takes line.audio or video')
-  return line.lane(lane.name, on)
-}
-
-function present(given, stream) {
-  const screen = given?.name === 'screen'
-  const line = lined(screen ? given.ctx : given, 'share takes a line or screen')
-  return line.share(screen ? 'screen' : 'camera', stream)
-}
-
-export { dial, end, share, unshare, mute, BRIDGE }
+export { dial, end, share, mute, leave, decline, BRIDGE }

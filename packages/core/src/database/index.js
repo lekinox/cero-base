@@ -1,7 +1,6 @@
-import HyperDB from 'hyperdb'
+import Hypercore from 'hypercore'
 import c from 'compact-encoding'
 import crypto from 'hypercore-crypto'
-import Hypercore from 'hypercore'
 import ReadyResource from 'ready-resource'
 import safetyCatch from 'safety-catch'
 import b4a from 'b4a'
@@ -21,28 +20,24 @@ import {
   SINGLE,
   WRITE
 } from '../lib/constants.js'
-import { keyId } from '../lib/keys.js'
-import { bounded, awaitEvent } from '../lib/wait.js'
+import { copyKey, copyPair } from '../lib/secret.js'
+import { keysOf } from '../lib/keys.js'
+import { awaitEvent, follow, track } from '../lib/wait.js'
 import { tryDecode, struct } from '../lib/encoding.js'
 import { buildRefs, prepareRow, resolveRef } from '../lib/refs.js'
 import * as queries from '../lib/query.js'
-import { subscribe, admission, can, checkFields, inTurn } from '../lib/utils.js'
-import { wrap, unwrap } from './envelope.js'
-import { diffRows, follow, liveList, snapshots } from './rows.js'
-import { EpochAutobee, Keyring, loadEpochs, plainId } from './encryption.js'
+import { admission, can, checkFields, inTurn } from '../lib/utils.js'
+import { wrap } from './envelope.js'
+import * as rows from './rows.js'
+import { Keyring } from './encryption.js'
 import { CeroError } from '../lib/errors.js'
 import { Identity } from '../identity/index.js'
+import { Replica } from './replica.js'
 import { Rotation, removes } from './rotation.js'
-import { makeDispatcher, BESPOKE, leftId, toldId, keysOf } from './dispatch.js'
-import { keyPair } from '../mailbox/inbox.js'
+import { makeDispatcher, BESPOKE } from './dispatch.js'
+import { leftId, toldId } from './membership.js'
+import { keyPair } from '../mailbox/keys.js'
 
-const recovery = []
-Hypercore.setRecoveryPeers(recovery)
-
-const NO_HOOKS = []
-const KNOWN = 'cero/known'
-const keys = c.array(c.fixed32)
-const PUSH_RETRY = 5000
 const point = struct([
   ['key', c.fixed32],
   ['length', c.uint]
@@ -61,7 +56,7 @@ const DRY_HOST = [
  * @property {{ database: object, dispatch: { Router: new () => object, encode: (name: string, value: unknown) => Uint8Array, decode: (buf: Uint8Array) => { name: string, value: unknown } }, meta?: { ns?: string, version?: number, rules?: number, start?: number, target?: number, refs?: Record<string, { kind?: string, verb?: string }> } }} spec  Generated hyperdb + hyperdispatch spec.
  * @property {string} [namespace]                                     Corestore namespace; defaults to `cero`.
  * @property {Uint8Array} encryptionKey                               Encrypts it; a join hands it out, so never the identity's on a database you pair.
- * @property {Array<{ epoch: number, entropy: Uint8Array }> | null} [epochs]  Rotation epochs to prime the keyring with (delivered at join).
+ * @property {Array<{ epoch: number, stamp: number, entropy: Uint8Array }> | null} [epochs]  Rotation epochs to prime the keyring with (delivered at join).
  * @property {Uint8Array | null} [key]                                Existing autobee key to reopen.
  * @property {boolean} [pinned]                                       Always announce and look up, outside the network's presence budget. The root.
  * @property {boolean} [root]                                         The identity's own database: a device key past a removed one stands while a device of the identity is seated on it.
@@ -93,7 +88,7 @@ const DRY_HOST = [
  * @property {boolean} [ranked]                        On removing a member or changing her rank: whether the writer's rank alone allows it. A rule answers `'grant'` to allow what rank refuses, `false` to refuse.
  * @property {(ref: string | { name: string }, query?: string | Record<string, unknown>) => Promise<{ data: unknown }>} get
  * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<{ data: Record<string, unknown> }>} put
- * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<void>} set
+ * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<SingleResult>} set
  * @property {(ref: string | { name: string }, id?: string) => Promise<void>} del
  * @typedef {(ctx: HookContext) => unknown} HookFn
  */
@@ -102,6 +97,9 @@ const DRY_HOST = [
  * Multi-writer database built on Autobee + HyperDB.
  */
 export class Database extends ReadyResource {
+  /** @private @type {Replica} */
+  _replica
+
   /** @param {Partial<DatabaseOpts>} [opts] */
   constructor(opts = {}) {
     super()
@@ -119,9 +117,6 @@ export class Database extends ReadyResource {
     this.store = opts.store
     this.identity = opts.identity
     this.network = opts.network || null
-    for (const key of this.network?.mirrors || []) {
-      if (!recovery.some((k) => b4a.equals(k, key))) recovery.push(key)
-    }
     this.spec = opts.spec
     this.meta = opts.spec.meta || { ns: NAMESPACE, refs: {} }
     this.ns = this.meta.ns || NAMESPACE
@@ -136,25 +131,10 @@ export class Database extends ReadyResource {
     this._behind = null
     /** @private @type {number | null} */
     this._dbVersion = null
-    /** @private @type {number | null} */
-    this._appliedVer = null
-    /** @private */
-    this._skipped = null
-    /** @private */
-    this._applied = false
-    /** @private */
-    this._landed = false
-    /** @private @type {{ key: Uint8Array, length: number } | null} */
-    this._vouched = null
-    /** @private */
-    this._hooked = 0
-    /** @private */
-    this._rebuilding = null
     /** @private */
     this._writes = new Set()
     this.namespace = opts.namespace || NAMESPACE
-    this._writable = false
-    this.encryptionKey = opts.encryptionKey
+    this.encryptionKey = copyKey(opts.encryptionKey)
     this.keyring = new Keyring()
     if (opts.epochs) {
       for (const entry of opts.epochs) this.keyring.add(entry.stamp, entry.entropy, entry.epoch)
@@ -163,7 +143,7 @@ export class Database extends ReadyResource {
     this._delivered = !!opts.epochs?.length
     this.rotation = new Rotation(this)
     this.keyring.onmiss = (stamp) => this.rotation.meet(stamp)
-    this.key = opts.key || null
+    this.key = opts.key ? b4a.from(hid.decode(opts.key)) : null
     this.pinned = opts.pinned === true
     this.root = opts.root === true
     this.push = opts.push === true
@@ -171,19 +151,9 @@ export class Database extends ReadyResource {
     this._refMap = buildRefs(this.ns, this.refs)
     /** @private @type {Map<string, { op: string, name: string, touch: string, push?: string }>} */
     this._opInfo = new Map()
-    /** @private @type {Map<string | symbol, { rows: ReturnType<typeof liveList>, watchers: number }>} */
+    /** @private @type {Map<string | symbol, { rows: ReturnType<typeof import('./rows.js').liveList>, watchers: number }>} */
     this._lists = new Map()
-    for (const ref of this._refMap.values()) {
-      const action = ref.kind === ACTION
-      const name = action ? ref.name : ref.verb
-      const touch = action ? '*' : ref.name
-      const push = ref.meta.push ? ref.name : undefined
-      for (const op of action ? [name] : ['add', 'set', 'del']) {
-        const route = action ? name : `${op}-${name}`
-        this._opInfo.set(`@${this.ns}/${route}`, { op, name, touch, push })
-      }
-    }
-    this.keyPair = opts.keyPair || Identity.randomKeyPair()
+    this.keyPair = opts.keyPair ? copyPair(opts.keyPair) : Identity.randomKeyPair()
     if (b4a.equals(this.keyPair.publicKey, this.identity.device.publicKey)) {
       throw CeroError.INVALID('the device keypair is never a writer — mint one')
     }
@@ -192,41 +162,15 @@ export class Database extends ReadyResource {
     this._onerror = opts.onerror || ((err) => console.error(err))
     /** @private */
     this._room = keyPair(this.encryptionKey)
-    this.bee = null
+    this._replica = new Replica(this)
     this.dispatcher = null
     /** @private @type {string | null} */
     this._writerId = null
     /** @private */
-    this._discovery = null
-    /** @private @type {Uint8Array[]} */
-    this._known = []
-    /** @private */
-    this._saved = ''
-    /** @private */
-    this._meeting = null
-    /** @private */
-    this._pushing = null
-    /** @private */
-    this._pushAgain = false
-    /** @private */
-    this._pushed = -1
-    /** @private */
-    this._pushRef = null
-    /** @private */
-    this._onResume = () => {
-      if (!this._pushAgain) return
-      this._pushAgain = false
-      this._push(this._pushRef)
-    }
-    /** @private */
     this._txChain = null
-    /** @private */
-    this._held = new Map()
 
     /** @private */
-    this._before = new Map()
-    /** @private */
-    this._after = new Map()
+    this._hooks = new Map()
     /** @private */
     this._hooking = 0
     /** @private */
@@ -256,11 +200,11 @@ export class Database extends ReadyResource {
   }
   /** @returns {Uint8Array[]} the network keys of the devices this database last replicated with, the latest first */
   get known() {
-    return this._known
+    return this._replica.known
   }
   /** @returns {boolean} whether the bee accepts local writes */
   get writable() {
-    return this._writable
+    return this._replica.writable
   }
   /** @returns {number} number of ops in the local writer */
   get length() {
@@ -272,7 +216,7 @@ export class Database extends ReadyResource {
   }
   /** @returns {boolean} Whether a push notification is on its way to the mirrors. */
   get pushing() {
-    return this._pushing !== null
+    return this._replica.pushing !== null
   }
 
   /** @private */
@@ -280,104 +224,23 @@ export class Database extends ReadyResource {
     await this.store.ready()
     await this.identity.ready()
     if (this.network) await this.network.ready()
-    await this._onWriter(async (local) => {
-      await loadEpochs(this.keyring, local)
-      const skipped = await local.getUserData('cero/skipped')
-      this._skipped = skipped ? c.decode(c.uint, skipped) : null
-      if (await local.getUserData('cero/behind')) await local.setUserData('cero/behind', null)
-    })
-    this.dispatcher = makeDispatcher({
-      spec: this.spec,
-      ns: this.ns,
-      start: this.start,
-      contract: () => this.version,
-      onskip: (s) => this._skip(s),
-      build: () => [this.spec.database.versions.db, this.rules, this.version, this._skipped ?? 0],
-      onerror: this._onerror,
-      key: () => this.key,
-      onepoch: (row) => this.rotation.learn(row),
-      room: () => this._room,
-      root: this.root,
-      hooks: (phase, op) => this._hooks(phase, op),
-      touch: (name) => this._touched.add(name),
-      read: (view, name, query) => this._read(view, name, query)
-    })
-
-    const known = !!this.key
+    this.dispatcher = makeDispatcher(this)
     try {
-      await this._boot()
-      const caught = this._skipped !== null && this._skipped <= this.version
-      if (caught || (await this._foreign(this.view))) {
-        await this._boot({ land: false, heads: await this._wipe() })
-      }
-      await this.rotation.hydrate()
-      if (this._delivered) await this.rotation._save()
-      this._track(await this.dispatcher.version(this.view))
-      await this.rotation.pick()
+      await this._replica.open()
     } catch (err) {
       await this._close().catch(safetyCatch)
       throw err
-    }
-
-    this.on('update', () => this.rotation.heal())
-    this.rotation.heal()
-    this._writable = this.bee.writable
-    this._wire()
-    if (this.network && !known) this._joinSwarm(this.bee, this.bee.discoveryKey)
-    if (this.network) {
-      const stored = await this.bee.local.getUserData(KNOWN)
-      if (stored) this._known = c.decode(keys, stored)
-      this._saved = signature(this._known)
-      this._meet()
-    }
-  }
-
-  /** @private */
-  _wire() {
-    const { bee } = this
-    bee.on('writable', () => this._onwritable())
-    bee.on('unwritable', () => {
-      this._writable = false
-      if (this._meeting) {
-        this._meeting.destroy()
-        this._meeting = null
-        this._keep([])
-      }
-      this.emit('unwritable')
-    })
-    bee.on('error', this._onerror)
-    bee.on('warning', this._onerror)
-    bee.on('move-to', () => this._onmove(bee))
-    bee.view.watch(() => {
-      const hooked = this._hooked
-      Promise.resolve().then(() => {
-        if (this._hooked === hooked && this.bee === bee && !this.closing) {
-          this.emit('update', new Set(['*']))
-        }
-      })
-    })
-    if (this.network && !this.network.mirrors.length) {
-      bee.on('move-to', () => this._holdRoom().catch(safetyCatch))
-      this._holdRoom().catch(safetyCatch)
     }
   }
 
   /** @private */
   async _close() {
     this.rotation.close()
-    this.network?.off('resume', this._onResume)
-    this._meeting?.destroy()
-    this._meeting = null
-    this._discovery?.destroy().catch(safetyCatch)
-    this._discovery = null
-    const held = [...this._held.values()]
-    this._held.clear()
-    for (const { range } of held) range.destroy()
-    await Promise.allSettled(held.map(({ core }) => core.close()))
-    if (this.bee) {
-      await this.bee.close()
-      this.bee = null
-    }
+    await this._replica.close()
+  }
+
+  get bee() {
+    return this._replica.bee
   }
 
   /**
@@ -387,7 +250,7 @@ export class Database extends ReadyResource {
    * @param {boolean} active
    */
   setActive(active) {
-    if (this._discovery) active ? this._discovery.touch() : this._discovery.release()
+    this._replica.setActive(active)
   }
 
   /**
@@ -399,7 +262,7 @@ export class Database extends ReadyResource {
    * @returns {() => void} disposer
    */
   before(op, hook) {
-    return addHook(this._before, op, hook)
+    return this._hook('before', op, hook)
   }
 
   /**
@@ -412,7 +275,7 @@ export class Database extends ReadyResource {
    * @returns {() => void} disposer
    */
   after(op, hook) {
-    return addHook(this._after, op, hook)
+    return this._hook('after', op, hook)
   }
 
   /**
@@ -424,10 +287,9 @@ export class Database extends ReadyResource {
    * @returns {Promise<SingleResult | null>}
    */
   async put(name, row) {
-    this.guard()
-    const ref = this.ref(name)
-    if (ref.kind === SINGLE) throw CeroError.INVALID(`${name} is a single: write it with set`)
-    return { data: await this._merge(name, queries.clone(row), { merge: false }) }
+    const input = queries.clone(row)
+    const save = () => this._merge(name, input, { merge: false })
+    return { data: await (this.txQueue ? this._enqueue(save) : save()) }
   }
 
   /**
@@ -454,7 +316,12 @@ export class Database extends ReadyResource {
   async del(name, id) {
     this.guard()
     const ref = this.ref(name)
-    await this.write([[`del-${ref.verb}`, ref.kind === SINGLE ? { id: '' } : { id }]])
+    const key = ref.kind === SINGLE ? '' : id
+    const remove = async () => {
+      await this.write([[`del-${ref.verb}`, { id: key }]])
+      this._staged?.set(`${name}:${key}`, null)
+    }
+    return this.txQueue ? this._enqueue(remove) : remove()
   }
 
   /**
@@ -466,7 +333,7 @@ export class Database extends ReadyResource {
    */
   async call(op, data = {}) {
     this.guard()
-    if (this.refs[op]?.kind === ACTION && !this._after.get(op)?.length) {
+    if (this.refs[op]?.kind === ACTION && !this._hooks.get(op)?.after.length) {
       throw CeroError.INVALID(`action '${op}' has no after hook`)
     }
     await this.write([[op, data]])
@@ -498,6 +365,8 @@ export class Database extends ReadyResource {
     if (this.txQueue) return callback(this)
     const batch = Object.create(this)
     batch.txQueue = []
+    batch._txChain = null
+    batch._staged = new Map()
     try {
       let result
       try {
@@ -515,7 +384,6 @@ export class Database extends ReadyResource {
 
   /** @private */
   _enqueue(write) {
-    if (this.txQueue) return write()
     this._txChain = inTurn(this._txChain, write)
     return this._txChain
   }
@@ -542,18 +410,12 @@ export class Database extends ReadyResource {
   /** @private */
   async _write(ops, queued = false) {
     for (;;) {
-      const busy = this._rebuilding || (!queued && this.rotation.carrying)
+      const busy = this._replica.rebuilding || (!queued && this.rotation.carrying)
       if (!busy) break
       await busy
     }
     this.guard()
-    const writing = this._commit(ops)
-    this._writes.add(writing)
-    try {
-      return await writing
-    } finally {
-      this._writes.delete(writing)
-    }
+    return track(this._writes, this._commit(ops))
   }
 
   /** @private */
@@ -573,62 +435,11 @@ export class Database extends ReadyResource {
       if (this.behind !== null && !leaving(ops, this.identity.id)) {
         throw CeroError.BEHIND(this.behind)
       }
-      await this.bee.append(wrapped.length === 1 ? wrapped[0] : wrapped, { optimistic })
-      if (this.push) {
-        for (const [op] of ops) {
-          const name = this._opInfo.get(`@${this.ns}/${op}`)?.push
-          if (name) {
-            this._push(name)
-            break
-          }
-        }
-      }
+      await this._replica.append(wrapped, ops, optimistic)
       return stamp
     } catch (err) {
       if (this.closing || this.closed) throw CeroError.CLOSED('Database')
       throw err
-    }
-  }
-
-  /** @private */
-  _push(name) {
-    this._pushRef = name
-    if (!this.network?.mirrors.length || this.closing) return
-    if (this._pushing || this.network.suspended) {
-      this._pushAgain = true
-      return
-    }
-    this._pushing = this._send().finally(() => {
-      this._pushing = null
-      this._onResume()
-    })
-  }
-
-  /** @private */
-  async _send() {
-    for (let tries = 0; ; tries++) {
-      if (this.closing || !this.bee) return
-      if (this.network.suspended) {
-        this._pushAgain = true
-        return
-      }
-      const core = this.bee.local
-      const index = core.length - 1
-      if (index === this._pushed) return
-      try {
-        await this.network.peering().sendNotification(core, {
-          roomKey: this.key,
-          index,
-          target: this.key,
-          extra: b4a.from(this._pushRef)
-        })
-        this._pushed = index
-        return
-      } catch (err) {
-        safetyCatch(err)
-        if (tries) return
-        await new Promise((resolve) => setTimeout(resolve, PUSH_RETRY).unref())
-      }
     }
   }
 
@@ -642,7 +453,7 @@ export class Database extends ReadyResource {
    */
   async get(name, query) {
     this.guard()
-    while (this._rebuilding) await this._rebuilding
+    while (this._replica.rebuilding) await this._replica.rebuilding
     return this._read(this.view, name, query, this._lists)
   }
 
@@ -684,8 +495,8 @@ export class Database extends ReadyResource {
    */
   async getRemovedKeys() {
     this.guard()
-    const rows = await this.view.find(`@${this.ns}/${REMOVALS}`, {}).toArray()
-    return rows.filter((row) => !row.id.includes(':')).map((row) => hid.decode(row.id))
+    const removed = await this.view.find(`@${this.ns}/${REMOVALS}`, {}).toArray()
+    return removed.filter((row) => !row.id.includes(':')).map((row) => hid.decode(row.id))
   }
 
   /**
@@ -697,91 +508,13 @@ export class Database extends ReadyResource {
    * @param {{ applied?: boolean, except?: Uint8Array[], timeout?: number }} [opts]
    * @returns {Promise<boolean>}
    */
-  async waitHeld({ applied = false, except = [], timeout = 0 } = {}) {
-    this.guard()
-    const late = { timeout, coalesce: applied, onTimeout: () => false }
-    const core = this.bee.local
-    const { length } = applied ? this : core
-    if (applied && length === 0) return true
-    if (applied) {
-      return awaitEvent(
-        this,
-        ['update'],
-        async () => {
-          if (this.closing || this.closed) throw CeroError.CLOSED('Database')
-          return (await this._heard(except, length)) ? true : undefined
-        },
-        late
-      )
-    }
-    if (core.remoteContiguousLength >= length) return true
-    return awaitEvent(
-      core,
-      ['remote-contiguous-length'],
-      () => {
-        if (this.closing || core.closed) throw CeroError.CLOSED('Database')
-        return core.remoteContiguousLength >= length ? true : undefined
-      },
-      late
-    )
+  waitHeld(opts) {
+    return this._replica.waitHeld(opts)
   }
 
   /** @private */
-  async _heard(removed, length) {
-    const { local } = this.bee
-    const floor = (await this.bee.readOplog(local, length)).op.timestamp
-    const stack = []
-    for (const row of (await this.get('devices')).data) {
-      if (row.id === this._writerId || !row.key || removed.some((k) => b4a.equals(k, row.key))) {
-        continue
-      }
-      const key = hid.decode(row.id)
-      const info = await this.bee.system.get(key)
-      if (info) stack.push({ key, length: info.length })
-    }
-    const cores = new Map()
-    const seen = new Set()
-    try {
-      while (stack.length) {
-        const link = stack.pop()
-        if (b4a.equals(link.key, local.key)) {
-          if (link.length >= length) return true
-          continue
-        }
-        const hex = b4a.toHex(link.key)
-        const nodeId = `${hex}/${link.length}`
-        if (link.length === 0 || seen.has(nodeId)) continue
-        seen.add(nodeId)
-        let core = cores.get(hex)
-        if (!core) {
-          core = this.bee.openCore(link.key)
-          cores.set(hex, core)
-        }
-        await core.ready()
-        if (!(await core.has(link.length - 1))) continue
-        const { op } = await this.bee.readOplog(core, link.length)
-        if (op.timestamp < floor) continue
-        stack.push(...op.links, { key: link.key, length: link.length - 1 })
-        if (op.witness) stack.push(op.witness.link)
-      }
-      return false
-    } finally {
-      for (const core of cores.values()) await core.close()
-    }
-  }
-
-  /** @private */
-  async _read(view, name, query, lists) {
-    const ref = this.ref(name)
-    if (ref.kind === SINGLE) return { data: queries.clone(await view.get(ref.col, {})) }
-    if (queries.byId(query)) return queries.readById(view, ref.col, query, query.limit)
-    const plan = this._plan(name, query)
-    const scan = lists?.size && scanOf(plan, true)
-    const exact = scan && lists.get(queries.listKey(scan))
-    const kept = exact || (scan && lists.get(scan.col))
-    if (!kept) return queries.readList(view, plan)
-    const { rows } = await kept.rows(view)
-    return page(exact ? rows : queries.filter(rows, scan.where), scan, queries.clone)
+  _read(view, name, query, lists) {
+    return rows.get(view, this.ref(name), query, lists)
   }
 
   /**
@@ -794,38 +527,7 @@ export class Database extends ReadyResource {
    */
   watch(name, query) {
     this.guard()
-    query = queries.clone(query)
-    const ref = this.ref(name)
-    const scan = ref.kind === COLLECTION && !queries.byId(query) && scanOf(this._plan(name, query))
-    if (!scan) {
-      return subscribe({ get: () => this.get(name, query), watch: (fn) => this.onUpdate(name, fn) })
-    }
-    const key = queries.listKey(scan)
-    const kept = this._lists.get(key) || { rows: liveList(scan.col, scan.where), watchers: 0 }
-    const publish = snapshots()
-    let seen = 0
-    let last = ''
-    const read = async () => {
-      this.guard()
-      while (this._rebuilding) await this._rebuilding
-      const { rows, version } = await kept.rows(this.view)
-      if (version === seen) return null
-      seen = version
-      const result = page(rows, scan, publish)
-      if (scan.limit === undefined) return result
-      const text = JSON.stringify(result)
-      if (text === last) return null
-      last = text
-      return result
-    }
-    return follow((mark) => {
-      const off = this.onUpdate(name, mark)
-      if (kept.watchers++ === 0) this._lists.set(key, kept)
-      return () => {
-        off()
-        if (--kept.watchers === 0) this._lists.delete(key)
-      }
-    }, read)
+    return rows.watch(this, this.ref(name), queries.clone(query), this._lists)
   }
 
   /**
@@ -851,7 +553,7 @@ export class Database extends ReadyResource {
         const reset =
           at === null || at.view !== view || head === null || !b4a.equals(at.head.key, head.key)
         try {
-          const changes = await diffRows(snapshot, col, reset ? null : at.head, matches, false)
+          const changes = await rows.diff(snapshot, col, reset ? null : at.head, matches, false)
           at = head && { head, view }
           return reset || changes.length ? { changes: queries.clone(changes), reset } : null
         } finally {
@@ -873,7 +575,7 @@ export class Database extends ReadyResource {
    */
   async since(name, mark) {
     this.guard()
-    while (this._rebuilding) await this._rebuilding
+    while (this._replica.rebuilding) await this._replica.rebuilding
     const { col } = this.ref(name)
     const pointKey = `cero/since/${mark}`
     const { local } = this.bee
@@ -881,8 +583,8 @@ export class Database extends ReadyResource {
     const head = this.view.engine.head()
     try {
       const from = tryDecode(point, await local.getUserData(pointKey))
-      const told = from ? await diffRows(snapshot, col, from, null, true) : null
-      const changes = told ?? (await diffRows(snapshot, col, null, null, false))
+      const told = from ? await rows.diff(snapshot, col, from, null, true) : null
+      const changes = told ?? (await rows.diff(snapshot, col, null, null, false))
       if (changes.length) await local.setUserData(pointKey, null)
       return {
         changes: queries.clone(changes),
@@ -995,19 +697,6 @@ export class Database extends ReadyResource {
     })
   }
 
-  /** @private */
-  async _onwritable() {
-    try {
-      await this.bee.updated()
-    } catch {
-      return
-    }
-    if (this._writable || !this.bee.writable || this.closing || this.closed) return
-    this._writable = true
-    if (this.opened && this.network && !this._meeting) this._meet()
-    this.emit('writable')
-  }
-
   /**
    * Learn epochs handed over after the open, as a root carries them for a handle. One is kept
    * once its announcement applied here and the secret meets the commitment it carries; one whose
@@ -1019,11 +708,13 @@ export class Database extends ReadyResource {
    */
   async learn(epochs, from) {
     this.guard()
-    const rows = await this.rotation._epochs()
+    if (!epochs.length) return
+    epochs = queries.clone(epochs)
+    const known = new Map((await this.rotation._epochs()).map((row) => [row.stamp, row]))
     let added = false
     for (const entry of epochs) {
       if (entry.entropy?.byteLength !== 32) continue
-      const row = rows.find((r) => r.stamp === entry.stamp)
+      const row = known.get(entry.stamp)
       if (!row) this.rotation.keep(entry, from)
       if (!row?.commit || this.rotation.getSecret(row)) continue
       if (!b4a.equals(crypto.hash(entry.entropy), row.commit)) continue
@@ -1044,14 +735,14 @@ export class Database extends ReadyResource {
    */
   async getStatus() {
     this.guard()
+    while (this._replica.rebuilding) await this._replica.rebuilding
+    const [version, request] = await Promise.all([
+      this.dispatcher.version(this.view),
+      this._vget(ASKS, this._writerId)
+    ])
     const { current, seqs } = this.keyring
-    return {
-      writable: this.writable,
-      behind: this.behind || 0,
-      version: await this.dispatcher.version(this.view),
-      epoch: (current && seqs.get(current)) || 0,
-      owed: !!(await this._vget(ASKS, this._writerId))
-    }
+    const epoch = (current && seqs.get(current)) || 0
+    return { writable: this.writable, behind: this.behind || 0, version, epoch, owed: !!request }
   }
 
   /**
@@ -1111,237 +802,26 @@ export class Database extends ReadyResource {
   }
 
   /** @private */
-  async _onWriter(task) {
-    const session = this.store.namespace(this.namespace)
-    const local = session.get({
-      keyPair: this.keyPair,
-      manifest: {
-        version: this.store.manifestVersion,
-        signers: [{ publicKey: this.keyPair.publicKey }]
-      },
-      active: false
-    })
-    await local.ready()
-    try {
-      await task(local)
-    } finally {
-      await session.close()
-    }
-  }
-
-  /** @private */
-  async _boot({ land = true, heads = null } = {}) {
-    this._dbVersion = null
-    this._appliedVer = null
-    const bee = new EpochAutobee(this.store.namespace(this.namespace), this.key, {
-      keyPair: this.keyPair,
-      encryptionKey: this.encryptionKey,
-      keyring: this.keyring,
-      optimistic: true,
-      fastForward: land ? undefined : false,
-      wakeup: this.network?.wakeup || undefined,
-      open: (b) => HyperDB.bee2(b, this.spec.database, { autoUpdate: true }),
-      warmup: (view) => this.dispatcher.version(view),
-      isTrusted: this._isTrusted.bind(this),
-      mostRecentTrusted: this._mostRecentTrusted.bind(this),
-      apply: this._apply.bind(this),
-      update: this._update.bind(this)
-    })
-    if (this.network && this.key) this._joinSwarm(bee, crypto.discoveryKey(this.key))
-    this.bee = bee
-    await bee.ready()
-    this.key = bee.key
-    this._writerId = keyId(bee.local.key)
-    await bee.update()
-    if (!heads) return
-    bee.hintWakeup(heads)
-    await bee.update()
-  }
-
-  /** @private */
-  async _isTrusted(writer, view, boundReads = true) {
-    try {
-      const read = boundReads ? bounded : (promise) => promise.then((value) => ({ value }))
-      const row = await read(view.get(`@${this.ns}/devices`, { id: keyId(writer) }))
-      if (!row) return false
-      if (row.value) {
-        const member = await read(view.get(`@${this.ns}/members`, { id: row.value.memberId }))
-        return RANK[member?.value?.role] >= RANK[ADMIN]
-      }
-      const firstDevice = await read(view.find(`@${this.ns}/devices`, { limit: 1 }).toArray())
-      return (
-        !!firstDevice &&
-        firstDevice.value.length === 0 &&
-        !!this.key &&
-        b4a.equals(writer, this.key)
-      )
-    } catch {
-      return false
-    }
-  }
-
-  /** @private */
-  async _mostRecentTrusted(target, reference) {
-    if (reference || target === this.view) return null
-    return (await this._isTrusted(this.writerKey, target)) ? null : this._vouched
-  }
-
-  /** @private */
-  async _vouch(nodes, view) {
-    for (let i = nodes.length - 1; i >= 0; i--) {
-      const { key, length } = nodes[i]
-      if (i < nodes.length - 1 && b4a.equals(key, nodes[i + 1].key)) continue
-      if (!(await this._isTrusted(key, view, false))) continue
-      this._vouched = { key, length }
-      return
-    }
-  }
-
-  /** @private */
-  async _apply(nodes, view, host) {
-    const ready = []
-    const hasPlain = this.bee.plain.size > 0
-    for (const node of nodes) {
-      const op = unwrap(node.value)
-      if (!op) {
-        this._onerror(CeroError.INVALID('an op with no envelope'))
-        continue
-      }
-      if (hasPlain && this.bee.plain.has(plainId(node.key, node.length - 1))) {
-        let joins = false
-        try {
-          const { name } = this.spec.dispatch.decode(op.body)
-          joins = name === `@${this.ns}/join` || name === `@${this.ns}/cancel-join`
-        } catch {}
-        if (!joins) {
-          this._onerror(
-            CeroError.REFUSED(
-              'key',
-              'a block written without the key carries a join or its cancel only'
-            )
-          )
-          continue
-        }
-      }
-      ready.push({ ...node, value: op.body, version: op.version })
-    }
-    this._applied = true
-    const { landed, ops, changed, vouched, version } = await this.dispatcher.apply(
-      ready,
-      view,
-      host
-    )
-    this._appliedVer = version
-    await this.rotation.pick(view)
-    if (vouched) this._vouched = vouched
-    else await this._vouch(nodes, view)
-    if (landed.length > 0) this._landed = true
-    this._notify(landed, changed, ops)
-  }
-
-  /** @private */
-  async _update(db) {
-    this._hooked++
-    await db.update()
-    const version =
-      this._applied && this._appliedVer != null
-        ? this._appliedVer
-        : await this.dispatcher.version(db)
-    this._track(version)
-    const touched = this._touched
-    const quiet = this._applied && touched.size === 0
-    const landed = this._landed
-    this._touched = new Set()
-    this._applied = false
-    this._appliedVer = null
-    this._landed = false
-    if (!quiet) this.emit('update', touched.size === 0 ? new Set(['*']) : touched)
-    if (!quiet || landed) this._discovery?.touch()
-  }
-
-  /** @private */
-  _joinSwarm(bee, discoveryKey) {
-    this.network.attach(bee)
-    if (this.push && !this._discovery) this.network.on('resume', this._onResume)
-    this._discovery ??= this.network.join(discoveryKey, { pin: this.pinned })
-  }
-
-  /** @private */
-  _meet() {
-    const { key, discoveryKey } = this.bee.wakeupCapability
-    const add = (peers) => {
-      let known = this._known
-      for (const { stream } of peers) {
-        const remoteKey = stream.remotePublicKey
-        if (!this.network.replicator?.hasConnection(remoteKey)) continue
-        if (this.network.mirrors.some((mirror) => b4a.equals(mirror, remoteKey))) continue
-        known = [remoteKey, ...known.filter((k) => !b4a.equals(k, remoteKey))]
-      }
-      this._keep(known.slice(0, this.network.presence.known))
-    }
-    this._meeting = this.network.wakeup.session(key, {
-      discoveryKey,
-      active: false,
-      onpeeradd: (peer) => add([peer])
-    })
-    add(this._meeting.peers)
-  }
-
-  /** @private */
-  _keep(known) {
-    this._known = known
-    this._discovery?.know(known)
-    const saved = signature(known)
-    if (saved === this._saved || this.closing || !this.bee) return
-    this._saved = saved
-    const { bee } = this
-    ;(async () => {
-      await bee.ready()
-      await bee.local.setUserData(KNOWN, known.length ? c.encode(keys, known) : null)
-    })().catch((err) => {
-      this._saved = null
-      if (bee === this.bee && !this.closing) this._onerror(err)
-    })
-  }
-
-  /** @private */
-  async _holdRoom() {
-    const { bee } = this
-    const { views } = await bee.cores({ all: true })
-    if (bee !== this.bee) return
-    for (const key of views) this._hold(key)
-    for await (const writer of bee.system.list()) {
-      if (bee !== this.bee) return
-      this._hold(writer.key, writer.length)
-    }
-  }
-
-  /** @private */
-  _hold(key, end = -1) {
-    const id = b4a.toHex(key)
-    const held = this._held.get(id)
-    if (this.closing || (held && (held.end === -1 || end <= held.end))) return
-    const other = end !== -1 && !b4a.equals(key, this.bee.local.key)
-    const group = other ? this.bee.wakeupCapability?.discoveryKey || null : null
-    const core = held ? held.core : this.store.get({ key, active: false, group })
-    held?.range.destroy()
-    this._held.set(id, { core, end, range: core.download({ start: 0, end }) })
-  }
-
-  /** @private */
-  _hooks(phase, op) {
-    const hooks = (phase === 'before' ? this._before : this._after).get(op)
-    if (!hooks?.length) return NO_HOOKS
-    return hooks.map((hook) => async (context) => {
+  _hook(phase, op, hook) {
+    if (typeof hook !== 'function') throw CeroError.INVALID('hook fn must be a function')
+    const run = (ctx) => {
       this._hooking++
-      let result
       try {
-        result = hook(context)
+        return hook(ctx)
       } finally {
         this._hooking--
       }
-      return await result
-    })
+    }
+    // A write keeps the hooks it started with, even if a rule unregisters itself.
+    const current = this._hooks.get(op) ?? { before: [], after: [] }
+    this._hooks.set(op, { ...current, [phase]: [...current[phase], run] })
+    return () => {
+      const active = this._hooks.get(op)
+      if (!active?.[phase].includes(run)) return
+      const next = { ...active, [phase]: active[phase].filter((fn) => fn !== run) }
+      if (next.before.length || next.after.length) this._hooks.set(op, next)
+      else this._hooks.delete(op)
+    }
   }
 
   /** @param {string} name @param {() => void} listener @returns {() => void} */
@@ -1357,17 +837,7 @@ export class Database extends ReadyResource {
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i]
       const decoded = decodedOps[i]
-      let info = this._opInfo.get(decoded.name)
-      if (!info) {
-        const verb = decoded.name.slice(decoded.name.indexOf('/') + 1)
-        const dash = verb.indexOf('-')
-        info = {
-          op: dash < 0 ? verb : verb.slice(0, dash),
-          name: dash < 0 ? verb : verb.slice(dash + 1),
-          touch: '*'
-        }
-        this._opInfo.set(decoded.name, info)
-      }
+      const info = this._opInfo.get(decoded.name)
       if (changed) this._touched.add(info.touch)
       if (listened) {
         this.emit('apply', {
@@ -1386,73 +856,37 @@ export class Database extends ReadyResource {
   async _merge(name, row, { upsert = true, merge = true } = {}) {
     this.guard()
     const ref = this.ref(name)
+    if (!merge && ref.kind === SINGLE) {
+      throw CeroError.INVALID(`${name} is a single: write it with set`)
+    }
     checkFields(name, ref.meta, row)
-    const existing = ref.kind === SINGLE || row?.id ? (await this.get(name, row?.id)).data : null
+    const id = ref.kind === SINGLE ? '' : row?.id || null
+    let existing = id === null ? null : this._staged?.get(`${name}:${id}`)
+    if (existing === undefined) existing = (await this.get(name, id || undefined)).data
     if (!upsert && !existing) return null
     const stored = prepareRow(ref, row, existing, merge)
+    // The first author comes from the signed operation, never from the submitted row.
+    if (ref.meta.authored) {
+      delete stored.createdBy
+      delete stored.updatedBy
+    }
     const adds = !merge || (ref.kind === COLLECTION && upsert && !BESPOKE.has(ref.verb))
     const op = `${adds ? 'add' : 'set'}-${ref.verb}`
     let payload = stored
     if (merge && ref.verb === 'member' && !('role' in row)) {
       payload = { ...stored, role: '' }
-    } else if (merge && ref.verb === 'handle' && !('state' in row)) {
-      payload = { ...stored, state: null }
+    } else if (merge && ref.verb === 'handle' && !('status' in row)) {
+      payload = { ...stored, status: null }
     }
     await this.write([[op, payload]])
-    return stored
-  }
-
-  /** @private */
-  async _foreign(view) {
-    const built = await this.dispatcher.built(view)
-    const own = [this.spec.database.versions.db, this.rules, this.version, this._skipped ?? 0]
-    return built !== null && built.some((n, i) => n !== own[i])
-  }
-
-  /** @private */
-  _onmove(bee = this.bee) {
-    const prev = this._rebuilding
-    const next = (async () => {
-      await prev
-      if (bee === this.bee && !this.closing && (await this._foreign(bee.view))) {
-        await this._rebuild()
-      }
-    })()
-      .catch(this._onerror)
-      .finally(() => {
-        if (this._rebuilding === next) this._rebuilding = null
-      })
-    this._rebuilding = next
-  }
-
-  /** @private */
-  async _rebuild() {
-    await Promise.allSettled(this._writes)
-    const heads = await this._wipe()
-    if (this.closing) return
-    await this._boot({ land: false, heads })
-    this._wire()
-  }
-
-  /** @private */
-  async _wipe() {
-    const heads = []
-    for await (const { key, length } of this.bee.system.list()) heads.push({ key, length })
-    await this.bee.close()
-    await this._onWriter(async (writer) => {
-      await writer.setUserData('autobee/head', null)
-      await writer.setUserData('cero/skipped', null)
-    })
-    this._skipped = null
-    this._dbVersion = null
-    return heads
-  }
-
-  /** @private */
-  _skip(version) {
-    if (this._skipped !== null && version >= this._skipped) return
-    this._skipped = version
-    this.bee.local.setUserData('cero/skipped', c.encode(c.uint, version)).catch(this._onerror)
+    if (!this.txQueue) return stored
+    if (ref.meta.authored) {
+      stored.index = existing?.index ?? null
+      stored.createdBy = existing?.createdBy ?? this.identity.id
+      stored.updatedBy = this.identity.id
+    }
+    this._staged.set(`${name}:${id ?? stored.id}`, stored)
+    return queries.clone(stored)
   }
 
   /** @private */
@@ -1533,33 +967,6 @@ export class Database extends ReadyResource {
   }
 
   /** @private */
-  _plan(name, query) {
-    const { col, meta } = this.ref(name)
-    const rest = { ...query }
-    const fields = queries.equalFields(rest)
-    const filtered = fields.length > 0 || !!rest.search
-    const index = fields.length && matchIndex(meta.indexes, fields)
-    if (index) {
-      const path = col + '-' + index
-      const key = Object.fromEntries(fields.map((field) => [field, rest[field]]))
-      const bounds = { gte: key, lte: key }
-      if (!rest.search && !queries.hasBounds(rest)) return queries.windowed(path, bounds, rest)
-      return { path, range: bounds, rest }
-    }
-    if (meta.orderIndex && Number.isSafeInteger(rest.index) && rest.index >= 0) {
-      const key = { index: rest.index }
-      return { path: col + '-index', range: { gte: key, lte: key }, rest }
-    }
-    const range = queries.idRange(rest, filtered)
-    if (!filtered && queries.hasBounds(range)) return queries.windowed(col, range, rest)
-    if (!filtered && meta.orderIndex) {
-      if (rest.limit !== undefined) return queries.windowed(col + '-index', range, rest, col)
-      rest.reverse = rest.reverse === true
-    }
-    return { path: col, range, rest, sort: queries.byIndex }
-  }
-
-  /** @private */
   _member(timeout, find) {
     return awaitEvent(this, ['update', 'writable'], async () => (await find()) || undefined, {
       timeout,
@@ -1625,31 +1032,6 @@ export class Database extends ReadyResource {
   }
 }
 
-function addHook(hooks, op, hook) {
-  if (typeof hook !== 'function') throw CeroError.INVALID('hook fn must be a function')
-  if (!hooks.has(op)) hooks.set(op, [])
-  const registered = hooks.get(op)
-  registered.push(hook)
-  return () => {
-    const index = registered.indexOf(hook)
-    if (index >= 0) registered.splice(index, 1)
-  }
-}
-
-// A get can also take an indexed page from a whole collection already watched.
-function scanOf({ path, sort, range, rest, countFrom }, reading = false) {
-  const ordered = reading && countFrom
-  if (!ordered && (!sort || queries.hasBounds(range))) return null
-  const page = queries.split(ordered ? { ...rest, ...range } : rest)
-  return { col: countFrom ?? path, ...page, skipCount: ordered && !page.total }
-}
-
-function page(rows, { reverse, limit, skipCount }, publish) {
-  const data = reverse ? queries.filter(rows, { reverse, limit }) : rows.slice(0, limit)
-  const total = skipCount && data.length === limit ? null : rows.length
-  return { data: publish(data), total, size: data.length }
-}
-
 function leaving(ops, id) {
   return ops.length === 1 && ops[0][0] === 'del-member' && ops[0][1]?.id === id
 }
@@ -1664,22 +1046,4 @@ function seatless(ops, id) {
     name === 'ask-key' ||
     name === 'del-owed'
   )
-}
-
-function signature(known) {
-  return known
-    .map((key) => b4a.toHex(key))
-    .sort()
-    .join()
-}
-
-function matchIndex(indexes, equalKeys) {
-  for (const [name, fields] of Object.entries(indexes || {})) {
-    const ordered = fields.at(-1) === 'index' && !equalKeys.includes('index')
-    const indexKeys = ordered ? fields.slice(0, -1) : fields
-    if (indexKeys.length === equalKeys.length && indexKeys.every((f) => equalKeys.includes(f))) {
-      return name
-    }
-  }
-  return null
 }

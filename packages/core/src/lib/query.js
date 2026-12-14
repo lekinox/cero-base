@@ -9,13 +9,14 @@ function fold(s) {
   return bare.toLowerCase().replace(/\s/g, '')
 }
 
-const IDS = new Set(['id', 'memberId'])
+const IDS = new Set(['id', 'memberId', 'createdBy', 'updatedBy'])
 const BOUNDS = ['gt', 'gte', 'lt', 'lte']
 /** @type {WeakMap<object, Map<string, number>>} */
 const TOTALS = new WeakMap()
 // Keep only the IDs of one small search per snapshot. Rows and their buffers stay in storage.
 const MAX_MATCHES = 64
 const MATCHES = new WeakMap()
+const MAX_RANGES = 8
 
 /** A stable sort preserves key order for ties. @param {{ index?: number }} a @param {{ index?: number }} b */
 export function byIndex(a, b) {
@@ -64,11 +65,14 @@ export function matcher(query) {
     throw CeroError.INVALID('fields is a list of field names')
   }
   const { gt, gte, lt, lte, fields } = query
-  const eq = equalFields(query)
+  const keys = equalFields(query)
   const folded = query.search ? terms(query.search) : null
-  if (!eq.length && !folded && !hasBounds(query)) return null
+  if (!keys.length && !folded && !hasBounds(query)) return null
+  const statuses = Array.isArray(query.status) ? new Set(query.status) : null
+  const eq = statuses ? keys.filter((key) => key !== 'status') : keys
 
   return (row) => {
+    if (statuses && !statuses.has(row.status)) return false
     for (const key of eq) if (!valueEq(row[key], query[key])) return false
     if (gt !== undefined && !(row.id > gt)) return false
     if (gte !== undefined && !(row.id >= gte)) return false
@@ -119,17 +123,37 @@ export function listKey({ col, where }) {
   const key = [col]
   for (const name of Object.keys(where).sort()) {
     const value = where[name]
-    const fields = name === 'fields' && Array.isArray(value) && value.every(isString)
+    const list =
+      Array.isArray(value) &&
+      ((name === 'fields' && value.every(isString)) ||
+        (name === 'status' && value.every(Number.isSafeInteger)))
     const scalar =
       isString(value) || value === null || typeof value === 'boolean' || Number.isFinite(value)
-    if (!fields && !scalar) return Symbol()
-    key.push(name, fields ? [...value] : value)
+    if (!list && !scalar) return Symbol()
+    key.push(name, list ? [...value] : value)
   }
   return JSON.stringify(key)
 }
 
 function isString(value) {
   return typeof value === 'string'
+}
+
+// Read consecutive status codes together. Open all ranges on the same view before awaiting.
+function readRows(view, path, range) {
+  const read = (bounds) => view.find(path, bounds).toArray()
+  const codes = range.gte?.status
+  if (!Array.isArray(codes)) return read(range)
+  const ranges = []
+  for (const status of codes) {
+    const key = { ...range.gte, status }
+    const last = ranges.at(-1)
+    // At the cap, extend the final range and let the row filter exclude gaps.
+    if (last && (status === last.lte.status + 1 || ranges.length === MAX_RANGES)) last.lte = key
+    else ranges.push({ gte: key, lte: key })
+  }
+  if (ranges.length === 1) return read(ranges[0])
+  return Promise.all(ranges.map(read)).then((rows) => rows.flat())
 }
 
 /**
@@ -157,7 +181,8 @@ export async function readList(view, { path, range, rest, countFrom = path, sort
     const data = await Promise.all(keys.map((key) => view.get(path, key)))
     return { data: data.map(clone), total: recent.keys.length, size: data.length }
   }
-  const rows = await view.find(path, range).toArray()
+  const empty = Array.isArray(where?.status) && !where.status.length
+  const rows = empty ? [] : await readRows(view, path, range)
   const matched = filter(rows, where)
   if (sort && matched.length > 1) matched.sort(sort)
   if (typeof search === 'string' && matched.length <= MAX_MATCHES) {
@@ -184,7 +209,8 @@ export function clone(value) {
   if (value === null || typeof value !== 'object') return value
   if (value instanceof Uint8Array) return b4a.from(value)
   if (Array.isArray(value)) return value.map(clone)
-  if (Object.getPrototypeOf(value) !== Object.prototype) return value
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== null && proto !== Object.prototype) return value
   const copy = { ...value }
   for (const key in copy) {
     if (typeof copy[key] === 'object') copy[key] = clone(copy[key])
@@ -209,11 +235,11 @@ export function byId(query) {
 export async function readById(view, col, query, limit) {
   const single = typeof query === 'string'
   const keeps = single ? null : matcher(clone(query))
-  const row = clone(await view.get(col, { id: single ? query : query.id }))
-  if (single) return { data: row ?? null }
-  const matched = row && keeps(row) ? [row] : []
-  const data = matched.slice(0, limit)
-  return { data, total: matched.length, size: data.length }
+  const row = await view.get(col, { id: single ? query : query.id })
+  if (single) return { data: clone(row ?? null) }
+  const total = row && keeps(row) ? 1 : 0
+  const data = total && (limit === undefined || limit >= 1) ? [clone(row)] : []
+  return { data, total, size: data.length }
 }
 
 /**

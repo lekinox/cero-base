@@ -1,5 +1,174 @@
 # Changelog
 
+## 4.0.0 (Unreleased)
+
+### Upgrading from 3.x
+
+This major release changes the app API, encoded rows, replication contract and worker protocol.
+Keep a backup of the old store and generated spec. Export any data you need with the 3.x app.
+Build into a **new spec directory** and open a **separate data directory** for 4.x. Upgrade
+the UI, worker and peers together. There is no automatic import of 3.x stores or support for
+mixed 3.x and 4.x peers. For future builds of the same 4.x app, keep its generated spec and
+contract history. See the [migration table](docs/api.md#upgrading-from-311).
+
+Try 4.0 in a fresh directory with the [two-terminal quickstart](docs/quickstart.md).
+The [guides](docs/README.md) cover common tasks, and the [verbs example](packages/cero/example/verbs.js)
+exercises the public API on a private network.
+
+### Public API
+
+- Group startup settings under `identity.words` (12 or 24 words), `pairing.timeout` (milliseconds)
+  and `handles.idle` (open handles). These replace `phraseWords`, `pairingTimeout` and
+  `maxIdleOpen`. Zero waits indefinitely for pairing or closes unused handles immediately.
+  Pass `bootstrap` directly even when it is undefined.
+- Register [app operators](docs/operators.md) as a map at build and startup or as a module path
+  at build time. Import `operators` from the generated client or in-process spec. One UI request
+  runs the whole function in the worker. Operator names participate in the UI compatibility check
+  without changing the stored schema. The chat examples use this for avatar uploads.
+- Pass a plain object of `t` declarations to `build`. Remove the `schema()` wrapper.
+  An extension can have `schema`, `setup` and `open`. A function alone registers setup.
+  Use `sync('profile')` and `sync('handles')` for the bundled synchronization rules.
+  Supply `{ extensions }` to both build and runtime for an array of live objects, or use
+  `{ extensions: '../extensions.js' }` to have the worker load a module exporting `extensions`.
+- Use `cero.open(me.room, { name })` to create, `{ id }` to reopen and `{ invite }` to join.
+  Use `{ name: null }` for an unnamed room. Use `invite(room, { to, from })` to deliver a
+  room invite through a shared room. Repeating an equivalent delivery returns `null`.
+- Use `accept(room, request)` or `decline(room, request, { reason })` on a pending request.
+  `cancel` withdraws your own pending join. `revoke` invalidates an invite you issued.
+- Use `reveal(me)` for the recovery phrase and `switch(me, { phrase })` or `switch(me, { invite })`
+  to replace the local identity. Keep the returned root. `close(me)` preserves the store,
+  `leave(room)` leaves a room and `erase(me.device)` removes this device and its local data.
+  A leave closes the old room before its id becomes available to a new join.
+- Group writes with `cero.tx(ctx, fn)` in process or in the worker. The callback receives
+  a batch. Partial edits to one row combine in order and reads see committed data.
+- Combine `before` and `after` in `hook(ref, { before, after })`.
+  Use `discover(me, true)` for Bluetooth. Read devices through `me.nearby`.
+  Mail uses `derive`, `send` and `receive`. Import live push verification as `verify` from
+  `@cero-base/cero/push`. Its closed-app `receive` still takes the data directory.
+- Use `cero.calls.dial`, `mute`, `share`, `decline`, `leave` and `end`. Pass `null` to `share`
+  to stop sharing. `leave(line)` disconnects only this device. `end(line)` ends the call
+  for everyone. Read `line.call` and `line.peers` with `get` or `watch`. WebRTC media stays
+  where it is captured. The worker forwards signaling and flags.
+
+### Data and queries
+
+- Single reads and row writes return `{ data }`. Missing rows give `{ data: null }`.
+  Lists return `{ data, size, limit, offset, total }`. `total` can be `null` when a full
+  page skips counting. Pass `total: true` for an exact count. `get` and `watch` share the
+  same filters, pagination and ordering. Unknown filter names on declared rows reject.
+  With `changes: true`, a watch also sends `reset` and `{ prev, next }` changes.
+- Check `member?.status === cero.STATUS.IN` after reading or watching a member by id.
+  A known departure returns `{ id, status, removedBy }`. A voluntary departure has
+  `STATUS.LEFT` and `removedBy: null`. A removal has `STATUS.REMOVED` and the actor's id.
+  An unknown id still returns `{ data: null }`. Lists contain only current members.
+  You can edit a current member using the row you read. The computed status stays out of storage.
+  Rename a custom `members.status` field, including one copied from a profile by `sync`.
+  For example, use `availability` for a person's busy or away message.
+- Use numeric `status` values and `STATUS` for handles, join requests, calls and call peers.
+  Query one status or a list. `STATUS.CONNECTING` is zero. App rows opt in with `status: t.uint`.
+  One distinct status uses the same index, order and totals whether passed alone or in
+  a list. Indexed queries group consecutive statuses and skip gaps in up to eight reads.
+  Results keep insertion order across groups and filter before pagination. Watches ignore
+  edits outside the selected statuses. Reads and watches omit `undefined` options, including over IPC.
+  `me.status` and `room.status` still report the device's current capabilities.
+- Shared app collections store `createdBy` and `updatedBy` from the authenticated writer.
+  Creation time, creator and index survive edits and overwrites. Local collections omit the
+  actors. Timestamps use milliseconds. Use `removedBy` on handles, `expiresAt` on invites
+  and requests, `endedAt` on calls, `callId`, `memberId` and `seenAt` on participants,
+  and `rungBy`, `rungAt` and `expiresAt` on incoming rings.
+- Files keep `memberId` as uploader. Declare extra fields with `t.extend` on `files` or
+  `metadata: t.json` on an app row. Passing a resolved file back to `set` preserves its
+  reference. Editing file metadata preserves the uploader, id and bytes.
+- Read stored fields directly. Status queries on call history use an index ordered by
+  `status` and insertion order. A rename keeps the handle's current lifecycle status.
+  Reading a local call control or the current call looks up the device by ID. Listing
+  peers still reads the participants and excludes stale entries. Push notifications subscribe
+  to network resume only while a write is waiting. Multiple queued writes send the latest
+  block once. Device sync and push verification reject incomplete lists of writer keys.
+- A single named `profile` and an action named `add-profile` can coexist. The action
+  keeps its own fields and apply events even when `t.later` holds back a field on the
+  single. Rebuild your 4.x spec to pick up the new apply rules. Existing field positions
+  and route IDs are preserved when you rebuild. Conflicting writes now report the
+  duplicate route by name in either declaration order.
+- Rooms can store their own `nearby`, `topics` and `logs` collections independently of
+  the live refs on the root.
+- File hooks run on the underlying database and can write related rows in the same
+  transaction. Registering a hook on a local or live ref or on a handle itself throws
+  `INVALID`. Removing a hook twice leaves other registrations of the same function intact.
+- `send` and `receive` accept a room or the root identity. Both use the same device mailbox
+  and sender identity. The extensions entry exports `HookContext`, `Context`, `Ref`, `Row`,
+  `SingleResult`, `ListResult` and `Line` for TypeScript.
+- Cero and Core use Hypercore 11.42.0, Hypercore Storage 3.5.0 and updated Bare
+  filesystem and crypto modules. Core uses Hyperbee2 2.22.1 and Autobee 2.16.2.
+- Core uses one `blind-peering` 3 tracker per Autobee for its writers, bootstrap and views.
+  This removes separate view sessions and duplicate registrations. A new room mirrors
+  from its first write, and a second device can seed a fresh mirror after reopening.
+  Room pushes use the same two closest mirrors as replication. Mail still uses every
+  specified mirror. Connections omit optional OS and client version information.
+- A mirror client first opened for mail while the network is suspended waits for resume.
+  Leaving a topic releases its store even if discovery fails to close.
+- Deploy the [push gateway](services/push/README.md) on its own from `services/push`.
+  The mirror's optional `push` profile builds the same image and keeps its existing credential
+  paths and storage volume. Direct Docker builds should use `services/push` as the build context.
+- The desktop and mobile examples declare `events` directly. The desktop build no longer
+  installs the Node polyfill plugin. The mobile example uses Expo 58.1.3 with its matching
+  React Native version. The workspace pins a patched `minimatch` for Expo fingerprinting.
+- Core rejects fast-forward views applied under a different build or set of rules before
+  adopting them. This avoids replaying the same history each time a room reopens.
+  Status reads wait for a rebuild to finish.
+- Opening or inspecting an outdated generated spec fails with `INVALID` and a rebuild
+  instruction before Cero opens the store.
+- Closing a room while a second Pulse notification is waiting saves it for delivery after restart.
+  A newer notification also triggers a sync when a room is closing or idle in the cache.
+- Import `keyPair` from `@cero-base/core/mailbox/keys` to derive the same mailbox keys
+  in a UI without loading the native storage stack.
+- New and resumed inbox messages share the same delivery path. A restart still preserves
+  cores the device already owned and keeps unhandled messages available for retry.
+
+### Core performance and data integrity
+
+- `Database` manages Autobee through a private `Replica`. Hyperjoin remains the network's
+  `Replicator`. Opening a database releases its sessions if writer setup or key loading fails.
+  The caller receives the original error and can retry with the same store.
+- Replay decodes plaintext joins and cancellations once. It still rejects other plaintext
+  operations. Handle edits reuse the row read for lifecycle checks. Reads and watches
+  share the same index selection and pagination rules.
+- Within `db.tx`, later partial edits preserve earlier fields on the same row, including
+  writes started together. Local storage rolls back failed flushes so a later write
+  cannot accidentally commit a failed change. Slow watchers coalesce pending snapshots.
+- Database, Identity, Mailbox, Call, Blobs and RPC copy keys or payloads they keep. Reusing a
+  public key buffer for another peer refreshes the cached identity and encryption keys.
+  Failed blob opens release their sessions. Concurrent purges of the same core share work.
+- Pairing checks the encoded pass size without encrypting a throwaway invite. Epoch
+  lookup avoids repeated scans during key import and avoids building a full keyring
+  for each push. Push verification waits for pending topic and writer updates. If a
+  refresh fails, the app receives the error and later verification reads the committed
+  writer list. Bundlers keep the epoch decryption code when importing only the push module.
+
+### Worker and diagnostics
+
+- Import `serve` from `./spec/worker.js` and `cero` from `./spec/client.js`. Replace
+  `connect` with `cero(ipc, options)`. Reuse one pipe for `cero.peek(ipc)`, startup and
+  retries. `peek` returns `null` for an empty store, otherwise a `SETUP` value.
+  The worker checks the client's spec before setup. Pending tasks are private device data,
+  hidden from the UI like the other internal tables.
+- Failed calls reject in the UI. Watch failures reach the stream and background errors
+  reach `onerror`. IPC preserves `message`, `stack`, `level` and available `code`, `reason`,
+  `rule` and `fatal` fields. Keep these details private. Catch startup failures in the
+  app and monitor worker exits even before IPC is available.
+- The chat examples use `err.rule` to explain invalid recovery phrases and blocked
+  last-owner departures without exposing private error details. Desktop chat reads
+  member avatars from resolved file references and no longer watches every room file.
+- Mobile chat reads the storage path without dropping a queued `peek` request, fixing
+  a startup hang on Android. It registers new devices with `isMobile: true`. Room actions
+  wrap on narrow screens and the message field stays above the keyboard. Rebuild the
+  native app when the Bare runtime or its native addons change.
+- Use `LOGS.INFO`, `LOGS.WARN`, `LOGS.ERROR` and `LOGS.CRITICAL` with the optional `onlog` callback.
+  Set `logs` to a positive count to enable `get(me.logs, query)` and `watch(me.logs, query)`,
+  including over IPC. History is bounded, memory-only and disabled by default.
+  Structured events omit raw messages, stacks, keys, identifiers and row contents.
+  Apps choose where to send or persist them. See [Errors](docs/errors.md).
+
 ## 3.11.1 (2026-12-12)
 
 ### Performance

@@ -1,8 +1,8 @@
 /**
- * Re-exports of the schema DSL (`t`) and `schema()` wrapper from `@cero-base/core/schema`,
+ * Re-export of the schema DSL (`t`) from `@cero-base/core/schema`,
  * so cero apps can describe their tables without pulling in the core package directly.
  */
-export { t, schema } from '@cero-base/core/schema';
+export { t } from '@cero-base/core/schema';
 export type RefInfo = {
     kind?: 'single' | 'collection' | 'action' | 'handle';
     schema?: string;
@@ -11,11 +11,15 @@ export type RefInfo = {
      */
     type?: string;
     /**
+     * A shared collection whose writers are recorded at apply.
+     */
+    authored?: boolean;
+    /**
      * A builtin: members, devices, files and the like.
      */
     internal?: boolean;
     /**
-     * Computed on the device, never stored: status, nearby, topics.
+     * Computed on the device, never stored: status, nearby, logs, topics.
      */
     live?: boolean;
     /**
@@ -41,6 +45,14 @@ export type RefInfo = {
     since?: number;
 };
 export type SpecMeta = {
+    /**
+     * Identifies the spec shared by a UI and its worker.
+     */
+    signature?: string;
+    /**
+     * App functions available to the UI.
+     */
+    operators?: string[];
     ns?: string;
     /**
      * The handle type, on a handle's spec.
@@ -76,6 +88,7 @@ export type SpecMeta = {
     };
     handles?: Record<string, SpecMeta>;
 };
+export type Operators = Record<string, (ctx: import('./types.js').Context, ...args: any[]) => any>;
 export type Spec = import('@cero-base/core/rpc').Spec & {
     meta: SpecMeta;
     database?: object;
@@ -87,6 +100,7 @@ export type Spec = import('@cero-base/core/rpc').Spec & {
         codec?: import('@cero-base/core/rpc').Codec;
     };
     extensions?: import('../extensions/index.js').Extension[] | null;
+    operators?: Operators;
     handles?: Record<string, Spec>;
 };
 export type Row = import('@cero-base/core/database').Row;
@@ -95,8 +109,9 @@ export type Row = import('@cero-base/core/database').Row;
  * @property {'single' | 'collection' | 'action' | 'handle'} [kind]
  * @property {string} [schema]
  * @property {string} [type]      The handle type a `handle` ref opens.
+ * @property {boolean} [authored] A shared collection whose writers are recorded at apply.
  * @property {boolean} [internal] A builtin: members, devices, files and the like.
- * @property {boolean} [live]     Computed on the device, never stored: status, nearby, topics.
+ * @property {boolean} [live]     Computed on the device, never stored: status, nearby, logs, topics.
  * @property {string[]} [fields]  The declared fields, in schema order.
  * @property {Record<string, string>} [required]  The required fields and their types.
  * @property {string[]} [files]   The fields holding file ids.
@@ -105,6 +120,8 @@ export type Row = import('@cero-base/core/database').Row;
  * @property {number} [since]     The contract that brought it, 0 for one the spec had when its history began.
  *
  * @typedef {object} SpecMeta
+ * @property {string} [signature] Identifies the spec shared by a UI and its worker.
+ * @property {string[]} [operators] App functions available to the UI.
  * @property {string} [ns]
  * @property {string} [type]     The handle type, on a handle's spec.
  * @property {number} [version]
@@ -117,14 +134,19 @@ export type Row = import('@cero-base/core/database').Row;
  * @property {{ refs: Record<string, RefInfo> }} [local]
  * @property {Record<string, SpecMeta>} [handles]
  *
+ * @typedef {Record<string, (ctx: import('./types.js').Context, ...args: any[]) => any>} Operators
  * @typedef {import('@cero-base/core/rpc').Spec & {
  *   meta: SpecMeta,
  *   database?: object,
  *   dispatch?: object,
  *   local?: { database: object, schema: object, meta: SpecMeta, codec?: import('@cero-base/core/rpc').Codec },
  *   extensions?: import('../extensions/index.js').Extension[] | null,
+ *   operators?: Operators,
  *   handles?: Record<string, Spec>
  * }} Spec  What `build` writes and `cero()` opens.
  *
  * @typedef {import('@cero-base/core/database').Row} Row
  */
+export declare function operatorNames(operators: any): string[];
+export declare function bindOperators(spec: any, operators?: any): any;
+export declare function checkSpec(spec: any): void;

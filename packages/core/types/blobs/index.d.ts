@@ -101,12 +101,6 @@ export declare class Blobs extends ReadyResource {
      * @returns {Promise<void>}
      */
     clear(blobId: RawBlobId): Promise<void>;
-    /**
-     * @param {import('streamx').Readable} input
-     * @returns {Promise<RawBlobId>}
-     * @private
-     */
-    private _putStream;
     /** @private */
     private _guard;
 }

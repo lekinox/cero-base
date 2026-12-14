@@ -5,16 +5,15 @@ import { CeroError } from '@cero-base/core/errors'
  */
 
 /**
- * Write atomically: every write `fn` makes through `tx`, the context it is handed, lands as one
- * batch, or none does. Reads through `tx` see the handle as it was before the batch. Not available
- * over RPC.
+ * Commit the callback's writes together. Reads see committed rows.
+ * Run in process or in the worker.
  *
  * @template T
  * @param {Context} ctx
- * @param {(tx: Context) => Promise<T>} fn
+ * @param {(batch: Context) => Promise<T> | T} fn
  * @returns {Promise<T>}
  */
 export async function tx(ctx, fn) {
-  if (fn.length === 0) throw CeroError.INVALID('fn takes the batch')
+  if (typeof fn !== 'function' || !fn.length) throw CeroError.INVALID('fn takes the batch')
   return ctx.database.tx((batch) => fn(ctx.over(batch)))
 }

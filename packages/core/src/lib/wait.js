@@ -1,4 +1,31 @@
+import safetyCatch from 'safety-catch'
+import { Readable } from 'streamx'
+
 import { CeroError } from './errors.js'
+
+export function destroy(resource) {
+  try {
+    resource.destroy()
+  } catch (err) {
+    safetyCatch(err)
+  }
+}
+
+/**
+ * Keep an operation visible to close() until it settles.
+ * @template T
+ * @param {Set<Promise<T>>} pending
+ * @param {Promise<T>} operation
+ * @returns {Promise<T>}
+ */
+export async function track(pending, operation) {
+  pending.add(operation)
+  try {
+    return await operation
+  } finally {
+    pending.delete(operation)
+  }
+}
 
 /**
  * Wait for `promise`, at most `ms`.
@@ -133,4 +160,55 @@ export function awaitEvent(
     emitter.once('close', close)
     run()
   })
+}
+
+/**
+ * Coalesce changes while reading or waiting for the consumer. A null result skips an update.
+ * @template T
+ * @param {(mark: () => void) => (() => void) | void} listen
+ * @param {() => Promise<T | null>} step
+ * @param {{ eager?: boolean }} [opts]
+ * @returns {Readable<T>}
+ */
+export function follow(listen, step, { eager = false } = {}) {
+  let next
+  let closing
+  const mark = () => {
+    next?.resolve()
+    next = null
+  }
+  const start = () => {
+    next = Promise.withResolvers()
+    return step()
+  }
+  const stop = listen(mark)
+  let first = eager ? start() : null
+  const stream = new Readable({
+    highWaterMark: 1,
+    async read(cb) {
+      try {
+        while (!stream.destroying) {
+          if (!first && next) await next.promise
+          if (stream.destroying) break
+          const value = await (first ?? start())
+          first = null
+          if (value === null) continue
+          if (!stream.destroying) stream.push(value)
+          break
+        }
+        cb(null)
+      } catch (err) {
+        cb(err)
+      }
+    },
+    predestroy() {
+      mark()
+      closing = stop?.()
+    },
+    destroy(cb) {
+      Promise.resolve(closing).then(() => cb(null), cb)
+    }
+  })
+  first?.catch((err) => stream.destroy(err))
+  return stream
 }

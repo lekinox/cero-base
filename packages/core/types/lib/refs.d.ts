@@ -35,6 +35,4 @@ export declare function resolveRef(byName: Map<string, Ref>, name: string): Ref;
  */
 export declare function prepareRow(ref: Ref, row: Record<string, unknown>, existing: Record<string, unknown> | null, merge: boolean): {
     [x: string]: unknown;
-} | {
-    id: unknown;
 };

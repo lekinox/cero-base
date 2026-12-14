@@ -1,17 +1,26 @@
+import { STATUS } from '@cero-base/core/utils';
+export { STATUS };
+export declare const LOGS: Readonly<{
+    INFO: "info";
+    WARN: "warn";
+    ERROR: "error";
+    CRITICAL: "critical";
+}>;
+export declare const SETUP: Readonly<{
+    READY: "ready";
+    RECOVERING: "recovering";
+    LINKING: "linking";
+}>;
 export declare const NS = "cero";
-export declare const COUNTERS = "counters";
-export declare const EPOCHS = "epochs";
-export declare const REMOVALS = "removals";
+export declare const RULES = 11;
 export declare const REFUSALS = "refusals";
 export declare const SPENT = "spent";
-export declare const ASKS = "owed";
 export declare const PASSES = "seats";
 export declare const PASS_LOOKS = 16;
 export declare const ME = "me";
 export declare const TASKS_TABLE = "pending-tasks";
 export declare const TOPICS_TABLE = "topics";
 export declare const ACTION_REVOKE = "revoke";
-export declare const ACTION_ADD_FILE = "add-file";
 export declare const MAIL_PROOF: Uint8Array<ArrayBufferLike>;
 export declare const DEVICE_PROOF: Uint8Array<ArrayBufferLike>;
 export declare const NEARBY_PROTOCOL = "cero/info";
@@ -21,8 +30,8 @@ export declare const SWAP_OLD = "main.old";
 export declare const SUSPEND_HANDOFF = 2000;
 export declare const JOIN_WAIT = 30000;
 export declare const JOIN_ENDS: {
-    DENIED: string;
-    EXPIRED: string;
+    DENIED: 14;
+    EXPIRED: 15;
 };
 export declare const WAITS: {
     carry: number;
@@ -51,4 +60,4 @@ export declare const CALL_DURATIONS: {
 };
 export declare const CLIENT: unique symbol;
 export declare const RPC_VERBS: string[];
-export declare const HANDLE_ENDED: string[];
+export declare const HANDLE_ENDED: (12 | 13 | 14 | 15 | 16)[];

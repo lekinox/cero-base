@@ -149,12 +149,13 @@ export declare class Media {
      *
      * @param {string} id
      * @param {boolean} sharing
-     * @returns {{ stream: MediaStream | null, screen: MediaStream | null, connected: boolean }}
+     * @param {number} link  The worker's connection to this device.
+     * @returns {{ stream: MediaStream | null, screen: MediaStream | null, status: number }}
      */
-    entry(id: string, sharing: boolean): {
+    entry(id: string, sharing: boolean, link: number): {
         stream: MediaStream | null;
         screen: MediaStream | null;
-        connected: boolean;
+        status: number;
     };
     /** @param {MediaStream | null} stream  The camera and microphone, or none. */
     share(stream: MediaStream | null): void;

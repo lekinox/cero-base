@@ -1,12 +1,14 @@
-import { onAbort } from '@cero-base/core/utils'
+import { isOptions, onAbort } from '@cero-base/core/utils'
 import { CeroError } from '@cero-base/core/errors'
 import { Snapshots } from '../lib/changes.js'
+import { reading, stored } from '../lib/rows.js'
 import { HANDLE_ENDED } from '../lib/constants.js'
 
 /**
  * @typedef {import('../lib/types.js').ListResult} ListResult
  * @typedef {import('../lib/types.js').Ref} Ref
  * @typedef {import('../lib/types.js').Row} Row
+ * @typedef {import('../lib/types.js').Query} Query
  * @typedef {import('../lib/types.js').SingleResult} SingleResult
  */
 
@@ -14,7 +16,7 @@ import { HANDLE_ENDED } from '../lib/constants.js'
  * Read from `ref`. For data refs, dispatches to the underlying store.
  *
  * @param {Ref} ref
- * @param {string | Record<string, unknown>} [query]
+ * @param {string | Query} [query]
  * @returns {Promise<SingleResult | ListResult>}
  */
 async function get(ref, query) {
@@ -22,10 +24,9 @@ async function get(ref, query) {
     query = structuredClone(query)
     await ref.ctx.opening
   }
-  const found = await ref.store.get(...reading(ref, query))
-  const type = typeof query === 'string' && typeOf(ref)
-  if (type && found.data?.type !== type) return { data: null }
-  return ref.ctx?.files?.store.fill?.(ref, found) ?? found
+  const view = reading(ref, query)
+  const result = view.show(await view.get())
+  return ref.ctx?.files?.store.fill?.(ref, result) ?? result
 }
 
 /**
@@ -36,18 +37,20 @@ async function get(ref, query) {
  * `prev: null`.
  *
  * @param {Ref} ref
- * @param {string | Record<string, unknown> & { changes?: boolean }} [query]
+ * @param {string | Query & { changes?: boolean }} [query]
  * @param {{ signal?: AbortSignal }} [opts]
  * @returns {import('streamx').Readable}
  */
 function watch(ref, query, { signal } = {}) {
-  const byId = typeof query === 'string'
-  const { changes, ...rows } = byId || !query ? {} : structuredClone(query)
+  const list = isOptions(query)
+  const { changes, ...rows } = list ? structuredClone(query) : {}
   const stream = new Snapshots({ changes })
   const start = () => {
     if (stream.destroying) return
-    const source = ref.store.watch(...reading(ref, byId ? query : rows))
-    stream.follow(source, ref.ctx?.files?.store.resolving?.(ref))
+    const view = reading(ref, list ? rows : query)
+    const source = view.watch()
+    const fill = ref.ctx?.files?.store.resolving?.(ref)
+    stream.follow(source, fill ? (found) => fill(view.show(found)) : view.show)
   }
   Promise.resolve(ref.ctx?.opening)
     .then(start, () => stream.destroy())
@@ -65,9 +68,7 @@ function watch(ref, query, { signal } = {}) {
  * @param {object} [opts]
  * @returns {Promise<SingleResult>}
  */
-function put(ref, row, opts) {
-  return write('put', ref, row, opts)
-}
+const put = (ref, row, opts) => write('put', ref, row, opts)
 
 /**
  * Upsert a row on `ref` — merges with the existing row and preserves `createdAt`.
@@ -75,11 +76,9 @@ function put(ref, row, opts) {
  * @param {Ref} ref
  * @param {Row} row
  * @param {{ upsert?: boolean }} [opts]
- * @returns {Promise<SingleResult | null>}
+ * @returns {Promise<SingleResult>}
  */
-function set(ref, row, opts) {
-  return write('set', ref, row, opts)
-}
+const set = (ref, row, opts) => write('set', ref, row, opts)
 
 /**
  * Delete a row by id (collection refs), or wipe the row (single refs).
@@ -89,9 +88,9 @@ function set(ref, row, opts) {
  * @returns {Promise<void>}
  */
 async function del(ref, id) {
-  if (typeOf(ref)) {
+  if (ref.kind === 'handle') {
     const { data: row } = await get(ref, id)
-    if (row && !HANDLE_ENDED.includes(row.state ?? 'in')) throw CeroError.REFUSED('state')
+    if (row && !HANDLE_ENDED.includes(row.status)) throw CeroError.REFUSED('status')
     return write('del', { ...ref, name: 'handles' }, id)
   }
   await write('del', ref, id)
@@ -106,32 +105,28 @@ async function del(ref, id) {
  * @param {object} [opts]
  * @returns {Promise<void>}
  */
-function call(ref, data, opts) {
-  return write('call', ref, data, opts)
-}
+const call = (ref, data, opts) => write('call', ref, data, opts)
 
-async function write(op, { ctx, name, store }, ...args) {
+async function write(op, ref, ...args) {
+  const { ctx, name, store } = ref
   try {
     if (ctx.opened === false) await ctx.opening
+    if (!store[op]) throw CeroError.INVALID('read-only ref')
+    const row = op === 'put' || op === 'set'
+    const meta = store.refs[name]
+    if (row) args[0] = stored(meta, args[0])
     const result = await store[op](name, ...args)
     ctx.trace('written', { ref: name })
-    return result
+    if (!row) return result
+    if (result?.data && ctx.opened && store === ctx.database) {
+      return get(ref, meta.kind === 'single' ? undefined : result.data.id)
+    }
+    const found = result ?? { data: null }
+    return ctx.files?.store.fill?.(ref, found) ?? found
   } catch (err) {
-    ctx.trace('failed', { ref: name, code: err.code })
+    ctx.trace('failed', { ref: name, code: err.code, fatal: err.fatal })
     throw err
   }
-}
-
-function reading(ref, query) {
-  const { name } = ref
-  const type = typeOf(ref)
-  if (!type && name !== 'handles') return [name, query]
-  if (typeof query === 'string') return ['handles', query]
-  return ['handles', { state: 'in', ...query, ...(type && { type }) }]
-}
-
-function typeOf({ name, store }) {
-  return store.refs[name]?.kind === 'handle' ? name : null
 }
 
 export { get, watch, put, set, del, call }

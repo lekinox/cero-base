@@ -10,8 +10,11 @@ import { ME, TASKS_TABLE, SUSPEND_HANDOFF, SWAP_NEXT } from '../lib/constants.js
 import { handoff } from '../lib/handoff.js'
 import { Tasks } from '../lib/tasks.js'
 import { join, resume } from '../operators/join.js'
+import { owners } from '../operators/leave.js'
+import { credentials } from '../operators/switch.js'
 import { sweep } from '../operators/asks.js'
 import { extensionsOf } from '../extensions/index.js'
+import { bindOperators } from '../lib/spec.js'
 import { get, set, del } from '../operators/crud.js'
 import { Context } from './context.js'
 import { SharedContexts } from './shared.js'
@@ -19,8 +22,10 @@ import { Sync } from '../lib/sync.js'
 
 class PrivateContext extends Context {
   constructor(device, { invite, phrase } = {}) {
+    credentials({ invite, phrase })
     if (phrase != null) Identity.toSeed(phrase)
     super(ME, { device }, device.options)
+    owners.set(device, this)
     this.local = device.local
     device.owner.own = (stream) => this.own(stream)
     this._options = { invite, phrase }
@@ -34,7 +39,7 @@ class PrivateContext extends Context {
         return listed?.encryptionKey ? this.shared.open(listed.type, { id }) : null
       },
       release: (ctx) => ctx !== this && ctx.close(),
-      onerror: device.options.onerror
+      onerror: this.onerror
     })
   }
 
@@ -67,11 +72,11 @@ class PrivateContext extends Context {
     await this._pointer.ready()
     device.network.join(identity.topic)
     device.network.attach(this._pointer)
-    const { pairingTimeout } = device.options
+    const { timeout } = device.options.pairing
     const database = this._database(device, {
       spec: device.spec,
       writer,
-      key: key ?? (setup === 'recover' ? await rootOf(this._pointer, pairingTimeout) : null),
+      key: key ?? (setup === 'recover' ? await rootOf(this._pointer, timeout) : null),
       epochs,
       encryptionKey: identity.encryptionKey,
       pinned: true,
@@ -79,26 +84,19 @@ class PrivateContext extends Context {
     })
     const pair = new Devices({ mailbox: device.mailbox, db: database, identity })
     this._hold({ database, pair, shared: new SharedContexts(this, device.spec) })
-    this._typeRefs()
-  }
-
-  _typeRefs() {
-    for (const [type, { meta }] of Object.entries(this.device.spec.handles ?? {})) {
+    for (const [type, { meta }] of Object.entries(device.spec.handles ?? {})) {
       for (const name of Object.keys(meta.refs)) this[type][name] ??= { ctx: this, type, name }
     }
   }
 
   _begin() {
-    const setups = this.device.options.extensions.map(async (extension) => {
-      this._stopWith(await extension.setup?.(this))
-    })
-    this._setups = Promise.allSettled(setups)
+    this._setups = this._install(this.device.options.extensions, 'setup')
   }
 
   async _ready() {
     this.device.id = hid.encode(this.database.writerKey)
     await this.shared.serve()
-    const report = (err) => this.closing || this.onerror(err)
+    const report = (err) => !this.closing && this.onerror(err)
     const onDevices = () => this.sync().catch(report)
     this._stopWith(this.database.onUpdate('devices', onDevices))
     const onHandles = () => {
@@ -108,7 +106,8 @@ class PrivateContext extends Context {
     this._stopWith(this.database.onUpdate('handles', onHandles))
     onHandles()
     if (!this._setup) return
-    const { name, isMobile, pairingTimeout: timeout } = this.device.options
+    const { name, isMobile, pairing } = this.device.options
+    const { timeout } = pairing
     await this.database.bootstrap({ name, isMobile, recovering: this._setup !== 'create', timeout })
     if (this._setup === 'create' && this._pointer.length === 0) {
       const signer = await Identity.keyPair(this.identity.seed)
@@ -116,20 +115,18 @@ class PrivateContext extends Context {
     }
   }
 
-  async _finishSetup() {
-    if (!this._setup) return
-    await set(this.local.keypair, { setup: null })
-    await del(this.local.joins, ME)
-  }
-
   static async launch(dir, spec, { invite, phrase, signal, ...options } = {}) {
     options.extensions = extensionsOf(spec, options.extensions)
+    options.operators = bindOperators(spec, options.operators)
     const me = new PrivateContext(new Device(dir, spec, options), { invite, phrase })
     const unheard = onAbort(signal, () => me._abandon())
     await me.ready().finally(() => unheard?.())
-    await me._finishSetup()
-    await sweep(me).catch((err) => me.closing || me.onerror(err))
-    const failed = (await me._setups).find((setup) => setup.status === 'rejected')
+    if (me._setup) {
+      await set(me.local.keypair, { setup: null })
+      await del(me.local.joins, ME)
+    }
+    await sweep(me).catch((err) => !me.closing && me.onerror(err))
+    const failed = await me._setups
     if (!failed) return me
     await me.close()
     throw failed.reason
@@ -209,7 +206,7 @@ class PrivateContext extends Context {
   async _create() {
     const seed = (await get(this.local.master)).data?.seed ?? null
     const row = (await get(this.local.device)).data
-    const words = this.device.options.phraseWords
+    const { words } = this.device.options.identity
     const identity = row ? Device.identity(row, seed) : new Identity({ seed, words })
     await identity.ready()
     if (!row) await this._keep(identity)

@@ -2,26 +2,28 @@ import hid from 'hypercore-id-encoding'
 import { CeroError } from '@cero-base/core/errors'
 import { can, WRITE } from '@cero-base/core/utils'
 import { t } from '../lib/spec.js'
-import { after, before } from '../operators/hooks.js'
+import { hook } from '../operators/hooks.js'
 import { del, get, put, set } from '../operators/crud.js'
-import { CALL_LANES, CALL_FLAGS, CALL_DURATIONS } from '../lib/constants.js'
+import { STATUS, CALL_LANES, CALL_FLAGS, CALL_DURATIONS } from '../lib/constants.js'
 import { Calls, ids } from '../calls/index.js'
 
 const SCHEMA = {
-  calls: t.collection({
-    by: t.string,
-    rung: t.json,
-    denied: t.json,
-    ended: t.int,
-    endedBy: t.string,
-    answered: t.bool
-  }),
+  calls: t.collection(
+    {
+      status: t.uint,
+      rung: t.json,
+      denied: t.json,
+      endedAt: t.int,
+      endedBy: t.string
+    },
+    { indexes: { status: ['status', 'index'] } }
+  ),
   participants: t.collection({
-    call: t.string,
-    member: t.string,
+    callId: t.string,
+    memberId: t.string,
     audio: t.bool,
     video: t.bool,
-    at: t.int,
+    seenAt: t.int,
     key: t.string,
     screen: t.bool
   }),
@@ -37,16 +39,16 @@ const SCHEMA = {
 const rings = t.collection({
   type: t.string,
   name: t.string,
-  by: t.string,
-  at: t.int,
-  until: t.int
+  rungBy: t.string,
+  rungAt: t.int,
+  expiresAt: t.int
 })
 
 const lines = t.collection({ type: t.string, name: t.string })
 
 /**
  * Calls in the app's handles: who is on one, ringing the members it names, the media between them,
- * and the verbs `dial`, `end`, `mute`, `share`, `unshare`, and `deny` on a ring. Every handle type has them, or the `types` named.
+ * and the verbs `dial`, `end`, `leave`, `mute`, `share` and `decline`. Every handle type has them, or the `types` named.
  * The rows change only through the actions it declares, under rules every device runs at apply.
  *
  * @param {{ types?: string[] }} [opts]
@@ -76,13 +78,11 @@ function rules(type) {
   const refuse = () => {
     throw CeroError.INVALID('a call is written by its verbs')
   }
-  before(type.calls, refuse)
-  before(type.participants, refuse)
-  before(type.members, gone)
-  before(type.devices, gone)
+  for (const ref of [type.calls, type.participants]) hook(ref, { before: refuse })
+  for (const ref of [type.members, type.devices]) hook(ref, { before: gone })
   const actions = { start, join, leave, end, deny, beat, lane }
   for (const [name, rule] of Object.entries(actions)) {
-    after(type['call' + name[0].toUpperCase() + name.slice(1)], rule)
+    hook(type['call' + name[0].toUpperCase() + name.slice(1)], { after: rule })
   }
 }
 
@@ -91,17 +91,18 @@ async function start(op, ctx) {
   const to = ids(row.to)
   keyed(row.key)
   const { data: rows } = await get(ctx.participants)
-  let going = rows[0]?.call ?? null
-  if (going && row.over === going && rows.every((seat) => ts - seat.at >= CALL_DURATIONS.ghost)) {
+  let going = rows[0]?.callId ?? null
+  const stale = (seat) => ts - seat.seenAt >= CALL_DURATIONS.ghost
+  if (going && row.over === going && rows.every(stale)) {
     for (const seat of rows) await del(ctx.participants, seat.id)
-    const ended = Math.max(...rows.map((seat) => seat.at))
-    await set(ctx.calls, { id: going, ended, endedBy: null })
+    const ended = Math.max(...rows.map((seat) => seat.seenAt))
+    await finish(ctx, going, ended, null)
     going = null
   }
   if (going) return enter(op, ctx, going, to)
   const writers = async () => (await get(ctx.members)).data.filter((m) => can(m.role, WRITE))
   const rung = ringing({}, to ?? (await writers()).map((m) => m.id), memberId, ts)
-  const fresh = { by: memberId, rung, denied: {}, ended: 0, endedBy: null, answered: false }
+  const fresh = { status: STATUS.RINGING, rung, denied: {}, endedAt: 0, endedBy: null }
   const { data: started } = await put(ctx.calls, fresh)
   await put(ctx.participants, seat(device, started.id, memberId, ts, row.key, down(row.off)))
 }
@@ -116,7 +117,7 @@ async function join(op, ctx) {
 
 async function meant(ctx, named) {
   const { data: rows } = await get(ctx.participants)
-  const id = rows[0]?.call
+  const id = rows[0]?.callId
   if (!id || (id !== named && (await get(ctx.calls, named)).data)) return { rows }
   return { id, rows }
 }
@@ -127,12 +128,13 @@ async function enter({ row, memberId, device, ts }, ctx, id, to) {
   const denied = { ...going.denied }
   for (const member of to ?? []) delete denied[member]
   const rung = ringing(going.rung, to ?? [], memberId, ts)
-  const answered = going.answered || memberId !== going.by
-  const changed = to?.length || answered !== going.answered
-  if (changed) await set(ctx.calls, { id, rung, denied, answered })
+  const first = going.status === STATUS.RINGING && memberId !== going.createdBy
+  if (first || to?.length) {
+    await set(ctx.calls, { id, rung, denied, status: first ? STATUS.ANSWERED : going.status })
+  }
   const off = down(row.off)
   const dark = Object.fromEntries(off.map((lane) => [lane, false]))
-  if (mine?.call === id) await set(ctx.participants, { id: device, at: ts, ...dark })
+  if (mine?.callId === id) await set(ctx.participants, { id: device, seenAt: ts, ...dark })
   else await put(ctx.participants, seat(device, id, memberId, ts, row.key, off))
 }
 
@@ -143,21 +145,27 @@ function down(off) {
   return off
 }
 
+async function finish(ctx, id, endedAt, endedBy) {
+  const { data } = await get(ctx.calls, id)
+  const status = data.status === STATUS.RINGING ? STATUS.MISSED : STATUS.ENDED
+  await set(ctx.calls, { id, status, endedAt, endedBy })
+}
+
 async function leave({ memberId, device, ts }, ctx) {
   const { data: rows } = await get(ctx.participants)
   const mine = rows.find((row) => row.id === device)
   if (!mine) return
   await del(ctx.participants, device)
-  if (rows.length === 1) await set(ctx.calls, { id: mine.call, ended: ts, endedBy: memberId })
+  if (rows.length === 1) await finish(ctx, mine.callId, ts, memberId)
 }
 
 async function end({ row, memberId, device, ts }, ctx) {
   const { data: rows } = await get(ctx.participants)
   const mine = rows.find((seat) => seat.id === device)
-  if (!mine && rows[0]?.call === row.call) throw CeroError.INVALID('ended by a device not on it')
+  if (!mine && rows[0]?.callId === row.call) throw CeroError.INVALID('ended by a device not on it')
   if (!mine) return
   for (const seat of rows) await del(ctx.participants, seat.id)
-  await set(ctx.calls, { id: mine.call, ended: ts, endedBy: memberId })
+  await finish(ctx, mine.callId, ts, memberId)
 }
 
 async function deny({ row, memberId, ts }, ctx) {
@@ -167,30 +175,35 @@ async function deny({ row, memberId, ts }, ctx) {
   if (!going.rung?.[memberId] && id !== row.call) return
   if (!going.rung?.[memberId]) throw CeroError.INVALID('the call does not ring them')
   const denied = { ...going.denied, [memberId]: row.reason ?? '' }
-  const over = !going.answered && Object.keys(going.rung).every((member) => member in denied)
+  const over =
+    going.status === STATUS.RINGING && Object.keys(going.rung).every((member) => member in denied)
   if (over) for (const seat of rows) await del(ctx.participants, seat.id)
-  await set(ctx.calls, { id, denied, ...(over && { ended: ts, endedBy: memberId }) })
+  await set(ctx.calls, {
+    id,
+    denied,
+    ...(over && { status: STATUS.MISSED, endedAt: ts, endedBy: memberId })
+  })
 }
 
 async function beat({ device, ts }, ctx) {
   const { data: mine } = await get(ctx.participants, device)
-  if (mine) await set(ctx.participants, { id: device, at: ts })
+  if (mine) await set(ctx.participants, { id: device, seenAt: ts })
 }
 
 async function lane({ row, device, ts }, ctx) {
   if (!CALL_FLAGS.includes(row.lane)) throw CeroError.INVALID('a lane is ' + CALL_FLAGS.join(', '))
   const { data: mine } = await get(ctx.participants, device)
-  if (mine) await set(ctx.participants, { id: device, [row.lane]: row.on, at: ts })
+  if (mine) await set(ctx.participants, { id: device, [row.lane]: row.on, seenAt: ts })
 }
 
 async function gone({ op, name, id, row, memberId, ts }, ctx) {
   const out = op === 'del' || (name === 'members' && op === 'set' && !can(row.role, WRITE))
   if (!out) return
   const { data: rows } = await get(ctx.participants)
-  const off = rows.filter((seat) => seat.member === id || seat.id === id)
+  const off = rows.filter((seat) => seat.memberId === id || seat.id === id)
   for (const seat of off) await del(ctx.participants, seat.id)
   const emptied = off.length && off.length === rows.length
-  if (emptied) await set(ctx.calls, { id: rows[0].call, ended: ts, endedBy: memberId })
+  if (emptied) await finish(ctx, rows[0].callId, ts, memberId)
 }
 
 function keyed(key) {
@@ -207,9 +220,9 @@ function ringing(rung, members, by, at) {
   return out
 }
 
-function seat(device, call, member, ts, key, off) {
+function seat(device, callId, memberId, seenAt, key, off) {
   const on = { audio: !off.includes('audio'), video: !off.includes('video'), screen: false }
-  return { id: device, call, member, ...on, at: ts, key: key || null }
+  return { id: device, callId, memberId, ...on, seenAt, key: key || null }
 }
 
 export { calls }

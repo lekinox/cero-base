@@ -1,9 +1,9 @@
 export type Context = import('../lib/types.js').Context;
-export type Line = import('../calls/line.js').Line;
+export type Line = import('../calls/line.js').Line & Record<'audio' | 'video' | 'screen' | 'peers' | 'call', Ref>;
 export type Ref = import('../lib/types.js').Ref;
 /**
  * @typedef {import('../lib/types.js').Context} Context
- * @typedef {import('../calls/line.js').Line} Line
+ * @typedef {import('../calls/line.js').Line & Record<'audio' | 'video' | 'screen' | 'peers' | 'call', Ref>} Line
  * @typedef {import('../lib/types.js').Ref} Ref
  */
 /**
@@ -26,24 +26,35 @@ declare function dial(ctx: Context, opts?: {
  * @param {Line} line
  * @returns {Promise<void>}
  */
-declare function end(line: Line): Promise<void>;
+declare const end: (line: Line) => Promise<void>;
 /**
  * Send a stream on a line where WebRTC runs: on `line` the camera and microphone, in place of the
  * ones before; on `line.screen` a screen, beside them. In a worker with no UI it does nothing.
  *
  * @param {Line | Ref} given  A line, or its `screen`.
- * @param {MediaStream} stream
+ * @param {MediaStream | null} stream  Pass null to stop sharing.
  * @returns {Promise<void>}
  */
-declare function share(given: Line | Ref, stream: MediaStream): Promise<void>;
+declare function share(given: Line | Ref, stream: MediaStream | null): Promise<void>;
 /**
- * Stop the stream `share` or `dial` sent on `line`, or the screen on `line.screen`. The app's tracks
- * stay as they are.
- *
- * @param {Line | Ref} given
+ * Leave the call on this device. Other participants can keep talking.
+ * @param {Line} line
  * @returns {Promise<void>}
  */
-declare function unshare(given: Line | Ref): Promise<void>;
+declare const leave: (line: Line) => Promise<void>;
+/**
+ * Decline an incoming call using its row in me.local.rings.
+ * @param {Context} ctx
+ * @param {{ id: string, rungAt: number }} ring
+ * @param {{ reason?: string }} [opts]
+ * @returns {Promise<void>}
+ */
+declare function decline(ctx: Context, ring: {
+    id: string;
+    rungAt: number;
+}, opts?: {
+    reason?: string;
+}): Promise<void>;
 /**
  * Pause a lane of a line, `line.audio` or `line.video`, or with `flag` false let it go on: every device on
  * the call sees it.
@@ -54,8 +65,9 @@ declare function unshare(given: Line | Ref): Promise<void>;
  */
 declare function mute(lane: Ref, flag?: boolean): Promise<void>;
 declare const BRIDGE: {
-    lane(line: any, name: any, on: any): Promise<void>;
-    signal(line: any, id: any, port: any, data: any): any;
-    level(line: any, loud: any): any;
+    end: typeof end;
+    lane: (line: any, name: any, on: any) => Promise<void>;
+    signal: (line: any, id: any, port: any, data: any) => any;
+    level: (line: any, loud: any) => any;
 };
-export { dial, end, share, unshare, mute, BRIDGE };
+export { dial, end, share, mute, leave, decline, BRIDGE };

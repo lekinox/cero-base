@@ -1,5 +1,6 @@
+import { errorMessage } from 'chat-backend/errors'
 import { useState, useEffect, useRef } from 'react'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero, useRoom } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { Button, Input } from './ui'
@@ -84,10 +85,10 @@ function groupMessages(messages, myId) {
   const groups = []
   for (const m of messages) {
     const last = groups[groups.length - 1]
-    if (last && last.memberId === m.memberId) {
+    if (last && m.createdBy && last.memberId === m.createdBy) {
       last.messages.push(m)
     } else {
-      groups.push({ memberId: m.memberId, mine: m.memberId === myId, messages: [m] })
+      groups.push({ memberId: m.createdBy, mine: m.createdBy === myId, messages: [m] })
     }
   }
   return groups
@@ -98,7 +99,6 @@ export function Room({ join, onClose }) {
   const room = useRoom()
   const { data: messages } = useQuery(room.messages)
   const { data: members } = useQuery(room.members)
-  const { data: files } = useQuery(room.files)
   const { data: row } = useQuery(me.room, room.id)
   const { data: status } = useQuery(room.status)
   const toast = useToast()
@@ -110,7 +110,7 @@ export function Room({ join, onClose }) {
   const ref = useRef(null)
 
   // leaving the room leaves its call, and a person decides that: going back asks first
-  useEffect(() => () => call && cero.close(call.line).catch(() => {}), [call])
+  useEffect(() => () => call && cero.calls.leave(call.line).catch(() => {}), [call])
   const back = () => (!call || window.confirm('Leave the call?')) && onClose()
 
   useEffect(() => {
@@ -119,9 +119,7 @@ export function Room({ join, onClose }) {
 
   const sorted = [...messages].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
   const groups = groupMessages(sorted, me.id)
-  const fail = (err) => toast.show(err.message)
-  // a member row holds its avatar as the id of a file in the room
-  const avatar = (member) => files.find((f) => f.id === member?.avatar)?.url
+  const fail = (err) => toast.show(errorMessage(err))
   const send = (text) => cero.put(room.messages, { text }).catch(fail)
   const rename = (name) => cero.set(room.profile, { name }).then(() => setNaming(false), fail)
   const names = Object.fromEntries(members.map((m) => [m.id, m.name]))
@@ -132,7 +130,7 @@ export function Room({ join, onClose }) {
 
   const dial = async () => {
     const camera = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
-    const line = await cero.dial(room, { stream: camera })
+    const line = await cero.calls.dial(room, { stream: camera })
     // an end, a leave or the last one out closes the line
     line.signal.addEventListener('abort', () => {
       for (const track of camera.getTracks()) track.stop()
@@ -195,13 +193,13 @@ export function Room({ join, onClose }) {
           Read only: readers cannot write here
         </div>
       )}
-      {open && <People seated={seated} onError={fail} avatar={avatar} />}
+      {open && <People seated={seated} onError={fail} />}
       {call && (
         <Call
           line={call.line}
           camera={call.camera}
           names={names}
-          onEnd={() => cero.close(call.line).catch(fail)}
+          onEnd={() => cero.calls.leave(call.line).catch(fail)}
         />
       )}
 
@@ -213,8 +211,8 @@ export function Room({ join, onClose }) {
               key={i}
               messages={g.messages}
               mine={g.mine}
-              sender={author?.name || g.memberId?.slice(0, 8)}
-              avatar={avatar(author)}
+              sender={author?.name || g.memberId?.slice(0, 8) || 'Unknown'}
+              avatar={author?.avatar?.url}
             />
           )
         })}

@@ -1,20 +1,26 @@
 import { View, Text } from 'react-native'
 import { RTCView } from 'react-native-webrtc'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useQuery } from '../hooks/use-query'
 import { Button } from './ui'
 import { styles, colors } from '../styles'
 
+const MEDIA = {
+  [cero.STATUS.CONNECTING]: 'connecting',
+  [cero.STATUS.CONNECTED]: 'no media',
+  [cero.STATUS.RECONNECTING]: 'reconnecting'
+}
+
 const tile = { width: 120, height: 160, borderRadius: 6, backgroundColor: '#000' }
 
-function Tile({ stream, label, mirror = false, reconnecting = false }) {
+function Tile({ stream, label, mirror = false, status = cero.STATUS.CONNECTING }) {
   return (
     <View style={{ gap: 4, width: tile.width }}>
       {stream ? (
         <RTCView streamURL={stream.toURL()} style={tile} objectFit='cover' mirror={mirror} />
       ) : (
         <View style={[tile, { alignItems: 'center', justifyContent: 'center' }]}>
-          <Text style={styles.muted}>{reconnecting ? 'reconnecting' : 'connecting'}</Text>
+          <Text style={styles.muted}>{MEDIA[status]}</Text>
         </View>
       )}
       <Text style={styles.muted} numberOfLines={1}>
@@ -30,7 +36,7 @@ export function Call({ line, camera, names, onEnd }) {
   const { data: audio } = useQuery(line.audio)
   const { data: video } = useQuery(line.video)
 
-  const toggle = (lane, on) => cero.mute(line[lane], on !== false)
+  const toggle = (lane, on) => cero.calls.mute(line[lane], on !== false)
 
   return (
     <View
@@ -45,15 +51,10 @@ export function Call({ line, camera, names, onEnd }) {
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Tile stream={camera} label='you' mirror />
         {peers.map((peer) => {
-          const name = names[peer.member] || peer.member.slice(0, 8)
+          const name = names[peer.memberId] || peer.memberId.slice(0, 8)
           const flags = `${peer.audio ? '' : ' · muted'}${peer.video ? '' : ' · camera off'}`
           return [
-            <Tile
-              key={peer.id}
-              stream={peer.stream}
-              label={name + flags}
-              reconnecting={peer.reconnecting}
-            />,
+            <Tile key={peer.id} stream={peer.stream} label={name + flags} status={peer.status} />,
             peer.screen && <Tile key={peer.id + '/screen'} stream={peer.screen} label='screen' />
           ]
         })}
@@ -70,7 +71,11 @@ export function Call({ line, camera, names, onEnd }) {
           variant='secondary'
         />
         <Button title='Hang up' onPress={onEnd} variant='danger' />
-        <Button title='End call' onPress={() => cero.end(line).catch(() => {})} variant='danger' />
+        <Button
+          title='End call'
+          onPress={() => cero.calls.end(line).catch(() => {})}
+          variant='danger'
+        />
       </View>
     </View>
   )

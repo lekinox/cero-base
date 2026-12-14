@@ -1,8 +1,12 @@
 import test from 'brittle'
+import { track } from '../../src/lib/wait.js'
 
 import {
   can,
   filter,
+  hasKey,
+  keysOf,
+  sameBytes,
   WRITE,
   INVITE,
   ASSIGN,
@@ -10,6 +14,19 @@ import {
   inTurn,
   subscribe
 } from '../../src/lib/utils.js'
+
+test('packed device keys keep their boundaries and reject partial lists', (t) => {
+  const bytes = new Uint8Array(64)
+  bytes[32] = 1
+  const before = bytes.slice()
+  const keys = keysOf(bytes)
+  t.is(keys.length, 2)
+  t.ok(hasKey(keys, bytes.slice(32)))
+  t.absent(sameBytes(keys[0], keys[1]))
+  t.alike(keysOf(bytes.subarray(0, 63)), [])
+  t.alike(keysOf(), [])
+  t.alike(bytes, before)
+})
 
 test('can: the permissions each role has, as the docs list them', (t) => {
   const table = {
@@ -32,6 +49,16 @@ test('can: a permission it does not know is INVALID, not a guess', (t) => {
     t.exception(() => can('admin', perm), /INVALID/, JSON.stringify(perm))
   }
   t.is(can('nobody', WRITE), false, 'an unknown role grants nothing')
+})
+
+test('filter: status lists keep row order, never duplicate rows and apply before the limit', (t) => {
+  const rows = [{ id: 'a', status: 0 }, { id: 'b', status: 2 }, { id: 'c', status: 4 }, { id: 'd' }]
+  const status = Object.freeze([4, 0, 4])
+  t.alike(filter(rows, { status: [] }), [])
+  t.alike(filter(rows, { status: [0] }), filter(rows, { status: 0 }))
+  t.alike(filter(rows, { status }), [rows[0], rows[2]])
+  t.alike(filter(rows, { status, reverse: true, limit: 1 }), [rows[2]])
+  t.alike(filter(rows, { status, gt: 'a', lt: 'c' }), [])
 })
 
 test('filter: fields is a list of names, anything else is INVALID', (t) => {
@@ -143,4 +170,52 @@ test('subscribe coalesces changes during a read and ignores updates after close'
   t.alike(values, ['first', 'latest'])
   t.is(stops, 1)
   t.is(reads, 2)
+})
+
+test('a paused subscription coalesces writes without queuing every snapshot', async (t) => {
+  let notify
+  let value = 1
+  let reads = 0
+  const stream = subscribe({
+    get() {
+      reads++
+      return { value }
+    },
+    watch(fn) {
+      notify = fn
+    }
+  })
+  t.teardown(() => stream.destroy())
+  await new Promise((resolve) => setImmediate(resolve))
+  while (value < 50) {
+    value++
+    await notify()
+  }
+  t.is(reads, 1)
+  const seen = []
+  for await (const row of stream) {
+    seen.push(row.value)
+    if (row.value === 50) break
+  }
+  t.alike(seen, [1, 50])
+})
+
+test('tracked writes stay pending independently and release their place even on failure', async (t) => {
+  const pending = new Set()
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const a = track(pending, first.promise)
+  const b = track(pending, second.promise)
+  const closing = Promise.allSettled(pending)
+  t.is(pending.size, 2)
+  second.reject(new Error('storage failed'))
+  await t.exception(b, /storage failed/)
+  t.alike([...pending], [first.promise])
+  first.resolve('stored')
+  t.is(await a, 'stored')
+  t.is(pending.size, 0)
+  t.alike(
+    (await closing).map((result) => result.status),
+    ['fulfilled', 'rejected']
+  )
 })

@@ -10,8 +10,7 @@ declare class SharedContext extends Context {
     _users: number;
     name: any;
     _joining: boolean;
-    _arrived: boolean;
-    _arriving: boolean;
+    _arrived: Promise<this>;
     constructor(me: any, { type, spec, id, writer, encryptionKey }: {
         encryptionKey?: any;
         id?: any;
@@ -27,9 +26,9 @@ declare class SharedContext extends Context {
     _make(): Promise<void>;
     _begin(): void;
     _ready(): void;
+    _arrive(): Promise<this>;
     _seat(served?: number): Promise<void>;
     _claim(served: any): Promise<void>;
-    _arrive(): void;
     _carry(): Promise<void>;
     _standBeside(): Promise<boolean>;
 }
@@ -40,6 +39,7 @@ declare class Reader extends Context {
         key: any;
     });
 }
+declare function markRemoved(ctx: any, out?: boolean): Promise<void>;
 declare class SharedContexts {
     me: any;
     spec: any;
@@ -63,10 +63,10 @@ declare class SharedContexts {
     _join(type: any, invite: any, timeout: any): Promise<void>;
     _seated(type: any, id: any): Promise<boolean>;
     open(type: any, opts?: {}): Promise<any>;
-    cancel(invite: any): Promise<boolean>;
     arrive(context: any): any;
+    cancel(invite: any): Promise<boolean>;
     read(type: any, keys: any): Reader;
-    markRemoved(context: any, out: any): Promise<void>;
+    markRemoved: typeof markRemoved;
     hold(type: any, opts?: {}): Promise<any>;
     _opening(type: any, spec: any, opts: any, again?: boolean): any;
     shut(id: any): Promise<void>;

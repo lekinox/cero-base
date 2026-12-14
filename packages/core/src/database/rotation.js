@@ -4,12 +4,12 @@ import sodium from 'sodium-universal'
 import b4a from 'b4a'
 
 import { REMOVE, COUNTERS, OWED, ASKS } from '../lib/constants.js'
-import { keyId } from '../lib/keys.js'
+import { isStamp, keyId, keysOf, hasKey } from '../lib/keys.js'
 import { can, inTurn } from '../lib/utils.js'
 import { wraps, epochEntries, seal, opened } from './encryption.js'
-import { chainOf, seatChain, keysOf } from './dispatch.js'
+import { chainOf, seatChain } from './membership.js'
 import { Identity } from '../identity/index.js'
-import { keyPair } from '../mailbox/inbox.js'
+import { keyPair } from '../mailbox/keys.js'
 import { CeroError } from '../lib/errors.js'
 
 const CANDIDATES = 4
@@ -38,14 +38,6 @@ function newest(rows) {
     if (!top || row.epoch > top.epoch) top = row
   }
   return top
-}
-
-/**
- * @param {unknown} stamp
- * @returns {boolean} Whether it is a nonzero 32-bit epoch stamp.
- */
-function isStamp(stamp) {
-  return Number.isInteger(stamp) && stamp > 0 && stamp <= 0xffffffff
 }
 
 /**
@@ -130,8 +122,8 @@ export class Rotation {
     if (entropy) this._met.delete(row.stamp)
     if (known) {
       const sequence = keyring.seqs.get(row.stamp) || 0
-      keyring.add(row.stamp, known, row.epoch)
       if (row.epoch && sequence !== row.epoch) {
+        keyring.add(row.stamp, known, row.epoch)
         await this._save().catch((err) => this.db._onerror(err))
       }
     } else if (
@@ -333,7 +325,7 @@ export class Rotation {
       const removed = (await db.getMember(me.memberId))?.keys.removed ?? []
       const untold = ops
         .flatMap(([, data]) => keysOf(data.removed))
-        .some((key) => !removed.some((told) => b4a.equals(told, key)))
+        .some((key) => !hasKey(removed, key))
       if (!untold) return null
     }
     const member = await this._memberRole(me)
@@ -392,8 +384,8 @@ export class Rotation {
     const promised = []
     for (const row of requests) if (await this._stands(row)) promised.push(row)
     const now = Date.now()
-    for (const { keys, expires } of invites) {
-      if (expires > 0 && now > expires) continue
+    for (const { keys, expiresAt } of invites) {
+      if (expiresAt > 0 && now > expiresAt) continue
       for (const key of keysOf(keys)) promised.push({ id: keyId(key), key })
     }
     return promised
@@ -401,7 +393,7 @@ export class Rotation {
 
   /** @private */
   async _stands(row) {
-    if (!row.promised || (row.expires > 0 && Date.now() > row.expires)) return false
+    if (!row.promised || (row.expiresAt > 0 && Date.now() > row.expiresAt)) return false
     return this.db.dispatcher.stands(this.db.view, [row.identity, ...chainOf(row)])
   }
 

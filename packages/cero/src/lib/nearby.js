@@ -3,18 +3,19 @@ import c from 'compact-encoding'
 import hid from 'hypercore-id-encoding'
 import Protomux from 'protomux'
 import { Identity } from '@cero-base/core'
+import { page } from './rows.js'
 import { subscribe } from '@cero-base/core/utils'
 import { DEVICE_PROOF, NEARBY_PROTOCOL } from './constants.js'
 
 class Nearby {
   constructor(me) {
     this.me = me
-    this.refs = { nearby: { kind: 'collection' } }
+    this.refs = { nearby: { kind: 'collection', fields: ['id', 'device', 'name', 'isMobile'] } }
     this._info = null
     this._heard = new Map()
     this._links = new Map()
     this._senders = new Set()
-    const report = (err) => me.closing || me.onerror(err)
+    const report = (err) => !me.closing && me.onerror(err)
     const tell = () => me.opening.then(() => this._tell()).catch(report)
     me.device.on('link', (conn) => this._attach(conn) ?? tell())
     for (const conn of me.device.links) this._attach(conn)
@@ -22,19 +23,19 @@ class Nearby {
     me.database.onUpdate('profile', tell)
   }
 
-  async get() {
+  async get(name, query) {
     const data = []
     for (const link of this.me.device.bluetooth?.peers.keys() ?? []) {
       const peer = told(this._heard.get(link), b4a.from(link, 'hex'))
       if (peer) data.push({ ...peer, name: peer.name ?? (await this._named(peer.id)) })
     }
-    return { data }
+    return page(data, query)
   }
 
-  watch() {
+  watch(name, query) {
     const { device } = this.me
     const watch = (fn) => device.on('nearby', fn) && (() => device.off('nearby', fn))
-    return subscribe({ get: () => this.get(), watch })
+    return subscribe({ get: () => this.get(name, query), watch })
   }
 
   async _tell() {

@@ -1,3 +1,4 @@
+import '../database/encryption.js';
 export type Handle = {
     id: string;
     key: Uint8Array;
@@ -44,11 +45,11 @@ export declare function verify(storage: import('hypercore-storage'), payload: Ui
  * carried no block, the writer is not stored here, or the epoch is not among `epochs`.
  *
  * @param {import('hypercore-storage')} storage  The same storage `verify` read.
- * @param {Hit} hit
+ * @param {Hit | null} hit
  * @param {{ encryptionKey: Uint8Array, epochs?: Array<{ epoch: number, stamp: number, entropy: Uint8Array }> }} keys  The handle's encryption key and the rotation epochs it has learned.
  * @returns {Promise<Uint8Array | null>}
  */
-export declare function decrypt(storage: import('hypercore-storage'), hit: Hit, { encryptionKey, epochs }: {
+export declare function decrypt(storage: import('hypercore-storage'), hit: Hit | null, { encryptionKey, epochs }: {
     encryptionKey: Uint8Array;
     epochs?: Array<{
         epoch: number;

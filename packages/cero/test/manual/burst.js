@@ -7,9 +7,8 @@ import process from 'process'
 import { cero } from '../../src/index.js'
 import { put, open, close, watch } from '../../src/operators/index.js'
 import { bundled, pulse } from '../../src/extensions/index.js'
-import { spec } from '../ported/fixtures/spec/index.js'
-import { spec as pulsing } from '../ported/fixtures/spec/pulse/index.js'
-import { makeTestnet, makePulse, waitUntil } from '../ported/helpers/index.js'
+import { spec as pulsing } from '../fixtures/pulse-spec/index.js'
+import { makeTestnet, makePulse, spec, waitUntil } from '../utils.js'
 
 const SCENARIOS = {
   // a few rooms written by apps that just started: no burst brings the device's other rooms on the network
@@ -85,7 +84,7 @@ for (const name of picked) {
       await Promise.all(
         group.map(async (peer) => {
           for (let i = peer.index; i < count; i += devices) {
-            peer.handles.set(i, await open(peer.me.team, await cero.invite(rooms[i])))
+            peer.handles.set(i, await open(peer.me.team, { invite: await cero.invite(rooms[i]) }))
           }
         })
       )
@@ -128,7 +127,7 @@ for (const name of picked) {
       for (const room of rooms) follow(room)
       // no room is on the network for having just been used
       await waitUntil(
-        () => rooms.every((room) => room.database._discovery.state !== 'pinned'),
+        () => rooms.every((room) => room.database._replica._discovery.state !== 'pinned'),
         120000
       )
     }

@@ -1,66 +1,104 @@
 # chat-backend
 
-Shared cero schema + `serve` / `connect` helpers used by every chat example (`chat-terminal`, `chat-desktop`, `chat-mobile`).
+The [terminal](../chat-terminal/README.md), [desktop](../chat-desktop/README.md) and
+[mobile](../chat-mobile/README.md) apps share a schema. The terminal opens Cero directly.
+The other apps use the generated worker and UI client.
+
+From the repository root, install dependencies and build the spec.
+
+```sh
+npm install
+npm run build -w chat-backend
+```
+
+The build reads `schema.js`, `extensions.js` and `operators.js` and writes `spec/`. Run the build again
+after changing any input. The example regenerates the directory on every build.
+For an app with existing users, [keep its spec history](../../docs/apps.md#ship-one-spec-to-both-sides).
 
 ## Schema
 
 ```js
-import { schema, t } from '@cero-base/cero'
+import { t } from '@cero-base/cero'
 
-export default schema({
-  profile: t.single({ name: t.string }),
+export const schema = {
+  profile: t.single({
+    name: t.string,
+    avatar: t.file
+  }),
 
   room: {
     profile: t.single({ name: t.string }),
-    messages: t.collection({ text: t.string })
+    messages: t.collection({ text: t.string }, { push: true })
+  },
+
+  local: {
+    settings: t.collection({
+      key: t.string,
+      value: t.string
+    })
   }
-})
+}
 ```
 
-`room` is a child handle (its own autobee). Members + invites come from cero's builtins (`room.members`, `room.invites`). `text` is the only user field — the apply layer stamps `memberId` automatically.
+Each room has its own messages, members and invitations. Cero records the original
+sender in `createdBy` and the latest editor in `updatedBy`. The shared extensions
+sync profiles and room names and enable calls.
 
-## Build the compiled spec
+## Update an avatar
 
-```sh
-npm run build
+The [upload operator](operators.js) writes the file record and changes the profile in
+one transaction. The UI sends one request to the worker.
+
+```js
+import { operators } from 'chat-backend/client'
+
+const { data } = await operators.upload(me, { name: file.name, type: file.type, data: bytes })
+console.log(data.avatar.id)
 ```
 
-Generates `./spec/` (hyperschema, hyperdb, hyperdispatch, hrpc). Re-run whenever the schema changes.
+See [Operators](../../docs/operators.md) for both ways to register a function.
 
 ## Boot a backend
 
 ```js
 import { serve } from 'chat-backend/server'
 
-const me = await serve(ipc, { storage: './data', name: 'alice' })
+const server = await serve(ipc, { storage: './data', name: 'alice' })
 ```
 
-`serve` boots cero with the chat schema as soon as it is called and serves it over the given duplex stream (`ipc`). It returns the server; the root lives in the worker.
+`serve` uses the generated `spec/worker.js` entry point. The UI imports `spec/client.js`
+through `chat-backend/client`. It receives the same refs without importing the storage engine.
 
-### Seed lifecycle
+### First launch and recovery
 
-`serve` forwards any extra options straight to `cero()`; cero — not `serve` — owns the identity, persisting it in the on-disk `local` store under `${storage}`:
+`serve` forwards extra options to `cero()`. Cero persists the identity in the local store under `storage`.
 
-- First launch: the worker opens nothing until the UI connects. `connect(ipc, { name })` creates a fresh identity and stores its seed in the local `master` row.
-- Subsequent launches: re-opening the same `${storage}` dir loads that stored identity back — no phrase needed.
-- Recovery: the UI's `connect(ipc, { phrase })` recovers from a phrase, `connect(ipc, { invite })` links; in process, `cero(dir, spec, { phrase })`. A recovery or a link waits for a device of the profile, across restarts: `isInitialized(storage)` reads `'recovering'` or `'linking'` until it ends.
+On first launch, `cero.peek(ipc)` returns `null` and leaves the store empty. Call `cero(ipc)`
+to create the identity. Set the profile name only when creating a new profile. Subsequent
+launches reopen the same identity without a phrase.
+
+On a fresh store, pass `{ phrase }` or `{ invite, onpairing }` to the UI client to recover or link another device. During setup,
+`cero.peek(ipc)` returns `cero.SETUP.RECOVERING` or `cero.SETUP.LINKING` across restarts.
+A configured store returns `cero.SETUP.READY`.
 
 ## Connect a client
 
 ```js
-import { cero } from '@cero-base/cero/client'
-import { connect } from 'chat-backend/client'
+import { cero } from 'chat-backend/client'
 
-const me = await connect(ipc) // the UI's root, the same shape as the worker's
+const held = await cero.peek(ipc) // null on first run
+
+const me = await cero(ipc)
+if (held === null) await cero.set(me.profile, { name: 'Alice' })
 const room = await cero.open(me.room, { name: 'general' })
 await cero.put(room.messages, { text: 'hello' })
 const inv = await cero.invite(room)
 ```
 
-Every verb works on the client as it does in the worker. `before`, `after` and `tx` take functions, so they stay in the worker.
+The UI uses the same verbs as the worker. Keep `hook`, `tx`, `derive` and `receive` in the worker.
 
 ## Tests
 
 ```sh
-npm test
+npm test -w chat-backend
 ```

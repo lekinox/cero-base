@@ -318,6 +318,8 @@ export declare class Pairing extends ReadyResource {
     /** @private */
     private _deliver;
     /** @private */
+    private _seat;
+    /** @private */
     private _onkeys;
     /** @private */
     private _offer;

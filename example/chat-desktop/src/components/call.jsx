@@ -1,7 +1,13 @@
 import { useEffect, useRef } from 'react'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useQuery } from '../hooks/use-query'
 import { Button } from './ui'
+
+const MEDIA = {
+  [cero.STATUS.CONNECTING]: 'connecting',
+  [cero.STATUS.CONNECTED]: 'no media',
+  [cero.STATUS.RECONNECTING]: 'reconnecting'
+}
 
 function Video({ stream, muted = false }) {
   const ref = useRef(null)
@@ -27,20 +33,20 @@ export function Call({ line, camera, names, onEnd }) {
   const { data: sharing } = useQuery(line.screen)
   const shared = useRef(null)
 
-  const toggle = (lane, on) => cero.mute(line[lane], on !== false)
+  const toggle = (lane, on) => cero.calls.mute(line[lane], on !== false)
 
   const present = async () => {
     if (sharing === true) {
-      await cero.unshare(line.screen)
+      await cero.calls.share(line.screen, null)
       for (const track of shared.current?.getTracks() ?? []) track.stop()
       return
     }
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true })
     const [track] = stream.getVideoTracks()
     // the system's own stop button ends the track
-    track.addEventListener('ended', () => cero.unshare(line.screen))
+    track.addEventListener('ended', () => cero.calls.share(line.screen, null))
     shared.current = stream
-    await cero.share(line.screen, stream)
+    await cero.calls.share(line.screen, stream)
   }
 
   return (
@@ -56,12 +62,12 @@ export function Call({ line, camera, names, onEnd }) {
               <Video stream={peer.stream} />
             ) : (
               <div className='w-64 h-48 bg-card rounded flex items-center justify-center text-xs text-muted'>
-                {peer.connected ? 'no media' : peer.reconnecting ? 'reconnecting' : 'connecting'}
+                {MEDIA[peer.status]}
               </div>
             )}
             {peer.screen && <Video stream={peer.screen} />}
             <span className='text-xs text-muted'>
-              {names[peer.member] || peer.member.slice(0, 8)}
+              {names[peer.memberId] || peer.memberId.slice(0, 8)}
               {peer.audio ? '' : ' · muted'}
               {peer.video ? '' : ' · camera off'}
             </span>
@@ -81,7 +87,7 @@ export function Call({ line, camera, names, onEnd }) {
         <Button onClick={onEnd} variant='danger'>
           Hang up
         </Button>
-        <Button onClick={() => cero.end(line).catch(() => {})} variant='danger'>
+        <Button onClick={() => cero.calls.end(line).catch(() => {})} variant='danger'>
           End call
         </Button>
       </div>

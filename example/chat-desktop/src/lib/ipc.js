@@ -1,27 +1,20 @@
 import { Duplex } from 'streamx'
 
 export function getIPC(path) {
-  window.bridge.startWorker(path)
-
-  let bootError = null
+  const { bridge } = window
   const stream = new Duplex({
+    open(cb) {
+      bridge.startWorker(path).then(() => cb(null), cb)
+    },
     write(data, cb) {
-      window.bridge.writeWorkerIPC(path, data)
-      cb()
+      bridge.writeWorkerIPC(path, data).then(() => cb(null), cb)
     }
   })
 
-  window.bridge.onWorkerIPC(path, (data) => stream.push(data))
-  window.bridge.onWorkerExit(path, () => stream.destroy(bootError))
-  window.bridge.onWorkerStdout(path, (text) =>
-    console.log(`[worker${path}]`, text.replace(/\n$/, ''))
-  )
-  window.bridge.onWorkerStderr(path, (text) => {
-    const trimmed = text.replace(/\n$/, '')
-    const m = trimmed.match(/__BOOT_ERROR__(.*)/)
-    if (m) bootError = new Error(m[1])
-    else console.error(`[worker${path}]`, trimmed)
-  })
-
+  const listeners = [
+    bridge.onWorkerIPC(path, (data) => stream.push(data)),
+    bridge.onWorkerExit(path, () => stream.destroy(new Error('Chat worker stopped')))
+  ]
+  stream.once('close', () => listeners.forEach((off) => off()))
   return stream
 }

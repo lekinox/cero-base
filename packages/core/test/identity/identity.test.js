@@ -9,6 +9,52 @@ const KNOWN_PHRASE =
 
 // ─── construction ─────────────────────────────────────────────────────────
 
+test('a stored identity owns the validated proof, device, seed and keys', async (t) => {
+  const owner = new Identity()
+  await owner.ready()
+  const device = Identity.randomKeyPair()
+  const proof = owner.link(device.publicKey)
+  t.exception(() => new Identity({ device, proof }), /INVALID/)
+  const publicKey = b4a.from(owner.publicKey)
+  const encryptionKey = b4a.from(owner.encryptionKey)
+  const seed = b4a.from(owner.seed)
+  const linked = new Identity({ publicKey, encryptionKey, proof, device, seed })
+  for (const bytes of [publicKey, encryptionKey, proof, device.secretKey, device.publicKey, seed]) {
+    bytes.fill(0)
+  }
+  await linked.ready()
+  t.is(linked.id, owner.id)
+  t.is(linked.toPhrase(), owner.toPhrase())
+  t.alike(linked.encryptionKey, owner.encryptionKey)
+  const message = b4a.from('signed')
+  t.ok(Identity.verify(linked.sign(message), message, owner.publicKey))
+})
+
+test('an empty sealed message can be opened only by its recipient', async (t) => {
+  const me = new Identity({ bare: true })
+  const other = new Identity({ bare: true })
+  const empty = b4a.alloc(0)
+  const box = Identity.seal(me.device.publicKey, empty)
+  t.alike(me.unseal(box), empty)
+  t.is(other.unseal(box), null)
+})
+
+test('sealing follows the current bytes when a public key buffer is reused', async (t) => {
+  const a = new Identity({ bare: true })
+  const b = new Identity({ bare: true })
+  await Promise.all([a.ready(), b.ready()])
+  const key = b4a.from(a.device.publicKey)
+  const data = b4a.from('private')
+  const first = Identity.seal(key, data)
+  key.set(b.device.publicKey)
+  const second = Identity.seal(key, data)
+  t.alike(a.unseal(first), data)
+  t.is(a.unseal(second), null)
+  t.alike(b.unseal(second), data)
+  key.fill(0)
+  t.absent(Identity.sealable(key))
+})
+
 test(`lifecycle: new Identity({ … }), ready opens it and close closes it, each once`, async (t) => {
   await lifecycle(t, new Identity())
 })

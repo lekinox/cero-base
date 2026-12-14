@@ -1,11 +1,12 @@
 import b4a from 'b4a'
 import { CeroError } from '@cero-base/core'
+import { checkFields, checkRequired } from '@cero-base/core/utils'
 import { Blobs } from '@cero-base/core/blobs'
 import { checkType, servedType, encodeId, decodeId } from '@cero-base/core/blobs/codec'
 import { blobEpochKey } from '@cero-base/core/database/encryption'
 import { fileOf } from './device.js'
 import { changedPart, replace } from './changes.js'
-import { ACTION_ADD_FILE, FILE_UNSERVED, WAITS } from './constants.js'
+import { FILE_UNSERVED, WAITS } from './constants.js'
 
 function mapRows(found, one) {
   const { data } = found
@@ -15,7 +16,7 @@ function mapRows(found, one) {
 class Files {
   constructor(ctx) {
     this.ctx = ctx
-    this.refs = { files: { kind: 'collection' } }
+    this.refs = { files: ctx.database.refs?.files ?? { kind: 'collection' } }
     this._stores = new Map()
     this._served = new Set()
   }
@@ -81,12 +82,30 @@ class Files {
     }
   }
 
-  async put(name, { data, type, name: called = null, from = null }) {
+  async put(name, { data, type, ...fields }) {
     checkType(type)
+    checkFields(name, this.refs.files, fields)
+    checkRequired(name, this.refs.files, fields)
+    if ('id' in fields || 'stamp' in fields) throw CeroError.INVALID('reserved file field')
+    const row = structuredClone(fields)
     const store = await this._writing()
     const id = encodeId(store.key, await store.put(data), type)
-    await this.rows.call(ACTION_ADD_FILE, { id, name: called, stamp: store.stamp, from })
-    return { data: this._resolve({ id, name: called, stamp: store.stamp }) }
+    const saved = await this.rows.put(name, { ...row, id, stamp: store.stamp })
+    return this._saved(name, saved)
+  }
+
+  async set(
+    name,
+    { id, type, size, url, stamp, from, memberId, index, createdAt, updatedAt, ...fields }
+  ) {
+    if (!id) throw CeroError.REQUIRED('file id')
+    const saved = await this.rows.set(name, { id, ...fields }, { upsert: false })
+    return this._saved(name, saved)
+  }
+
+  _saved(name, saved) {
+    if (!saved) return { data: null }
+    return this._batch ? { data: this._resolve(saved.data) } : this.get(name, saved.data.id)
   }
 
   del(name, id) {

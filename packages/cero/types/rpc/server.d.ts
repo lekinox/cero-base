@@ -1,29 +1,24 @@
 import AbortController from 'bare-abort-controller';
 import { RPCServer } from '@cero-base/core/rpc';
+import { onerror as report } from '../lib/log.js';
 export type Spec = import('../lib/spec.js').Spec;
-export type ServerOpts = {
-    /**
-     * Directory passed to `cero()` for the local store.
-     */
+export type ServerOpts = Omit<import('../index.js').CeroOpts, 'phrase' | 'invite' | 'onpairing'> & {
     storage: string;
-    /**
-     * Optional display name forwarded to `cero()`.
-     */
-    name?: string;
-    /**
-     * Custom DHT bootstrap.
-     */
-    bootstrap?: Array<{
-        host: string;
-        port: number;
-    }>;
-    isMobile?: boolean;
-    onerror?: (err: Error) => void;
 };
 declare class Server extends RPCServer {
     storage: any;
-    options: {};
-    onerror: (...data: any[]) => void;
+    options: import("../index.js").CeroOpts & {
+        identity: {
+            words: 12 | 24;
+        };
+        pairing: {
+            timeout: number;
+        };
+        handles: {
+            idle: number;
+        };
+    };
+    onerror: typeof report;
     me: any;
     _starting: Promise<void>;
     contexts: Map<any, any>;
@@ -31,22 +26,23 @@ declare class Server extends RPCServer {
     streams: Set<any>;
     errors: Set<any>;
     stop: AbortController;
-    _becoming: Promise<import("../lib/types.js").Context>;
+    _state: void | "linking" | "ready" | "recovering";
+    _becoming: Promise<import("../lib/types.js").Root>;
     constructor(ipc: any, spec: any, { storage, onerror, ...options }?: {
-        onerror?: (...data: any[]) => void;
+        onerror?: typeof report;
     });
     get id(): any;
     get identity(): any;
     _open(): Promise<void>;
     _close(): Promise<void>;
     _start(how: any): Promise<void>;
-    _as({ phrase, invite, onpairing }?: {}): Promise<{
+    _as({ phrase, invite, onpairing }: {}, from: any): Promise<{
         id: any;
         deviceId: any;
         deviceName: any;
     }>;
     _adopt(me: any): void;
-    _asked(fn: any): Promise<any>;
+    _asked(fn: any, request: any): Promise<any>;
     _report(err: any): void;
     _verb({ handle, verb, args }: {
         args: any;

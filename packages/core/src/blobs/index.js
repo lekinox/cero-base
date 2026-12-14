@@ -1,9 +1,10 @@
 import Hyperblobs from 'hyperblobs'
 import ReadyResource from 'ready-resource'
 import b4a from 'b4a'
-import hid from 'hypercore-id-encoding'
+import { pipelinePromise } from 'streamx'
 
 import { NAMESPACE } from '../lib/constants.js'
+import { copyKey } from '../lib/secret.js'
 import { CeroError } from '../lib/errors.js'
 import { encodeId, decodeId } from './codec.js'
 
@@ -33,11 +34,11 @@ export class Blobs extends ReadyResource {
 
     this.store = store
     this.network = network || null
-    this.encryptionKey = encryptionKey
+    this.encryptionKey = copyKey(encryptionKey)
     this.name = name || 'blobs'
 
     /** @private */
-    this._coreKey = key || null
+    this._coreKey = key ? b4a.from(key) : null
     /** @private */
     this._ns = null
     /** @type {import('hypercore') | null} */
@@ -52,7 +53,7 @@ export class Blobs extends ReadyResource {
    * @returns {string | null}
    */
   get id() {
-    return this.key ? hid.encode(this.key) : null
+    return this.core?.id ?? null
   }
 
   /**
@@ -61,7 +62,7 @@ export class Blobs extends ReadyResource {
    * @returns {Uint8Array | null}
    */
   get key() {
-    return this.core ? this.core.key : null
+    return this.core?.key ?? null
   }
 
   /**
@@ -70,7 +71,7 @@ export class Blobs extends ReadyResource {
    * @returns {Uint8Array | null}
    */
   get discoveryKey() {
-    return this.core ? this.core.discoveryKey : null
+    return this.core?.discoveryKey ?? null
   }
 
   /** @private */
@@ -83,20 +84,20 @@ export class Blobs extends ReadyResource {
     else opts.name = this.name
 
     this._ns = this.store.namespace(NS)
-    this.core = this._ns.get(opts)
-    await this.core.ready()
-
-    this.hyperblobs = new Hyperblobs(this.core)
-    await this.hyperblobs.ready()
-
-    if (this.network) this.network.attach(this.core)
+    try {
+      this.core = this._ns.get(opts)
+      this.hyperblobs = new Hyperblobs(this.core)
+      await this.hyperblobs.ready()
+      this.network?.attach(this.core)
+    } catch (err) {
+      await this._close()
+      throw err
+    }
   }
 
   /** @private */
   async _close() {
-    if (this.hyperblobs) await this.hyperblobs.close()
-    if (this.core) await this.core.close()
-    if (this._ns) await this._ns.close()
+    await this._ns?.close()
   }
 
   /**
@@ -108,9 +109,13 @@ export class Blobs extends ReadyResource {
   async put(input) {
     this._guard()
     if (input == null) throw CeroError.REQUIRED('input')
-    if (b4a.isBuffer(input)) return this.hyperblobs.put(b4a.toBuffer(input))
-    if (isReadable(input)) return this._putStream(input)
-    throw CeroError.INVALID('input must be a buffer or a Readable stream')
+    if (b4a.isBuffer(input)) return this.hyperblobs.put(b4a.from(input))
+    if (typeof input.pipe !== 'function' || typeof input.on !== 'function') {
+      throw CeroError.INVALID('input must be a buffer or a Readable stream')
+    }
+    const output = this.hyperblobs.createWriteStream()
+    await pipelinePromise(input, output)
+    return output.id
   }
 
   /**
@@ -148,35 +153,11 @@ export class Blobs extends ReadyResource {
     await this.hyperblobs.clear(blobId)
   }
 
-  /**
-   * @param {import('streamx').Readable} input
-   * @returns {Promise<RawBlobId>}
-   * @private
-   */
-  async _putStream(input) {
-    const ws = this.hyperblobs.createWriteStream()
-    await new Promise((resolve, reject) => {
-      input.on('error', reject)
-      ws.on('error', reject)
-      ws.on('close', resolve)
-      input.pipe(ws)
-    })
-    return ws.id
-  }
-
   /** @private */
   _guard() {
     if (this.closed) throw CeroError.CLOSED('Blobs')
     if (!this.opened) throw CeroError.NOT_READY('Blobs', 'blobs')
   }
-}
-
-/**
- * @param {unknown} x
- * @returns {x is import('streamx').Readable}
- */
-function isReadable(x) {
-  return x && typeof x.pipe === 'function' && typeof x.on === 'function'
 }
 
 export { encodeId, decodeId }

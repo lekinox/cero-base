@@ -1,22 +1,57 @@
 import test from 'brittle'
 import b4a from 'b4a'
 import { encode, createNotification } from 'blind-push'
-import BlindPeer from 'blind-peer'
-import BlindPushGateway from 'blind-push-gateway'
-import ProtomuxRpcRouter from 'protomux-rpc-router'
-import HyperDHT from 'hyperdht'
 import { Duplex } from 'streamx'
 import { cero } from '../../src/index.js'
-import * as cold from '../../src/push/index.js'
+import * as push from '../../src/push/index.js'
+import { Topics } from '../../src/push/topics.js'
 import { firebase } from '../../src/push/firebase.js'
 import * as operators from '../../src/operators/index.js'
-import { makeTestnet, spec, waitFor, second, joined, member } from '../utils.js'
+import {
+  makeGateway,
+  makeBlindPeer,
+  makeTestnet,
+  spec,
+  waitFor,
+  second,
+  joined,
+  member
+} from '../utils.js'
 
-const { get, put, set, del, open, close, leave, suspend, resume, rotate, receive, invite } =
-  operators
+const { get, put, set, del, open, close, leave, suspend, resume, rotate, invite } = operators
 
 const topicOf = (ctx) => b4a.toHex(ctx.database.discoveryKey)
 const listed = async (me) => (await get(me.topics)).data
+
+test('push verification waits for the pending topic refresh before reading writers', async (t) => {
+  const order = []
+  const storage = {
+    store: {},
+    async get() {
+      order.push('read')
+      return { data: null }
+    }
+  }
+  const database = { since: async () => ({ changes: [], settle: () => order.push('saved') }) }
+  const topics = new Topics({ database, handles: { name: 'handles' }, device: { storage } })
+  const payload = encode({ version: 1, payload: b4a.alloc(1), discoveryKey: b4a.alloc(32) })
+  const reading = Promise.all([topics.follow(), topics.read(payload)])
+  payload.fill(0)
+  await reading
+  t.alike(order, ['saved', 'read'])
+  t.is(await topics.read(null), null, 'a missing payload has no match')
+  t.is(await topics.read(b4a.alloc(0)), null, 'an empty payload has no match')
+
+  const failure = new Error('topic refresh failed')
+  database.since = async () => {
+    throw failure
+  }
+  t.is(await topics.follow().catch((err) => err), failure, 'the refresh reports its own error')
+  const valid = encode({ version: 1, payload: b4a.alloc(1), discoveryKey: b4a.alloc(32) })
+  t.is(await topics.read(valid), null)
+  t.alike(order, ['saved', 'read', 'read'], 'verification can still read committed writer changes')
+})
+
 // the push a mirror builds for what `writer` last wrote, about `ctx`
 const pushOf = async (writer, ctx) => {
   const about = { roomKey: ctx.database.key, extra: b4a.from('messages') }
@@ -92,13 +127,9 @@ test('who may write to a shared context is read once this device has its seat, n
 })
 
 test('a push about a shared context you are in reads with the row it brings; a forged one, or one about a context not yours, reads as nothing', async (t) => {
-  const { alice, bob, room, theirs } = await joined(t)
-  await waitFor(async () => (await listed(bob)).length === 1)
-  await bob.device.network.suspend()
-  await put(room.messages, { text: 'hi' })
-  const payload = await pushOf(room, room)
+  const { alice, bob, theirs, payload } = await away(t, 'hi')
 
-  const { row, ...hit } = await receive(bob, payload)
+  const { row, ...hit } = await push.verify(bob, payload)
   t.is(row.text, 'hi', 'the row rode along, and this device read it with the keys it keeps')
   t.alike(hit, { id: theirs.id, type: 'team', name: 'Builders', newer: true, ref: 'messages' })
   const { team } = spec.handles
@@ -107,45 +138,45 @@ test('a push about a shared context you are in reads with the row it brings; a f
   }
   spec.handles.team = { ...team, dispatch: { decode: newer } }
   t.alike(
-    await receive(bob, payload),
+    await push.verify(bob, payload),
     { ...hit, row: null },
     'a row this release cannot read is a push with no row'
   )
   spec.handles.team = team
-  t.is(await receive(bob, b4a.from('garbage')), null, 'what is no push')
+  t.is(await push.verify(bob, b4a.from('garbage')), null, 'what is no push')
   const other = await open(alice.team, { name: 'elsewhere' })
   await put(other.messages, { text: 'not for bob' })
   t.is(
-    await receive(bob, await pushOf(other, other)),
+    await push.verify(bob, await pushOf(other, other)),
     null,
     'a push about a context this device does not hold'
   )
   await bob.device.network.resume()
 
   await suspend(bob)
-  await t.exception(receive(bob, payload), /suspended/, 'suspended, nothing is read')
+  await t.exception(push.verify(bob, payload), /suspended/, 'suspended, nothing is read')
   await resume(bob)
   await close(bob)
   await close(alice)
 })
 
 test('held here and never handed to the app, a shared context still leaves who may write as this device last had it', async (t) => {
-  const { alice, bob, room, theirs, opts } = await joined(t, { maxIdleOpen: 0 })
+  const { alice, bob, room, theirs, opts } = await joined(t, { handles: { idle: 0 } })
   const { me: carol, ctx: hers } = await member(t, room, opts)
   await waitFor(async () => (await get(hers.status)).data.writable)
   await put(hers.messages, { text: 'from carol' })
   const payload = await pushOf(hers, room)
-  await waitFor(async () => (await receive(bob, payload))?.row?.text === 'from carol')
+  await waitFor(async () => (await push.verify(bob, payload))?.row?.text === 'from carol')
   const { id } = theirs
   await close(theirs)
-  t.ok(await receive(bob, payload), 'closed here, her push still reads')
+  t.ok(await push.verify(bob, payload), 'closed here, her push still reads')
 
   await set(room.members, { id: carol.identity.id, role: 'reader' })
   const held = await bob.shared.hold('team', { id })
   await waitFor(async () => (await get(held.members, carol.identity.id)).data.role === 'reader')
   await held.close({ idle: false })
   t.is(
-    await receive(bob, payload),
+    await push.verify(bob, payload),
     null,
     'set to reader while it was only held, hers reads as nothing'
   )
@@ -158,7 +189,7 @@ test('a push is read only from who may write: not from a member set to reader, n
   await waitFor(async () => (await get(hers.status)).data.writable)
   await put(hers.messages, { text: 'from carol' })
   const payload = await pushOf(hers, room)
-  await waitFor(async () => (await receive(bob, payload))?.row?.text === 'from carol')
+  await waitFor(async () => (await push.verify(bob, payload))?.row?.text === 'from carol')
   t.pass('seated after bob listed the topic, her push reads')
 
   const role = (given) => set(room.members, { id: carol.identity.id, role: given })
@@ -172,35 +203,35 @@ test('a push is read only from who may write: not from a member set to reader, n
   t.absent(kept.includes('topics'), 'a change that leaves who writes as it was writes nothing here')
   storage.put = write
   await role('reader')
-  await waitFor(async () => (await receive(bob, payload)) === null)
+  await waitFor(async () => (await push.verify(bob, payload)) === null)
   t.pass('set to reader, it reads as nothing')
   await role('member')
-  await waitFor(() => receive(bob, payload))
+  await waitFor(() => push.verify(bob, payload))
   t.pass('set back, it reads again')
 
   await del(room.members, carol.identity.id)
-  await waitFor(async () => (await receive(bob, payload)) === null)
+  await waitFor(async () => (await push.verify(bob, payload)) === null)
   await waitFor(async () => (await listed(carol)).length === 0)
   t.pass('taken out, her own device follows its topic no more')
   await put(theirs.messages, { text: 'from bob' })
   const own = await pushOf(theirs, room)
-  t.ok(await receive(bob, own), 'taken out, hers reads as nothing, and his own still reads')
+  t.ok(await push.verify(bob, own), 'taken out, hers reads as nothing, and his own still reads')
 
   const { dir } = bob.device
   const [topic, id] = [topicOf(theirs), theirs.id]
   await Promise.all([bob, carol, alice].map(close))
   const again = await cero(dir, spec, opts)
   t.ok(
-    await receive(again, own),
+    await push.verify(again, own),
     'at the next launch, with the context closed: from the row this device kept'
   )
-  t.is(await receive(again, payload), null, 'and she is still out')
+  t.is(await push.verify(again, payload), null, 'and she is still out')
 
   const { data: row } = await get(again.local.topics, topic)
   await put(again.local.topics, { ...row, writers: null })
-  t.is(await receive(again, own), null, 'a row a kill left with nobody to write reads nothing')
+  t.is(await push.verify(again, own), null, 'a row a kill left with nobody to write reads nothing')
   await open(again.team, { id })
-  await waitFor(() => receive(again, own))
+  await waitFor(() => push.verify(again, own))
   t.pass('and is whole again once its context opens, with nobody online')
   await close(again)
 })
@@ -208,14 +239,14 @@ test('a push is read only from who may write: not from a member set to reader, n
 // carol is taken out of what bob holds, and bob closes in the same tick her removal lands there
 async function closedOnRemoval(t, closing) {
   const errors = []
-  const launch = { maxIdleOpen: 0, onerror: (err) => errors.push(err) }
+  const launch = { handles: { idle: 0 }, onerror: (err) => errors.push(err) }
   const { alice, bob, room, theirs, opts } = await joined(t, launch)
   const { me: carol, ctx: hers } = await member(t, room, opts)
   await waitFor(async () => (await get(hers.status)).data.writable)
   await put(hers.messages, { text: 'from carol' })
   await put(theirs.messages, { text: 'from bob' })
   const [payload, own] = [await pushOf(hers, room), await pushOf(theirs, room)]
-  await waitFor(() => receive(bob, payload))
+  await waitFor(() => push.verify(bob, payload))
 
   let closed = null
   theirs.database.on('update', (tables) => {
@@ -229,14 +260,16 @@ async function closedOnRemoval(t, closing) {
   if (!bob.closing) await bob.topics.store.follow()
   t.alike(errors, [], 'closed, a change that lands late is followed by nothing')
   const { dir } = bob.device
+  t.is(await push.receive(dir, spec, payload), null, 'stored writers exclude the removed member')
+  t.ok(await push.receive(dir, spec, own), 'the remaining writer is still accepted')
   await close(bob)
   const again = await cero(dir, spec, opts)
   t.is(
-    await receive(again, payload),
+    await push.verify(again, payload),
     null,
     'her push reads as nothing from the row this device kept'
   )
-  t.ok(await receive(again, own), 'and his own still reads')
+  t.ok(await push.verify(again, own), 'and his own still reads')
   await Promise.all([again, carol, alice].map(close))
 }
 
@@ -288,7 +321,7 @@ test('a push written after a rotation reads with the keys your list carries', as
   await waitFor(async () => (await get(bob.local.topics, topicOf(room))).data?.epochs)
   await bob.device.network.suspend()
   await put(room.messages, { text: 'after the key turned' })
-  const hit = await receive(bob, await pushOf(room, room))
+  const hit = await push.verify(bob, await pushOf(room, room))
   t.is(hit.row?.text, 'after the key turned')
   await bob.device.network.resume()
   await close(bob)
@@ -300,7 +333,11 @@ async function away(t, text) {
   const storageKey = b4a.alloc(32, 7)
   const scene = await joined(t, { storageKey })
   const { bob, room } = scene
-  await waitFor(async () => (await listed(bob)).length === 1)
+  // The topic can arrive before the shared room name.
+  const topic = await waitFor(async () =>
+    (await listed(bob)).find((row) => row.name === 'Builders')
+  )
+  t.is(topic.id, topicOf(room))
   await bob.device.network.suspend()
   await put(room.messages, { text })
   return { ...scene, storageKey, dir: bob.device.dir, payload: await pushOf(room, room) }
@@ -308,31 +345,31 @@ async function away(t, text) {
 
 test('read from the folder itself: beside the app while it is open, and once it closed; what is no push, no folder, or a folder with no key reads as nothing', async (t) => {
   const { alice, bob, opts, dir, payload, storageKey } = await away(t, 'while bob sleeps')
-  const live = await receive(bob, payload)
+  const live = await push.verify(bob, payload)
   t.is(live.row.text, 'while bob sleeps')
   t.alike(
-    await cold.receive(dir, spec, payload, { storageKey }),
+    await push.receive(dir, spec, payload, { storageKey }),
     live,
     'beside the app, what the app reads'
   )
   await close(bob)
-  t.alike(await cold.receive(dir, spec, payload, { storageKey }), live, 'and with the app closed')
+  t.alike(await push.receive(dir, spec, payload, { storageKey }), live, 'and with the app closed')
   t.is(
-    await cold.receive(dir, spec, payload),
+    await push.receive(dir, spec, payload),
     null,
     'not without the key the folder is locked with'
   )
   t.is(
-    await cold.receive(dir, spec, b4a.from('garbage'), { storageKey }),
+    await push.receive(dir, spec, b4a.from('garbage'), { storageKey }),
     null,
     'not what is no push'
   )
   t.is(
-    await cold.receive(await t.tmp(), spec, payload),
+    await push.receive(await t.tmp(), spec, payload),
     null,
     'not from a folder that holds nobody'
   )
-  t.is(await cold.receive(undefined, spec, payload), null, 'not with no folder named')
+  t.is(await push.receive(undefined, spec, payload), null, 'not with no folder named')
   await close(await cero(dir, spec, opts))
   t.pass('and the folder opens after')
   await close(alice)
@@ -350,7 +387,7 @@ function asked(start, request) {
 
 test('the push worker: a push about rows this device has not is handed to show, and the OS gets what show returns, or nothing', async (t) => {
   const { alice, bob, theirs, dir, payload, storageKey } = await away(t, 'ping')
-  t.exception(() => cold.push(spec), /show/, 'the app says what to show')
+  t.exception(() => push.push(spec), /show/, 'the app says what to show')
   const base64 = (bytes) => b4a.toString(bytes, 'base64')
   const request = JSON.stringify({
     storage: dir,
@@ -358,11 +395,11 @@ test('the push worker: a push about rows this device has not is handed to show, 
     payload: base64(payload)
   })
 
-  const shown = cold.push(spec, (hit) => ({ title: hit.name, body: hit.row.text }))
+  const shown = push.push(spec, (hit) => ({ title: hit.name, body: hit.row.text }))
   t.alike(await asked(shown, request), { title: 'Builders', body: 'ping' }, 'what show returned')
-  const silent = cold.push(spec, () => undefined)
+  const silent = push.push(spec, () => undefined)
   t.alike(await asked(silent, request), {}, 'nothing returned, nothing to show')
-  const broken = cold.push(spec, () => {
+  const broken = push.push(spec, () => {
     throw new Error('boom')
   })
   t.alike(
@@ -371,7 +408,7 @@ test('the push worker: a push about rows this device has not is handed to show, 
     'a show that throws shows nothing, and the OS has its answer'
   )
 
-  const never = cold.push(spec, () => t.fail('never asked'))
+  const never = push.push(spec, () => t.fail('never asked'))
   t.alike(await asked(never, 'not json'), {}, 'what is no request')
   t.alike(await asked(never, JSON.stringify({ payload: base64(payload) })), {}, 'no folder named')
   await bob.device.network.resume()
@@ -409,19 +446,8 @@ test('firebase: its messaging, as the service connect takes', async (t) => {
 test('a write to a table that asks for it is pushed through your mirror, and reads on a device that was away', async (t) => {
   const testnet = await makeTestnet(t)
   const { bootstrap } = testnet
-  const dht = new HyperDHT({ bootstrap })
-  const sent = []
-  const send = async (message) => sent.push(message)
-  const gateway = new BlindPushGateway(dht, new ProtomuxRpcRouter(), { send })
-  await gateway.ready()
-  const mirror = new BlindPeer(await t.tmp(), { bootstrap, pushGatewayKeys: [gateway.publicKey] })
-  await mirror.listen()
-  t.teardown(() =>
-    mirror
-      .close()
-      .then(() => gateway.close())
-      .then(() => dht.destroy())
-  )
+  const { key, sent } = await makeGateway(t, testnet)
+  const mirror = await makeBlindPeer(t, testnet, { pushGatewayKeys: [key] })
 
   const alice = await cero(await t.tmp(), spec, { bootstrap, mirrors: [mirror.publicKey] })
   const room = await open(alice.team, { name: 'clinic' })
@@ -436,7 +462,7 @@ test('a write to a table that asks for it is pushed through your mirror, and rea
   await bob.device.network.suspend()
   await put(room.messages, { text: 'hi' })
   await waitFor(() => sent.length > before)
-  const hit = await receive(bob, b4a.from(sent.at(-1).android.data.payload, 'base64'))
+  const hit = await push.verify(bob, b4a.from(sent.at(-1).android.data.payload, 'base64'))
   t.alike(
     [hit.ref, hit.row.text, hit.newer],
     ['messages', 'hi', true],

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero, useRoom } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { Button, Input, Section } from './ui'
@@ -32,7 +32,10 @@ function Request({ request, onError }) {
         value={reason}
         onChange={(e) => setReason(e.target.value)}
       />
-      <Button variant='secondary' onClick={() => cero.deny(room, request, reason).catch(onError)}>
+      <Button
+        variant='secondary'
+        onClick={() => cero.decline(room, request, { reason }).catch(onError)}
+      >
         Deny
       </Button>
     </div>
@@ -67,13 +70,13 @@ function useKnown(rooms, onError) {
   )
 }
 
-export function People({ seated, onError, avatar }) {
+export function People({ seated, onError }) {
   const me = useCero()
   const room = useRoom()
   const { data: rooms } = useQuery(me.room)
   const { data: status } = useQuery(room.status)
   const { data: members } = useQuery(room.members)
-  const { data: requests } = useQuery(room.requests, { admitted: false })
+  const { data: requests } = useQuery(room.requests, { status: cero.STATUS.ASKING })
   const { data: invites } = useQuery(room.invites)
   const [confirm, setConfirm] = useState(false)
   const [role, setRole] = useState('member')
@@ -192,7 +195,7 @@ export function People({ seated, onError, avatar }) {
           <ul className='space-y-1'>
             {members.map((m) => (
               <li key={m.id} className='flex items-center gap-2'>
-                <Avatar name={m.name} src={avatar(m)} size={20} />
+                <Avatar name={m.name} src={m.avatar?.url} size={20} />
                 <span className='flex-1 text-card-foreground'>{`${m.name || m.id.slice(0, 8)} · ${m.role}`}</span>
                 {moderator && m.id !== me.id && (
                   <Button

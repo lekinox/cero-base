@@ -11,7 +11,7 @@ import { spec } from './pulse-spec/index.js'
 // writes with no service and waits to be killed, in its own process
 const [dir, bootstrap, key, mode, id] = process.argv.slice(-5)
 const extensions = [...bundled, pulse(key)]
-const opts = { bootstrap: JSON.parse(bootstrap), extensions, maxIdleOpen: 0 }
+const opts = { bootstrap: JSON.parse(bootstrap), extensions, handles: { idle: 0 } }
 
 function until(stream, fn) {
   return new Promise((resolve) =>

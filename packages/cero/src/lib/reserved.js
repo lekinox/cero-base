@@ -1,42 +1,31 @@
-// what a context, the device's own store and the UI's client carry on Bare or Node: no schema ref takes one of these names
-export const RESERVED = [
-  'addListener',
+import ReadyResource from 'ready-resource'
+
+// A schema built on Node must also leave Bare's addOnceListener free.
+const names = new Set([
   'addOnceListener',
   'blobs',
   'call',
   'children',
-  'close',
   'closed',
   'closing',
-  'constructor',
   'ctx',
   'database',
   'del',
   'device',
   'dir',
-  'emit',
   'entry',
-  'eventNames',
   'extensions',
   'fileServer',
   'framed',
   'get',
-  'getMaxListeners',
-  'hasOwnProperty',
   'id',
   'identity',
   'ipc',
-  'isPrototypeOf',
   'kind',
-  'listenerCount',
-  'listeners',
   'local',
   'mailbox',
   'name',
   'network',
-  'off',
-  'on',
-  'once',
   'onerror',
   'opened',
   'opening',
@@ -44,20 +33,12 @@ export const RESERVED = [
   'own',
   'pair',
   'parent',
-  'prependListener',
-  'prependOnceListener',
-  'propertyIsEnumerable',
   'put',
-  'rawListeners',
-  'ready',
-  'removeAllListeners',
-  'removeListener',
   'resume',
   'root',
   'rpc',
   'schemaOf',
   'set',
-  'setMaxListeners',
   'shared',
   'signal',
   'spec',
@@ -66,10 +47,11 @@ export const RESERVED = [
   'suspended',
   'swap',
   'sync',
-  'toLocaleString',
-  'toString',
   'trace',
   'type',
-  'valueOf',
   'watch'
-]
+])
+
+export function reserved(name) {
+  return name.startsWith('_') || name in ReadyResource.prototype || names.has(name)
+}

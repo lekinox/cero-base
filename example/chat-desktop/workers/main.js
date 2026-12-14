@@ -10,21 +10,15 @@ const bootstrap = Bare.argv[3]?.split(',').map((node) => {
 })
 const ipc = Bare.IPC
 
-Bare.on('uncaughtException', (err) => {
-  console.error('[worker:uncaughtException]', err?.code, err?.message)
-  console.error(err?.stack)
-})
-
-Bare.on('unhandledRejection', (reason) => {
-  console.error('[worker:unhandledRejection]', reason)
-})
+for (const event of ['uncaughtException', 'unhandledRejection']) {
+  Bare.on(event, () => Bare.exit(1))
+}
 
 let server
 try {
-  // a phrase waits for a device of the profile as long as it takes: the user cancels, not a timer
-  server = await serve(ipc, { storage, pairingTimeout: 0, ...(bootstrap && { bootstrap }) })
-} catch (err) {
-  console.error(`__BOOT_ERROR__${err.message}`)
+  // Keep recovery open until the user cancels.
+  server = await serve(ipc, { storage, bootstrap, logs: 100, pairing: { timeout: 0 } })
+} catch {
   Bare.exit(1)
 }
 
