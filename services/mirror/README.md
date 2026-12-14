@@ -25,8 +25,8 @@ import { spec } from './spec/index.js'
 const me = await cero('./data', spec, { mirrors: ['PASTE_PUBLIC_KEY_HERE'] })
 ```
 
-For a worker, pass `mirrors` to `serve`. The [network guide](../../docs/network.md#sync-offline-through-a-mirror)
-explains how offline sync and invitations work.
+For a worker, pass `mirrors` to `serve`. The [network guide](../../docs/network.md#sync-through-a-mirror)
+explains how peers exchange updates and invitations through a mirror.
 
 ## Deploy on Coolify
 

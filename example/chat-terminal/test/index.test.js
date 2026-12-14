@@ -22,11 +22,14 @@ async function example(t, file) {
   const net = await createTestnet(NODES)
   t.teardown(() => net.destroy(), { order: 100 })
   const guide = readFileSync(join(here, '../../..', file), 'utf8')
-  const options = JSON.stringify({ bootstrap: net.bootstrap })
+  const bootstrap = `bootstrap: ${JSON.stringify(net.bootstrap)}`
   for (const [, name, code] of guide.matchAll(/```js\n\/\/ (\w+\.js)\n([\s\S]*?)\n```/g)) {
-    const local = code.replaceAll(', spec)', `, spec, ${options})`)
-    if (local.includes('await cero(') && !local.includes(options)) {
-      throw new Error('Missing local test network')
+    const local = code
+      .replaceAll(', spec)', ', spec, {})')
+      .replaceAll(', spec, {', `, spec, { ${bootstrap}, `)
+    for (const line of local.split('\n')) {
+      if (line.includes('cero(') && !line.includes(bootstrap))
+        throw new Error('Missing local test network')
     }
     writeFileSync(join(dir, name), local)
   }
@@ -34,11 +37,17 @@ async function example(t, file) {
   return dir
 }
 
-test('the README chat saves and reads a message', async (t) => {
-  const cwd = await example(t, 'README.md')
-  const { stdout } = await run(process.execPath, ['app.js'], { cwd, timeout: 30000 })
-  t.is(stdout.trim(), 'Hello, Cero!')
-})
+for (const [file, expected] of [
+  ['app.js', ['Hello, Cero!', 'Hello, Cero! true', 'null']],
+  ['peers.js', ['See you on Saturday!']],
+  ['pair.js', ['true', 'true']]
+]) {
+  test(`the README example ${file} runs as written`, async (t) => {
+    const cwd = await example(t, 'README.md')
+    const { stdout } = await run(process.execPath, [file], { cwd, timeout: 30000 })
+    t.alike(stdout.trim().split(/\r?\n/), expected)
+  })
+}
 
 test('the quickstart chat saves messages, quits and reopens', { timeout: 60000 }, async (t) => {
   const dir = await example(t, 'docs/quickstart.md')

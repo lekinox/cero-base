@@ -1,6 +1,6 @@
 # Cero Base
 
-Local-first, peer-to-peer data for apps: describe a schema, it is stored on the device, synced between a user's devices and shared with the people they invite. No server.
+Cero Base is a decentralized peer-to-peer toolkit for building unstoppable apps. Devices store their own data and exchange encrypted updates without a central app server.
 
 Cero Base is two packages: Core (`@cero-base/core`, the primitives) and Cero (`@cero-base/cero`, the SDK apps use). Say "Cero Base" for the project, "Cero" and "Core" for the packages, `cero` in code.
 
