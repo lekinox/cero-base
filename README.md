@@ -8,107 +8,208 @@ locally and shares encrypted updates over the internet or nearby over Bluetooth.
 
 ## Quick start
 
-Build a notebook that two people can use together. Ana records a bird sighting. Leo joins
-by invitation and sees it on his device. You can simulate both devices on one computer
-without setting up a database server.
-
-Use Node.js 22 or newer and an internet connection so the devices can find each other.
-From the root of this **4.0 source checkout**, run these commands.
+Use Node.js 22 or newer. From the root of this **4.0 source checkout**, run the
+[demo](packages/cero/example/verbs.js) to see two devices exchange data on a private
+test network. It uses temporary storage and simulates Bluetooth and WebRTC.
 
 ```sh
 npm install
-mkdir field-notes
-cd field-notes
+node packages/cero/example/verbs.js
 ```
+
+Look for `# ok` at the end. Next, build a field notebook that you can
+[edit offline](#save-and-reopen-a-sighting) and [share with a reader](#share-the-notebook).
+For an interactive example, try the [two-terminal chat](example/chat-terminal/README.md).
 
 Upgrading from 3.x? Back up your data and use separate directories for the 4.x spec and
 store. Read the [migration guide](docs/api.md#upgrading-from-311) before opening existing data.
 
-### 1. Describe the data
+### Describe the data
 
-Create **`build.js`**. The schema says each notebook holds a collection of sightings.
-The build turns this description into a **spec** that both devices use.
+From the repository root, create a directory for the notebook. Keep Ana's and Leo's
+private data out of Git.
+
+```sh
+mkdir field-notes
+cd field-notes
+printf 'ana/\nleo/\n' >> .gitignore
+```
+
+Create **`build.js`**. Each notebook holds a collection of bird sightings. The build
+turns this schema into a **spec** that both devices use.
 
 ```js
 // build.js
 import { t } from '@cero-base/cero'
 import { build } from '@cero-base/cero/build'
 
-const schema = {
-  notebook: {
-    sightings: t.collection({ bird: t.string, place: t.string })
-  }
-}
-
-await build('./spec', schema)
+const sightings = t.collection({ bird: t.string, place: t.string })
+await build('./spec', { notebook: { sightings } })
 ```
 
-Run `node build.js` now and whenever you change the schema. Keep the generated `spec/`
-directory between builds of your app.
+```sh
+node build.js
+```
 
-### 2. Save a sighting and share it
+Keep `spec/` and rerun the build whenever you change the schema.
 
-Create **`app.js`**. Each person has their own identity and private data directory.
-Ana creates a notebook and adds a sighting. Leo joins with the invite and watches
-the collection until the first sighting arrives.
+### Save and reopen a sighting
+
+Create **`app.js`**. Ana's first run creates a notebook and saves a toucan sighting.
+Later runs reopen the notebook by ID. Pass a place on the command line to correct
+the sighting. The empty `bootstrap` list keeps this example off the public network.
 
 ```js
 // app.js
+import process from 'process'
 import { cero } from '@cero-base/cero'
 import { spec } from './spec/index.js'
 
-const ana = await cero('./ana', spec)
-const leo = await cero('./leo', spec)
+const me = await cero('./ana', spec, { bootstrap: [] })
+try {
+  const { data: books } = await cero.get(me.notebook, { limit: 1 })
+  let book
+  if (books.length) {
+    book = await cero.open(me.notebook, { id: books[0].id })
+  } else {
+    book = await cero.open(me.notebook, { name: 'River trail' })
+    await cero.put(book.sightings, { id: 'first', bird: 'Toucan', place: 'Bridge' })
+  }
+
+  const ref = book.sightings
+  const place = process.argv[2]
+  if (place) await cero.set(ref, { id: 'first', place })
+
+  const { data } = await cero.get(ref, 'first')
+  console.log(data.bird, 'at', data.place)
+} finally {
+  await cero.close(me)
+}
+```
+
+Run the app three times to save, edit and read back the sighting.
+
+```sh
+node app.js
+node app.js Pond
+node app.js
+```
+
+```text
+Toucan at Bridge
+Toucan at Pond
+Toucan at Pond
+```
+
+The last run reads the edit from `ana/`. `cero.set` keeps the bird's name when you
+change the place. Calling `cero.put` with the same ID replaces all the app fields.
+
+## Read and edit data
+
+The notebook is a **handle**, a space with its own members and encryption key.
+The **ref** `book.sightings` selects a collection in that space. The same
+[data methods](docs/data.md) work on any collection.
+
+To try either example, paste it into `app.js` after `console.log`, before `finally`.
+Run `node app.js` again.
+
+### Save two sightings and filter a page
+
+Write through `batch.sightings` so both rows [commit together](docs/data.md#batch-writes).
+The IDs let you rerun the example without adding duplicates.
+
+```js
+await cero.tx(book, async (batch) => {
+  await cero.put(batch.sightings, { id: 'dawn', bird: 'Heron', place: 'Lake' })
+  await cero.put(batch.sightings, { id: 'dusk', bird: 'Heron', place: 'Marsh' })
+})
+
+const page = await cero.get(ref, { bird: 'Heron', limit: 1, total: true })
+console.log(page.size, 'of', page.total, 'herons') // 1 of 2 herons
+console.log(page.data[0].place) // Lake
+```
+
+Add `offset: 1` to [the query](docs/data.md#filter-search-and-page) to see the second
+match, `Marsh`. The total stays at two.
+
+### Delete one sighting
+
+Omit `id` to let Cero generate one. Use the returned ID to delete just that row.
+
+```js
+const { data: draft } = await cero.put(ref, { bird: 'Egret', place: 'Creek' })
+await cero.del(ref, draft.id)
+const { data: missing } = await cero.get(ref, draft.id)
+console.log(missing) // null
+```
+
+## Share the notebook
+
+After [saving a sighting](#save-and-reopen-a-sighting), create **`share.js`** in
+`field-notes/`. This runs Ana and Leo on one computer using a private test network.
+Ana invites Leo as a reader the first time. Later, Leo reopens his copy by ID.
+
+```js
+// share.js
+import createTestnet from '@hyperswarm/testnet'
+import { cero } from '@cero-base/cero'
+import { spec } from './spec/index.js'
+
+const net = await createTestnet(3)
+const options = { bootstrap: net.bootstrap }
+const ana = await cero('./ana', spec, options)
+const leo = await cero('./leo', spec, options)
 
 try {
-  const book = await cero.open(ana.notebook, { name: 'River trail' })
-  await cero.put(book.sightings, { bird: 'Toucan', place: 'Bridge' })
+  const { data: books } = await cero.get(ana.notebook, { limit: 1 })
+  if (!books.length) throw new Error('Run node app.js first')
+  const book = await cero.open(ana.notebook, { id: books[0].id })
+  const { data: sighting } = await cero.get(book.sightings, 'first')
 
-  const invite = await cero.invite(book)
-  const joined = await cero.open(leo.notebook, { invite })
+  const { data: saved } = await cero.get(leo.notebook, book.id)
+  let joined
+  if (saved) {
+    joined = await cero.open(leo.notebook, { id: book.id })
+  } else {
+    const invite = await cero.invite(book, { role: 'reader' })
+    joined = await cero.open(leo.notebook, { invite })
+  }
 
-  for await (const { data } of cero.watch(joined.sightings)) {
-    if (!data.length) continue
-    console.log(data[0].bird, 'at', data[0].place)
+  for await (const { data } of cero.watch(joined.sightings, sighting.id)) {
+    if (data?.place !== sighting.place) continue
+    console.log('Leo sees', data.bird, 'at', data.place)
     break
   }
 } finally {
   await cero.close(leo)
   await cero.close(ana)
+  await net.destroy()
 }
 ```
 
-### 3. Run it
+Use the original `app.js` to change the place while Leo is offline. Run `share.js`
+after each edit to see what reaches his device.
 
 ```sh
-node app.js
+node app.js Pond
+node share.js
+node app.js Lake
+node share.js
 ```
 
-You should see **`Toucan at Bridge`**. Leo read the sighting from his own copy.
-Each run creates a new notebook. The data stays on disk after the app closes.
-Keep `ana/` and `leo/` private and out of version control.
+```text
+Toucan at Pond
+Leo sees Toucan at Pond
+Toucan at Lake
+Leo sees Toucan at Lake
+```
 
-In a real app, each device opens just its own identity, usually called `me`. Share the
-invite privately. Use `{ name }` to create a notebook, `{ invite }` to join one and
-`{ id }` to reopen one you already have. [Sharing](docs/handles.md) covers members and roles.
+[`cero.watch`](docs/data.md#follow-changes) sends Leo's current result first, then updates.
+The loop waits for Ana's latest place and stops watching with `break`.
 
-## Read and edit data
-
-A notebook is a **handle**, a shared space with its own members and encryption key.
-`book.sightings` is a **ref**. It tells Cero which collection to use. While the book is
-open, the same five verbs work on any collection you define.
-
-| Goal                           | Call                                              |
-| ------------------------------ | ------------------------------------------------- |
-| Add a sighting                 | `await cero.put(book.sightings, { bird, place })` |
-| Read the first 20              | `await cero.get(book.sightings, { limit: 20 })`   |
-| Follow that page as it changes | `cero.watch(book.sightings, { limit: 20 })`       |
-| Edit one field                 | `await cero.set(book.sightings, { id, place })`   |
-| Delete a sighting              | `await cero.del(book.sightings, id)`              |
-
-Read `result.data` for the row or list. A watch gives you the current result first and
-then updates. Cero records the ID, time and author in `id`, `createdAt` and `createdBy`.
-See [Data](docs/data.md) for filters, pagination, files and transactions.
+In a real app, each device opens its own identity with `cero(dir, spec)`. Send the
+[invite](docs/handles.md#invite-someone) privately. For a complete app that exchanges
+invites and messages, [build a chat](docs/quickstart.md).
 
 ## Add features
 
@@ -169,11 +270,9 @@ Direct sharing works without these services. Add one when your app needs it.
 - [Core](packages/core/README.md) provides the underlying [primitives](docs/core.md).
 - [Tools](packages/tools/README.md) lets you inspect a running app during development.
 
-Run the [verbs example](packages/cero/example/verbs.js) on a private test network to exercise
-all 29 app verbs and six call controls. It simulates WebRTC and Bluetooth.
+Run the test suites and check the code and documentation from the repository root.
 
 ```sh
-node packages/cero/example/verbs.js
 npm test
 npm run test:node
 npm run lint
