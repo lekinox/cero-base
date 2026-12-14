@@ -1,12 +1,13 @@
 # Cero guides
 
-**Start with the [field notebook](../README.md#quick-start)** to save data and share it between two devices.
-Keep the **[Cero cheat sheet](cheatsheet.md)** handy or [print it](../output/pdf/cero-cheat-sheet.pdf).
-The [full quickstart](quickstart.md) runs in two terminals.
+**Start with the [chat example](../README.md#quick-start)** to save and read your first message.
+The [full quickstart](quickstart.md) walks through an interactive app you can run in two terminals.
 
 > [!IMPORTANT]
 > Coming from 3.x? Read the [4.0 migration guide](api.md#upgrading-from-311) and
 > [changelog](../CHANGELOG.md) before you build a spec or open a data directory.
+
+Keep the **[Cero cheat sheet](cheatsheet.md)** handy or [print it](../output/pdf/cero-cheat-sheet.pdf).
 
 ## Learn the basics
 
