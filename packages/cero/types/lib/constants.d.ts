@@ -13,12 +13,8 @@ export declare const SETUP: Readonly<{
 }>;
 export declare const NS = "cero";
 export declare const RULES = 11;
-export declare const COUNTERS = "counters";
-export declare const EPOCHS = "epochs";
-export declare const REMOVALS = "removals";
 export declare const REFUSALS = "refusals";
 export declare const SPENT = "spent";
-export declare const ASKS = "owed";
 export declare const PASSES = "seats";
 export declare const PASS_LOOKS = 16;
 export declare const ME = "me";

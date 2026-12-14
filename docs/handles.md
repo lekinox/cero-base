@@ -308,7 +308,7 @@ A device opens a handle once and counts who holds it: every `open`
 (by id, name or code) holds it once and every `cero.close` lets go once. The last close ends every
 `watch` its holders started, and it stays open, so a reopen gets it as it is. A watch an extension's
 `open(handle)` starts follows the handle for as long as it is open. A
-device keeps `maxIdleOpen` of them, 16 by default; one more closes the least recently used. Leaving, a
+device keeps `handles.idle` of them, 16 by default; one more closes the least recently used. Leaving, a
 removal and `cero.close(me)` close it at once. Over RPC, the page's holds end when it reloads.
 
 ## List your handles

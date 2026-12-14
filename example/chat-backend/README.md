@@ -11,8 +11,8 @@ npm install
 npm run build -w chat-backend
 ```
 
-The build reads `schema.js` and `extensions.js` and writes `spec/`. Run the build again
-after changing either input. The example regenerates the directory on every build.
+The build reads `schema.js`, `extensions.js` and `operators.js` and writes `spec/`. Run the build again
+after changing any input. The example regenerates the directory on every build.
 For an app with existing users, [keep its spec history](../../docs/apps.md#ship-one-spec-to-both-sides).
 
 ## Schema
@@ -43,6 +43,20 @@ export const schema = {
 Each room has its own messages, members and invitations. Cero records the original
 sender in `createdBy` and the latest editor in `updatedBy`. The shared extensions
 sync profiles and room names and enable calls.
+
+## Update an avatar
+
+The [upload operator](operators.js) writes the file record and changes the profile in
+one transaction. The UI sends one request to the worker.
+
+```js
+import { operators } from 'chat-backend/client'
+
+const { data } = await operators.upload(me, { name: file.name, type: file.type, data: bytes })
+console.log(data.avatar.id)
+```
+
+See [Operators](../../docs/operators.md) for both ways to register a function.
 
 ## Boot a backend
 

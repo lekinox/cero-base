@@ -43,7 +43,7 @@ declare function watch(ref: Ref, query?: string | (Query & {
  * @param {object} [opts]
  * @returns {Promise<SingleResult>}
  */
-declare function put(ref: Ref, row: Row, opts?: object): Promise<SingleResult>;
+declare const put: (ref: Ref, row: Row, opts?: object) => Promise<SingleResult>;
 /**
  * Upsert a row on `ref` — merges with the existing row and preserves `createdAt`.
  *
@@ -52,9 +52,9 @@ declare function put(ref: Ref, row: Row, opts?: object): Promise<SingleResult>;
  * @param {{ upsert?: boolean }} [opts]
  * @returns {Promise<SingleResult>}
  */
-declare function set(ref: Ref, row: Row, opts?: {
+declare const set: (ref: Ref, row: Row, opts?: {
     upsert?: boolean;
-}): Promise<SingleResult>;
+}) => Promise<SingleResult>;
 /**
  * Delete a row by id (collection refs), or wipe the row (single refs).
  *
@@ -71,5 +71,5 @@ declare function del(ref: Ref, id?: string): Promise<void>;
  * @param {object} [opts]
  * @returns {Promise<void>}
  */
-declare function call(ref: Ref, data?: Row, opts?: object): Promise<void>;
+declare const call: (ref: Ref, data?: Row, opts?: object) => Promise<void>;
 export { get, watch, put, set, del, call };

@@ -2,17 +2,18 @@ import ReadyResource from 'ready-resource';
 import { Storage, Network, Mailbox, Identity } from '@cero-base/core';
 import { FileServer } from '@cero-base/core/blobs/server';
 import { Mail } from './mail.js';
-import { Logs, onerror } from './log.js';
+import { Logs } from './log.js';
 declare class Device extends ReadyResource {
-    options: {
-        name: any;
-        isMobile: boolean;
-        phraseWords: number;
-        pairingTimeout: number;
-        maxIdleOpen: number;
-        channel: any;
-        bluetooth: {};
-        onerror: typeof onerror;
+    options: import("../index.js").CeroOpts & {
+        identity: {
+            words: 12 | 24;
+        };
+        pairing: {
+            timeout: number;
+        };
+        handles: {
+            idle: number;
+        };
     };
     dir: any;
     spec: any;
@@ -23,7 +24,7 @@ declare class Device extends ReadyResource {
         trace: (what: any, fields: any) => void;
     };
     local: any;
-    name: any;
+    name: string;
     id: any;
     network: Network;
     mailbox: Mailbox;

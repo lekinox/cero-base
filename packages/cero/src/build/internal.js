@@ -1,5 +1,5 @@
 import { CeroError } from '@cero-base/core/errors'
-import { COUNTERS, EPOCHS, REMOVALS, REFUSALS, SPENT, ASKS, PASSES } from '../lib/constants.js'
+import { REFUSALS, SPENT, PASSES } from '../lib/constants.js'
 import { t } from '../lib/spec.js'
 import * as schemas from './schemas.js'
 
@@ -46,12 +46,12 @@ export const ACTORS = fields({ createdBy: t.string, updatedBy: t.string })
 
 // These tables have no public refs.
 const PRIVATE = {
-  [COUNTERS]: { type: 'counter', key: ['name'] },
-  [EPOCHS]: { type: 'epoch', key: ['epoch'] },
-  [REMOVALS]: { type: 'removal' },
+  counters: { type: 'counter', key: ['name'] },
+  epochs: { type: 'epoch', key: ['epoch'] },
+  removals: { type: 'removal' },
   [REFUSALS]: { type: 'refusal' },
   [SPENT]: { type: 'spent' },
-  [ASKS]: { type: 'owed' },
+  owed: { type: 'owed' },
   [PASSES]: { type: 'pass' }
 }
 

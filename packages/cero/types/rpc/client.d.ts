@@ -103,12 +103,14 @@ declare const cero: typeof launch & {
     leave: typeof import("../operators/leave.js").leave;
     rotate: typeof import("../operators/context.js").rotate;
     reveal: typeof import("../operators/context.js").reveal;
-    send: typeof import("../operators/mail.js").send;
+    send: (ctx: import("../operators/mail.js").Context, to: string, value: unknown, opts?: {
+        keep?: boolean;
+    }) => Promise<void>;
     calls: {
         dial: typeof import("../operators/calls.js").dial;
         decline: typeof import("../operators/calls.js").decline;
-        end: typeof import("../operators/calls.js").end;
-        leave: typeof import("../operators/calls.js").leave;
+        end: (line: import("../operators/calls.js").Line) => Promise<void>;
+        leave: (line: import("../operators/calls.js").Line) => Promise<void>;
         mute: typeof import("../operators/calls.js").mute;
         share: typeof import("../operators/calls.js").share;
     };
@@ -186,11 +188,13 @@ export declare const invite: typeof import("../operators/invite.js").invite, acc
 export declare const discover: typeof import("../operators/context.js").discover, calls: {
     dial: typeof import("../operators/calls.js").dial;
     decline: typeof import("../operators/calls.js").decline;
-    end: typeof import("../operators/calls.js").end;
-    leave: typeof import("../operators/calls.js").leave;
+    end: (line: import("../operators/calls.js").Line) => Promise<void>;
+    leave: (line: import("../operators/calls.js").Line) => Promise<void>;
     mute: typeof import("../operators/calls.js").mute;
     share: typeof import("../operators/calls.js").share;
-}, send: typeof import("../operators/mail.js").send, erase: typeof operators.erase, STATUS: Readonly<{
+}, send: (ctx: import("../operators/mail.js").Context, to: string, value: unknown, opts?: {
+    keep?: boolean;
+}) => Promise<void>, erase: typeof operators.erase, STATUS: Readonly<{
     CONNECTING: 0;
     CONNECTED: 1;
     RECONNECTING: 2;

@@ -1,6 +1,6 @@
 import { errorMessage } from 'chat-backend/errors'
 import { useState } from 'react'
-import { cero } from 'chat-backend/client'
+import { cero, operators } from 'chat-backend/client'
 import { useCero } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { useTheme } from '../hooks/use-theme'
@@ -50,12 +50,7 @@ export function Settings() {
               if (!file) return
               const data = new Uint8Array(await file.arrayBuffer())
               try {
-                const { data: row } = await cero.put(me.files, {
-                  data,
-                  name: file.name,
-                  type: file.type
-                })
-                await cero.set(me.profile, { avatar: row.id })
+                await operators.upload(me, { data, name: file.name, type: file.type })
               } catch (err) {
                 fail(err)
               }

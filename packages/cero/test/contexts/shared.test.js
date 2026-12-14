@@ -10,7 +10,7 @@ import { makeTestnet, spec, waitFor, joined, second } from '../utils.js'
 test('a room: made, written in, closed, and opened again from your list', async (t) => {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
-  const opts = { bootstrap: testnet.bootstrap, maxIdleOpen: 0 }
+  const opts = { bootstrap: testnet.bootstrap, handles: { idle: 0 } }
   const me = await cero(dir, spec, opts)
 
   const room = await open(me.team, { name: 'Builders' })
@@ -65,7 +65,7 @@ test('the same shared context opened twice at once: one context, and it closes w
 
 test('a shared context opened twice and closed once stays open for the other', async (t) => {
   const testnet = await makeTestnet(t)
-  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, maxIdleOpen: 0 })
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, handles: { idle: 0 } })
 
   const room = await open(me.team, { name: 'Builders' })
   const again = await open(me.team, { id: room.id })
@@ -89,16 +89,20 @@ test('a shared context has no suspend of its own: it sleeps with your device', a
   await close(me)
 })
 
-async function openRooms(t, maxIdleOpen, count, onerror) {
+async function openRooms(t, idle, count, onerror) {
   const testnet = await makeTestnet(t)
-  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, maxIdleOpen, onerror })
+  const me = await cero(await t.tmp(), spec, {
+    bootstrap: testnet.bootstrap,
+    handles: { idle },
+    onerror
+  })
   t.teardown(() => close(me).catch(() => {}))
   const rooms = []
   for (let i = 0; i < count; i++) rooms.push(await open(me.team, { name: 'room ' + i }))
   return { me, rooms }
 }
 
-test('past maxIdleOpen, the one let go longest ago closes, and the others stay open', async (t) => {
+test('past handles.idle, the one let go longest ago closes, and the others stay open', async (t) => {
   const { rooms } = await openRooms(t, 2, 4)
   const [first, second, third, fourth] = rooms
   await close(first)
@@ -150,7 +154,7 @@ test('one somebody holds is never closed by the count', async (t) => {
   t.is((await get(held.messages)).data.length, 1, 'and it works')
 })
 
-test('maxIdleOpen 0 closes with the last holder at once', async (t) => {
+test('handles.idle 0 closes with the last holder at once', async (t) => {
   const { rooms } = await openRooms(t, 0, 1)
   const [room] = rooms
   await close(room)
@@ -250,7 +254,7 @@ test('an invite is answered with nobody holding its shared context: listed at on
   )
   await close(alice)
 
-  const again = await cero(dir, spec, { ...opts, maxIdleOpen: 0 })
+  const again = await cero(dir, spec, { ...opts, handles: { idle: 0 } })
   const bob = await cero(await t.tmp(), spec, opts)
   const theirs = await open(bob.team, { invite: code })
   t.is(theirs.id, room.id, 'answered after a relaunch, with nobody opening it')
@@ -345,7 +349,7 @@ test('a room opened again while its close waits on a call opens anew, and works'
   t.alike(data.map((m) => m.text).sort(), ['after', 'kept'], 'it reads and writes')
 })
 
-test("with maxIdleOpen 0 a close is its own: its failure is its caller's to hear", async (t) => {
+test("with handles.idle 0 a close is its own: its failure is its caller's to hear", async (t) => {
   const { me, rooms } = await openRooms(t, 0, 1)
   const [broken] = rooms
   const shut = broken.database.close.bind(broken.database)
@@ -364,7 +368,7 @@ async function inviting(t) {
   const alice = await cero(await t.tmp(), spec, opts)
   const room = await open(alice.team, { name: 'Builders' })
   const code = await invite(room, { reuse: true })
-  const bob = await cero(await t.tmp(), spec, { ...opts, maxIdleOpen: 0 })
+  const bob = await cero(await t.tmp(), spec, { ...opts, handles: { idle: 0 } })
   return { alice, bob, code }
 }
 
@@ -518,7 +522,7 @@ test('one kept to answer joins that is on your list no more: a failure to drop i
 
 test('a device turned away again on its new writer is not tried a third time', async (t) => {
   const testnet = await makeTestnet(t)
-  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, maxIdleOpen: 0 })
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, handles: { idle: 0 } })
   const room = await open(me.team, { name: 'Builders' })
   await close(room)
 

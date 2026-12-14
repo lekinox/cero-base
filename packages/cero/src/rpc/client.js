@@ -187,6 +187,8 @@ class Line extends Lanes {
 }
 
 const HERE = {
+  operator: ask('operator'),
+
   async dial(ctx, opts = {}) {
     if (!isOptions(opts)) throw CeroError.INVALID('dial options are an object')
     const { stream = null, ...rest } = opts

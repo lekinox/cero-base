@@ -13,9 +13,9 @@ export type Context = import('../lib/types.js').Context;
  * @param {{ keep?: boolean }} [opts]
  * @returns {Promise<void>}
  */
-declare function send(ctx: Context, to: string, value: unknown, opts?: {
+declare const send: (ctx: Context, to: string, value: unknown, opts?: {
     keep?: boolean;
-}): Promise<void>;
+}) => Promise<void>;
 /**
  * Receive what is sent to the address `secret` owns, with its id and who sent it. A message stays
  * until `fn` resolves, and one it did not finish comes again on the next start, under the same id;

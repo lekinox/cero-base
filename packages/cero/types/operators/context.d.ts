@@ -33,7 +33,7 @@ export declare function selector(opts: any): {
  * @param {OpenOpts} opts
  * @returns {Promise<Context>}
  */
-export declare function open({ ctx, name: type }: Ref, opts: OpenOpts): Promise<Context>;
+export declare const open: ({ ctx, name: type }: Ref, opts: OpenOpts) => Promise<Context>;
 /**
  * Stop using a context on this device; everything stays. Closing the root closes it all. On a line,
  * this device leaves the call: it goes on for the others, and ends with the last device on it.
@@ -41,7 +41,7 @@ export declare function open({ ctx, name: type }: Ref, opts: OpenOpts): Promise<
  * @param {Context | Line} ctx
  * @returns {Promise<void>}
  */
-export declare function close(ctx: Context | Line): Promise<void>;
+export declare const close: (ctx: Context | Line) => Promise<void>;
 /**
  * Mark a handle as the one in use: it ranks first on the swarm, searching and announcing. Handles are
  * otherwise ranked by their last update. With `on` false it is in use no more.
@@ -50,7 +50,7 @@ export declare function close(ctx: Context | Line): Promise<void>;
  * @param {boolean} [on]
  * @returns {Promise<void>}
  */
-export declare function activate(ctx: Context, on?: boolean): Promise<void>;
+export declare const activate: (ctx: Context, on?: boolean) => Promise<void>;
 /**
  * The app goes to the background: networking, storage and the Bluetooth radio pause together,
  * and every context reports `status.suspended`. On `me` only.
@@ -58,14 +58,14 @@ export declare function activate(ctx: Context, on?: boolean): Promise<void>;
  * @param {Context} ctx
  * @returns {Promise<void>}
  */
-export declare function suspend(ctx: Context): Promise<void>;
+export declare const suspend: (ctx: Context) => Promise<void>;
 /**
  * The app is back in the foreground: everything `suspend` paused resumes. On `me` only.
  *
  * @param {Context} ctx
  * @returns {Promise<void>}
  */
-export declare function resume(ctx: Context): Promise<void>;
+export declare const resume: (ctx: Context) => Promise<void>;
 /**
  * Turn the device's Bluetooth radio on or off, on `opts.topic` or else the default topic: the one
  * `cero()` opened with, or the channel's own. On, it links with the devices in range on the same
@@ -77,9 +77,9 @@ export declare function resume(ctx: Context): Promise<void>;
  * @param {{ topic?: string }} [opts]
  * @returns {Promise<void>}
  */
-export declare function discover(ctx: Context, on?: boolean, opts?: {
+export declare const discover: (ctx: Context, on?: boolean, opts?: {
     topic?: string;
-}): Promise<void>;
+}) => Promise<void>;
 /**
  * Rotate a handle's key now: a new epoch sealed to its members, so one removed before it reads
  * nothing written after. Needs the remove permission. A removal by an admin or the owner rotates
@@ -88,7 +88,7 @@ export declare function discover(ctx: Context, on?: boolean, opts?: {
  * @param {Context} ctx
  * @returns {Promise<{ epoch: number }>}
  */
-export declare function rotate(ctx: Context): Promise<{
+export declare const rotate: (ctx: Context) => Promise<{
     epoch: number;
 }>;
 /**
@@ -97,4 +97,4 @@ export declare function rotate(ctx: Context): Promise<{
  * @param {Context} ctx
  * @returns {Promise<string>}
  */
-export declare function reveal(ctx: Context): Promise<string>;
+export declare const reveal: (ctx: Context) => Promise<string>;

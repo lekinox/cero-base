@@ -26,6 +26,51 @@ import { Storage, Identity, Invite, Mailbox, Pairing } from '@cero-base/core'
 import { makeTestnet, waitFor, spec, second, onDisk } from '../utils.js'
 import { makeMockBluetooth } from 'ble-swarm/mock.js'
 
+test('startup groups keep zero, default missing fields and leave their inputs untouched', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const pairing = Object.freeze({ timeout: 0 })
+  const handles = Object.freeze({ idle: 0 })
+  const identity = Object.freeze({ words: 24 })
+  const input = Object.freeze({ bootstrap, pairing, handles, identity })
+  const me = await cero(await t.tmp(), spec, input)
+  t.teardown(() => close(me))
+  t.is((await reveal(me)).split(' ').length, 24)
+  t.is(me.device.options.pairing.timeout, 0)
+  const team = await open(me.team, { name: 'temporary' })
+  await close(team)
+  t.ok(team.closed, 'no idle handles retained')
+  const other = await cero(await t.tmp(), spec, {
+    bootstrap,
+    pairing: { timeout: undefined },
+    identity: {},
+    handles: {}
+  })
+  t.teardown(() => close(other))
+  t.is((await reveal(other)).split(' ').length, 12)
+  t.is(other.device.options.pairing.timeout, 30000)
+  t.is(other.device.options.handles.idle, 16)
+  t.not(other.device.options.bluetooth, me.device.options.bluetooth, 'each store owns its defaults')
+})
+
+test('malformed startup groups fail before an identity is created', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const dir = await t.tmp()
+  for (const options of [
+    { pairing: 0 },
+    { identity: null },
+    { handles: [] },
+    { identity: { words: 8 } },
+    { pairing: { timeout: -1 } },
+    { pairing: { timeout: '0' } },
+    { pairing: { timeout: Infinity } },
+    { handles: { idle: -1 } },
+    { handles: { idle: 0.5 } }
+  ]) {
+    await t.exception(cero(dir, spec, { bootstrap, ...options }), /INVALID/)
+  }
+  t.is(await peek(dir, spec), null)
+})
+
 test('a first launch opens your root on the real Core: storage, identity, network, database', async (t) => {
   const testnet = await makeTestnet(t)
   const said = []
@@ -506,13 +551,13 @@ test("storageKey: your seed and this device's key are unreadable on disk, and th
   t.is(await peek(dir, spec, { storageKey }), 'ready', 'and peek reads it with the key')
 })
 
-test('name and isMobile reach your device row; phraseWords sets the length of a new phrase', async (t) => {
+test('name and isMobile reach your device row; identity.words sets the length of a new phrase', async (t) => {
   const testnet = await makeTestnet(t)
   const me = await cero(await t.tmp(), spec, {
     bootstrap: testnet.bootstrap,
     name: 'Laptop',
     isMobile: true,
-    phraseWords: 24
+    identity: { words: 24 }
   })
   const [row] = (await get(me.devices)).data
   t.is(row.name, 'Laptop')
@@ -523,17 +568,20 @@ test('name and isMobile reach your device row; phraseWords sets the length of a 
   await close(me)
 })
 
-test('pairingTimeout: with no device of yours to reach, a phrase says TIMEOUT, and a link says it and goes on at the next launch', async (t) => {
+test('pairing.timeout: with no device of yours to reach, a phrase says TIMEOUT, and a link says it and goes on at the next launch', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const lost = Identity.toPhrase(Identity.randomBytes(16))
-  const recovering = cero(await t.tmp(), spec, { ...opts, phrase: lost, pairingTimeout: 200 })
+  const recovering = cero(await t.tmp(), spec, { ...opts, phrase: lost, pairing: { timeout: 200 } })
   await t.exception(recovering, /TIMEOUT/)
 
   const phone = await cero(await t.tmp(), spec, opts)
   const dir = await t.tmp()
   const code = await invite(phone)
-  await t.exception(cero(dir, spec, { ...opts, invite: code, pairingTimeout: 200 }), /TIMEOUT/)
+  await t.exception(
+    cero(dir, spec, { ...opts, invite: code, pairing: { timeout: 200 } }),
+    /TIMEOUT/
+  )
   t.is(await peek(dir, spec), 'linking', 'its request is kept')
 
   let shown = null
@@ -551,7 +599,7 @@ test('pairingTimeout: with no device of yours to reach, a phrase says TIMEOUT, a
 
 test('a recovery a kill cut never gives you a second root: it goes on as you, or you start anew', async (t) => {
   const testnet = await makeTestnet(t)
-  const opts = { bootstrap: testnet.bootstrap, pairingTimeout: 5000 }
+  const opts = { bootstrap: testnet.bootstrap, pairing: { timeout: 5000 } }
   const phone = await cero(await t.tmp(), spec, opts)
   const words = await reveal(phone)
   const set = Storage.prototype.set
@@ -704,7 +752,7 @@ test('after a suspend: writes work once resumed, and a close needs no resume', a
 
 test('switch with a phrase: a phrase no device of yours answers for leaves you as you were, now and at the next launch', async (t) => {
   const testnet = await makeTestnet(t)
-  const opts = { bootstrap: testnet.bootstrap, pairingTimeout: 1000 }
+  const opts = { bootstrap: testnet.bootstrap, pairing: { timeout: 1000 } }
   const other = await cero(await t.tmp(), spec, opts)
   const words = await reveal(other)
   await close(other)
@@ -801,7 +849,7 @@ test('switch with an invite: your close with two links waiting behind the first 
 
 test('switch with a phrase: your close while it looks for a device of yours ends it CLOSED, and the next launch opens you', async (t) => {
   const testnet = await makeTestnet(t)
-  const opts = { bootstrap: testnet.bootstrap, pairingTimeout: 0 }
+  const opts = { bootstrap: testnet.bootstrap, pairing: { timeout: 0 } }
   const other = await cero(await t.tmp(), spec, opts)
   const words = await reveal(other)
   await close(other)
@@ -919,7 +967,7 @@ test('link waits for the accept as long as the invite lasts, whatever the pairin
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
-  const laptop = await cero(await t.tmp(), spec, { ...opts, pairingTimeout: 10000 })
+  const laptop = await cero(await t.tmp(), spec, { ...opts, pairing: { timeout: 10000 } })
   const { join } = Pairing
   let waited = null
   Pairing.join = (mailbox, code, options) => {

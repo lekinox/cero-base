@@ -18,7 +18,7 @@ function strayOffer(general, plans, bob, createdAt = Date.now()) {
 }
 
 test('the looks begun from a shared context end with it: what they opened to read is closed', async (t) => {
-  const { alice, bob, room: general, theirs } = await joined(t, { maxIdleOpen: 0 })
+  const { alice, bob, room: general, theirs } = await joined(t, { handles: { idle: 0 } })
   const plans = await open(alice.team, { name: 'Plans' })
   const read = bob.shared.read.bind(bob.shared)
   const readers = []
@@ -36,7 +36,7 @@ test('the looks begun from a shared context end with it: what they opened to rea
 
 test('an offer whose look cannot open is reported, and another for the same shared context is still taken', async (t) => {
   const errors = []
-  const launch = { maxIdleOpen: 0, onerror: (err) => errors.push(err.message) }
+  const launch = { handles: { idle: 0 }, onerror: (err) => errors.push(err.message) }
   const { alice, bob, room: general, theirs } = await joined(t, launch)
   const plans = await open(alice.team, { name: 'Plans' })
   await close(theirs)

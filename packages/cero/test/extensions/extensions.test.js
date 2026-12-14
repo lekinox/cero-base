@@ -150,7 +150,7 @@ test('an extension sets up on each room as it opens, and tears down before it cl
       }
     }
   }
-  const { alice, bob, room } = await joined(t, { extensions: [probe], maxIdleOpen: 0 })
+  const { alice, bob, room } = await joined(t, { extensions: [probe], handles: { idle: 0 } })
   t.ok(seen.includes('setup'), 'set up on each room it opens')
   const id = room.id
   await close(room)
@@ -328,7 +328,7 @@ test('open waits for async extensions and gives back a failed room', async (t) =
       }
     }
   ]
-  const me = await cero(await t.tmp(), spec, { bootstrap, extensions, maxIdleOpen: 0 })
+  const me = await cero(await t.tmp(), spec, { bootstrap, extensions, handles: { idle: 0 } })
   t.teardown(() => close(me))
   await t.exception(open(me.team, { name: 'First' }), /setup failed/)
   t.is(closed, 1)

@@ -72,7 +72,7 @@ function mockMessaging({ failFirst = false } = {}) {
 
 // a writes to a room through a mirror behind a gateway; b, served over RPC to a client with a
 // messaging service, joined that room
-async function scene(t, { messaging, errors, maxIdleOpen = 0 } = {}) {
+async function scene(t, { messaging, errors, handles = { idle: 0 } } = {}) {
   const testnet = await makeTestnet(t)
   const gateway = await makeGateway(t, testnet)
   const mirror = await makeBlindPeer(t, testnet, { pushGatewayKeys: [gateway.key] })
@@ -81,11 +81,11 @@ async function scene(t, { messaging, errors, maxIdleOpen = 0 } = {}) {
 
   const dir = await t.tmp()
   const [serverStream, clientStream] = pair()
-  // maxIdleOpen 0: a closed handle is closed, so a push is what opens it again
+  // handles.idle 0: a closed handle is closed, so a push is what opens it again
   const server = await serve(serverStream, spec, {
     storage: dir,
     bootstrap: testnet.bootstrap,
-    maxIdleOpen
+    handles
   })
   const client = await ui.cero(clientStream, spec, {
     onerror: (err) => errors?.push(err),
@@ -117,7 +117,7 @@ async function woken(t) {
   const server = await serve(serverStream, spec, {
     storage: await t.tmp(),
     bootstrap: testnet.bootstrap,
-    maxIdleOpen: 0
+    handles: { idle: 0 }
   })
   const messaging = mockMessaging()
   const client = await ui.cero(clientStream, spec, { push: messaging })
@@ -260,7 +260,7 @@ test('topics: a row that failed to write is written at the next launch', async (
 test('topics: with no point to go on from, a launch reads every handle once and drops the rows of those gone', async (t) => {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
-  const opts = { bootstrap: testnet.bootstrap, maxIdleOpen: 0 }
+  const opts = { bootstrap: testnet.bootstrap, handles: { idle: 0 } }
   const first = await cero(dir, spec, opts)
   const room = await open(first.team, { name: 'clinic' })
   const other = await open(first.team, { name: 'other' })
@@ -321,7 +321,7 @@ test('topics: a pass still waiting when the root closes does nothing and reports
 
 test('topics: a row written by a pass that kept no point goes with its handle', async (t) => {
   const errors = []
-  const { me } = await ceroOpen(t, { maxIdleOpen: 0, onerror: (err) => errors.push(err) })
+  const { me } = await ceroOpen(t, { handles: { idle: 0 }, onerror: (err) => errors.push(err) })
   await me.topics.store._turn
   // the pass writes the row and fails to keep its point: as a kill between the two
   const local = me.database.bee.local
@@ -399,7 +399,7 @@ test('topics: a handle whose row the pass over the root failed to write has its 
 })
 
 test('topics: the pass over the root leaves the writers of a handle that is closing as they were sealed', async (t) => {
-  const { me } = await ceroOpen(t, { maxIdleOpen: 0 })
+  const { me } = await ceroOpen(t, { handles: { idle: 0 } })
   const room = await open(me.team, { name: 'clinic' })
   const id = topicOf(room)
   const handle = room.id
@@ -570,7 +570,7 @@ test('topics: a burst of updates on one handle is a few passes that read only th
 
 test('topics: an update that lands while a handle closes leaves its row as it was sealed', async (t) => {
   const errors = []
-  const { me } = await ceroOpen(t, { maxIdleOpen: 0, onerror: (err) => errors.push(err) })
+  const { me } = await ceroOpen(t, { handles: { idle: 0 }, onerror: (err) => errors.push(err) })
   const room = await open(me.team, { name: 'clinic' })
   const own = await pushOf(room, room)
   await waitUntil(async () => await verify(me, own))
@@ -871,7 +871,7 @@ test('push: the messaging service follows the topics, and a push activates the h
   const messaging = mockMessaging()
   const errors = []
   // a wake lets go of the handle it opened: idle, it stays on the swarm
-  const { gateway, room, b } = await scene(t, { messaging, errors, maxIdleOpen: 1 })
+  const { gateway, room, b } = await scene(t, { messaging, errors, handles: { idle: 1 } })
   await waitUntil(() => messaging.topics.has(topicOf(room)))
   t.is(messaging.topics.size, 1, 'subscribed to the joined room')
 

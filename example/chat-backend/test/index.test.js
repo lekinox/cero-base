@@ -7,7 +7,8 @@ import { spec } from '../index.js'
 import { makeTestnet, streamPair } from './helpers/index.js'
 
 async function makeChat(t, opts = {}) {
-  const me = await cero(await t.tmp(), spec, opts)
+  const bootstrap = opts.bootstrap ?? (await makeTestnet(t)).bootstrap
+  const me = await cero(await t.tmp(), spec, { ...opts, bootstrap })
   t.teardown(() => me.close(), { order: 1 })
   return me
 }
@@ -53,7 +54,35 @@ test('me exposes an identity id', async (t) => {
   t.is(me.id, me.identity.id, 'me.id matches identity.id')
 })
 
-// ─── Server helper (serve()) ──────────────────────────────────────────────
+test('the upload operator keeps the profile and original bytes across worker calls', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const [s, c] = streamPair()
+  const server = await serve(s, {
+    storage: await t.tmp(),
+    bootstrap,
+    logs: 100,
+    pairing: { timeout: 0 },
+    identity: { words: 24 },
+    handles: { idle: 0 }
+  })
+  t.teardown(() => server.close())
+  const me = await ui.cero(c)
+  t.is((await ui.cero.reveal(me)).split(' ').length, 24)
+  t.is(server.me.device.options.pairing.timeout, 0)
+  t.is(server.me.device.options.handles.idle, 0)
+  await ui.cero.set(me.profile, { name: 'Alice' })
+  const file = { name: 'icon.png', type: 'image/png', data: new Uint8Array([1, 2, 3]) }
+  const { data } = await ui.operators.upload(me, file)
+  t.is(data.name, 'Alice')
+  t.ok(data.avatar.id)
+  t.alike([...file.data], [1, 2, 3])
+  const stored = await ui.cero.get(me.files, data.avatar.id)
+  t.is(stored.data.name, file.name)
+  await t.exception(ui.operators.upload(me, { ...file, id: 'invalid' }), /INVALID/)
+  t.alike((await ui.cero.get(me.profile)).data, data)
+  t.is((await ui.cero.get(me.files)).data.length, 1)
+  await ui.cero.close(me)
+})
 
 test('cero() opens a chat backend over a tmp dir', async (t) => {
   const me = await makeChat(t)
@@ -65,7 +94,10 @@ test('cero() opens a chat backend over a tmp dir', async (t) => {
 
 test('serve() + cero(): client mirrors server identity over the wire', async (t) => {
   const [s, c] = streamPair()
-  const server = await serve(s, { storage: await t.tmp() })
+  const server = await serve(s, {
+    storage: await t.tmp(),
+    bootstrap: (await makeTestnet(t)).bootstrap
+  })
   t.teardown(() => server.close())
 
   t.is(await ui.cero.peek(c), null)
@@ -349,7 +381,10 @@ test('serve() + cero(): open(client.room, invite) joins via RPC', async (t) => {
 
 test('serve() + cero(): cero.invite(room) round-trips over the wire', async (t) => {
   const [s, c] = streamPair()
-  const server = await serve(s, { storage: await t.tmp() })
+  const server = await serve(s, {
+    storage: await t.tmp(),
+    bootstrap: (await makeTestnet(t)).bootstrap
+  })
   t.teardown(() => server.close())
 
   const client = await ui.cero(c)
@@ -371,7 +406,10 @@ test('serve() + cero(): cero.invite(room) round-trips over the wire', async (t) 
 
 test('serve() + cero(): cero.revoke(room, invite) over RPC', async (t) => {
   const [s, c] = streamPair()
-  const server = await serve(s, { storage: await t.tmp() })
+  const server = await serve(s, {
+    storage: await t.tmp(),
+    bootstrap: (await makeTestnet(t)).bootstrap
+  })
   t.teardown(() => server.close())
 
   const client = await ui.cero(c)
@@ -393,7 +431,10 @@ test('serve() + cero(): cero.revoke(room, invite) over RPC', async (t) => {
 
 test('serve() + cero(): open(me.room, { id }) loads existing room over the wire', async (t) => {
   const [s, c] = streamPair()
-  const server = await serve(s, { storage: await t.tmp() })
+  const server = await serve(s, {
+    storage: await t.tmp(),
+    bootstrap: (await makeTestnet(t)).bootstrap
+  })
   t.teardown(() => server.close())
 
   const client = await ui.cero(c)
@@ -482,7 +523,10 @@ test('switch with a phrase over RPC: client sees data from the peer after recove
 
 test('switch with a phrase over RPC: rejects empty phrase', async (t) => {
   const [s, c] = streamPair()
-  const server = await serve(s, { storage: await t.tmp() })
+  const server = await serve(s, {
+    storage: await t.tmp(),
+    bootstrap: (await makeTestnet(t)).bootstrap
+  })
   t.teardown(() => server.close())
   const client = await ui.cero(c)
   t.teardown(() => {

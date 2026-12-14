@@ -1508,7 +1508,7 @@ test('Handle: root getter — root returns self, child returns the root', async 
 
 // a database's own log is never served: only the files a context read are in the registry
 test('Handle: root owns the registry of the files it serves', async (t) => {
-  const { me } = await openHandle(t, { opts: { maxIdleOpen: 0 } })
+  const { me } = await openHandle(t, { opts: { handles: { idle: 0 } } })
   await me.database.bootstrap({ name: 'desktop' })
   const child = await open(me.team, { name: 'T' })
 
@@ -1805,7 +1805,7 @@ test('files: reading its own files adds nothing to the root registry', async (t)
 })
 
 test('files: a first file put in a tx leaves the file server as its room closes', async (t) => {
-  const { me } = await openHandle(t, { opts: { maxIdleOpen: 0 } })
+  const { me } = await openHandle(t, { opts: { handles: { idle: 0 } } })
   const room = await open(me.team, { name: 'T' })
   const { url } = await cero.tx(
     room,
@@ -3874,7 +3874,7 @@ test('devices: a room open when the pass runs is told by its open and not again 
 })
 
 test('profile: a rename reaches the member row of a room closed on this device, a member there reads it, and a launch with nothing changed reads no list of its rooms', async (t) => {
-  const a = await ceroOpen(t, { maxIdleOpen: 0 })
+  const a = await ceroOpen(t, { handles: { idle: 0 } })
   await set(a.me.profile, { name: 'alice' })
   const room = await open(a.me.team, { name: 'clinic' })
   const { me: b } = await ceroOpen(t, { testnet: a.testnet })

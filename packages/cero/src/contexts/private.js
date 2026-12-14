@@ -14,6 +14,7 @@ import { owners } from '../operators/leave.js'
 import { credentials } from '../operators/switch.js'
 import { sweep } from '../operators/asks.js'
 import { extensionsOf } from '../extensions/index.js'
+import { bindOperators } from '../lib/spec.js'
 import { get, set, del } from '../operators/crud.js'
 import { Context } from './context.js'
 import { SharedContexts } from './shared.js'
@@ -71,11 +72,11 @@ class PrivateContext extends Context {
     await this._pointer.ready()
     device.network.join(identity.topic)
     device.network.attach(this._pointer)
-    const { pairingTimeout } = device.options
+    const { timeout } = device.options.pairing
     const database = this._database(device, {
       spec: device.spec,
       writer,
-      key: key ?? (setup === 'recover' ? await rootOf(this._pointer, pairingTimeout) : null),
+      key: key ?? (setup === 'recover' ? await rootOf(this._pointer, timeout) : null),
       epochs,
       encryptionKey: identity.encryptionKey,
       pinned: true,
@@ -105,7 +106,8 @@ class PrivateContext extends Context {
     this._stopWith(this.database.onUpdate('handles', onHandles))
     onHandles()
     if (!this._setup) return
-    const { name, isMobile, pairingTimeout: timeout } = this.device.options
+    const { name, isMobile, pairing } = this.device.options
+    const { timeout } = pairing
     await this.database.bootstrap({ name, isMobile, recovering: this._setup !== 'create', timeout })
     if (this._setup === 'create' && this._pointer.length === 0) {
       const signer = await Identity.keyPair(this.identity.seed)
@@ -115,6 +117,7 @@ class PrivateContext extends Context {
 
   static async launch(dir, spec, { invite, phrase, signal, ...options } = {}) {
     options.extensions = extensionsOf(spec, options.extensions)
+    options.operators = bindOperators(spec, options.operators)
     const me = new PrivateContext(new Device(dir, spec, options), { invite, phrase })
     const unheard = onAbort(signal, () => me._abandon())
     await me.ready().finally(() => unheard?.())
@@ -203,7 +206,7 @@ class PrivateContext extends Context {
   async _create() {
     const seed = (await get(this.local.master)).data?.seed ?? null
     const row = (await get(this.local.device)).data
-    const words = this.device.options.phraseWords
+    const { words } = this.device.options.identity
     const identity = row ? Device.identity(row, seed) : new Identity({ seed, words })
     await identity.ready()
     if (!row) await this._keep(identity)

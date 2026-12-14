@@ -1,7 +1,8 @@
 # chat-desktop
 
 The Electron UI talks to a Bare worker through the [shared chat backend](../chat-backend/README.md).
-The worker owns storage and peer connections.
+The worker owns storage and peer connections. Settings uses the
+[upload operator](../chat-backend/operators.js) to update the avatar in one request.
 
 ## Run
 

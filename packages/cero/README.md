@@ -107,6 +107,12 @@ const me = await cero(ipc)
 ```
 
 Run `hook`, `tx`, `derive` and `receive` in the worker or in process.
+For a workflow such as uploading an avatar, [register an operator](https://github.com/lekinox/cero-base/blob/main/docs/operators.md)
+and import `operators` from `./spec/client.js`. One UI call runs the function in the worker.
+
+Use `identity: { words: 24 }` for a longer phrase, `pairing: { timeout: 0 }` to wait
+indefinitely and `handles: { idle: 0 }` to close unused rooms immediately.
+
 Use `cero.STATUS` for row filters, `cero.SETUP` for setup progress and `cero.LOGS` for log levels.
 
 ## Docs

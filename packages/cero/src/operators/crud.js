@@ -68,9 +68,7 @@ function watch(ref, query, { signal } = {}) {
  * @param {object} [opts]
  * @returns {Promise<SingleResult>}
  */
-function put(ref, row, opts) {
-  return write('put', ref, row, opts)
-}
+const put = (ref, row, opts) => write('put', ref, row, opts)
 
 /**
  * Upsert a row on `ref` — merges with the existing row and preserves `createdAt`.
@@ -80,9 +78,7 @@ function put(ref, row, opts) {
  * @param {{ upsert?: boolean }} [opts]
  * @returns {Promise<SingleResult>}
  */
-function set(ref, row, opts) {
-  return write('set', ref, row, opts)
-}
+const set = (ref, row, opts) => write('set', ref, row, opts)
 
 /**
  * Delete a row by id (collection refs), or wipe the row (single refs).
@@ -109,9 +105,7 @@ async function del(ref, id) {
  * @param {object} [opts]
  * @returns {Promise<void>}
  */
-function call(ref, data, opts) {
-  return write('call', ref, data, opts)
-}
+const call = (ref, data, opts) => write('call', ref, data, opts)
 
 async function write(op, ref, ...args) {
   const { ctx, name, store } = ref

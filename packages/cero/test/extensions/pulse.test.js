@@ -51,7 +51,7 @@ async function device(t, testnet, service, { dir, ...opts } = {}) {
   const me = await cero(dir, spec, {
     bootstrap: testnet.bootstrap,
     extensions: [{ ...extension, setup }],
-    maxIdleOpen: 0,
+    handles: { idle: 0 },
     ...opts
   })
   t.teardown(() => me.close().catch(() => {}), { order: 5 })
@@ -421,7 +421,7 @@ test('a room followed for the first time wakes nothing and tells nothing', async
   const a = await device(t, testnet, service)
   const ctx = await open(a.me.team, { name: 'clinic' })
   const dir = await t.tmp()
-  const opts = { bootstrap: testnet.bootstrap, extensions: [], maxIdleOpen: 0 }
+  const opts = { bootstrap: testnet.bootstrap, extensions: [], handles: { idle: 0 } }
   const before = await cero(dir, spec, opts)
   const joined = await open(before.team, { invite: await invite(ctx) })
   await put(ctx.messages, { text: 'hello' })
@@ -599,7 +599,7 @@ test('a room followed since a start that heard nothing in it hears of a write ma
   const ctx = await open(a.me.team, { name: 'clinic' })
   // joined while this device ran without pulse
   const dir = await t.tmp()
-  const opts = { bootstrap: testnet.bootstrap, extensions: [], maxIdleOpen: 0 }
+  const opts = { bootstrap: testnet.bootstrap, extensions: [], handles: { idle: 0 } }
   const before = await cero(dir, spec, opts)
   const joined = await open(before.team, { invite: await invite(ctx) })
   await put(ctx.messages, { text: 'hello' })
@@ -1105,7 +1105,7 @@ test('a rotation after a removal moves the room to a key the removed member cann
   await until(() => following(service, fresh) === 1 && following(service, old) <= 1)
   t.pass('a follows the newest epoch, and not the old key')
 
-  const again = await device(t, testnet, service, { dir: b.dir, maxIdleOpen: 16 })
+  const again = await device(t, testnet, service, { dir: b.dir, handles: { idle: 16 } })
   await until(() => following(service, fresh) === 2)
   await again.following._tracks.get(ctx.id).saved
   t.is((await row(again, ctx)).epoch, 1, 'the new epoch is stored while the device stays open')
@@ -1139,7 +1139,7 @@ test('two offline rotations: the device follows the latest key and keeps its epo
       following(service, old) === 0 &&
       following(service, epochKey(ctx, 1)) === 0
   )
-  const again = await device(t, testnet, service, { dir: b.dir, maxIdleOpen: 16 })
+  const again = await device(t, testnet, service, { dir: b.dir, handles: { idle: 16 } })
   await until(() => following(service, fresh) === 2)
   t.ok(again.loads.includes(ctx.id), 'woken on the key it held, it learned both and moved')
   t.is(again.following._tracks.get(ctx.id).epoch, 2, 'both rotations applied before close')
@@ -1157,7 +1157,7 @@ test('a rotation made while the service was down is told on the old key once it 
   const fresh = epochKey(ctx, 1)
   await service.start()
   await until(() => following(service, fresh) === 1)
-  await device(t, testnet, service, { dir: b.dir, maxIdleOpen: 16 })
+  await device(t, testnet, service, { dir: b.dir, handles: { idle: 16 } })
   await until(() => following(service, fresh) === 2)
   t.is(following(service, old), 0)
 })
@@ -1324,7 +1324,7 @@ test('a notice during room shutdown reopens the room and delivers the write', as
 })
 
 test('a newer notice holds an idle room through eviction until the write lands', async (t) => {
-  const { testnet, service, a, b, ctx } = await scene(t, { maxIdleOpen: 1 })
+  const { testnet, service, a, b, ctx } = await scene(t, { handles: { idle: 1 } })
   const room = b.me.shared.byId(ctx.id)
   const track = b.following._tracks.get(ctx.id)
   const member = await client(t, testnet, service)

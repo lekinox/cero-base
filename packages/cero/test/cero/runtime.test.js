@@ -207,7 +207,7 @@ test('invites: a join that lands as its caller times out gives back the open it 
   const { me: owner } = await ceroOpen(t, { testnet })
   const room = await open(owner.team, { name: 'clinic' })
   const invite = await cero.invite(room)
-  const { me: joiner } = await ceroOpen(t, { testnet, maxIdleOpen: 0 })
+  const { me: joiner } = await ceroOpen(t, { testnet, handles: { idle: 0 } })
 
   // the room opens in time, and the caller's open of it lands from inside the timeout's own callback
   let land
@@ -503,7 +503,7 @@ test('invites: a room reopened at boot to serve its invite closes once it serves
   const invite = await cero.invite(room)
   await owner.me.close()
 
-  const back = await reopen(t, owner.dir, testnet, { maxIdleOpen: 0 })
+  const back = await reopen(t, owner.dir, testnet, { handles: { idle: 0 } })
   const served = await joined(back, room.id)
   const joiner = await ceroOpen(t, { testnet })
   await open(joiner.me.team, { invite })
@@ -755,7 +755,7 @@ async function unclaimed(t, opts) {
 }
 
 test('invites: a join that lands with nobody waiting is let go', async (t) => {
-  const { room } = await unclaimed(t, { maxIdleOpen: 0 })
+  const { room } = await unclaimed(t, { handles: { idle: 0 } })
   await waitUntil(() => room.closed, 10000)
   t.pass('nobody opened it, so it closed')
 })
@@ -945,7 +945,7 @@ test('cero: a recovery that times out releases the storage lock', async (t) => {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
   const phrase = Identity.toPhrase(Identity.randomBytes(16))
-  const opts = { bootstrap: testnet.bootstrap, phrase, pairingTimeout: 500 }
+  const opts = { bootstrap: testnet.bootstrap, phrase, pairing: { timeout: 500 } }
   await t.exception(cero(dir, spec, opts), /TIMEOUT/)
   await t.exception(cero(dir, spec, opts), /TIMEOUT/, 'the retry recovers again, no lock held')
 })
@@ -962,7 +962,7 @@ test('cero: a first launch that dies setting up finishes as the same identity on
       me.database.close()
     }
   }
-  const opts = { bootstrap: testnet.bootstrap, extensions: [dies], pairingTimeout: 2000 }
+  const opts = { bootstrap: testnet.bootstrap, extensions: [dies], pairing: { timeout: 2000 } }
   await t.exception(cero(dir, spec, opts), /CLOSED/)
 
   const me = await cero(dir, spec, opts)
@@ -1066,7 +1066,7 @@ test('peek(): ready after cero() seeds master', async (t) => {
 test('peek(): a recovery or a link still waiting for a device of its identity reads as one', async (t) => {
   const testnet = await makeTestnet(t)
   const { me: owner } = await ceroOpen(t, { testnet })
-  const opts = { bootstrap: testnet.bootstrap, pairingTimeout: 500 }
+  const opts = { bootstrap: testnet.bootstrap, pairing: { timeout: 500 } }
 
   const recovering = await t.tmp()
   const phrase = Identity.toPhrase(Identity.randomBytes(16))
@@ -1089,8 +1089,8 @@ test('cero(): a recovery stopped while it waits goes on at the next open, with n
   await owner.close()
 
   const dir = await t.tmp()
-  await t.exception(cero(dir, spec, { ...opts, phrase, pairingTimeout: 500 }), /TIMEOUT/)
-  const resumed = cero(dir, spec, { ...opts, pairingTimeout: 0 })
+  await t.exception(cero(dir, spec, { ...opts, phrase, pairing: { timeout: 500 } }), /TIMEOUT/)
+  const resumed = cero(dir, spec, { ...opts, pairing: { timeout: 0 } })
   const again = await cero(ownerDir, spec, opts)
   t.teardown(() => again.close().catch(() => {}), { order: 6 })
   const me = await resumed
@@ -1326,7 +1326,7 @@ test('storageKey: master seed encrypted at rest, same key reopens', async (t) =>
 // a closed child's blob core keys must leave the root registry, or the file
 // server keeps serving them for the root's whole life
 test('closing a child prunes its blob core keys from the root', async (t) => {
-  const { me } = await ceroOpen(t, { maxIdleOpen: 0 })
+  const { me } = await ceroOpen(t, { handles: { idle: 0 } })
   const room = await open(me.team, { name: 'blobby' })
 
   const { data: file } = await put(room.files, { data: b4a.from('x'), type: 'text/plain' })
@@ -1349,7 +1349,7 @@ test('storage dir perms tightened to 0700', async (t) => {
 
 // The flip side of carrying the channel: isolation still holds. A restored
 // instance keeps ITS channel, so a peer announcing on a different channel must
-// never be found — recovery fails within the (also carried) pairingTimeout.
+// never be found — recovery fails within the (also carried) pairing.timeout.
 test('switch with a phrase: keeps channel isolation from peers on another channel', async (t) => {
   const testnet = await makeTestnet(t)
 
@@ -1363,7 +1363,7 @@ test('switch with a phrase: keeps channel isolation from peers on another channe
   const b = await cero(await t.tmp(), spec, {
     bootstrap: testnet.bootstrap,
     channel: 'channel-two',
-    pairingTimeout: 2000
+    pairing: { timeout: 2000 }
   })
   t.teardown(() => b.close().catch(() => {}), { order: 5 })
 
@@ -1730,9 +1730,9 @@ test('switch with an invite: a launch that stops waiting resumes on the next, wi
   const invite = await cero.invite(a.me)
   const dir = await t.tmp()
   const opts = { bootstrap: a.testnet.bootstrap }
-  await t.exception(cero(dir, spec, { ...opts, invite, pairingTimeout: 1500 }), /TIMEOUT/)
+  await t.exception(cero(dir, spec, { ...opts, invite, pairing: { timeout: 1500 } }), /TIMEOUT/)
   await t.exception(
-    cero(dir, spec, { ...opts, phrase: undefined, invite: undefined, pairingTimeout: 1500 }),
+    cero(dir, spec, { ...opts, phrase: undefined, invite: undefined, pairing: { timeout: 1500 } }),
     /TIMEOUT/,
     'resumed'
   )
@@ -1762,7 +1762,7 @@ test('switch with an invite: a launch stopped as its reply goes out links on the
   const stopped = await first
   if (stopped.id) await stopped.close()
 
-  const b = await cero(dir, spec, { ...opts, pairingTimeout: 20000 }).catch((err) => err)
+  const b = await cero(dir, spec, { ...opts, pairing: { timeout: 20000 } }).catch((err) => err)
   if (b.id) t.teardown(() => b.close().catch(() => {}), { order: 4 })
   t.is(b.id, a.me.id, 'linked on the next launch')
 })
@@ -1869,7 +1869,7 @@ test('switch with an invite: a room closed on the remover as it removed a device
   const room = await open(phone.me.team, { name: 'clinic' })
   await put(room.messages, { text: 'before' })
   const invite = await cero.invite(phone.me)
-  const linking = ceroOpen(t, { testnet: phone.testnet, invite, maxIdleOpen: 0 })
+  const linking = ceroOpen(t, { testnet: phone.testnet, invite, handles: { idle: 0 } })
   await cero.accept(phone.me, await asked(phone.me))
   const laptop = await linking
   const mine = await open(laptop.me.team, { id: room.id })
@@ -1894,7 +1894,7 @@ test('switch with an invite: a room closed on the remover as it removed a device
 async function accepted(t, a) {
   const invite = await cero.invite(a.me, { ttl: '6s' })
   const dir = await t.tmp()
-  const opts = { bootstrap: a.testnet.bootstrap, invite, pairingTimeout: 1500 }
+  const opts = { bootstrap: a.testnet.bootstrap, invite, pairing: { timeout: 1500 } }
   await t.exception(cero(dir, spec, opts), /TIMEOUT/)
   await cero.accept(a.me, await asked(a.me))
   const { id } = await waitUntil(
@@ -2206,7 +2206,7 @@ test('cero(): a suspend() racing an in-flight resume() serializes — last call 
 
 test('cero(): a blob core resolving after close does not re-register its key', async (t) => {
   const { Blobs } = await import('@cero-base/core/blobs')
-  const { me } = await ceroOpen(t, { maxIdleOpen: 0 })
+  const { me } = await ceroOpen(t, { handles: { idle: 0 } })
   const team = await open(me.team, { name: null })
 
   let release
@@ -2454,7 +2454,7 @@ test('switch with an invite: a denied cero.switch rejects DENIED', async (t) => 
 
 test('switch with an invite: cero.switch waits for the accept as long as the invite lasts, whatever the recovery timeout', async (t) => {
   const a = await ceroOpen(t)
-  const b = await ceroOpen(t, { testnet: a.testnet, pairingTimeout: 10000 })
+  const b = await ceroOpen(t, { testnet: a.testnet, pairing: { timeout: 10000 } })
   const join = Pairing.join
   let waits = null
   Pairing.join = (mailbox, invite, opts) => {

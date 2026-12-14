@@ -27,7 +27,7 @@ if (held === null) showOnce(await cero.reveal(me))
 
 This example creates an identity on an empty store. `showOnce` represents a private
 screen where the user can save their phrase. Keep the phrase out of logs and command
-arguments. The default is 12 words. Use `{ phraseWords: 24 }` for 24 words.
+arguments. The default is 12 words. Use `{ identity: { words: 24 } }` for 24 words.
 
 If the app offers a choice, call `peek` first. A result of `null` means you can create,
 link or recover. For `cero.SETUP.READY`, reopen the directory. For `cero.SETUP.LINKING`
@@ -68,7 +68,7 @@ const phone = await cero('./phone-data', spec, {
 The new device finishes opening after approval. It can link other devices, but it has no
 copy of the recovery phrase. Calling `cero.reveal(phone)` on it throws `INVALID`.
 
-In process, `pairingTimeout` defaults to 30 seconds. Set it to `0` to wait for approval
+In process, `pairing.timeout` defaults to 30 seconds. Set it to `0` to wait for approval
 until the invite expires. The UI client waits for approval until expiry. After a timeout,
 reopen the same directory without the invite to resume. A denial returns `DENIED`
 and clears the pending request.
@@ -84,7 +84,7 @@ const me = await cero('./recovered', spec, { phrase })
 
 - **`INVALID`** can mean a mistyped phrase. Check `err.rule` before asking for it again.
 - **`TIMEOUT`** means the device could not finish connecting. Recovery has three steps.
-  Each can wait up to `pairingTimeout` (30 seconds by default). Use `0` to wait indefinitely.
+  Each can wait up to `pairing.timeout` (30 seconds by default). Use `0` to wait indefinitely.
 - **Retry** with `await cero('./recovered', spec)`. The new device saves the seed before
   waiting. `cero.peek` returns `cero.SETUP.RECOVERING` until recovery finishes.
 
@@ -133,7 +133,7 @@ const linked = await cero.switch(me, { invite, onpairing: (id) => show(id) })
 
 Compare the displayed ID with the request on the inviting device before accepting it.
 The request can wait for approval until the invite expires. After approval, Cero waits
-up to `pairingTimeout` (30 seconds by default) to join the identity. An invalid invite,
+up to `pairing.timeout` (30 seconds by default) to join the identity. An invalid invite,
 denial or timeout leaves the previous identity in place.
 
 While a switch is waiting, a second switch or closing `me` cancels the first attempt

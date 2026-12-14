@@ -11,6 +11,9 @@ import { Lanes } from '../calls/lanes.js'
 import { BRIDGE } from '../operators/calls.js'
 import { RPC_VERBS, SETUP } from '../lib/constants.js'
 import { changedPart } from '../lib/changes.js'
+import { bindOperators } from '../lib/spec.js'
+import { settings } from '../lib/options.js'
+import { run } from '../operators/routed.js'
 
 /**
  * @typedef {import('../lib/spec.js').Spec} Spec
@@ -21,9 +24,11 @@ const RUN = { ...operators, ...BRIDGE }
 class Server extends RPCServer {
   constructor(ipc, spec, { storage, onerror = report, ...options } = {}) {
     if (!storage) throw CeroError.REQUIRED('storage')
+    const config = settings(options)
+    config.operators = bindOperators(spec, options.operators)
     super({ ipc, spec })
     this.storage = storage
-    this.options = options
+    this.options = config
     this.onerror = onerror
     this.me = null
     this._starting = null
@@ -121,14 +126,15 @@ class Server extends RPCServer {
 
   async _verb({ handle, verb, args }) {
     const [ref, local, ...rest] = c.decode(c.any, args)
-    if (!RPC_VERBS.includes(verb)) throw CeroError.UNKNOWN('verb', verb)
+    const fn = verb === 'operator' ? run : RPC_VERBS.includes(verb) && RUN[verb]
+    if (!fn) throw CeroError.UNKNOWN('verb', verb)
     if (verb === 'close' && handle === this.me?.id) return { data: c.encode(c.any, {}) }
     const target = this._target(handle, ref, local)
     let reply
     try {
-      reply = this._crossing(await RUN[verb](target, ...rest))
+      reply = this._crossing(await fn(target, ...rest))
     } catch (err) {
-      if (!CeroError.isCeroError(err)) this._report(err)
+      if (verb !== 'operator' && !CeroError.isCeroError(err)) this._report(err)
       return { data: c.encode(c.any, { error: details(err) }) }
     }
     if (verb === 'erase') {

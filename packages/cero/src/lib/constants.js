@@ -13,12 +13,8 @@ export const SETUP = Object.freeze({ READY: 'ready', RECOVERING: 'recovering', L
 
 export const NS = 'cero'
 export const RULES = 11
-export const COUNTERS = 'counters'
-export const EPOCHS = 'epochs'
-export const REMOVALS = 'removals'
 export const REFUSALS = 'refusals'
 export const SPENT = 'spent'
-export const ASKS = 'owed'
 export const PASSES = 'seats'
 export const PASS_LOOKS = 16
 

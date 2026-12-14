@@ -18,9 +18,9 @@ import {
 
 test.configure({ timeout: 45000 })
 
-// maxIdleOpen 0: the owner closing the room is the owner gone, nobody serving it
+// handles.idle 0: the owner closing the room is the owner gone, nobody serving it
 async function room(t, testnet) {
-  const a = await openHandle(t, { testnet, opts: { maxIdleOpen: 0 } })
+  const a = await openHandle(t, { testnet, opts: { handles: { idle: 0 } } })
   await a.me.database.bootstrap({ name: 'owner-root' })
   const clinic = await open(a.me.team, { name: 'clinic' })
   t.teardown(() => clinic.close().catch(() => {}))

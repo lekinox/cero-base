@@ -7,7 +7,17 @@ export type ServerOpts = Omit<import('../index.js').CeroOpts, 'phrase' | 'invite
 };
 declare class Server extends RPCServer {
     storage: any;
-    options: {};
+    options: import("../index.js").CeroOpts & {
+        identity: {
+            words: 12 | 24;
+        };
+        pairing: {
+            timeout: number;
+        };
+        handles: {
+            idle: number;
+        };
+    };
     onerror: typeof report;
     me: any;
     _starting: Promise<void>;

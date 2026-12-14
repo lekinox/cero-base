@@ -64,10 +64,12 @@ declare function extensionsOf(spec: import('../lib/spec.js').Spec | null, given?
 declare const cero: {
     get: typeof import("../operators/crud.js").get;
     watch: typeof import("../operators/crud.js").watch;
-    put: typeof import("../operators/crud.js").put;
-    set: typeof import("../operators/crud.js").set;
+    put: (ref: import("../operators/crud.js").Ref, row: import("../operators/crud.js").Row, opts?: object) => Promise<import("../operators/crud.js").SingleResult>;
+    set: (ref: import("../operators/crud.js").Ref, row: import("../operators/crud.js").Row, opts?: {
+        upsert?: boolean;
+    }) => Promise<import("../operators/crud.js").SingleResult>;
     del: typeof import("../operators/crud.js").del;
-    call: typeof import("../operators/crud.js").call;
+    call: (ref: import("../operators/crud.js").Ref, data?: import("../operators/crud.js").Row, opts?: object) => Promise<void>;
     tx: typeof import("../operators/tx.js").tx;
     supports: typeof import("../operators/supports.js").supports;
     hook: typeof import("../operators/hooks.js").hook;
@@ -85,13 +87,15 @@ declare const cero: {
     leave: typeof import("../operators/leave.js").leave;
     rotate: typeof import("../operators/context.js").rotate;
     reveal: typeof import("../operators/context.js").reveal;
-    send: typeof import("../operators/mail.js").send;
+    send: (ctx: import("../operators/mail.js").Context, to: string, value: unknown, opts?: {
+        keep?: boolean;
+    }) => Promise<void>;
     receive: typeof import("../operators/mail.js").receive;
     calls: {
         dial: typeof import("../operators/calls.js").dial;
         decline: typeof import("../operators/calls.js").decline;
-        end: typeof import("../operators/calls.js").end;
-        leave: typeof import("../operators/calls.js").leave;
+        end: (line: import("../operators/calls.js").Line) => Promise<void>;
+        leave: (line: import("../operators/calls.js").Line) => Promise<void>;
         mute: typeof import("../operators/calls.js").mute;
         share: typeof import("../operators/calls.js").share;
     };
@@ -161,4 +165,5 @@ declare const cero: {
     };
 };
 export * from '../operators/shared.js';
+export { operatorsOf } from '../operators/routed.js';
 export { bundled, extensionsOf, sync, pulse, calls, t, cero };

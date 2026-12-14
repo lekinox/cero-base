@@ -161,7 +161,7 @@ test('a push about a shared context you are in reads with the row it brings; a f
 })
 
 test('held here and never handed to the app, a shared context still leaves who may write as this device last had it', async (t) => {
-  const { alice, bob, room, theirs, opts } = await joined(t, { maxIdleOpen: 0 })
+  const { alice, bob, room, theirs, opts } = await joined(t, { handles: { idle: 0 } })
   const { me: carol, ctx: hers } = await member(t, room, opts)
   await waitFor(async () => (await get(hers.status)).data.writable)
   await put(hers.messages, { text: 'from carol' })
@@ -239,7 +239,7 @@ test('a push is read only from who may write: not from a member set to reader, n
 // carol is taken out of what bob holds, and bob closes in the same tick her removal lands there
 async function closedOnRemoval(t, closing) {
   const errors = []
-  const launch = { maxIdleOpen: 0, onerror: (err) => errors.push(err) }
+  const launch = { handles: { idle: 0 }, onerror: (err) => errors.push(err) }
   const { alice, bob, room, theirs, opts } = await joined(t, launch)
   const { me: carol, ctx: hers } = await member(t, room, opts)
   await waitFor(async () => (await get(hers.status)).data.writable)

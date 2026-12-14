@@ -343,7 +343,7 @@ test('me.on("handle"): fires on create and on re-open', async (t) => {
   const seen = []
   // the 'handle' event is an extension's open(ctx) now
   const me = await openCero(t, await buildSpec(t, 'handle-evt'), {
-    maxIdleOpen: 0,
+    handles: { idle: 0 },
     extensions: [{ open: (room) => seen.push(room) }]
   })
 
@@ -379,7 +379,7 @@ test('me.on("handle"): re-loading an already-open handle is idempotent — no re
 test('me.on("handle"): concurrent open() of the same id loads once', async (t) => {
   let fired = 0
   const me = await openCero(t, await buildSpec(t, 'concurrent-open'), {
-    maxIdleOpen: 0,
+    handles: { idle: 0 },
     extensions: [{ open: () => fired++ }]
   })
   const room = await open(me.room, { name: null })
@@ -441,7 +441,7 @@ test('hooks: a hook on a type ref covers rooms already open, and off() lifts it'
 })
 
 test('hooks: a type hook registered while a handle opens runs on its ops', async (t) => {
-  const me = await openCero(t, await buildSpec(t, 'type-hook-pending'), { maxIdleOpen: 0 })
+  const me = await openCero(t, await buildSpec(t, 'type-hook-pending'), { handles: { idle: 0 } })
   const first = await open(me.room, { name: 'clinic' })
   const { id } = first
   await first.close()
@@ -460,7 +460,9 @@ test('hooks: a type hook registered while a handle opens runs on its ops', async
 })
 
 test('hooks: a type hook lifted while a handle opens never runs on it', async (t) => {
-  const me = await openCero(t, await buildSpec(t, 'type-hook-pending-off'), { maxIdleOpen: 0 })
+  const me = await openCero(t, await buildSpec(t, 'type-hook-pending-off'), {
+    handles: { idle: 0 }
+  })
   const first = await open(me.room, { name: 'clinic' })
   const { id } = first
   await first.close()
@@ -956,7 +958,10 @@ test("profileSync: a reader's name reaches the room when her avatar is a file", 
 test('profileSync: a room closed here opens again when no device online holds the file its telling copies', async (t) => {
   const errors = []
   const built = await buildSpec(t, 'ps-unserved', fileSchema, fileSync)
-  const me = await openCero(t, built, { maxIdleOpen: 0, onerror: (err) => errors.push(err.code) })
+  const me = await openCero(t, built, {
+    handles: { idle: 0 },
+    onerror: (err) => errors.push(err.code)
+  })
   const room = await open(me.room, { name: null })
   await cero.close(room)
   const { data: file } = await put(me.files, { data: b4a.from('avatar'), type: 'image/png' })
