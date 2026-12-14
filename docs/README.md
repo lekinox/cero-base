@@ -1,7 +1,7 @@
 # Cero guides
 
-**Start with the [quickstart](quickstart.md)** to build a chat in two terminals.
-To try the finished app first, follow the [terminal example](../example/chat-terminal/README.md).
+**Start with the [field notebook](../README.md#quick-start)** to save data and share it between two devices.
+The [full quickstart](quickstart.md) walks through an interactive app you can run in two terminals.
 
 > [!IMPORTANT]
 > Coming from 3.x? Read the [4.0 migration guide](api.md#upgrading-from-311) and
