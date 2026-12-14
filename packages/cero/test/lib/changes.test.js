@@ -33,6 +33,20 @@ test('changes follow insertions and deletions even when the caller edits its lis
   t.alike(inserted.data, [c, b, a])
 })
 
+test('an unchanged page skips repeats and still reports a changed total', (t) => {
+  const stream = new Snapshots({ changes: true })
+  t.teardown(() => stream.destroy())
+  const row = { id: 'a' }
+  t.ok(stream.show({ data: [row], total: 1 }).reset)
+  t.is(stream.show({ data: [row], total: 1 }), null)
+  t.alike(stream.show({ data: [row], total: 2 }), {
+    data: [row],
+    total: 2,
+    reset: false,
+    changes: []
+  })
+})
+
 test('replaying changes recovers every row across edits, moves and deletions', (t) => {
   const stream = new Snapshots({ changes: true })
   t.teardown(() => stream.destroy())
@@ -53,9 +67,9 @@ test('replaying changes recovers every row across edits, moves and deletions', (
     else if (op === 4) rows[at] = { ...rows[at] }
     else rows[at] = { ...rows[at], bytes: b4a.alloc(4, i) }
 
-    const { data, changes } = stream.show({ data: rows.slice() })
-    data.length = 0
-    for (const { prev, next } of changes) {
+    const item = stream.show({ data: rows.slice() })
+    if (item) item.data.length = 0
+    for (const { prev, next } of item?.changes ?? []) {
       const id = (next ?? prev).id
       if (prev ? replay.get(id) !== JSON.stringify(prev) : replay.has(id)) {
         return t.fail('bad previous row at ' + i)

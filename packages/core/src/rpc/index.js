@@ -1,11 +1,11 @@
 import ReadyResource from 'ready-resource'
-import safetyCatch from 'safety-catch'
 import FramedStream from 'framed-stream'
 import b4a from 'b4a'
 import c from 'compact-encoding'
 
 import { getEncoding } from '../lib/spec/index.js'
 import { CeroError } from '../lib/errors.js'
+import { destroy } from '../lib/wait.js'
 
 const EMPTY = b4a.alloc(0)
 const ROWS = getEncoding('@cero/rows')
@@ -27,6 +27,7 @@ class RPCPeer extends ReadyResource {
     if (!spec) throw CeroError.REQUIRED('spec')
     if (!spec.rpc) throw CeroError.REQUIRED('spec.rpc')
 
+    if (!spec.codec) bindCodec(spec)
     this.ipc = ipc
     this.spec = spec
     /** @type {import('framed-stream')} */
@@ -37,19 +38,12 @@ class RPCPeer extends ReadyResource {
 
   /** @private */
   async _open() {
-    if (!this.spec.codec) bindCodec(this.spec)
     this.framed.resume()
   }
 
   /** @private */
   async _close() {
-    if (this.framed && !this.framed.destroyed) {
-      try {
-        this.framed.destroy()
-      } catch (err) {
-        safetyCatch(err)
-      }
-    }
+    if (!this.framed.destroyed) destroy(this.framed)
   }
 }
 
@@ -99,7 +93,8 @@ export function bindCodec(spec) {
   }
 
   const encodeRow = (type, row) => (row == null ? EMPTY : schema.encode(type, row))
-  const decodeRow = (type, encoded) => (encoded?.length ? schema.decode(type, encoded) : undefined)
+  const decodeRow = (type, encoded) =>
+    encoded?.length ? schema.decode(type, b4a.from(encoded)) : undefined
   spec.codec = {
     encodeRow,
     decodeRow,
@@ -107,8 +102,9 @@ export function bindCodec(spec) {
       c.encode(ROWS, { data: (rows ?? []).map((row) => schema.encode(type, row)) }),
     decodeRows(type, encoded) {
       if (!encoded?.length) return []
-      const { data } = c.decode(ROWS, encoded)
-      return (data || []).map((encodedRow) => schema.decode(type, encodedRow))
+      const rows = c.decode(ROWS, b4a.from(encoded)).data || []
+      for (let i = 0; i < rows.length; i++) rows[i] = schema.decode(type, rows[i])
+      return rows
     },
     encodeCreate: (row) => (row == null ? EMPTY : c.encode(CREATE, row)),
     decodeCreate: (encoded) => (encoded?.length ? c.decode(CREATE, encoded) : {}),

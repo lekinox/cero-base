@@ -83,6 +83,11 @@ function staticCheck() {
       console.log(`  ✓ ${pkg.name}`)
     }
   }
+  // Metro and Vite need the browser implementation even though Node has a builtin.
+  for (const app of ['chat-desktop', 'chat-mobile']) {
+    const pkg = readJson(join(root, 'example', app, 'package.json'))
+    if (!pkg.dependencies.events) throw new Error(app + ' needs events for ready-resource')
+  }
   if (bad) throw new Error(`${bad} package(s) import undeclared dependencies`)
 }
 
@@ -126,7 +131,16 @@ function installCheck() {
         subs.push(NAMES[i] + key.slice(1))
       }
     }
-    const js = subs.map((n) => `await import('${n}')`).join('; ') + "; console.log('imports ok')"
+    const js = `
+      import { createRequire } from 'node:module'
+      import { sep } from 'node:path'
+      await import('@cero-base/core/mailbox/keys')
+      const loaded = Object.keys(createRequire(import.meta.url).cache)
+      for (const name of ['hypercore', 'rocksdb-native']) {
+        if (loaded.some(file => file.split(sep).includes(name))) throw Error('mailbox keys loaded ' + name)
+      }
+      for (const name of ${JSON.stringify(subs)}) await import(name)
+    `
     execFileSync('node', ['--input-type=module', '-e', js], {
       cwd: proj,
       encoding: 'utf8',

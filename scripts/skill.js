@@ -14,7 +14,7 @@ const files = readdirSync(refs).filter((f) => existsSync(resolve(docs, f)))
 for (const f of files) {
   const md = readFileSync(resolve(docs, f), 'utf8')
     .replace(/^\[Docs\]\(README\.md\).*\n\n/m, '')
-    .replace(/\[([^\]]+)\]\(([\w-]+\.md)(#[^)]*)?\)/g, (link, text, file) =>
+    .replace(/\[([^\]]+)\]\(([\w./-]+\.md)(#[^)]*)?\)/g, (link, text, file) =>
       files.includes(file) ? link : text
     )
   writeFileSync(resolve(refs, f), md)

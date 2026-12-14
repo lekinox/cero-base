@@ -5,7 +5,8 @@ import readline from 'readline'
 import { mkdtempSync } from 'fs'
 import { join } from 'path'
 import { cero } from '@cero-base/cero'
-import { spec, isInitialized } from 'chat-backend'
+import { spec } from 'chat-backend'
+import { errorMessage } from 'chat-backend/errors'
 
 const HELP = `chat-terminal — a tiny p2p chat over cero
 
@@ -27,7 +28,7 @@ Options:
 `
 
 main().catch((err) => {
-  console.error(err?.stack || err?.message || err)
+  console.error(errorMessage(err, 'Chat could not start. Check your options and storage.'))
   process.exit(1)
 })
 
@@ -54,7 +55,7 @@ async function main() {
     if (!opts.phrase) throw new Error('--phrase: no phrase on stdin')
   }
 
-  const fresh = !opts.phrase && !opts.link && !(await isInitialized(storage))
+  const fresh = !opts.phrase && !opts.link && !(await cero.peek(storage, spec))
   const me = await cero(storage, spec, {
     name,
     bootstrap,
@@ -71,7 +72,7 @@ async function main() {
   console.log(`# you: ${name} (${me.id.slice(0, 8)})`)
   console.log(`# room: ${room.id.slice(0, 8)}`)
   if (fresh) {
-    console.log(`# phrase (keep it, it recovers you on another machine): ${await cero.phrase(me)}`)
+    console.log(`# phrase (keep it, it recovers you on another machine): ${await cero.reveal(me)}`)
   }
   if (!opts.join) {
     const inv = await cero.invite(room)
@@ -83,7 +84,7 @@ async function main() {
   )
 
   // a device of yours asking in: approve it once the id matches the one it shows
-  const requestStream = cero.watch(me.requests, { admitted: false })
+  const requestStream = cero.watch(me.requests, { status: cero.STATUS.ASKING })
   const announced = new Set()
   requestStream.on('data', (event) => {
     for (const r of event.data) {
@@ -108,7 +109,9 @@ async function main() {
       if (seen.has(m.id)) continue
       seen.add(m.id)
       const who =
-        names.get(m.memberId) || (m.memberId === me.id ? name : m.memberId?.slice(0, 8)) || 'peer'
+        names.get(m.createdBy) ||
+        (m.createdBy === me.id ? name : m.createdBy?.slice(0, 8)) ||
+        'peer'
       console.log(`<${printable(who)}> ${printable(m.text)}`)
     }
   })
@@ -142,21 +145,21 @@ async function main() {
     }
     const [command, id] = text.split(/\s+/)
     if (command === '/approve' || command === '/deny') {
-      const { data } = await cero.get(me.requests, { admitted: false })
+      const { data } = await cero.get(me.requests, { status: cero.STATUS.ASKING })
       const request = data.find((r) => r.id === id)
       if (!request) {
-        console.error(`! no pending device request ${id}`)
+        console.error('! No matching device request.')
         continue
       }
       if (command === '/approve') await cero.accept(me, request)
-      else await cero.deny(me, request, 'denied')
+      else await cero.decline(me, request, { reason: 'denied' })
       console.log(`# device request ${id} ${command === '/approve' ? 'approved' : 'denied'}`)
       continue
     }
     try {
       await cero.put(room.messages, { text })
     } catch (err) {
-      console.error(`! ${err?.code || err?.message || err}`)
+      console.error(`! ${errorMessage(err)}`)
     }
   }
   await shutdown()

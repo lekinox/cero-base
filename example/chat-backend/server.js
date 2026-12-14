@@ -1,9 +1,6 @@
 import os from 'os'
-import { serve as rpcServe } from '@cero-base/cero/server'
+import * as worker from './spec/worker.js'
 
-import { spec } from './spec/index.js'
-
-export async function serve(ipc, { storage, name = os.hostname(), ...opts } = {}) {
-  if (!ipc) throw new Error('ipc is required')
-  return rpcServe(ipc, spec, { storage, name, ...opts })
+export function serve(ipc, { name = os.hostname(), ...options } = {}) {
+  return worker.serve(ipc, { ...options, name })
 }

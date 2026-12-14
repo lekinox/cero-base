@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // fails when a doc names API the source no longer has: imports, facade verbs, methods of core objects
-import { readFileSync, readdirSync } from 'fs'
+import { existsSync, readFileSync, readdirSync } from 'fs'
 import { resolve, dirname } from 'path'
 import { fileURLToPath } from 'url'
 
@@ -22,8 +22,11 @@ const files = [
     .map((f) => `docs/${f}`),
   'skills/cero/SKILL.md',
   'README.md',
-  'packages/cero/README.md',
-  'packages/core/README.md'
+  ...['packages', 'example', 'services'].flatMap((dir) =>
+    readdirSync(resolve(root, dir))
+      .map((name) => `${dir}/${name}/README.md`)
+      .filter((file) => existsSync(resolve(root, file)))
+  )
 ]
 
 // a core doc names objects by these variables; everywhere else a context has no methods
@@ -53,6 +56,14 @@ for (const file of files) {
   const core = file === 'docs/core.md' || file === 'packages/core/README.md'
   for (const [n, line] of text.split('\n').entries()) {
     const at = `${file}:${n + 1}`
+    for (const [, task, app] of line.matchAll(
+      /npm run ([\w:-]+) (?:-w|--workspace) (chat-[\w-]+)/g
+    )) {
+      const manifest = resolve(root, 'example', app, 'package.json')
+      if (!existsSync(manifest) || !JSON.parse(readFileSync(manifest, 'utf8')).scripts?.[task]) {
+        problems.push(`${at}: ${app} has no npm script '${task}'`)
+      }
+    }
     for (const [, names, from] of line.matchAll(
       /import \{([^}]+)\} from '(@cero-base\/[\w/-]+)'/g
     )) {
@@ -62,8 +73,11 @@ for (const file of files) {
         if (mod && name && !(name in mod)) problems.push(`${at}: '${from}' exports no '${name}'`)
       }
     }
-    for (const [, verb] of line.matchAll(/\bcero\.(\w+)\(/g)) {
-      if (!(verb in cero) && !(verb in client)) problems.push(`${at}: cero.${verb} does not exist`)
+    for (const [, group, verb] of line.matchAll(/\bcero\.(calls\.)?(\w+)\(/g)) {
+      const from = group ? [cero.calls, client.calls] : [cero, client]
+      if (!from.some((api) => typeof api[verb] === 'function')) {
+        problems.push(`${at}: cero.${group ?? ''}${verb} does not exist`)
+      }
     }
     for (const [, name, method] of line.matchAll(/(?<![\w.])(\w+)\.(\w+)\(/g)) {
       if (core && CORE[name] && !(method in CORE[name])) {
@@ -103,10 +117,10 @@ for (const file of files) {
       problems.push(`${file}:${line}: the block does not parse: ${err.message}`)
     }
   }
-  if (!file.startsWith('docs/')) continue
-  for (const [, target, hash] of text.matchAll(/\]\((?!https?:)([\w-]*\.md)?(?:#([\w-]+))?\)/g)) {
-    const to = target ? `docs/${target}` : file
-    if (target && !files.includes(to)) {
+  const prose = text.replace(/```[\s\S]*?```/g, '')
+  for (const [, target, hash] of prose.matchAll(/\]\(([\w./-]*)(?:#([\w-]+))?\)/g)) {
+    const to = target ? resolve(root, dirname(file), target) : file
+    if (target && !existsSync(to)) {
       problems.push(`${file}: links to ${target}, which does not exist`)
     } else if (hash && !anchors(to).has(hash)) {
       problems.push(`${file}: links to ${to}#${hash}, no such heading`)

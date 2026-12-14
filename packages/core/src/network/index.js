@@ -11,7 +11,7 @@ import b4a from 'b4a'
 
 import { CeroError } from '../lib/errors.js'
 import { toKey } from '../lib/keys.js'
-import { capped, inTurn } from '../lib/wait.js'
+import { capped, destroy, inTurn } from '../lib/wait.js'
 import { guard } from './purge.js'
 
 const SILENT_TIMEOUT = 3000
@@ -28,20 +28,6 @@ function stamp() {
 /** @type {(topic: Uint8Array, channel: string | null) => Uint8Array} */
 export function channelTopic(topic, channel) {
   return channel ? hash([topic, b4a.from(channel)]) : topic
-}
-
-/**
- * Run a close step; a failure goes to safety-catch, never to the caller.
- *
- * @param {() => unknown} step
- * @returns {Promise<void>}
- */
-async function closeQuiet(step) {
-  try {
-    await step()
-  } catch (err) {
-    safetyCatch(err)
-  }
 }
 
 /**
@@ -345,13 +331,7 @@ export class Network extends ReadyResource {
   /** @private */
   async _close() {
     clearTimeout(this._relookup)
-    for (const conn of [...this._injected]) {
-      try {
-        conn.destroy()
-      } catch (err) {
-        safetyCatch(err)
-      }
-    }
+    for (const conn of [...this._injected]) destroy(conn)
     this._injected.clear()
 
     for (const discovery of [...this._discoveries]) discovery.destroy().catch(safetyCatch)
@@ -363,9 +343,9 @@ export class Network extends ReadyResource {
     this._dht = null
     if (dht) await dht.destroy().catch(safetyCatch)
 
-    await closeQuiet(() => this._blindPeering?.close())
+    await this._blindPeering?.close().catch(safetyCatch)
     this._blindPeering = null
-    await closeQuiet(() => this.wakeup?.destroy())
+    destroy(this.wakeup)
   }
 
   /**
@@ -414,9 +394,9 @@ export class Network extends ReadyResource {
   peering() {
     if (this.closing || this.closed || this._peeringClosed) throw CeroError.CLOSED('Network')
     this._blindPeering ??= new BlindPeering(this._dht, this.store, {
-      blindPeers: this.mirrors.map((key) => ({ key })),
+      suspended: this.suspended,
       wakeup: this.wakeup,
-      pick: 2
+      skipConnectionMetadata: true
     })
     return this._blindPeering
   }
@@ -502,7 +482,7 @@ export class Network extends ReadyResource {
     let entry = this._sessions.get(id)
     if (!entry) {
       const store = this.store.session()
-      const session = this._replicator.join(store, key, { deferSwarming: false })
+      const session = this._replicator.join(store, b4a.from(key), { deferSwarming: false })
       entry = {
         id,
         session,
@@ -551,6 +531,17 @@ export class Network extends ReadyResource {
   }
 
   /**
+   * A room and its push notifications must go to the same two mirrors.
+   * @param {Uint8Array} key
+   * @returns {Uint8Array[]}
+   */
+  mirrorsFor(key) {
+    if (this.mirrors.length <= 2) return this.mirrors.slice()
+    const peers = this.mirrors.map((key) => ({ key }))
+    return BlindPeering.pick(key, peers, 2)
+  }
+
+  /**
    * Keep a core or an autobee on the mirrors, so it stays reachable while its writers are
    * offline. It rides the connections already, from the store; a mirror drops it once it closes.
    *
@@ -559,18 +550,12 @@ export class Network extends ReadyResource {
    */
   attach(core) {
     if (!core) throw CeroError.REQUIRED('core')
-    if (!this._blindPeering) return
-    if (!Autobee.isAutobee(core)) return this._blindPeering.addCoreBackground(core)
+    const peering = this._blindPeering
+    if (!peering || !this.mirrors.length) return
     core.ready().then(() => {
-      const peering = this._blindPeering
-      if (!peering || core.closing) return
-      peering.addAutobaseBackground(core)
-      peering.addCoreBackground(core.bootstrap, { referrer: core.key })
-      const views = core.views().map((v) => this.store.get({ key: v.key }))
-      for (const view of views) peering.addCoreBackground(view, { referrer: core.key })
-      core.once('close', () => {
-        for (const view of views) view.close().catch(safetyCatch)
-      })
+      const mirrors = this.mirrorsFor(core.key)
+      if (Autobee.isAutobee(core)) peering.addAutobeeBackground(core, mirrors)
+      else peering.addCoreBackground(core, mirrors)
     }, this._onerror)
   }
 
@@ -585,10 +570,8 @@ export class Network extends ReadyResource {
     this._active.delete(entry)
     clearTimeout(entry.held)
     entry.held = null
-    await closeQuiet(async () => {
-      await entry.session.destroy()
-      await entry.store.close()
-    })
+    await entry.session.destroy().catch(safetyCatch)
+    await entry.store.close().catch(safetyCatch)
   }
 
   /** @private */

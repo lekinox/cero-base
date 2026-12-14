@@ -1,17 +1,12 @@
-declare const shown: (row: any) => {
-    id: any;
-    handle: any;
-    type: any;
-    name: any;
-};
-declare class Topics {
+import { Live } from '../lib/changes.js';
+export declare class Topics extends Live {
     me: any;
     refs: {
         topics: {
             kind: string;
+            fields: string[];
         };
     };
-    _watching: Set<any>;
     _turn: any;
     _queued: {
         list: boolean;
@@ -19,7 +14,6 @@ declare class Topics {
     };
     constructor(me: any);
     get(name: any, query: any): Promise<any>;
-    watch(name: any, query: any): import("streamx").Readable<any>;
     read(payload: any): Promise<{
         id: any;
         type: any;
@@ -36,7 +30,7 @@ declare class Topics {
     _write(op: any, row: any): Promise<void>;
     _writers(ctx: any, sealing?: boolean): Promise<void>;
 }
-declare function read(storage: any, spec: any, payload: any, local: any): Promise<{
+export declare function read(storage: any, spec: any, payload: any, local: any): Promise<{
     id: any;
     type: any;
     name: any;
@@ -44,4 +38,3 @@ declare function read(storage: any, spec: any, payload: any, local: any): Promis
     ref: string;
     row: any;
 }>;
-export { Topics, shown, read };

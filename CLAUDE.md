@@ -9,13 +9,16 @@ Read `docs/README.md` first, then `skills/cero/SKILL.md` for the short version o
 ## Layout
 
 ```text
-packages/core    @cero-base/core   the eight primitives: identity, database, network, mailbox, pairing, storage, blobs, rpc
-packages/cero    @cero-base/cero   the SDK: cero(), operators, handles, extensions, serve/connect
+packages/core    @cero-base/core   identity, database, network, mailbox, pairing, storage, blobs, rpc, call, push
+packages/cero    @cero-base/cero   the SDK: cero(), operators, handles, extensions, serve/cero
 packages/tools   @cero-base/tools  devtools tap, not documented yet
 example/         chat-backend (shared spec), chat-terminal, chat-desktop (Electron), chat-mobile (Expo)
 docs/            the guides, one flat folder
 skills/cero      self-contained agent skill, copy it into a .claude folder
 services/mirror  a blind-peer mirror to self-host
+services/push    the app's Firebase push gateway
+services/pulse   notifications for closed handles
+services/relay   a blind relay for connections
 ```
 
 ESM everywhere. The three packages publish at one version, in lockstep.
@@ -50,7 +53,6 @@ A single file: `cd packages/core && npx brittle-bare test/database/database.test
 - No compatibility or legacy code. There is no production app yet; fix the root cause and delete the old path.
 - Nothing in this repo mentions keet. The `keet-identity-key` dependency name is the one exception.
 - Tests live under `test/<module>/` mirroring `src/`, one file per module with unit and RPC cases together. Helpers in `test/helpers/index.js`, fixtures in `test/fixtures/`.
-- `npm test` installs the previous published release once into `packages/cero/test/fixtures/.compat/` for `test/compat`, which opens a store it wrote and shares a room with it. A change that breaks either fails the suite, and the release.
 - Wait on conditions with `waitFor` / `waitUntil`, never a bare sleep. Every peer gets `bootstrap: testnet.bootstrap`, never the live DHT.
 - Red-check every guard you add: delete it, watch its test fail, restore it.
 - A change to what a write means in apply, with nothing stored changed, bumps `contract.version` in `packages/cero/src/build/schemas.js`: the app's next build raises its contract and devices on the old release skip the new writes.

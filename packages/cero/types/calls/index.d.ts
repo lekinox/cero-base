@@ -25,14 +25,14 @@ declare class Calls {
     _resume(): Promise<void>;
     _mark(ctx: any): Promise<void>;
     _open(ctx: any, to: any, stream: any, last: any, off: any): Promise<Line>;
-    _seats(ctx: any, device: any): Promise<{
+    seats(ctx: any, device: any): Promise<{
         rows: import("@cero-base/core").Row[] | import("@cero-base/core").Row;
         live: any;
         mine: any;
     }>;
     _queue(fn: any): void;
-    _ring(ctx: any): Promise<void>;
-    _rang(ctx: any): Promise<any>;
+    _ring(ctx: any, rows: any): Promise<void>;
+    _rang(ctx: any, rows: any): Promise<any>;
     _expire(): void;
 }
 declare function ids(to: any): string[];

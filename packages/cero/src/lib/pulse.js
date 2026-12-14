@@ -5,14 +5,13 @@ import c from 'compact-encoding'
 import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
 import { CeroError } from '@cero-base/core'
+import { sameBytes } from '@cero-base/core/utils'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import { get, set, del } from '../operators/crud.js'
-import { open } from '../operators/open.js'
-import { sameBytes } from './keys.js'
-import { close } from '../operators/close.js'
-import { activate } from '../operators/activate.js'
+import { open, close, activate } from '../operators/context.js'
 import {
   PULSE_NAMESPACE,
+  STATUS,
   PULSE_SYNCS_AT_ONCE,
   PULSE_LANDING_WAIT,
   PULSE_SAVE_PACE,
@@ -100,7 +99,7 @@ class Pulse extends ReadyResource {
     const { me } = this
     await me.opening
     if (this.closing || me.closing) return
-    this._changes = me.database.changes(me.handles.name, { state: 'in' })
+    this._changes = me.database.changes(me.handles.name, { status: STATUS.IN })
     for await (const { changes, reset } of this._changes) {
       // A rebuilt view starts from scratch and cannot say which old rooms disappeared.
       if (reset && this._tracks.size) {
@@ -252,8 +251,8 @@ class Pulse extends ReadyResource {
     if (bumped === track.prior) return
     if (bumped === track.told && this._live) this._tell(track)
     const recent = Date.now() - track.heard < PULSE_DIRECT
-    const direct = recent && (bumped <= track.heard || this.me.shared.byId(track.id))
-    if (track.due <= track.since && direct) {
+    // An open context can close or be evicted before a newer write arrives.
+    if (track.due <= track.since && recent && bumped <= track.heard) {
       track.since = Math.max(track.since, bumped)
       return this._keep(track)
     }
@@ -357,6 +356,7 @@ class Pulse extends ReadyResource {
     clearTimeout(track.timer)
     clearTimeout(track.pace)
     track.timer = null
+    if (track.again) this._owe(track)
     if (track.stale) this._save(track)
     track.landed?.()
     await track.saved

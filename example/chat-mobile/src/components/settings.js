@@ -1,6 +1,7 @@
+import { errorMessage } from 'chat-backend/errors'
 import { useState } from 'react'
 import { View, Text, ScrollView } from 'react-native'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { useToast } from '../hooks/use-toast'
@@ -13,7 +14,7 @@ export function Settings() {
   const me = useCero()
   const { data: profile } = useQuery(me.profile)
   const { data: devices } = useQuery(me.devices)
-  const { data: requests } = useQuery(me.requests, { admitted: false })
+  const { data: requests } = useQuery(me.requests, { status: cero.STATUS.ASKING })
   const toast = useToast()
   const [name, setName] = useState(profile?.name || '')
   const [phrase, setPhrase] = useState(null)
@@ -22,9 +23,9 @@ export function Settings() {
   // asked of the worker only when the user wants to see it, and never stored
   const reveal = async () => {
     try {
-      setPhrase(await cero.phrase(me))
+      setPhrase(await cero.reveal(me))
     } catch (err) {
-      toast.show(err.message || 'no phrase stored')
+      toast.show(errorMessage(err, 'No phrase stored.'))
     }
   }
 
@@ -71,7 +72,11 @@ export function Settings() {
             </Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Button title='Approve' onPress={() => cero.accept(me, r)} />
-              <Button title='Deny' variant='secondary' onPress={() => cero.deny(me, r, 'denied')} />
+              <Button
+                title='Deny'
+                variant='secondary'
+                onPress={() => cero.decline(me, r, { reason: 'denied' })}
+              />
             </View>
           </Card>
         ))}

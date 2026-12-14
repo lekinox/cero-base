@@ -1,6 +1,6 @@
-import { cero, t } from '@cero-base/cero'
+import { t } from '@cero-base/cero'
 
-export const schema = cero.schema({
+export const schema = {
   profile: t.single({
     name: t.string,
     avatar: t.file
@@ -17,4 +17,4 @@ export const schema = cero.schema({
       value: t.string
     })
   }
-})
+}

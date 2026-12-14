@@ -1,12 +1,14 @@
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { Button, Section, Card } from './ui'
 
+const { ASKING, JOINING, DENIED, EXPIRED, REMOVED } = cero.STATUS
+
 const ENDED = {
-  denied: (r) => (r.reason ? `Denied: ${r.reason}` : 'Denied'),
-  expired: () => 'The invite expired',
-  removed: (r) => `Removed by ${r.by?.slice(0, 8)}`
+  [DENIED]: (r) => (r.reason ? `Denied: ${r.reason}` : 'Denied'),
+  [EXPIRED]: () => 'The invite expired',
+  [REMOVED]: (r) => `Removed by ${r.removedBy?.slice(0, 8)}`
 }
 
 function JoinCard({ row, label, action, onAction }) {
@@ -29,13 +31,8 @@ function JoinCard({ row, label, action, onAction }) {
 
 export function Joins({ seated, onError }) {
   const me = useCero()
-  const { data: asking } = useQuery(me.room, { state: 'asking' })
-  const { data: joining } = useQuery(me.room, { state: 'joining' })
-  const { data: denied } = useQuery(me.room, { state: 'denied' })
-  const { data: expired } = useQuery(me.room, { state: 'expired' })
-  const { data: removed } = useQuery(me.room, { state: 'removed' })
-  const waiting = [...asking, ...joining]
-  const ended = [...denied, ...expired, ...removed]
+  const { data: waiting } = useQuery(me.room, { status: [ASKING, JOINING] })
+  const { data: ended } = useQuery(me.room, { status: [DENIED, EXPIRED, REMOVED] })
 
   return (
     <>
@@ -46,8 +43,8 @@ export function Joins({ seated, onError }) {
               <JoinCard
                 key={r.id}
                 row={r}
-                label={r.state === 'asking' ? 'Waiting for a member to let you in' : 'Joining'}
-                action={seated && r.state === 'asking' && 'Cancel'}
+                label={r.status === ASKING ? 'Waiting for a member to let you in' : 'Joining'}
+                action={seated && r.status === ASKING && 'Cancel'}
                 onAction={() => cero.cancel(me, r.invite).catch(onError)}
               />
             ))}
@@ -61,7 +58,7 @@ export function Joins({ seated, onError }) {
               <JoinCard
                 key={r.id}
                 row={r}
-                label={ENDED[r.state](r)}
+                label={ENDED[r.status](r)}
                 action={seated && 'Dismiss'}
                 onAction={() => cero.del(me.room, r.id).catch(onError)}
               />

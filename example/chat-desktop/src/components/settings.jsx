@@ -1,5 +1,6 @@
+import { errorMessage } from 'chat-backend/errors'
 import { useState } from 'react'
-import { cero } from '@cero-base/cero/client'
+import { cero, operators } from 'chat-backend/client'
 import { useCero } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { useTheme } from '../hooks/use-theme'
@@ -13,17 +14,17 @@ export function Settings() {
   const me = useCero()
   const { data: profile } = useQuery(me.profile)
   const { data: devices } = useQuery(me.devices)
-  const { data: requests } = useQuery(me.requests, { admitted: false })
+  const { data: requests } = useQuery(me.requests, { status: cero.STATUS.ASKING })
   const { theme, toggle } = useTheme()
   const toast = useToast()
   const seated = useSeated()
-  const fail = (err) => toast.show(err.message)
+  const fail = (err) => toast.show(errorMessage(err))
   const [seed, setSeed] = useState(null)
   const [invite, setInvite] = useState(null)
 
   const reveal = async () => {
     try {
-      setSeed(await cero.phrase(me))
+      setSeed(await cero.reveal(me))
     } catch {
       setSeed('(no seed stored)')
     }
@@ -49,12 +50,7 @@ export function Settings() {
               if (!file) return
               const data = new Uint8Array(await file.arrayBuffer())
               try {
-                const { data: row } = await cero.put(me.files, {
-                  data,
-                  name: file.name,
-                  type: file.type
-                })
-                await cero.set(me.profile, { avatar: row.id })
+                await operators.upload(me, { data, name: file.name, type: file.type })
               } catch (err) {
                 fail(err)
               }
@@ -130,7 +126,10 @@ export function Settings() {
               <div className='text-xs font-mono text-card-foreground break-all my-1'>{r.id}</div>
               <div className='flex gap-2'>
                 <Button onClick={() => cero.accept(me, r).catch(fail)}>Approve</Button>
-                <Button onClick={() => cero.deny(me, r, 'denied').catch(fail)} variant='secondary'>
+                <Button
+                  onClick={() => cero.decline(me, r, { reason: 'denied' }).catch(fail)}
+                  variant='secondary'
+                >
                   Deny
                 </Button>
               </div>

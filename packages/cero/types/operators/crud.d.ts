@@ -1,21 +1,23 @@
 export type ListResult = import('../lib/types.js').ListResult;
 export type Ref = import('../lib/types.js').Ref;
 export type Row = import('../lib/types.js').Row;
+export type Query = import('../lib/types.js').Query;
 export type SingleResult = import('../lib/types.js').SingleResult;
 /**
  * @typedef {import('../lib/types.js').ListResult} ListResult
  * @typedef {import('../lib/types.js').Ref} Ref
  * @typedef {import('../lib/types.js').Row} Row
+ * @typedef {import('../lib/types.js').Query} Query
  * @typedef {import('../lib/types.js').SingleResult} SingleResult
  */
 /**
  * Read from `ref`. For data refs, dispatches to the underlying store.
  *
  * @param {Ref} ref
- * @param {string | Record<string, unknown>} [query]
+ * @param {string | Query} [query]
  * @returns {Promise<SingleResult | ListResult>}
  */
-declare function get(ref: Ref, query?: string | Record<string, unknown>): Promise<SingleResult | ListResult>;
+declare function get(ref: Ref, query?: string | Query): Promise<SingleResult | ListResult>;
 /**
  * Read a ref as it changes. Each item is what `get(ref, query)` returns now; a slow reader gets
  * only the newest. With `changes: true` in the query each item also carries `changes`, the
@@ -24,11 +26,11 @@ declare function get(ref: Ref, query?: string | Record<string, unknown>): Promis
  * `prev: null`.
  *
  * @param {Ref} ref
- * @param {string | Record<string, unknown> & { changes?: boolean }} [query]
+ * @param {string | Query & { changes?: boolean }} [query]
  * @param {{ signal?: AbortSignal }} [opts]
  * @returns {import('streamx').Readable}
  */
-declare function watch(ref: Ref, query?: string | (Record<string, unknown> & {
+declare function watch(ref: Ref, query?: string | (Query & {
     changes?: boolean;
 }), { signal }?: {
     signal?: AbortSignal;
@@ -41,18 +43,18 @@ declare function watch(ref: Ref, query?: string | (Record<string, unknown> & {
  * @param {object} [opts]
  * @returns {Promise<SingleResult>}
  */
-declare function put(ref: Ref, row: Row, opts?: object): Promise<SingleResult>;
+declare const put: (ref: Ref, row: Row, opts?: object) => Promise<SingleResult>;
 /**
  * Upsert a row on `ref` — merges with the existing row and preserves `createdAt`.
  *
  * @param {Ref} ref
  * @param {Row} row
  * @param {{ upsert?: boolean }} [opts]
- * @returns {Promise<SingleResult | null>}
+ * @returns {Promise<SingleResult>}
  */
-declare function set(ref: Ref, row: Row, opts?: {
+declare const set: (ref: Ref, row: Row, opts?: {
     upsert?: boolean;
-}): Promise<SingleResult | null>;
+}) => Promise<SingleResult>;
 /**
  * Delete a row by id (collection refs), or wipe the row (single refs).
  *
@@ -69,5 +71,5 @@ declare function del(ref: Ref, id?: string): Promise<void>;
  * @param {object} [opts]
  * @returns {Promise<void>}
  */
-declare function call(ref: Ref, data?: Row, opts?: object): Promise<void>;
+declare const call: (ref: Ref, data?: Row, opts?: object) => Promise<void>;
 export { get, watch, put, set, del, call };

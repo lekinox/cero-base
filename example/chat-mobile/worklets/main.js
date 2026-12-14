@@ -1,25 +1,30 @@
 /* global Bare */
 import fs from 'fs'
-import { isInitialized } from 'chat-backend'
+import { LOGS } from '@cero-base/cero'
 import { serve } from 'chat-backend/server'
 
-// The worker the app starts. The app cannot read the store itself: its first message names the
-// folder the store is in and is answered with what the store holds, before the RPC takes the stream.
-export default async function start({ ipc }, ready) {
-  ready()
-  const storage = String(await new Promise((resolve) => ipc.once('data', resolve)))
-  ipc.pause()
+export default async function start({ ipc, bootstrap }, ready) {
+  // Read only the path. The first RPC frame can already be queued behind it.
+  await new Promise((resolve) => {
+    ipc.once('readable', resolve)
+    ready()
+  })
+  const storage = String(ipc.read())
 
-  const log = (label, err) => {
-    const msg = `[${label}] ${err.stack || err.message || err}\n`
-    console.error(msg)
+  const onlog = (entry) => {
+    if (entry.level !== LOGS.ERROR && entry.level !== LOGS.CRITICAL) return
+    const line = JSON.stringify(entry)
+    console.error(line)
     try {
-      fs.appendFileSync(storage + '/error.log', new Date().toISOString() + ' ' + msg)
+      fs.appendFileSync(storage + '/error.log', line + '\n')
     } catch {}
   }
-  Bare.on('unhandledRejection', (err) => log('unhandledRejection', err))
-  Bare.on('uncaughtException', (err) => log('uncaughtException', err))
-
-  ipc.write(Buffer.from(JSON.stringify(await isInitialized(storage))))
-  await serve(ipc, { storage })
+  for (const event of ['unhandledRejection', 'uncaughtException']) {
+    Bare.on(event, () => {
+      onlog({ createdAt: Date.now(), level: LOGS.CRITICAL, event })
+      Bare.exit(1)
+    })
+  }
+  const server = await serve(ipc, { storage, bootstrap, isMobile: true, logs: 100, onlog })
+  return () => server.close()
 }

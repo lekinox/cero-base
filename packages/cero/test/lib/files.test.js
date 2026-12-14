@@ -22,6 +22,27 @@ async function bytes(url) {
   return res.status === 200 ? b4a.from(await res.arrayBuffer()) : null
 }
 
+test('files: a hook on a room type can refuse writes and use other rows in the same transaction', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap })
+  t.teardown(() => close(me), { order: 5 })
+  const off = cero.hook(me.team.files, {
+    before: ({ op, row }) => op !== 'put' || row.name !== 'blocked',
+    after: ({ op, row }, ctx) => op === 'put' && put(ctx.notes, { id: row.id, text: row.name })
+  })
+  const team = await open(me.team, { name: null })
+  const file = { data: b4a.from('content'), type: 'text/plain', name: 'blocked' }
+  await t.exception(put(team.files, file), /REFUSED/)
+  t.alike((await get(team.files)).data, [])
+  t.alike((await get(team.notes)).data, [])
+  const { data } = await put(team.files, { ...file, name: 'allowed' })
+  t.is((await get(team.notes, data.id)).data.text, 'allowed')
+  t.is(data.memberId, me.id)
+  off()
+  const saved = await put(team.files, file)
+  t.is((await get(team.notes, saved.data.id)).data, null)
+})
+
 test('files: put keeps the bytes and gives back the file, with a url served on this device; get and watch read it', async (t) => {
   const testnet = await makeTestnet(t)
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
@@ -111,6 +132,15 @@ test('files: a file someone named in a row is served to the others who read that
   t.is(his.cover.id, file.id, 'he reads the field as the file')
   await waitFor(async () => b4a.equals((await bytes(his.cover.url)) ?? b4a.alloc(0), data))
   t.pass('and his device serves it, though he never read the list of files')
+  const changed = await set(theirs.notes, Object.freeze({ ...his, text: 'edited' }))
+  t.is(changed.data.createdBy, alice.id)
+  t.is(changed.data.updatedBy, bob.id)
+  t.is(changed.data.cover.id, file.id)
+  t.is((await theirs.database.get('notes', his.id)).data.cover, file.id)
+  t.is((await get(theirs.files)).size, 1)
+  await set(theirs.notes, { id: his.id, cover: null })
+  t.is((await get(theirs.notes, his.id)).data.cover, null)
+  t.is(his.cover.id, file.id)
   await close(bob)
   await close(alice)
 })
@@ -197,4 +227,43 @@ test('files: a read looks a file row up only until its file is served; a table w
   t.is(store.resolving(theirs.messages)(item), item, 'nor does a watch of it')
   await close(bob)
   await close(alice)
+})
+
+test('file edits keep the upload, author and earlier snapshots across peers', async (t) => {
+  const { alice, bob, room, theirs } = await joined(t)
+  t.teardown(() => Promise.all([close(bob), close(alice)]))
+  const data = b4a.from('original')
+  const type = 'text/plain'
+  await t.exception(put(room.files, { data, type, typo: true }), /INVALID/)
+  t.is(room.files.store._stores.size, 0, 'invalid fields never start an upload')
+  const metadata = Object.freeze({ alt: 'before', size: 7 })
+  const { data: first } = await put(room.files, Object.freeze({ data, type, metadata }))
+  const { id, stamp, memberId, createdAt } = first
+  t.is(memberId, alice.id)
+  t.alike(first, (await get(room.files, id)).data)
+  const seen = []
+  const stream = watch(theirs.files, id)
+  stream.on('data', ({ data }) => seen.push(data))
+  await waitFor(() => seen.at(-1)?.metadata?.alt === 'before')
+  const input = Object.freeze({
+    ...first,
+    metadata: { alt: 'after' },
+    stamp: 123,
+    memberId: bob.id
+  })
+  const { data: next } = await set(room.files, input)
+  t.alike([next.id, next.stamp, next.memberId, next.createdAt], [id, stamp, memberId, createdAt])
+  t.alike(next.metadata, { alt: 'after' })
+  t.alike(first.metadata, metadata)
+  await waitFor(() => seen.at(-1)?.metadata?.alt === 'after')
+  t.alike(await bytes(seen.at(-1).url), data)
+  t.alike(seen.find(Boolean).metadata, metadata)
+  stream.destroy()
+  t.alike((await set(room.files, { id, name: 'renamed' })).data.metadata, next.metadata)
+  await t.exception(set(room.files, { id, data }), /INVALID/)
+  await t.exception(set(room.files, { metadata }), /REQUIRED/)
+  t.absent((await set(room.files, { id, metadata: null })).data.metadata)
+  await del(room.files, id)
+  t.alike(await set(room.files, { id, metadata }), { data: null })
+  t.is((await get(room.files)).size, 0)
 })

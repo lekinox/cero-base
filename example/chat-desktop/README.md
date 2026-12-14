@@ -1,28 +1,21 @@
 # chat-desktop
 
-Electron reference app for cero. A small chat client that runs `cero` in a Bare
-worker and talks to the React renderer over RPC with the same `cero.*` verbs.
-
-## Layout
-
-```text
-electron/        electron main + preload (CommonJS preload for sandboxed renderer)
-workers/main.js  Bare worker — owns the cero instance, exposes chat ops via HRPC
-src/             react renderer
-  hooks/use-chat.js   connects to the worker over the preload bridge via @cero-base/cero/client
-  lib/ipc.js          duplex stream over the Electron preload bridge
-```
+The Electron UI talks to a Bare worker through the [shared chat backend](../chat-backend/README.md).
+The worker owns storage and peer connections. Settings uses the
+[upload operator](../chat-backend/operators.js) to update the avatar in one request.
 
 ## Run
 
-```bash
-npm install                 # from the cero2 monorepo root
-npm run dev --workspace chat-desktop
+From the repository root, run the following commands.
+
+```sh
+npm install
+npm run dev:desktop -- --no-updates
 ```
 
-`dev` boots Vite at `localhost:5173` and launches Electron pointing at it.
-Hot module reload works for the renderer; the worker restarts when Electron
-restarts.
+The command builds the shared spec, starts Vite on `localhost:5173` and opens Electron.
+`--no-updates` keeps the worker on the local build. Renderer changes reload automatically.
+Restart Electron after changing worker code.
 
 ## Build a production bundle
 
@@ -31,12 +24,12 @@ npm run build --workspace chat-desktop   # bundles renderer to dist/
 npm start --workspace chat-desktop       # builds + launches Electron
 ```
 
-## How it works
+## Follow a request
 
-- `cero` instance lives in `workers/main.js`. It boots the chat backend
-  via `chat-backend/server`'s `serve()`, which wires cero's HRPC server
-  to `Bare.IPC`.
-- `electron/main.js` spawns the worker via Pear's `pear:startWorker` and
-  proxies messages between it and the renderer over Electron IPC.
-- The renderer connects via `@cero-base/cero/client`'s `connect()` over a duplex
-  stream that piggybacks on the Electron preload bridge.
+1. `electron/main.js` starts `workers/main.js` and relays messages through the preload bridge.
+2. The worker calls `serve` from `chat-backend/server` with `Bare.IPC` and its storage directory.
+3. `src/lib/ipc.js` wraps the bridge in a two-way stream.
+4. `src/hooks/use-chat.js` imports `cero` from `chat-backend/client`. It checks
+   `cero.peek(ipc)` and then calls `cero(ipc, options)` on the same stream.
+
+See [Connect an Electron UI](../../docs/apps.md#wire-it-into-electron) for a smaller example.

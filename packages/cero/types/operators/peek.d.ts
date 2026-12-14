@@ -7,6 +7,6 @@
  * @param {{ storageKey?: Uint8Array }} [opts]  The key `cero()` encrypts the local store with, if any.
  * @returns {Promise<'ready' | 'recovering' | 'linking' | null>}  `null` when it holds nothing.
  */
-export declare function peek(dir: string, spec: import('../lib/spec.js').Spec, opts?: {
+export declare const peek: (dir: string, spec: import('../lib/spec.js').Spec, opts?: {
     storageKey?: Uint8Array;
-}): Promise<'ready' | 'recovering' | 'linking' | null>;
+}) => Promise<'ready' | 'recovering' | 'linking' | null>;

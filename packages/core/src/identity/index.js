@@ -1,4 +1,5 @@
 import ReadyResource from 'ready-resource'
+import crypto from 'hypercore-crypto'
 import sodium from 'sodium-universal'
 import IdentityKey from 'keet-identity-key'
 import encoding from 'keet-identity-key/lib/encoding.js'
@@ -8,31 +9,22 @@ import c from 'compact-encoding'
 import hid from 'hypercore-id-encoding'
 
 import { CeroError } from '../lib/errors.js'
+import { copyKey, copyPair } from '../lib/secret.js'
+import { byKey } from '../lib/keys.js'
 
 const { ProofEncoding } = encoding
 const DERIVE_PATH = ['SLIP-0021', 'cero', 'v1', 'identity', 'encryption']
 const KEYS = ['id', 'publicKey', 'encryptionKey', 'topic', 'device', 'proof', 'seed']
 const boxPairs = new WeakMap()
-const curveKeys = new WeakMap()
 
-/**
- * An ed25519 public key as the curve25519 key a box is sealed to, once per buffer.
- *
- * @param {Uint8Array} publicKey
- * @returns {Uint8Array | null}  Null for a key nothing can be sealed to.
- */
-function curveKey(publicKey) {
-  const known = curveKeys.get(publicKey)
-  if (known !== undefined) return known
-  let curve = null
+const curveKey = byKey((publicKey) => {
   try {
     const converted = b4a.allocUnsafe(sodium.crypto_box_PUBLICKEYBYTES)
     sodium.crypto_sign_ed25519_pk_to_curve25519(converted, publicKey)
-    if (converted.some((byte) => byte !== 0)) curve = converted
+    if (converted.some((byte) => byte !== 0)) return converted
   } catch {}
-  curveKeys.set(publicKey, curve)
-  return curve
-}
+  return null
+})
 
 /**
  * Run `task` with the identity key a seed's phrase derives, cleared once `task` settles.
@@ -78,23 +70,26 @@ export class Identity extends ReadyResource {
   constructor({
     seed = null,
     words = 12,
-    device = Identity.randomKeyPair(),
+    device = null,
     publicKey = null,
     encryptionKey = null,
     proof = null,
     bare = false
   } = {}) {
     super()
+    device = device ? copyPair(device) : crypto.keyPair()
     if (proof) {
-      const verified = Identity.verify(proof, null, publicKey)
+      const verified = publicKey && Identity.verify(proof, null, publicKey)
       if (!verified || !b4a.equals(verified.device, device.publicKey)) {
         throw CeroError.INVALID('proof does not chain this device to the identity')
       }
-    } else if (seed != null) {
+    }
+    if (seed != null) {
       if (!b4a.isBuffer(seed) || (seed.byteLength !== 16 && seed.byteLength !== 32)) {
         throw CeroError.INVALID('seed must be 16 or 32 bytes')
       }
-    } else if (!bare) {
+      seed = copyKey(seed)
+    } else if (!proof && !bare) {
       if (words !== 12 && words !== 24) throw CeroError.INVALID('words must be 12 or 24')
       seed = Identity.randomBytes((words / 3) * 4)
     }
@@ -105,13 +100,13 @@ export class Identity extends ReadyResource {
      */
     this.id = null
     /** @type {Uint8Array | null} */
-    this.publicKey = publicKey
+    this.publicKey = copyKey(publicKey)
     /**
      * Symmetric key for encrypting per-identity payloads.
      *
      * @type {Uint8Array | null}
      */
-    this.encryptionKey = encryptionKey
+    this.encryptionKey = copyKey(encryptionKey)
     /**
      * Hash of the public key — used as the swarm topic.
      *
@@ -121,7 +116,7 @@ export class Identity extends ReadyResource {
     /** @type {KeyPair} */
     this.device = { ...device, id: hid.encode(device.publicKey) }
     /** @type {Uint8Array | null} */
-    this.proof = proof
+    this.proof = copyKey(proof)
     /**
      * The phrase's entropy: on the device that created or recovered the identity, never on a linked one.
      *
@@ -147,8 +142,7 @@ export class Identity extends ReadyResource {
       this.proof = await IdentityKey.bootstrap({ identity: device }, device.publicKey)
     }
     this.id = hid.encode(this.publicKey)
-    this.topic = b4a.allocUnsafe(32)
-    sodium.crypto_generichash(this.topic, this.publicKey)
+    this.topic = crypto.hash(this.publicKey)
     for (const name of KEYS) Object.defineProperty(this, name, { writable: false })
   }
 
@@ -193,7 +187,7 @@ export class Identity extends ReadyResource {
    * @returns {Uint8Array | null}
    */
   unseal(sealed) {
-    if (!b4a.isBuffer(sealed) || sealed.byteLength <= sodium.crypto_box_SEALBYTES) return null
+    if (!b4a.isBuffer(sealed)) return null
     let pair = boxPairs.get(this)
     if (!pair) {
       pair = {
@@ -204,9 +198,7 @@ export class Identity extends ReadyResource {
       sodium.crypto_sign_ed25519_sk_to_curve25519(pair.secretKey, this.device.secretKey)
       boxPairs.set(this, pair)
     }
-    const message = b4a.allocUnsafe(sealed.byteLength - sodium.crypto_box_SEALBYTES)
-    const opened = sodium.crypto_box_seal_open(message, sealed, pair.publicKey, pair.secretKey)
-    return opened ? message : null
+    return crypto.decrypt(sealed, pair)
   }
 
   /**
@@ -244,10 +236,7 @@ export class Identity extends ReadyResource {
    * @returns {Promise<{ publicKey: Uint8Array, secretKey: Uint8Array }>}
    */
   static keyPair(seed) {
-    return withMnemonic(seed, ({ identityKeyPair: { publicKey, secretKey } }) => ({
-      publicKey: b4a.from(publicKey),
-      secretKey: b4a.from(secretKey)
-    }))
+    return withMnemonic(seed, ({ identityKeyPair }) => copyPair(identityKeyPair))
   }
 
   /**
@@ -278,7 +267,7 @@ export class Identity extends ReadyResource {
     try {
       return bip39.mnemonicToEntropy(phrase)
     } catch {
-      throw CeroError.INVALID('phrase must be a BIP-39 mnemonic')
+      throw CeroError.INVALID('phrase must be a BIP-39 mnemonic', 'phrase')
     }
   }
 
@@ -302,9 +291,7 @@ export class Identity extends ReadyResource {
   static seal(publicKey, message) {
     const curve = curveKey(publicKey)
     if (!curve) throw new Error('invalid public key')
-    const sealed = b4a.allocUnsafe(message.byteLength + sodium.crypto_box_SEALBYTES)
-    sodium.crypto_box_seal(sealed, message, curve)
-    return sealed
+    return crypto.encrypt(message, curve)
   }
 
   /**
@@ -323,9 +310,7 @@ export class Identity extends ReadyResource {
    * @returns {KeyPair}
    */
   static randomKeyPair() {
-    const publicKey = b4a.allocUnsafe(sodium.crypto_sign_PUBLICKEYBYTES)
-    const secretKey = b4a.allocUnsafe(sodium.crypto_sign_SECRETKEYBYTES)
-    sodium.crypto_sign_keypair(publicKey, secretKey)
+    const { publicKey, secretKey } = crypto.keyPair()
     return { publicKey, secretKey, id: hid.encode(publicKey) }
   }
 
@@ -336,8 +321,6 @@ export class Identity extends ReadyResource {
    * @returns {Uint8Array}
    */
   static randomBytes(length = 32) {
-    const bytes = b4a.allocUnsafe(length)
-    sodium.randombytes_buf(bytes)
-    return bytes
+    return crypto.randomBytes(length)
   }
 }

@@ -57,12 +57,13 @@ export class Post extends ReadyResource {
     for (const peer of session.peers) if (peer.active) session.announce(peer, entries)
     this._discovery = network.join(discoveryKey)
     if (this.mirrors.length) {
-      network.peering().addCoreBackground(core, {
-        keys: this.mirrors,
-        pick: this.mirrors.length,
-        referrer: address
-      })
+      network.peering().addCoreBackground(core, this.mirrors, { referrer: address })
     }
+  }
+
+  async wait() {
+    await this.ready()
+    await this.delivered
   }
 
   /** The key of the core it travels in, once opened. */

@@ -5,9 +5,9 @@ import { makeMockBluetooth } from 'ble-swarm/mock.js'
 import { Duplex } from 'streamx'
 import { Identity } from '@cero-base/core'
 import { EventEmitter } from 'events'
-import { cero } from '../../src/index.js'
+import { STATUS, cero } from '../../src/index.js'
 import { Nearby } from '../../src/lib/nearby.js'
-import { get, set, open, close, invite, nearby, watch } from '../../src/operators/index.js'
+import { get, set, open, close, invite, discover, watch } from '../../src/operators/index.js'
 import { makeTestnet, spec, waitFor } from '../utils.js'
 
 // alice and bob with their radios on, in range of each other
@@ -16,7 +16,7 @@ async function inRange(t, { testnet, ...bob } = {}) {
   const launch = async (more) => {
     const { bootstrap } = testnet ?? (await makeTestnet(t))
     const me = await cero(await t.tmp(), spec, { bootstrap, bluetooth: { backend }, ...more })
-    await nearby(me, true)
+    await discover(me, true)
     return me
   }
   return [await launch(), await launch(bob)]
@@ -31,13 +31,26 @@ test('a device in range shows whose it is: the person, the device, the name on t
   const device = hid.encode(bob.device.keyPair.publicKey)
   t.alike(peer, { id: bob.id, device, name: 'Bob', isMobile: true }, 'with no network between them')
 
+  t.alike(await get(alice.nearby, bob.id), { data: peer })
+  t.alike(await get(alice.nearby, { isMobile: true, limit: 1 }), {
+    data: [peer],
+    size: 1,
+    limit: 1,
+    offset: 0,
+    total: 1
+  })
+  for await (const page of watch(alice.nearby, { isMobile: false })) {
+    t.alike(page, { data: [], size: 0, limit: null, offset: 0, total: 0 })
+    break
+  }
+
   const rows = []
   const stream = watch(alice.nearby)
   stream.on('data', ({ data }) => rows.push(data.map((row) => row.name).join()))
   await set(bob.profile, { name: 'Robert' })
   await waitFor(() => rows.at(-1) === 'Robert')
   t.pass('a rename reaches the devices in range, and a watch says so')
-  await nearby(bob, false)
+  await discover(bob, false)
   await waitFor(() => rows.at(-1) === '')
   t.pass('out of range, it is listed no more')
   stream.destroy()
@@ -67,7 +80,7 @@ test('someone with no name on their profile shows the name they have in a shared
   const [alice, bob] = await inRange(t, { testnet })
   const room = await open(alice.team, { name: 'Builders' })
   const theirs = await open(bob.team, { invite: await invite(room) })
-  await waitFor(async () => (await get(room.members, bob.id)).data)
+  await waitFor(async () => (await get(room.members, bob.id)).data?.status === STATUS.IN)
   t.is(
     (await waitFor(async () => (await seen(alice))[0])).name,
     null,
@@ -91,11 +104,11 @@ test('your status says the radio, and a watch of it hears the radio change', asy
   const stream = watch(me.status)
   stream.on('data', ({ data }) => states.push(data.nearby))
   await waitFor(() => states.length === 1)
-  await nearby(me, true)
-  await waitFor(() => states.at(-1) === 'on')
-  await nearby(me, false)
-  await waitFor(() => states.at(-1) === 'off')
-  t.is(states[0], 'off', 'off until it is turned on, then on, then off')
+  await discover(me, true)
+  await waitFor(() => states.at(-1) === STATUS.ON)
+  await discover(me, false)
+  await waitFor(() => states.at(-1) === STATUS.OFF)
+  t.is(states[0], STATUS.OFF, 'off until it is turned on, then on, then off')
   stream.destroy()
   await close(me)
 })

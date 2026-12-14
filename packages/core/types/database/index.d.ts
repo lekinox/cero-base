@@ -1,5 +1,5 @@
 import ReadyResource from 'ready-resource';
-import { EpochAutobee, Keyring } from './encryption.js';
+import { Keyring } from './encryption.js';
 import { Identity } from '../identity/index.js';
 import { Rotation } from './rotation.js';
 export type DatabaseOpts = {
@@ -53,6 +53,7 @@ export type DatabaseOpts = {
      */
     epochs?: Array<{
         epoch: number;
+        stamp: number;
         entropy: Uint8Array;
     }> | null;
     /**
@@ -176,7 +177,7 @@ export type HookContext = {
     }>;
     set: (ref: string | {
         name: string;
-    }, row: Record<string, unknown>) => Promise<void>;
+    }, row: Record<string, unknown>) => Promise<SingleResult>;
     del: (ref: string | {
         name: string;
     }, id?: string) => Promise<void>;
@@ -190,7 +191,7 @@ export type HookFn = (ctx: HookContext) => unknown;
  * @property {{ database: object, dispatch: { Router: new () => object, encode: (name: string, value: unknown) => Uint8Array, decode: (buf: Uint8Array) => { name: string, value: unknown } }, meta?: { ns?: string, version?: number, rules?: number, start?: number, target?: number, refs?: Record<string, { kind?: string, verb?: string }> } }} spec  Generated hyperdb + hyperdispatch spec.
  * @property {string} [namespace]                                     Corestore namespace; defaults to `cero`.
  * @property {Uint8Array} encryptionKey                               Encrypts it; a join hands it out, so never the identity's on a database you pair.
- * @property {Array<{ epoch: number, entropy: Uint8Array }> | null} [epochs]  Rotation epochs to prime the keyring with (delivered at join).
+ * @property {Array<{ epoch: number, stamp: number, entropy: Uint8Array }> | null} [epochs]  Rotation epochs to prime the keyring with (delivered at join).
  * @property {Uint8Array | null} [key]                                Existing autobee key to reopen.
  * @property {boolean} [pinned]                                       Always announce and look up, outside the network's presence budget. The root.
  * @property {boolean} [root]                                         The identity's own database: a device key past a removed one stands while a device of the identity is seated on it.
@@ -222,7 +223,7 @@ export type HookFn = (ctx: HookContext) => unknown;
  * @property {boolean} [ranked]                        On removing a member or changing her rank: whether the writer's rank alone allows it. A rule answers `'grant'` to allow what rank refuses, `false` to refuse.
  * @property {(ref: string | { name: string }, query?: string | Record<string, unknown>) => Promise<{ data: unknown }>} get
  * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<{ data: Record<string, unknown> }>} put
- * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<void>} set
+ * @property {(ref: string | { name: string }, row: Record<string, unknown>) => Promise<SingleResult>} set
  * @property {(ref: string | { name: string }, id?: string) => Promise<void>} del
  * @typedef {(ctx: HookContext) => unknown} HookFn
  */
@@ -282,24 +283,9 @@ export declare class Database extends ReadyResource {
     _behind;
     /** @private @type {number | null} */
     _dbVersion;
-    /** @private @type {number | null} */
-    _appliedVer;
-    /** @private */
-    _skipped;
-    /** @private */
-    _applied;
-    /** @private */
-    _landed;
-    /** @private @type {{ key: Uint8Array, length: number } | null} */
-    _vouched;
-    /** @private */
-    _hooked;
-    /** @private */
-    _rebuilding;
     /** @private */
     _writes;
     namespace: string;
-    _writable: boolean;
     encryptionKey: Uint8Array<ArrayBufferLike>;
     keyring: Keyring;
     /** @private */
@@ -313,66 +299,20 @@ export declare class Database extends ReadyResource {
     _refMap;
     /** @private @type {Map<string, { op: string, name: string, touch: string, push?: string }>} */
     _opInfo;
-    /** @private @type {Map<string | symbol, { rows: ReturnType<typeof liveList>, watchers: number }>} */
+    /** @private @type {Map<string | symbol, { rows: ReturnType<typeof import('./rows.js').liveList>, watchers: number }>} */
     _lists;
     keyPair: import("../index.js").KeyPair;
     /** @private */
     _onerror;
     /** @private */
     _room;
-    bee: EpochAutobee;
-    dispatcher: {
-        encode: (route: string, value: unknown, stamp: number) => Uint8Array;
-        cut: (route: string, value: Record<string, unknown>, stamp: number) => Record<string, unknown>;
-        dispatch: (value: Buffer, ctx: object) => Promise<void>;
-        role: (view: object, writer: Uint8Array) => Promise<string | null>;
-        stands: (view: object, chain: Uint8Array[], telling?: {
-            removed?: Uint8Array;
-            standing?: Uint8Array;
-        }) => Promise<boolean>;
-        version: (view: object) => Promise<number>;
-        built: (view: object) => Promise<Array<number | null> | null>;
-        apply: (nodes: Array<{
-            value: Buffer;
-            key: Buffer;
-            version: number;
-        }>, view: object, host: object) => Promise<{
-            landed: Array<{
-                value: Buffer;
-                key: Buffer;
-                version: number;
-            }>;
-            changed: boolean;
-        }>;
-    };
+    dispatcher: import("./dispatch.js").Dispatcher;
     /** @private @type {string | null} */
     _writerId;
     /** @private */
-    _discovery;
-    /** @private @type {Uint8Array[]} */
-    _known;
-    /** @private */
-    _saved;
-    /** @private */
-    _meeting;
-    /** @private */
-    _pushing;
-    /** @private */
-    _pushAgain;
-    /** @private */
-    _pushed;
-    /** @private */
-    _pushRef;
-    /** @private */
-    _onResume;
-    /** @private */
     _txChain;
     /** @private */
-    _held;
-    /** @private */
-    _before;
-    /** @private */
-    _after;
+    _hooks;
     /** @private */
     _hooking;
     /** @private */
@@ -381,6 +321,8 @@ export declare class Database extends ReadyResource {
     _seq;
     /** @type {Array<[string, unknown]> | null} */
     txQueue: Array<[string, unknown]> | null;
+    /** @private @type {Replica} */
+    private _replica;
     /** @param {Partial<DatabaseOpts>} [opts] */
     constructor(opts?: Partial<DatabaseOpts>);
     /** @returns {Uint8Array | null} discovery key of the underlying bee */
@@ -404,9 +346,8 @@ export declare class Database extends ReadyResource {
     /** @private */
     private _open;
     /** @private */
-    private _wire;
-    /** @private */
     private _close;
+    get bee(): import("./encryption.js").EpochAutobee;
     /**
      * `true` ranks this database as just touched, `false` ranks it last: it keeps its slot on the
      * swarm only while one is spare, until the next update lands in it.
@@ -501,10 +442,6 @@ export declare class Database extends ReadyResource {
     private _write;
     /** @private */
     private _commit;
-    /** @private */
-    private _push;
-    /** @private */
-    private _send;
     /**
      * Read a row. With no `query`: list all (collection) or fetch the one
      * record (single). With a string id: fetch that specific row.
@@ -546,13 +483,11 @@ export declare class Database extends ReadyResource {
      * @param {{ applied?: boolean, except?: Uint8Array[], timeout?: number }} [opts]
      * @returns {Promise<boolean>}
      */
-    waitHeld({ applied, except, timeout }?: {
+    waitHeld(opts?: {
         applied?: boolean;
         except?: Uint8Array[];
         timeout?: number;
     }): Promise<boolean>;
-    /** @private */
-    private _heard;
     /** @private */
     private _read;
     /**
@@ -633,8 +568,6 @@ export declare class Database extends ReadyResource {
     whenWritable({ timeout }?: {
         timeout?: number;
     }): Promise<void>;
-    /** @private */
-    private _onwritable;
     /**
      * Learn epochs handed over after the open, as a root carries them for a handle. One is kept
      * once its announcement applied here and the secret meets the commitment it carries; one whose
@@ -696,47 +629,13 @@ export declare class Database extends ReadyResource {
      */
     col(ref: Ref): string;
     /** @private */
-    private _onWriter;
-    /** @private */
-    private _boot;
-    /** @private */
-    private _isTrusted;
-    /** @private */
-    private _mostRecentTrusted;
-    /** @private */
-    private _vouch;
-    /** @private */
-    private _apply;
-    /** @private */
-    private _update;
-    /** @private */
-    private _joinSwarm;
-    /** @private */
-    private _meet;
-    /** @private */
-    private _keep;
-    /** @private */
-    private _holdRoom;
-    /** @private */
-    private _hold;
-    /** @private */
-    private _hooks;
+    private _hook;
     /** @param {string} name @param {() => void} listener @returns {() => void} */
     onUpdate(name: string, listener: () => void): () => void;
     /** @private */
     private _notify;
     /** @private */
     private _merge;
-    /** @private */
-    private _foreign;
-    /** @private */
-    private _onmove;
-    /** @private */
-    private _rebuild;
-    /** @private */
-    private _wipe;
-    /** @private */
-    private _skip;
     /** @private */
     private _track;
     /** @private */
@@ -749,8 +648,6 @@ export declare class Database extends ReadyResource {
     private _stamp;
     /** @private */
     private _dryRun;
-    /** @private */
-    private _plan;
     /** @private */
     private _member;
     /** @private */

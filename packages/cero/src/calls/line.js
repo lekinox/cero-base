@@ -3,15 +3,13 @@ import b4a from 'b4a'
 import { CeroError } from '@cero-base/core/errors'
 import { inTurn } from '@cero-base/core/utils'
 import { Call } from '@cero-base/core/call'
-import { Media, bindings, LOUDEST, DURATIONS as sampling } from './media.js'
+import { LOUDEST, DURATIONS as sampling } from './media.js'
 import { Lanes } from './lanes.js'
+import { page } from '../lib/rows.js'
 import { call, get } from '../operators/crud.js'
-import { close } from '../operators/close.js'
-import { CALL_DURATIONS } from '../lib/constants.js'
+import { close } from '../operators/context.js'
+import { STATUS, CALL_DURATIONS } from '../lib/constants.js'
 
-const SINGLE = { kind: 'single' }
-const MANY = { kind: 'collection' }
-const ghost = (row, now) => now - row.at >= CALL_DURATIONS.ghost
 const hex = (key) => b4a.toString(hid.decode(key), 'hex')
 const lanes = ({ id, audio, video, screen }) => ({ id, audio, video, screen })
 let dials = 0
@@ -19,8 +17,7 @@ let dials = 0
 class Line extends Lanes {
   constructor(calls, shared, device, stream, keyPair) {
     super(`${shared.id}/${device}/${++dials}`)
-    const bridge = { _lanes: SINGLE, _ports: MANY }
-    this.refs = { peers: MANY, audio: SINGLE, video: SINGLE, screen: SINGLE, ...bridge }
+    this.refs = { ...this.refs, _lanes: {}, _ports: {} }
     this._calls = calls
     this._shared = shared
     this._device = device
@@ -32,12 +29,7 @@ class Line extends Lanes {
     this._soon = null
     this._late = false
     this._mine = null
-    this._beat = null
     this._beating = false
-    this._ghost = null
-    this._sleeping = null
-    this._closing = null
-    this._updating = null
     this._start(stream, keyPair)
   }
 
@@ -51,7 +43,11 @@ class Line extends Lanes {
     this._call.on('signal', (key, data) => this._heard(key, data))
     this._call.on('level', (key, level) => this._voice(key, level))
     this._call.ready().catch((err) => this._report(err))
-    this._media = this._wired(bindings(me.device.options.webrtc), stream)
+    this._wire(me.device.options.webrtc, stream, {
+      send: (id, port, data) => this.send(id, port, data),
+      onerror: (err) => this._report(err),
+      onlevel: (level) => this.say(level)
+    })
     const turned = () => {
       const step = () => (me.suspended ? this._call.suspend() : this._call.resume())
       this._sleeping = inTurn(this._sleeping, step).catch((err) => this._report(err))
@@ -60,30 +56,24 @@ class Line extends Lanes {
     me.on('suspend', turned).on('resume', turned)
     const unturned = () => me.off('suspend', turned).off('resume', turned)
     this._offs = [shared.database.onUpdate('participants', () => this._update()), unturned]
+    this._offs.push(shared.database.onUpdate('calls', () => this._changed()))
     this._schedule()
     this._update()
   }
 
-  _wired(webrtc, stream) {
-    if (!webrtc) return null
-    const media = new Media(webrtc, {
-      send: (id, port, data) => this.send(id, port, data),
-      onchange: () => this._changed(),
-      onerror: (err) => this._report(err),
-      onlevel: (level) => this.say(level)
-    })
-    media.share(stream)
-    return media
-  }
-
-  async get(name) {
+  async get(name, query) {
     if (name === '_ports') return { data: this._feed() }
-    const { mine, others } = await this._rows()
+    if (name === 'peers') {
+      const { others } = await this._rows()
+      return page(
+        others.map((row) => this._entry(row)),
+        query
+      )
+    }
+    const mine = await this._self()
+    if (name === 'call') return mine ? get(this._shared.calls, mine.callId) : { data: null }
     if (name === '_lanes') return { data: mine && lanes(mine) }
-    if (name !== 'peers') return { data: mine?.[name] ?? null }
-    const now = this._calls.now()
-    const data = others.filter((row) => !ghost(row, now)).map((row) => this._entry(row))
-    return { data, total: data.length, size: data.length }
+    return { data: mine?.[name] ?? null }
   }
 
   close() {
@@ -91,11 +81,11 @@ class Line extends Lanes {
   }
 
   async ring(to) {
-    await call(this._shared.callJoin, { call: (await this._seat()).call, to, key: this._key })
+    await call(this._shared.callJoin, { call: (await this._seat()).callId, to, key: this._key })
   }
 
   async finish() {
-    await call(this._shared.callEnd, { call: (await this._seat()).call })
+    await call(this._shared.callEnd, { call: (await this._seat()).callId })
   }
 
   waitHeld() {
@@ -120,8 +110,13 @@ class Line extends Lanes {
     return (this._closing ??= this._shut(false))
   }
 
+  async _self() {
+    if (this.closed) return null
+    return (await get(this._shared.participants, this._device)).data
+  }
+
   async _seat() {
-    const { mine } = await this._rows()
+    const mine = await this._self()
     if (!mine) throw CeroError.CLOSED('Line')
     return mine
   }
@@ -164,18 +159,17 @@ class Line extends Lanes {
 
   async _rows() {
     if (this.closed) return { mine: null, others: [] }
-    const { data: rows } = await get(this._shared.participants)
-    const mine = rows.find((row) => row.id === this._device) ?? null
-    const on = (row) => row.id !== this._device && row.call === mine.call
-    return { mine, others: mine ? rows.filter(on) : [] }
+    const { mine, live } = await this._calls.seats(this._shared, this._device)
+    return { mine, others: mine ? live.filter((row) => row.callId === mine.callId) : [] }
   }
 
-  _entry({ id, member, audio, video, screen, key }) {
+  _entry({ id, memberId, audio, video, screen, key }) {
     const connected = !!key && this._call.peers.has(hex(key))
-    const media = this._media?.entry(id, screen) ?? { stream: null, screen: null, connected }
-    const reconnecting = !connected && this._met.has(id)
-    const level = audio && media.connected ? (this._levels.get(id) ?? 0) : 0
-    return { id, member, audio, video, sharing: screen, reconnecting, level, ...media }
+    const waiting = this._met.has(id) ? STATUS.RECONNECTING : STATUS.CONNECTING
+    const status = connected ? STATUS.CONNECTED : waiting
+    const media = this._media?.entry(id, screen, status) ?? { stream: null, screen: null, status }
+    const level = audio && media.status === STATUS.CONNECTED ? (this._levels.get(id) ?? 0) : 0
+    return { id, memberId, audio, video, sharing: screen, level, ...media }
   }
 
   _feed() {
@@ -214,29 +208,36 @@ class Line extends Lanes {
       if (this.closed) return
       if (!mine) return this._drop()
       const now = this._calls.now()
-      this._hold(others.filter((row) => !ghost(row, now) && row.key))
+      this._hold(others)
       this._mine = lanes(mine)
       this._tell()
-      if (now - mine.at >= CALL_DURATIONS.beat) this._pulse()
+      if (now - mine.seenAt >= CALL_DURATIONS.beat) this._pulse()
       clearTimeout(this._ghost)
-      const due = others.filter((row) => !ghost(row, now)).map((row) => row.at - now)
-      const next = Math.min(...due) + CALL_DURATIONS.ghost
-      if (due.length) this._ghost = setTimeout(() => this._update(), next)
+      if (others.length) {
+        const first = Math.min(...others.map((row) => row.seenAt))
+        const delay = first + CALL_DURATIONS.ghost - now
+        this._ghost = setTimeout(() => this._update(), delay)
+      }
     }
     this._updating = inTurn(this._updating, run).catch((err) => this._report(err))
   }
 
   _hold(seats) {
-    const claims = new Map([[hex(this._key), 1]])
-    for (const row of seats) claims.set(hex(row.key), (claims.get(hex(row.key)) ?? 0) + 1)
-    const live = seats.filter((row) => claims.get(hex(row.key)) === 1)
-    this._keys = new Map(live.map((row) => [hex(row.key), row.id]))
+    // A key claimed by two devices, including our own, identifies neither.
+    const claims = new Map([[hex(this._key), null]])
+    for (const row of seats) {
+      if (!row.key) continue
+      const key = hex(row.key)
+      claims.set(key, claims.has(key) ? null : row)
+    }
+    const live = [...claims].filter(([, row]) => row)
+    this._keys = new Map(live.map(([key, row]) => [key, row.id]))
     const on = new Set(this._keys.values())
     for (const id of [...this._met, ...this._signals.keys()].filter((id) => !on.has(id))) {
       this._met.delete(id)
       this._signals.delete(id)
     }
-    this._call.set(live.map((row) => row.key))
+    this._call.set(live.map(([, row]) => row.key))
   }
 
   _schedule() {
@@ -258,4 +259,4 @@ class Line extends Lanes {
   }
 }
 
-export { Line, ghost }
+export { Line }

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { View, Text } from 'react-native'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero } from '../hooks/use-cero'
 import { RoomContext } from '../context'
 import { Header } from './ui'

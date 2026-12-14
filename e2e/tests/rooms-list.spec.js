@@ -84,7 +84,8 @@ test('a code that is not an invite shows an error and adds no room', async ({ la
   await page.getByPlaceholder('Invite code').fill('not-an-invite-at-all')
   await page.getByRole('button', { name: 'Join' }).click()
 
-  await expect(page.getByText(/not an invite/i)).toBeVisible()
+  await expect(page.getByText('Check your invitation and try again.')).toBeVisible()
+  await expect(page.getByText(/not-an-invite-at-all/)).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Join' })).toBeEnabled()
   await expect(page.getByText('Rooms', { exact: true })).toHaveCount(0)
 })

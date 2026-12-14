@@ -1,5 +1,6 @@
+import { errorMessage } from 'chat-backend/errors'
 import { useState } from 'react'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { Button, Input, Section, Card, Page } from './ui'
@@ -22,7 +23,7 @@ export function Rooms({ onOpen, onSettings }) {
   const [error, setError] = useState(null)
   const toast = useToast()
   const seated = useSeated()
-  const fail = (err) => toast.show(err.message)
+  const fail = (err) => toast.show(errorMessage(err))
 
   // the seat a crash left on a call: the person leaves it, never the app
   const leave = async ({ id }) => {
@@ -56,9 +57,7 @@ export function Rooms({ onOpen, onSettings }) {
       setError(
         err.code === 'TIMEOUT'
           ? 'No member has answered yet. The room will appear here once someone lets you in.'
-          : err.reason
-            ? `Denied: ${err.reason}`
-            : err.message || 'Failed to join room'
+          : errorMessage(err, 'Failed to join room')
       )
     } finally {
       setBusy(false)

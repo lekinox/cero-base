@@ -1,3 +1,4 @@
+import { STATUS } from '../../src/lib/constants.js'
 import test from 'brittle'
 import b4a from 'b4a'
 import Autobee from 'autobee'
@@ -53,6 +54,16 @@ function fakeCtx() {
 }
 
 // ─── seam canaries — fail loudly if an autobee upgrade moves our hooks ──────
+
+test('learn: a pending epoch owns its entropy before and after the storage read', async (t) => {
+  const { a } = await makeRoom(t)
+  const epoch = { stamp: 333, epoch: 1, entropy: b4a.alloc(32, 7) }
+  const pending = a.db.learn([epoch], 'sender')
+  epoch.entropy.fill(8)
+  await pending
+  epoch.entropy.fill(9)
+  t.alike(a.db.rotation._kept.get('sender').get(333), [b4a.alloc(32, 7)])
+})
 
 test('canary: the autobee seams EpochAutobee relies on still exist', (t) => {
   t.is(typeof Autobee.prototype._bumpPendingWriters, 'function', 'drain seam (overridden)')
@@ -1418,7 +1429,7 @@ test('rotate: a promise never kept whose invite ran out is not sealed', async (t
   const testnet = await makeTestnet(t)
   const { host, join } = await promised(t, testnet)
   await join({ ttl: 1500 })
-  const [{ id, expires }] = (await host.db.get('requests')).data
+  const [{ id, expiresAt: expires }] = (await host.db.get('requests')).data
   await host.db.rotate()
   t.ok((await named(host.db)).includes(id), 'named while its invite lasts')
   await waitFor(() => Date.now() > expires)
@@ -1442,7 +1453,7 @@ test('rotate: a device linked through a device that is then removed is not seale
   const bare = new Identity({ device: phone, bare: true })
   await bare.ready()
   join({ confirm: true }, bare).catch(() => {})
-  const waiting = async () => (await host.db.get('requests', { admitted: false })).data[0]
+  const waiting = async () => (await host.db.get('requests', { status: STATUS.ASKING })).data[0]
   const { id } = await waitFor(waiting)
   // the host answers no more: the promise stays as apply leaves it
   await pairing.close()
@@ -1500,7 +1511,14 @@ test('rotate: epochs announced in a batch apply refuses are learned by no one', 
       { epoch: 0, stamp, wrapped, createdAt: 1, commit: crypto.hash(entropy) }
     ]
   })
-  const invite = { id: 'ff', role: 'owner', reuse: false, confirm: false, expires: 0, createdAt: 1 }
+  const invite = {
+    id: 'ff',
+    role: 'owner',
+    reuse: false,
+    confirm: false,
+    expiresAt: 0,
+    createdAt: 1
+  }
   await batch(x.db, [...rotations, ['@cero/add-invite', invite]])
 
   const refused = (p) => p.errors.some((e) => e.code === 'REFUSED')
@@ -1691,7 +1709,7 @@ test('rotate: a removal carries its rotation to a device promised a seat, which 
   await admit(host.db, removed.db)
   // let in by an accept: a removal withdraws the promise an invite made on its own
   const joining = join({ confirm: true, reuse: true })
-  const waits = (row) => !row.admitted
+  const waits = (row) => row.status === STATUS.ASKING
   const { id } = await waitFor(async () => (await host.db.get('requests')).data.find(waits))
   await pairing.accept(id)
   const keys = await joining
@@ -2127,7 +2145,7 @@ test('rotate: a remover demoted while away removes and rotates: the removal is r
   t.alike(await epochRows(kept.db), rows, 'the same rows on every device')
   await waitFor(async () => (await epochRows(back)).every((r) => r.aside))
   t.alike(await epochRows(back), rows)
-  await a.db._rebuild()
+  await a.db._replica._rebuild()
   await waitFor(async () => (await epochRows(a.db)).length === 1)
   t.alike(await epochRows(a.db), rows, 'and once the view is applied again')
 })
@@ -2258,7 +2276,7 @@ test('rotate: a counted rotation takes its stamp from one set aside: that row go
   t.pass('and read')
 
   const rows = await epochRows(a.db)
-  await a.db._rebuild()
+  await a.db._replica._rebuild()
   await waitFor(async () => only(await epochRows(a.db)))
   t.alike(await epochRows(a.db), rows, 'the same row once the view is applied again')
   t.alike(a.db.keyring.entropy(stamp), counted)

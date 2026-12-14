@@ -1,6 +1,7 @@
-export { inTurn } from './wait.js';
-export { filter, searchHit } from './query.js';
-export { WRITE, INVITE, ASSIGN, REMOVE } from './constants.js';
+export { inTurn, keyedTurn } from './wait.js';
+export { keysOf, hasKey, sameBytes } from './keys.js';
+export { filter, searchHit, equalFields } from './query.js';
+export { STATUS, WRITE, INVITE, ASSIGN, REMOVE } from './constants.js';
 /** @type {(dbKey: Uint8Array, writer: Uint8Array, appender: Uint8Array) => Uint8Array} */
 export declare function admission(dbKey: Uint8Array<ArrayBufferLike>, writer: Uint8Array<ArrayBufferLike>, appender: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBufferLike>;
 /** @type {(dbKey: Uint8Array, invite: Uint8Array, writer: Uint8Array, reply: Uint8Array) => Uint8Array} */

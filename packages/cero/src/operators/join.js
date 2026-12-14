@@ -4,7 +4,7 @@ import Hypercore from 'hypercore'
 import { Identity, Invite, Pairing, CeroError } from '@cero-base/core'
 import { epochEntries } from '@cero-base/core/database/encryption'
 import { Device } from '../lib/device.js'
-import { ME, JOIN_ENDS } from '../lib/constants.js'
+import { STATUS, ME, JOIN_ENDS } from '../lib/constants.js'
 import { Tasks } from '../lib/tasks.js'
 import { get, put, set, del } from './crud.js'
 import { keepAsk, settle } from './asks.js'
@@ -12,10 +12,10 @@ import { keepAsk, settle } from './asks.js'
 const flights = new WeakMap()
 
 const ENDED = {
-  denied: ({ reason }) => CeroError.DENIED(reason),
-  expired: () => CeroError.EXPIRED(),
-  cancelled: () => CeroError.CANCELLED(),
-  removed: () => CeroError.DENIED('removed')
+  [STATUS.DENIED]: ({ reason }) => CeroError.DENIED(reason),
+  [STATUS.EXPIRED]: () => CeroError.EXPIRED(),
+  [STATUS.CANCELLED]: () => CeroError.CANCELLED(),
+  [STATUS.REMOVED]: () => CeroError.DENIED('removed')
 }
 
 export const join = Tasks.define(function join(ctx, invite, type, ...rest) {
@@ -29,8 +29,8 @@ export const join = Tasks.define(function join(ctx, invite, type, ...rest) {
 })
 
 export async function resume(me) {
-  for (const state of ['asking', 'joining']) {
-    for (const { id, type, invite, encryptionKey } of (await get(me.handles, { state })).data) {
+  for (const status of [STATUS.ASKING, STATUS.JOINING]) {
+    for (const { id, type, invite, encryptionKey } of (await get(me.handles, { status })).data) {
       const mine = encryptionKey || (await get(me.local.joins, id)).data
       if (mine && !flights.get(me)?.has(id)) await join.start(me, invite, type)
     }
@@ -43,7 +43,7 @@ async function entering(ctx, asked, signal) {
   if (await settled(ctx, asked)) return asked.id
   let { data: row } = await get(ctx.local.joins, asked.id)
   if (row && row.invite !== asked.invite) row = null
-  const keyed = !row && (await get(ctx.handles, asked.id)).data?.state === 'joining'
+  const keyed = !row && (await get(ctx.handles, asked.id)).data?.status === STATUS.JOINING
   if (!row && !keyed) row = await prepare(ctx, asked)
   if (row && !row.key) {
     await listAsk(ctx, row)
@@ -65,10 +65,10 @@ async function linking(ctx, asked, signal) {
 
 async function settled(ctx, { id, invite }) {
   const { data: listed } = await get(ctx.handles, id)
-  const state = listed?.invite === invite ? listed.state : null
-  if (state !== 'in' && !ENDED[state]) return false
+  const status = listed?.invite === invite ? listed.status : null
+  if (status !== STATUS.IN && !ENDED[status]) return false
   await del(ctx.local.joins, id)
-  if (ENDED[state]) throw ENDED[state](listed)
+  if (ENDED[status]) throw ENDED[status](listed)
   return true
 }
 
@@ -96,8 +96,8 @@ async function listAsk(ctx, row) {
   const writer = hid.encode(row.publicKey)
   const { data: listed } = await get(ctx.handles, id)
   const { key } = Invite.parse(invite)
-  const stands = listed?.state === 'asking' && listed.writer === writer
-  if (!stands) await put(ctx.handles, { id, type, invite, key, state: 'asking', writer })
+  const stands = listed?.status === STATUS.ASKING && listed.writer === writer
+  if (!stands) await put(ctx.handles, { id, type, invite, key, status: STATUS.ASKING, writer })
   await keepAsk(ctx, row)
 }
 
@@ -120,26 +120,26 @@ async function ask(ctx, row, signal) {
   const identity = mine ? new Identity({ device, bare: true }) : ctx.identity
   await identity.ready()
   const spec = mine ? ctx.device.spec : ctx.device.spec.handles[row.type]
-  const timeout = mine ? (options.replyTimeout ?? options.pairingTimeout) : 0
+  const timeout = mine ? (options.replyTimeout ?? options.pairing.timeout) : 0
   try {
     await Pairing.join(mailbox, row.invite, { identity, spec, writer, keep, signal, timeout })
   } catch (err) {
-    const state = signal?.aborted ? 'cancelled' : JOIN_ENDS[err.code]
-    if (!state) throw ctx.closing ? CeroError.CLOSED('join') : err
+    const status = signal?.aborted ? STATUS.CANCELLED : JOIN_ENDS[err.code]
+    if (status == null) throw ctx.closing ? CeroError.CLOSED('join') : err
     if (mine) await del(ctx.local.joins, row.id)
-    else await over(ctx, row, state, err.reason)
+    else await over(ctx, row, status, err.reason)
     throw err
   }
   return kept
 }
 
-async function over(ctx, row, state, reason = null) {
+async function over(ctx, row, status, reason = null) {
   const { data: listed } = await get(ctx.handles, row.id)
   const writer = row.publicKey && hid.encode(row.publicKey)
-  const asked = listed?.state === 'asking' && listed.writer === writer
-  const turned = listed?.state === 'joining' && state === 'denied'
-  const ends = state && listed?.invite === row.invite && (asked || turned)
-  const end = { id: row.id, state, reason, encryptionKey: null, epochs: null }
+  const asked = listed?.status === STATUS.ASKING && listed.writer === writer
+  const turned = listed?.status === STATUS.JOINING && status === STATUS.DENIED
+  const ends = status != null && listed?.invite === row.invite && (asked || turned)
+  const end = { id: row.id, status, reason, encryptionKey: null, epochs: null }
   try {
     if (ends) await set(ctx.handles, end)
   } catch (err) {
@@ -156,9 +156,9 @@ async function listKeys(ctx, row) {
   const { id, type, key, invite, encryptionKey, epochs, publicKey, secretKey } = row
   await ctx.shared.shut(id)
   await put(ctx.local['handle-keypairs'], { id, publicKey, secretKey })
-  const listed = (await get(ctx.handles, id)).data?.state
+  const listed = (await get(ctx.handles, id)).data?.status
   const keys = { id, type, key, invite, encryptionKey, epochs }
-  if (listed !== 'in') await set(ctx.handles, { ...keys, state: 'joining' })
+  if (listed !== STATUS.IN) await set(ctx.handles, { ...keys, status: STATUS.JOINING })
 }
 
 async function claim(ctx, row, signal) {
@@ -169,18 +169,18 @@ async function claim(ctx, row, signal) {
   try {
     joined = await ctx.shared.hold(type, { id })
     if (joined.database.writable) await joined.database.bootstrap({ recovering: true })
-    const listed = (await get(ctx.handles, id)).data?.state
-    if (listed === 'joining') await set(ctx.handles, { id, state: 'in' })
+    const listed = (await get(ctx.handles, id)).data?.status
+    if (listed === STATUS.JOINING) await set(ctx.handles, { id, status: STATUS.IN })
     await del(ctx.local.joins, id)
     if (row.publicKey) await del(ctx.local.asks, hid.encode(row.publicKey))
   } catch (err) {
     await joined?.close({ all: true })
-    if (err.code === 'DENIED') await over(ctx, row, 'denied', err.reason)
+    if (err.code === 'DENIED') await over(ctx, row, STATUS.DENIED, err.reason)
     if (signal?.aborted) await del(ctx.local.joins, id)
     throw err
   } finally {
     signal?.removeEventListener('abort', stop)
   }
-  ctx.shared.arrive(joined)
+  await ctx.shared.arrive(joined)
   await joined.close()
 }

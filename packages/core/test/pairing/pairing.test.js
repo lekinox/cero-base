@@ -1,3 +1,4 @@
+import { STATUS } from '../../src/lib/constants.js'
 import test from 'brittle'
 import AbortController from 'bare-abort-controller'
 import b4a from 'b4a'
@@ -110,7 +111,7 @@ const member = async (db, identity) =>
   (await db.get('members', hid.encode(identity.publicKey))).data
 const refusals = (db) => db.view.find(`@${db.ns}/refusals`, {}).toArray()
 const spent = (db) => db.view.find(`@${db.ns}/spent`, {}).toArray()
-const waiting = async (db) => (await db.get('requests', { admitted: false })).data
+const waiting = async (db) => (await db.get('requests', { status: STATUS.ASKING })).data
 // the first join waiting on a confirm invite, once the database holds it
 const asked = (db) => waitFor(async () => (await waiting(db))[0])
 const code = async (answer) => (await answer.catch((e) => e))?.code
@@ -127,6 +128,52 @@ const applied = (db, op, name) =>
   })
 
 // ─── construction ──────────────────────────────────────────────────────────
+
+test('key delivery: no requests releases old posts without reading the keyring', async (t) => {
+  const db = {
+    _writerId: 'me',
+    keyring: {
+      all() {
+        throw new Error('no keys needed')
+      }
+    }
+  }
+  const pairing = new Pairing({ db, mailbox: {} })
+  const closed = []
+  pairing._keys.set('old', {
+    invite: 'old',
+    async close() {
+      closed.push('post')
+    }
+  })
+  pairing._inbox = {
+    async close() {
+      closed.push('inbox')
+    }
+  }
+  await pairing._deliver([])
+  await pairing._deliver([])
+  t.alike(closed, ['post', 'inbox'])
+  t.is(pairing._keys.size, 0)
+  t.is(pairing._inbox, null)
+})
+
+test('key delivery cannot open a new inbox after close during a membership read', async (t) => {
+  const read = Promise.withResolvers()
+  const db = {
+    _writerId: 'me',
+    behind: null,
+    keyring: { all: () => [{ stamp: 1 }] },
+    get: () => read.promise,
+    off() {}
+  }
+  const pairing = new Pairing({ db, mailbox: {} })
+  const pending = pairing._deliver([{ id: 'me' }, { id: 'other' }])
+  await pairing.close()
+  read.resolve({ data: null })
+  await pending
+  t.is(pairing._inbox, null)
+})
 
 test('constructor: a mailbox and a database are required', async (t) => {
   t.exception.all(() => new Pairing(), /mailbox/)
@@ -1524,7 +1571,7 @@ test('expiry: an invite that runs out between the check that drops it and the ar
   const testnet = await makeTestnet(t)
   const host = await makeHost(t, testnet)
   await host.pairing.invite({ ttl: 1000 })
-  const [{ expires }] = await invites(host.db)
+  const [{ expiresAt: expires }] = await invites(host.db)
   // the clock reads the expiry while the sync checks, and past it once it arms
   const now = Date.now
   const arm = host.pairing._arm.bind(host.pairing)
@@ -1585,7 +1632,7 @@ test('expiry: an invite reaching its expiry this very millisecond is still watch
   const before = host.pairing._expiry
   // the expiry timer fired on the millisecond itself: not expired yet, so it must wake again
   const now = Date.now
-  Date.now = () => record.expires
+  Date.now = () => record.expiresAt
   try {
     host.pairing._arm([record])
   } finally {
@@ -2191,8 +2238,13 @@ test('promised: accepting a waiting join promises at the accepted role, and its 
 
   const db = await opened(t, joiner, reply)
   await db.claim()
-  await waitFor(async () => (await member(host.db, joiner.identity))?.role === 'reader')
-  t.is((await promises(host.db)).length, 0)
+  // The host settles the promise in a separate write after learning of the claim.
+  await waitFor(async () => (await promises(host.db)).length === 0)
+  t.is(
+    (await member(host.db, joiner.identity))?.role,
+    'reader',
+    'the accepted role survives settlement'
+  )
 })
 
 test('promised: a linked device gets its chain in the answer, claims, and keeps its own promise alone', async (t) => {
@@ -2314,7 +2366,7 @@ test('link: a device told as standing links another once the device that linked 
   const signed = phone.link(late.request.key)
   await t.exception(host.pairing.accept(late.request.id, { proof: signed }), /REFUSED/)
   const { data: row } = await host.db.get('requests', late.request.id)
-  t.absent(row.admitted, 'a link the removed device signs lets nobody in')
+  t.absent(row.status === STATUS.ADMITTED, 'a link the removed device signs lets nobody in')
   await host.pairing.deny(late.request.id)
   t.is(await code(late.joining), 'DENIED', 'and its join is turned away like any other')
 
@@ -2450,7 +2502,7 @@ test("withdrawn: past its invite, a promise nobody kept is denied 'expired' by a
   await joiner.join(invite)
   const [owed] = await promises(member.db)
   t.ok(member.pairing._replies.has(owed.id), 'offered its keys while the invite lasts')
-  await waitFor(() => Date.now() > owed.expires && !member.pairing._replies.has(owed.id))
+  await waitFor(() => Date.now() > owed.expiresAt && !member.pairing._replies.has(owed.id))
   await waitFor(() => !member.pairing.serving)
   t.is((await promises(member.db)).length, 1, 'past it, one who may not remove only stops offering')
   t.is(denies.length, 0, 'and denies nothing')

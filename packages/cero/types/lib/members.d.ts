@@ -1,17 +1,13 @@
 import { Pairing } from '@cero-base/core';
 declare class Members extends Pairing {
     context: any;
+    _inviting: Map<any, any>;
     _looks: Map<any, any>;
     _watching: Set<any>;
     _turn: number;
     _listing: Promise<void>;
     constructor(ctx: any, opts: any);
-    invite(opts: any): any;
-    _inviteFrom({ from, ...opts }: {
-        [x: string]: any;
-        from: any;
-    }): any;
-    _inviteById(id: any, opts: any): any;
+    invite(opts: any): Promise<any>;
     takeInvites(): () => Promise<any[]>;
     _takeAll(look: any): Promise<void>;
     _look(id: any, passes: any, look: any): void;
@@ -24,6 +20,4 @@ declare class Members extends Pairing {
     _used(row: any, pass: any): Promise<boolean>;
     _drop(row: any): Promise<void>;
 }
-declare function promised(ctx: any, id: any): Promise<any>;
-declare function supports(database: any, action: any): Promise<boolean>;
-export { Members, promised, supports };
+export { Members };

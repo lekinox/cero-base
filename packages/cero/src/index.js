@@ -1,8 +1,9 @@
-import { t, schema } from './lib/spec.js'
+import { startup } from './lib/log.js'
+import { t } from './lib/spec.js'
 import { PrivateContext } from './contexts/private.js'
 import * as operators from './operators/index.js'
 import { peek } from './operators/peek.js'
-import { address } from './operators/address.js'
+import { derive } from './operators/derive.js'
 
 /**
  * @typedef {import('./lib/types.js').Context} Context
@@ -12,39 +13,42 @@ import { address } from './operators/address.js'
 
 /**
  * @typedef {object} CeroOpts
- * @property {string} [phrase]                         The identity's BIP-39 phrase, as `cero.phrase(me)` gives it: on a new `dir` it recovers that identity.
- * @property {string} [invite]                         A device invite, as `cero.invite(me)` gives it on another device of yours: on a new `dir` this device joins that identity once a device of it accepts, with no phrase.
- * @property {(id: string) => void} [onpairing]         With `invite`: called with the request's id as it is sent, the same id `me.requests` shows on the accepting device.
- * @property {12 | 24} [phraseWords]                   Mnemonic length when generating a fresh identity.
- * @property {string | null} [name]                    Friendly device name persisted on the identity claim.
- * @property {boolean} [isMobile]                      Marks this device as mobile.
- * @property {Array<{ host: string, port: number }>} [bootstrap]  Custom DHT bootstrap nodes.
- * @property {Array<string | Uint8Array>} [relays]  Blind relay public keys. Two devices that cannot connect direct, as on mobile carriers, connect through one; the relay forwards encrypted bytes and reads nothing. Direct connections stay direct.
- * @property {(remotePublicKey: Uint8Array, payload: unknown) => boolean} [firewall]  Incoming-connection filter: `true` refuses the connection.
- * @property {string} [channel]                        Optional network-isolation label; only same-channel peers connect.
- * @property {Array<string | Uint8Array>} [mirrors]    Blind-peer public keys. Handles and files are mirrored through them so peers sync even when never online at the same time. Mirrors hold only encrypted blocks — they never read your data.
- * @property {{ active?: number, idle?: number, known?: number, connections?: number }} [presence]  How many handles search and announce at once besides the ones in use, the ms one stays on after its last use, how many devices a handle keeps to dial by their keys, and how many connections the device keeps at once.
- * @property {(err: Error) => void} [onerror]            Where background errors go; the console without one.
- * @property {number} [maxIdleOpen]                  How many handles stay open after their last close, for a reopen; one more closes the least recently used, 0 closes at once. Defaults to 16.
- * @property {number} [pairingTimeout]                 Max wait to find another device and be admitted, in ms. Defaults to 30000.
- * @property {Uint8Array} [storageKey]                 32-byte key encrypting local key material (master seed, device keypairs) at rest. Source it from the OS keychain — cero never stores it.
- * @property {import('./extensions/index.js').Extension[]} [extensions]  The extensions this instance runs, instead of the ones the spec carries. Build with the same list.
- * @property {{ on?: boolean, topic?: string, backend?: object | null, maxOutbound?: number, maxInbound?: number, pipe?: 'l2cap' | 'gatt' }} [bluetooth]  Bluetooth at start: `on` (off by default) and `topic` (the default one, else the channel's own); the app turns the radio on and off with `cero.nearby`, and nothing is stored. `maxOutbound`/`maxInbound` cap concurrent outbound links and inbound sessions. `pipe` picks the data pipe, `'l2cap'` (default, faster) or `'gatt'`; both peers must match. `backend` injects a bare-bluetooth-shaped backend (tests); with none on the host, `status.nearby` reads `'unsupported'`.
- * @property {import('./calls/media.js').Bindings} [webrtc]  The WebRTC calls run their media on where Cero runs in the UI itself; a window's own without it, none in a worker.
+ * @property {string} [phrase] Recover an identity in a new directory with its BIP-39 phrase.
+ * @property {string} [invite] Link a new device with an invite from another device of yours.
+ * @property {(id: string) => void} [onpairing] Receives the id shown in `me.requests` on the accepting device.
+ * @property {{ words?: 12 | 24 }} [identity] Recovery phrase length for a new identity. Defaults to 12 words.
+ * @property {{ timeout?: number }} [pairing] Wait per pairing step in milliseconds. Defaults to 30000. Zero waits indefinitely.
+ * @property {{ idle?: number }} [handles] Number of unused handles to keep open. Defaults to 16. Zero closes them immediately.
+ * @property {string | null} [name] Device name saved on first open.
+ * @property {boolean} [isMobile] Marks this device as mobile.
+ * @property {Array<{ host: string, port: number }>} [bootstrap] Custom DHT bootstrap nodes.
+ * @property {Array<string | Uint8Array>} [relays] Blind relay keys for peers that cannot connect directly.
+ * @property {(remotePublicKey: Uint8Array, payload: unknown) => boolean} [firewall] Return true to refuse a connection.
+ * @property {string} [channel] Only peers on the same channel connect.
+ * @property {Array<string | Uint8Array>} [mirrors] Keys of peers that mirror encrypted blocks for offline delivery.
+ * @property {{ active?: number, idle?: number, known?: number, connections?: number }} [presence] Background handles, idle time in ms, remembered devices per handle and connection limit.
+ * @property {import('./lib/log.js').Logger} [onlog] Receive structured lifecycle and error events.
+ * @property {number} [logs] Recent events retained in memory for `me.logs`. Defaults to zero.
+ * @property {(err: Error) => void} [onerror] Handle private background errors. Defaults to redacted console output.
+ * @property {Uint8Array} [storageKey] App-managed 32-byte key for local storage. Keep it in the OS keychain.
+ * @property {import('./extensions/index.js').Extension[]} [extensions] Pass the same array as the build when using inline extensions.
+ * @property {import('./lib/spec.js').Operators} [operators] Pass the functions registered inline at build time. A module path in the build supplies them automatically.
+ * @property {{ on?: boolean, topic?: string, backend?: object | null, maxOutbound?: number, maxInbound?: number, pipe?: 'l2cap' | 'gatt' }} [bluetooth] Discovery starts off. Peers must use the same topic and pipe. The default pipe is l2cap.
+ * @property {import('./calls/media.js').Bindings} [webrtc] WebRTC bindings for local media. Defaults to the window's own.
  */
 /**
- * Open you at `dir`: your identity on this device, made, recovered or linked on a new one.
+ * Open the local identity, or create, recover or link one on first use.
  *
  * @param {string} dir  Data directory.
  * @param {import('./lib/spec.js').Spec} spec  Built spec, the output of `cero/build`.
  * @param {CeroOpts} [opts]
- * @returns {Promise<Context>}
+ * @returns {Promise<import('./lib/types.js').Root>}
  */
-function cero(dir, spec, opts) {
-  return PrivateContext.launch(dir, spec, opts)
+function launch(dir, spec, opts) {
+  return PrivateContext.launch(dir, spec, opts).catch((err) => startup(opts?.onlog, err))
 }
 
-Object.assign(cero, operators, { peek, address, t, schema })
+const cero = Object.assign(launch, operators, { peek, derive, t })
 
 export * from './operators/index.js'
-export { cero, peek, address, t, schema }
+export { cero, peek, derive, t }

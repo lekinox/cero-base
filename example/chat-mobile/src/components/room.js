@@ -1,7 +1,8 @@
+import { errorMessage } from 'chat-backend/errors'
 import { useState, useEffect, useRef } from 'react'
-import { View, Text, ScrollView, Alert } from 'react-native'
+import { View, Text, ScrollView, Alert, KeyboardAvoidingView } from 'react-native'
 import { mediaDevices } from 'react-native-webrtc'
-import { cero } from '@cero-base/cero/client'
+import { cero } from 'chat-backend/client'
 import { useCero, useRoom } from '../hooks/use-cero'
 import { useQuery } from '../hooks/use-query'
 import { Button, Input } from './ui'
@@ -56,10 +57,10 @@ function groupMessages(messages, myId) {
   const groups = []
   for (const m of messages) {
     const last = groups[groups.length - 1]
-    if (last && last.memberId === m.memberId) {
+    if (last && m.createdBy && last.memberId === m.createdBy) {
       last.messages.push(m)
     } else {
-      groups.push({ memberId: m.memberId, mine: m.memberId === myId, messages: [m] })
+      groups.push({ memberId: m.createdBy, mine: m.createdBy === myId, messages: [m] })
     }
   }
   return groups
@@ -83,7 +84,7 @@ export function Room({ join, onClose }) {
   // leaving the room leaves its call, and a person decides that: going back asks first
   useEffect(
     () => () => {
-      if (call) cero.close(call.line).catch(() => {})
+      if (call) cero.calls.leave(call.line).catch(() => {})
     },
     [call]
   )
@@ -109,7 +110,7 @@ export function Room({ join, onClose }) {
 
   const names = Object.fromEntries(members.map((m) => [m.id, m.name]))
   useEffect(() => {
-    if (join) dial().catch((err) => toast.show(err.message))
+    if (join) dial().catch((err) => toast.show(errorMessage(err)))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const dial = async () => {
@@ -117,7 +118,7 @@ export function Room({ join, onClose }) {
     const camera = await mediaDevices
       .getUserMedia({ audio: true, video: true })
       .catch(() => mediaDevices.getUserMedia({ audio: true }))
-    const line = await cero.dial(room, { stream: camera })
+    const line = await cero.calls.dial(room, { stream: camera })
     // an end, a leave or the last one out closes the line
     line.signal.addEventListener('abort', () => {
       for (const track of camera.getTracks()) track.stop()
@@ -127,20 +128,19 @@ export function Room({ join, onClose }) {
   }
 
   const canRemove = status.role === 'owner' || status.role === 'admin'
-  const remove = (id) => cero.del(room.members, id).catch((err) => toast.show(err.message))
+  const remove = (id) => cero.del(room.members, id).catch((err) => toast.show(errorMessage(err)))
   const rename = (name) =>
     cero.set(room.profile, { name }).then(
       () => setNaming(false),
-      (err) => toast.show(err.message)
+      (err) => toast.show(errorMessage(err))
     )
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    <KeyboardAvoidingView behavior='padding' style={{ flex: 1, backgroundColor: colors.bg }}>
       <View
         style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 8,
+          ...styles.row,
+          flexWrap: 'wrap',
           paddingHorizontal: 12,
           paddingVertical: 8,
           paddingTop: 48,
@@ -150,7 +150,7 @@ export function Room({ join, onClose }) {
         }}
       >
         <Button title='←' onPress={back} variant='ghost' />
-        <Text style={styles.text} numberOfLines={1}>
+        <Text style={[styles.text, { flexShrink: 1 }]} numberOfLines={1}>
           {row?.name || 'Unnamed'}
         </Text>
         {status.writable && (
@@ -161,11 +161,10 @@ export function Room({ join, onClose }) {
           onPress={() => setOpen(!open)}
           variant='ghost'
         />
-        <View style={{ flex: 1 }} />
         {status.writable && !call && (
           <Button
             title='Call'
-            onPress={() => dial().catch((err) => toast.show(err.message))}
+            onPress={() => dial().catch((err) => toast.show(errorMessage(err)))}
             variant='ghost'
           />
         )}
@@ -219,7 +218,7 @@ export function Room({ join, onClose }) {
           line={call.line}
           camera={call.camera}
           names={names}
-          onEnd={() => cero.close(call.line).catch((err) => toast.show(err.message))}
+          onEnd={() => cero.calls.leave(call.line).catch((err) => toast.show(errorMessage(err)))}
         />
       )}
 
@@ -229,7 +228,9 @@ export function Room({ join, onClose }) {
             key={i}
             messages={g.messages}
             mine={g.mine}
-            sender={members.find((x) => x.id === g.memberId)?.name || g.memberId?.slice(0, 8)}
+            sender={
+              members.find((x) => x.id === g.memberId)?.name || g.memberId?.slice(0, 8) || 'Unknown'
+            }
           />
         ))}
       </ScrollView>
@@ -254,6 +255,6 @@ export function Room({ join, onClose }) {
         <Button title='Send' onPress={send} />
       </View>
       <Toast message={toast.message} />
-    </View>
+    </KeyboardAvoidingView>
   )
 }

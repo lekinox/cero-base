@@ -1,13 +1,11 @@
 import hid from 'hypercore-id-encoding'
 import { CeroError } from '@cero-base/core/errors'
 import { inTurn } from '@cero-base/core/utils'
-import { Line, ghost } from './line.js'
+import { Line } from './line.js'
 import { muted } from './lanes.js'
 import { call, del, get, put } from '../operators/crud.js'
-import { close } from '../operators/close.js'
-import { open } from '../operators/open.js'
-import { supports } from '../operators/supports.js'
-import { CALL_DURATIONS } from '../lib/constants.js'
+import { open, close } from '../operators/context.js'
+import { STATUS, CALL_DURATIONS } from '../lib/constants.js'
 import { within } from '../lib/wait.js'
 
 class Calls {
@@ -28,7 +26,7 @@ class Calls {
 
   follow(ctx) {
     if (!this.types.has(ctx.type)) return null
-    const step = () => this._queue(() => this._ring(ctx).then(() => this._mark(ctx)))
+    const step = () => this._queue(() => this._mark(ctx))
     const off = ctx.database.onUpdate('participants', step)
     step()
     return () => {
@@ -40,7 +38,8 @@ class Calls {
   async dial(ctx, { to = null, stream = null, off = muted(stream) } = {}) {
     if (!this.types.has(ctx.type)) throw CeroError.INVALID('no calls in this context')
     for (const id of ids(to) ?? []) {
-      if (!(await get(ctx.members, id)).data) throw CeroError.UNKNOWN('member', id)
+      const { data } = await get(ctx.members, id)
+      if (data?.status !== STATUS.IN) throw CeroError.UNKNOWN('member', id)
     }
     const was = this.lines.get(ctx.id)
     const line = was && (await was.catch(() => null))
@@ -57,7 +56,7 @@ class Calls {
 
   async deny(ctx, reason) {
     const { data: rows } = await get(ctx.participants)
-    if (rows.length) await call(ctx.callDeny, { call: rows[0].call, reason })
+    if (rows.length) await call(ctx.callDeny, { call: rows[0].callId, reason })
   }
 
   gone(id, line, hangup) {
@@ -100,10 +99,11 @@ class Calls {
 
   async _mark(ctx) {
     const { local, handles } = this.me
-    const key = ctx.database.writerKey
-    const seat = (await get(ctx.participants, hid.encode(key))).data
+    const { data: rows } = await get(ctx.participants)
+    await this._ring(ctx, rows)
+    const device = hid.encode(ctx.database.writerKey)
     const { data: was } = await get(local.lines, ctx.id)
-    if (!seat) {
+    if (!rows.some((seat) => seat.id === device)) {
       if (was) await del(local.lines, ctx.id)
       const kept = this._kept.get(ctx.id)
       return kept && this._kept.delete(ctx.id) && close(kept)
@@ -118,24 +118,21 @@ class Calls {
     const device = hid.encode(ctx.database.writerKey)
     const keyPair = await ctx.database.store.createKeyPair('cero/call/' + ctx.id)
     const key = hid.encode(keyPair.publicKey)
-    let seats = await this._seats(ctx, device)
+    let seats = await this.seats(ctx, device)
     const alone = seats.mine && !seats.live.length
-    if (alone) seats = await call(ctx.callLeave).then(() => this._seats(ctx, device))
+    if (alone) seats = await call(ctx.callLeave).then(() => this.seats(ctx, device))
     const { rows, live, mine } = seats
-    const rides = off.length > 0 && (await supports(ctx.callStart, 'off'))
-    const dark = rides ? { off } : {}
-    if (!live.length) await call(ctx.callStart, { to, over: rows[0]?.call ?? null, key, ...dark })
-    else await call(ctx.callJoin, { call: live[0].call, to, key, ...dark })
-    if (!rides) for (const lane of off) await call(ctx.callLane, { lane, on: false })
+    if (!live.length) await call(ctx.callStart, { to, over: rows[0]?.callId ?? null, key, off })
+    else await call(ctx.callJoin, { call: live[0].callId, to, key, off })
     if (mine?.screen) await call(ctx.callLane, { lane: 'screen', on: false })
     const held = await open(this.me[ctx.type], { id: ctx.id })
     return new Line(this, held, device, stream, keyPair)
   }
 
-  async _seats(ctx, device) {
+  async seats(ctx, device) {
     const { data: rows } = await get(ctx.participants)
-    const now = this.now()
-    const live = rows.filter((row) => row.id !== device && !ghost(row, now))
+    const fresh = this.now() - CALL_DURATIONS.ghost
+    const live = rows.filter((row) => row.id !== device && row.seenAt > fresh)
     return { rows, live, mine: rows.find((row) => row.id === device) }
   }
 
@@ -144,10 +141,10 @@ class Calls {
     this._rings = inTurn(this._rings, fn).catch(heard)
   }
 
-  async _ring(ctx) {
+  async _ring(ctx, rows) {
     const { rings } = this.me.local
     const now = this.now()
-    const rang = await this._rang(ctx)
+    const rang = await this._rang(ctx, rows)
     const key = rang && `${rang.call}/${rang.at}`
     if (rang && this._seen.get(ctx.id)?.key !== key) {
       const fresh = now - rang.at < CALL_DURATIONS.fresh
@@ -157,19 +154,20 @@ class Calls {
     const { data: was } = await get(rings, ctx.id)
     if (until <= now) return was && del(rings, ctx.id)
     const name = (await get(this.me.handles, ctx.id)).data?.name ?? null
-    const ring = { id: ctx.id, type: ctx.type, name, by: rang.by, at: rang.at, until }
+    const { id, type } = ctx
+    const ring = { id, type, name, rungBy: rang.by, rungAt: rang.at, expiresAt: until }
     if (was && Object.keys(ring).every((field) => was[field] === ring[field])) return
     await put(rings, ring)
     this._expire()
   }
 
-  async _rang(ctx) {
+  async _rang(ctx, rows) {
     const you = this.me.identity.id
-    const { data: rows } = await get(ctx.participants)
-    const { data: going } = rows.length ? await get(ctx.calls, rows[0].call) : { data: null }
+    const on = (member) => rows.some((row) => row.memberId === member)
+    if (!rows.length || on(you)) return null
+    const { data: going } = await get(ctx.calls, rows[0].callId)
     const rang = going?.rung?.[you]
-    const on = (member) => rows.some((row) => row.member === member)
-    if (!rang || you in (going.denied ?? {}) || on(you) || !on(rang.by)) return null
+    if (!rang || you in (going.denied ?? {}) || !on(rang.by)) return null
     return { ...rang, call: going.id }
   }
 
@@ -179,8 +177,8 @@ class Calls {
       const { rings } = this.me.local
       const now = this.now()
       const { data } = await get(rings)
-      for (const ring of data.filter((ring) => ring.until <= now)) await del(rings, ring.id)
-      const next = Math.min(...data.map((ring) => ring.until).filter((until) => until > now))
+      for (const ring of data.filter((ring) => ring.expiresAt <= now)) await del(rings, ring.id)
+      const next = Math.min(...data.map((ring) => ring.expiresAt).filter((until) => until > now))
       const due = next !== Infinity && !this._closed
       if (due) this._timer = setTimeout(() => this._expire(), next - now)
     })

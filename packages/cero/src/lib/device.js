@@ -10,31 +10,21 @@ import { Storage, Network, Mailbox, Identity, CeroError } from '@cero-base/core'
 import { isOptions } from '@cero-base/core/utils'
 import { FileServer } from '@cero-base/core/blobs/server'
 import { Mail } from './mail.js'
+import { Logs } from './log.js'
+import { settings } from './options.js'
 import { get, put, set, del } from '../operators/crud.js'
-import { ME, SWAP_NEXT, SWAP_OLD, FILE_UNSERVED, WAITS } from './constants.js'
+import { SETUP, ME, SWAP_NEXT, SWAP_OLD, FILE_UNSERVED, WAITS } from './constants.js'
+import { checkSpec } from './spec.js'
 import { overdue } from './wait.js'
 
 const fsp = fs.promises
 
-const DEFAULTS = {
-  name: null,
-  isMobile: false,
-  phraseWords: 12,
-  pairingTimeout: 30000,
-  maxIdleOpen: 16,
-  channel: null,
-  bluetooth: {},
-  onerror: (err) => console.error(err)
-}
-
 class Device extends ReadyResource {
   constructor(dir, spec, { lock = null, ...options } = {}) {
     if (!dir) throw CeroError.REQUIRED('dir')
-    if (!spec) throw CeroError.REQUIRED('spec')
-    if (!spec.local || !spec.database) throw CeroError.INVALID('spec not built')
+    checkSpec(spec)
     super()
-    const given = Object.entries(options).filter(([, value]) => value !== undefined)
-    this.options = { ...DEFAULTS, ...Object.fromEntries(given) }
+    this.options = settings(options)
     const { bluetooth } = this.options
     if (!isOptions(bluetooth)) throw CeroError.INVALID('bluetooth is an object')
     if (typeof (bluetooth.on ?? false) !== 'boolean') throw CeroError.INVALID('on is true or false')
@@ -44,7 +34,8 @@ class Device extends ReadyResource {
     this._path = path.join(dir, 'main')
     const { storageKey } = this.options
     this.storage = new Storage({ dir: this._path, backend: 'bee', spec: spec.local, storageKey })
-    this.owner = { trace() {} }
+    this.logs = new Logs(this.options)
+    this.owner = { trace: this.logs.trace }
     this.local = refs(this.owner, this.storage)
     this.name = this.options.name
     this.id = this.network = this.mailbox = this.bluetooth = this.tasks = this.files = null
@@ -66,8 +57,10 @@ class Device extends ReadyResource {
       await held.close()
     }
     try {
-      const { channel, relays: relayThrough, onerror } = this.options
-      this.storage.store.watch((core) => {
+      const { channel, relays: relayThrough } = this.options
+      const { onerror } = this.logs
+      const { store } = this.storage
+      store.watch((core) => {
         const session = new Hypercore({ core, weak: true })
         for (const fault of ['verification-error', 'invalid-request']) session.on(fault, onerror)
         session.on('conflict', () => onerror(CeroError.CONFLICT('fork on core ' + session.id)))
@@ -75,14 +68,14 @@ class Device extends ReadyResource {
       const stamped = (await get(this.local.environment)).data?.channel ?? null
       if (stamped === null && channel !== null) await set(this.local.environment, { channel })
       else if (stamped !== channel) throw CeroError.CHANNEL_MISMATCH()
-      this.network = new Network({ ...this.options, relayThrough, store: this.storage.store })
+      const network = new Network({ ...this.options, onerror, relayThrough, store })
+      this.network = network
       const { inbox, outbox } = this.local
-      const { network } = this
       this.mailbox = new Mailbox({ network, inbox: box(inbox), outbox: box(outbox), onerror })
       await this.mailbox.ready()
       this.mail = new Mail(this.mailbox)
       const resolve = (key, asked) => this._keyOf(key, asked)
-      this.files = new FileServer({ store: this.storage.store, resolve })
+      this.files = new FileServer({ store, resolve })
       await this.files.ready()
     } catch (err) {
       await this._close()
@@ -174,31 +167,27 @@ class Device extends ReadyResource {
   }
 
   async suspend() {
-    const { onerror } = this.options
+    const { onerror } = this.logs
     await this.bluetooth?.suspend().catch(onerror)
     await this.network.suspend().catch(onerror)
     await this.storage.suspend().catch(onerror)
   }
 
   async resume() {
-    const { onerror } = this.options
+    const { onerror } = this.logs
     await this.storage.resume().catch(onerror)
     await this.network.resume().catch(onerror)
     await this.bluetooth?.resume().catch(onerror)
   }
 
   async _close() {
-    const { files, bluetooth, mailbox, network, storage } = this
-    const steps = {
-      files,
-      Bluetooth: bluetooth,
-      'the mailbox': mailbox,
-      'the network': network,
-      storage
-    }
-    for (const [name, part] of Object.entries(steps)) {
-      await overdue(part?.close(), WAITS.close, 'closing ' + name, this.options.onerror)
-    }
+    const close = (part, name) =>
+      overdue(part?.close(), WAITS.close, 'closing ' + name, this.logs.onerror)
+    await close(this.files, 'files')
+    await close(this.bluetooth, 'Bluetooth')
+    await close(this.mailbox, 'the mailbox')
+    await close(this.network, 'the network')
+    await close(this.storage, 'storage')
   }
 
   static async peek(dir, spec, { storageKey } = {}) {
@@ -208,9 +197,9 @@ class Device extends ReadyResource {
       await Device.settle(dir)
       await storage.ready()
       const { data: kept } = await get(local.keypair)
-      if ((await get(local.joins, ME)).data || kept?.setup === 'link') return 'linking'
-      if (kept?.setup === 'recover') return 'recovering'
-      return (await get(local.device)).data ? 'ready' : null
+      if ((await get(local.joins, ME)).data || kept?.setup === 'link') return SETUP.LINKING
+      if (kept?.setup === 'recover') return SETUP.RECOVERING
+      return (await get(local.device)).data ? SETUP.READY : null
     } finally {
       await storage.close()
       await held.close()

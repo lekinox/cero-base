@@ -6,12 +6,12 @@ import * as client from '../../src/rpc/client.js'
 import * as verbs from '../../src/operators/index.js'
 import { makeTestnet, spec, waitFor } from '../utils.js'
 
-const { connect, put, get, set, del, watch, open, close, invite, phrase, restore, link } = client
+const { put, get, set, del, watch, open, close, invite, reveal } = client
 const { accept, leave, suspend, resume } = client
 const { send } = client.cero
-import { cero, peek, address } from '../../src/index.js'
+import { STATUS, cero, peek, derive } from '../../src/index.js'
 
-const real = { ...verbs, peek, address }
+const real = { ...verbs, peek, derive }
 import { RPC_VERBS } from '../../src/lib/constants.js'
 
 // a pipe: what one end writes the other reads, and an end that goes takes the other with it
@@ -34,6 +34,22 @@ const raw = (me, verb, on) =>
     .catch((err) => err.code || err)
 const said = (stream) => new Promise((resolve) => stream.once('data', resolve))
 
+test('worker startup snapshots settings and treats undefined bootstrap as omitted', async (t) => {
+  const [worker, ui] = pair()
+  const pairing = { timeout: 0 }
+  const server = await serve(worker, spec, {
+    storage: await t.tmp(),
+    bootstrap: undefined,
+    pairing
+  })
+  t.teardown(() => server.close())
+  pairing.timeout = 10
+  t.is(server.options.pairing.timeout, 0)
+  t.absent(Object.hasOwn(server.options, 'bootstrap'))
+  t.is(await client.cero.peek(ui, spec), null)
+  t.absent(server.me)
+})
+
 // Cero in a worker and the UI of its app, at the two ends of one pipe
 async function served(t, opts = {}, how = {}) {
   const testnet = await makeTestnet(t)
@@ -41,7 +57,7 @@ async function served(t, opts = {}, how = {}) {
   const storage = await t.tmp()
   const server = await serve(theirs, spec, { storage, bootstrap: testnet.bootstrap, ...opts })
   const errors = []
-  const me = await connect(mine, spec, { onerror: (err) => errors.push(err), ...how })
+  const me = await client.cero(mine, spec, { onerror: (err) => errors.push(err), ...how })
   t.teardown(() => server.close())
   return { server, me, errors, mine, testnet }
 }
@@ -61,10 +77,10 @@ test('the UI is you, as the worker has you: your id, this device, your tables by
   const here = Object.keys(real).filter((name) => !client.cero[name])
   t.alike(
     here.sort(),
-    ['address', 'after', 'before', 'peek', 'tx'],
-    'every operator but these: a folder and its keys, and the three that take a function to run in a write'
+    ['derive', 'hook', 'receive', 'tx'],
+    'every operator but these: local storage, address derivation and worker callbacks'
   )
-  const shared = Object.keys(client.cero).filter((name) => name in real)
+  const shared = Object.keys(client.cero).filter((name) => name !== 'peek' && name in real)
   t.alike(
     shared.filter((name) => client.cero[name] !== cero[name]),
     [],
@@ -76,7 +92,7 @@ test('the UI is you, as the worker has you: your id, this device, your tables by
     [],
     'each is on cero too, as cero.put'
   )
-  const calls = ['dial', 'end', 'lane', 'signal', 'level']
+  const calls = ['dial', 'declineCall', 'end', 'lane', 'signal', 'level', 'verify']
   t.ok(
     RPC_VERBS.every((verb) => typeof real[verb] === 'function' || calls.includes(verb)),
     'and each it asks for by name is one, or one of the calls'
@@ -97,10 +113,13 @@ test('one operator serves both sides: given what the UI holds it asks the worker
   t.is((await get(me.messages)).data.length, 2, 'both wrote the same table')
   // what takes a function runs where the data is
   t.exception(() => cero.tx(me, async () => {}), /INVALID: tx runs in the worker/)
-  t.exception(() => cero.before(me.messages, () => {}), /INVALID: before runs in the worker/)
   t.exception(
-    () => client.cero.inbox(me, Buffer.alloc(32), () => {}),
-    /INVALID: inbox runs in the worker/
+    () => cero.hook(me.messages, { before: () => {} }),
+    /INVALID: hook runs in the worker/
+  )
+  t.exception(
+    () => cero.receive(me, Buffer.alloc(32), () => {}),
+    /INVALID: receive runs in the worker/
   )
   await cero.close(ctx)
 })
@@ -148,6 +167,7 @@ test('a shared context from the UI: made, written in, an invite given, closed; a
 
 test('only what the spec lists is reached: no table the device keeps for itself, no member of a context, no operator kept in the worker', async (t) => {
   const { server, me } = await served(t)
+  t.absent(me.local['pending-tasks'], 'the client exposes no ref for private tasks')
   t.is(await raw(me, 'get', ['master', true]), 'UNKNOWN', 'not your seed')
   t.is(
     await raw(me, 'get', ['pending-tasks', true]),
@@ -172,10 +192,10 @@ test('a page that reloads lets go of what the old page held and watched', async 
   const server = await serve(theirs, spec, {
     storage: await t.tmp(),
     bootstrap: testnet.bootstrap,
-    maxIdleOpen: 0
+    handles: { idle: 0 }
   })
   t.teardown(() => server.close())
-  const me = await connect(mine, spec)
+  const me = await client.cero(mine, spec)
   const room = await open(me.team, { name: 'Builders' })
   await open(me.team, { id: room.id })
   const stream = watch(room.messages)
@@ -200,22 +220,24 @@ test('a new folder holds nobody until the UI says who: nothing makes you new, a 
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
-  const words = await real.phrase(phone)
+  const words = await real.reveal(phone)
 
   const first = await worker(t, testnet, await t.tmp())
   t.absent(first.server.me, 'nobody yet')
-  const refused = await connect(first.mine, spec, { phrase: 'not a phrase' }).catch((err) => err)
+  const refused = await client
+    .cero(first.mine, spec, { phrase: 'not a phrase' })
+    .catch((err) => err)
   t.ok(
     refused instanceof Error && !first.server.me,
     'a phrase that is none is refused, and still nobody'
   )
-  const made = await connect(first.mine, spec)
+  const made = await client.cero(first.mine, spec)
   t.is(made.id, first.server.me.id, 'new, as the UI connected')
 
   const again = await worker(t, testnet, await t.tmp())
-  const back = await connect(again.mine, spec, { phrase: words })
+  const back = await client.cero(again.mine, spec, { phrase: words })
   t.is(back.id, phone.id, 'you, by your phrase')
-  t.is(await phrase(back), words, 'and your phrase reads the same from the UI')
+  t.is(await reveal(back), words, 'and your phrase reads the same from the UI')
   await real.close(phone)
 })
 
@@ -230,7 +252,7 @@ test('a folder that holds you opens as the worker starts, and the UI that connec
   const onerror = (err) => t.fail(err.message)
   const server = new Server(theirs, spec, { storage, bootstrap: testnet.bootstrap, onerror })
   t.teardown(() => server.close())
-  const connecting = connect(mine, spec, { onerror })
+  const connecting = client.cero(mine, spec, { onerror })
   await server.ready()
   await waitFor(() => server.me)
   t.pass('open with no UI to say so, started once')
@@ -247,11 +269,11 @@ test('linked from the UI: the request is shown as it is sent, and the UI is then
   const phone = await cero(await t.tmp(), spec, opts)
   const { server, mine } = await worker(t, testnet, await t.tmp())
   let shown = null
-  const linking = connect(mine, spec, {
+  const linking = client.cero(mine, spec, {
     invite: await real.invite(phone),
     onpairing: (id) => (shown = id)
   })
-  const asked = async () => (await real.get(phone.requests, { admitted: false })).data[0]
+  const asked = async () => (await real.get(phone.requests, { status: STATUS.ASKING })).data[0]
   const request = await waitFor(asked)
   t.is(shown, request.id, 'the request the phone lists is the one the UI showed')
   await real.accept(phone, request)
@@ -266,24 +288,24 @@ test('from a UI that is someone: a phrase or an invite makes it another you, and
   const opts = { bootstrap: testnet.bootstrap }
   const phone = await cero(await t.tmp(), spec, opts)
   const { server, mine } = await worker(t, testnet, await t.tmp())
-  const me = await connect(mine, spec)
+  const me = await client.cero(mine, spec)
   const room = await open(me.team, { name: 'held by the page' })
 
-  t.is((await restore(me, await phrase(me))).id, me.id, 'your own phrase is you')
+  t.is((await cero.switch(me, { phrase: await reveal(me) })).id, me.id, 'your own phrase is you')
   t.is((await get(room.messages)).data.length, 0, 'and what the page held is still held')
 
-  const refused = await link(me, 'not an invite').catch((err) => err)
+  const refused = await cero.switch(me, { invite: 'not an invite' }).catch((err) => err)
   t.ok(refused.code, 'a refusal crosses with its code')
-  await t.exception(restore(me, ''), /REQUIRED/, 'no phrase is no restore')
+  await t.exception(cero.switch(me, { phrase: '' }), /REQUIRED/, 'no phrase is no restore')
   t.is(server.me.id, me.id, 'and you are who you were')
 
-  const [was, words] = [me.id, await real.phrase(phone)]
-  const other = await restore(me, words)
+  const [was, words] = [me.id, await real.reveal(phone)]
+  const other = await cero.switch(me, { phrase: words })
   t.is(other, me, 'the you the page holds, changed in place')
   t.not(me.id, was)
   t.is(me.id, phone.id, 'another phrase is another you')
   t.is(server.me.id, phone.id, 'in the worker too')
-  t.is(await phrase(me), words, 'and what the page held of you still answers, as the new you')
+  t.is(await reveal(me), words, 'and what the page held of you still answers, as the new you')
   await real.close(phone)
 })
 
@@ -294,7 +316,7 @@ test('what goes wrong in the background is heard by the UI while one is connecte
     onerror: (err) => heard.push(err)
   })
   const errors = []
-  const me = await connect(mine, spec, { onerror: (err) => errors.push(err) })
+  const me = await client.cero(mine, spec, { onerror: (err) => errors.push(err) })
   await waitFor(() => server.errors.size === 1)
 
   server.me.onerror(Object.assign(new Error('boom'), { code: 'BOOM' }))
@@ -311,7 +333,7 @@ test('what goes wrong in the background is heard by the UI while one is connecte
 })
 
 test('a watch: one the UI drops ends in the worker, one whose context closes ends in the UI, one on what is not listed says why', async (t) => {
-  const { server, me } = await served(t, { maxIdleOpen: 0 })
+  const { server, me } = await served(t, { handles: { idle: 0 } })
   const dropped = watch(me.messages)
   await said(dropped)
   const owned = server.me._owned.size
@@ -332,7 +354,7 @@ test('a watch: one the UI drops ends in the worker, one whose context closes end
 })
 
 test('a UI that goes away closes nothing of yours: what it held is let go, and you stay open in the worker', async (t) => {
-  const { server, me } = await served(t, { maxIdleOpen: 0 })
+  const { server, me } = await served(t, { handles: { idle: 0 } })
   await open(me.team, { name: 'Builders' })
   const stream = watch(me.messages)
   stream.on('error', (err) => t.fail(err.message))
@@ -348,7 +370,7 @@ test('a worker closed while a link waits for a device of yours: it closes, the U
   const storage = await t.tmp()
   const { server, mine } = await worker(t, testnet, storage)
   let shown = null
-  const linking = connect(mine, spec, {
+  const linking = client.cero(mine, spec, {
     invite: await real.invite(phone),
     onpairing: (id) => (shown = id)
   })
@@ -366,7 +388,7 @@ test('from the UI: someone asks to join and is let in, and what you read is what
   const room = await open(me.team, { name: 'Builders' })
   const bob = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   const joining = real.open(bob.team, { invite: await invite(room, { confirm: true }) })
-  const asked = async () => (await get(room.requests, { admitted: false })).data[0]
+  const asked = async () => (await get(room.requests, { status: STATUS.ASKING })).data[0]
   await accept(room, await waitFor(asked))
   await joining
   await waitFor(async () => (await get(room.members)).data.length === 2)
@@ -388,10 +410,13 @@ test('from the UI: someone asks to join and is let in, and what you read is what
 
   const got = []
   const secret = Buffer.alloc(32, 7)
-  real.inbox(bob, secret, (value) => got.push(value))
-  await send(me, address(secret), { hi: 1 })
+  real.receive(bob, secret, (value) => got.push(value))
+  await send(me, derive(secret), { hi: 1 })
   await waitFor(() => got.length === 1)
   t.alike(got[0], { hi: 1 }, 'mail sent from the UI arrives')
+  await send(room, derive(secret), { hi: 2 })
+  await waitFor(() => got.length === 2)
+  t.alike(got[1], { hi: 2 }, 'mail sent from a room arrives')
   await real.close(bob)
 })
 
@@ -416,7 +441,7 @@ function messaging() {
 
 test('with a messaging service the UI follows your topics, and a push about new rows opens its context to fetch them', async (t) => {
   const push = messaging()
-  const { server, me, errors, testnet } = await served(t, { maxIdleOpen: 1 }, { push })
+  const { server, me, errors, testnet } = await served(t, { handles: { idle: 1 } }, { push })
   const alice = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   const room = await real.open(alice.team, { name: 'clinic' })
   const mine = await open(me.team, { invite: await real.invite(room) })
@@ -480,8 +505,8 @@ test('with a messaging service, a UI that becomes another you follows your topic
   await waitFor(() => push.topics.has(topic))
   t.pass('followed')
   const phone = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
-  const linking = link(me, await real.invite(phone))
-  const asked = async () => (await real.get(phone.requests, { admitted: false })).data[0]
+  const linking = cero.switch(me, { invite: await real.invite(phone) })
+  const asked = async () => (await real.get(phone.requests, { status: STATUS.ASKING })).data[0]
   await real.accept(phone, await waitFor(asked))
   const you = await linking
   await waitFor(() => !push.topics.has(topic))
@@ -491,4 +516,183 @@ test('with a messaging service, a UI that becomes another you follows your topic
   await waitFor(() => push.topics.has(next))
   t.alike([...push.topics], [next], 'and the ones of the one it is now are')
   await real.close(phone)
+})
+
+test('peek and retries share a single pipe and never create a device', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { server, mine } = await worker(t, testnet, await t.tmp())
+  const wrong = { ...spec, meta: { ...spec.meta, signature: 'other' } }
+  await t.exception(client.cero.peek(mine, wrong), /spec mismatch/)
+  await t.exception(client.cero(mine, wrong), /spec mismatch/)
+  t.is(await client.cero.peek(mine, spec), null)
+  const listeners = mine.listenerCount('data')
+  for (let i = 0; i < 3; i++) {
+    await t.exception(client.cero(mine, spec, { phrase: 'not a phrase' }))
+    t.is(await client.peek(mine, spec), null)
+    t.is(mine.listenerCount('data'), listeners)
+  }
+  t.absent(server.me)
+  const me = await client.cero(mine, spec)
+  t.is(await client.cero.peek(mine, spec), 'ready')
+  t.is(mine.listenerCount('data'), listeners)
+  await close(me)
+})
+
+test('worker logging preserves background errors for the UI', async (t) => {
+  const logs = []
+  const { server, me, errors } = await served(t, { onlog: (entry) => logs.push(entry) })
+  await waitFor(() => server.errors.size)
+  server.me.onerror(Object.assign(new Error('private detail'), { code: 'TIMEOUT' }))
+  await waitFor(() => errors.length)
+  t.is(errors[0].message, 'private detail')
+  t.is(errors[0].code, 'TIMEOUT')
+  await t.exception(put(me.messages, { typo: 'private detail' }), /INVALID/)
+  await close(me)
+  t.alike(
+    logs.filter((e) => e.level === 'warn').map((e) => e.code),
+    ['TIMEOUT', 'INVALID']
+  )
+  t.absent(JSON.stringify(logs).includes('private detail'))
+})
+
+test('worker diagnostics reach the UI from startup and stay out of other handles', async (t) => {
+  const errors = []
+  const initial = Object.assign(new Error('startup warning'), { code: 'TIMEOUT' })
+  const opts = {
+    logs: 8,
+    extensions: [
+      {
+        setup(me) {
+          me.onerror(initial)
+        }
+      }
+    ]
+  }
+  const { me, server } = await served(t, opts, { onerror: (err) => errors.push(err) })
+  await waitFor(() => errors.length)
+  t.alike(
+    [errors[0].level, errors[0].code, errors[0].message],
+    ['warn', 'TIMEOUT', 'startup warning']
+  )
+  const room = await open(me.team, { name: 'test' })
+  t.absent(room.logs)
+  const seen = []
+  const stream = watch(me.logs, { level: 'critical', changes: true })
+  stream.on('data', (item) => seen.push(item))
+  await waitFor(() => seen.length)
+  t.is(seen[0].size, 0)
+  server.me.onerror(Object.assign(new Error('private'), { fatal: true, code: 'SECRET' }))
+  await waitFor(() => seen.length === 2 && errors.length === 2)
+  t.alike([errors[1].level, errors[1].message, errors[1].fatal], ['critical', 'private', true])
+  t.alike(seen[1].changes, [{ prev: null, next: seen[1].data[0] }])
+  t.alike(seen[1].data, (await get(me.logs, { level: 'critical' })).data)
+  t.absent(JSON.stringify(seen).includes('private'))
+  t.is(seen[1].data[0].code, 'UNKNOWN')
+  const denied = await put(room.notes, { typo: 'sensitive' }).catch((err) => err)
+  t.alike([denied.code, denied.level], ['INVALID', 'warn'])
+  const off = cero.hook(server.me.messages, { before: () => false })
+  const refused = await put(me.messages, { text: 'blocked' }).catch((err) => err)
+  off()
+  t.alike([refused.code, refused.level, refused.rule], ['REFUSED', 'warn', 'hook'])
+  t.is(errors.length, 2, 'an expected rejection only rejects the call')
+  const invalid = watch(me.logs, { typo: true })
+  const err = await new Promise((resolve) => invalid.on('error', resolve))
+  t.alike([err.code, err.level], ['INVALID', 'warn'])
+  stream.destroy()
+  await close(me)
+})
+
+test('worker stacks stay on errors and never enter log events or history', async (t) => {
+  const { LOGS } = client.cero
+  t.is(LOGS, cero.LOGS)
+  t.ok(Object.isFrozen(LOGS))
+  const logs = []
+  const secret = 'phrase invite=secret-token /users/private/store secret-key'
+  const fault = Object.assign(new Error(secret), {
+    code: secret,
+    stack: 'worker at ' + secret,
+    fatal: true
+  })
+  const extensions = [
+    {
+      setup() {
+        throw fault
+      }
+    }
+  ]
+  const testnet = await makeTestnet(t)
+  const options = { extensions, logs: 10, onlog: (entry) => logs.push(entry) }
+  const { server, mine } = await worker(t, testnet, await t.tmp(), options)
+  const errors = []
+  const onerror = (err) => errors.push(err)
+  const boot = await client.cero(mine, spec, { onerror }).catch((err) => err)
+  t.is(boot.stack, fault.stack)
+  t.is(boot.level, LOGS.CRITICAL)
+  extensions.length = 0
+  const me = await client.cero(mine, spec, { onerror })
+  t.alike(errors, [], 'a failed boot only rejects its caller')
+  const getRow = server.me.database.get
+  server.me.database.get = () => {
+    throw fault
+  }
+  const read = await get(me.messages).catch((err) => err)
+  server.me.database.get = getRow
+  t.is(read.stack, fault.stack)
+  t.is(read.level, LOGS.CRITICAL)
+  await waitFor(() => errors.length)
+  t.is(errors[0].stack, fault.stack)
+  const store = server.me.logs.store
+  const watchLogs = store.watch
+  store.watch = () => {
+    throw fault
+  }
+  const failed = watch(me.logs)
+  const seen = await new Promise((resolve) => failed.on('error', resolve))
+  store.watch = watchLogs
+  t.is(seen.stack, fault.stack)
+  t.is(seen.level, LOGS.CRITICAL)
+  server.me.onerror(fault)
+  const history = (await get(me.logs, { level: LOGS.CRITICAL })).data
+  t.ok(history.length)
+  for (const row of [...logs, ...history]) {
+    t.absent('stack' in row || 'message' in row || JSON.stringify(row).includes(secret))
+  }
+  await close(me)
+})
+
+test('peek fails when the worker exits before answering', async (t) => {
+  const [worker, ui] = pair()
+  const opening = client.cero.peek(ui, spec)
+  worker.destroy()
+  await t.exception(opening)
+})
+
+test('from the UI: one read by id says where she stands: joined, removed and by whom, left, joined again', async (t) => {
+  const { me, testnet } = await served(t)
+  const opts = { bootstrap: testnet.bootstrap }
+  const room = await open(me.team, { name: 'Builders' })
+  const bob = await cero(await t.tmp(), spec, opts)
+  const carol = await cero(await t.tmp(), spec, opts)
+  await real.open(bob.team, { invite: await invite(room) })
+  const hers = await real.open(carol.team, { invite: await invite(room) })
+  const [b, c] = [bob.identity.id, carol.identity.id]
+  const status = async (id) => (await get(room.members, id)).data?.status ?? null
+  await waitFor(async () => (await get(room.members)).data.length === 3)
+  t.alike([await status(b), await status('nobody')], [STATUS.IN, null], 'a member, a stranger')
+
+  const owner = (await get(room.members, { role: 'owner' })).data[0].id
+  await del(room.members, b)
+  t.alike(
+    (await get(room.members, b)).data,
+    { id: b, status: STATUS.REMOVED, removedBy: owner },
+    'one taken out, and by whom'
+  )
+  await real.leave(hers)
+  await waitFor(async () => (await status(c)) === STATUS.LEFT)
+  t.pass('one who left')
+  await real.open(bob.team, { invite: await invite(room) })
+  await waitFor(async () => (await status(b)) === STATUS.IN)
+  t.pass('one let in again')
+  await real.close(carol)
+  await real.close(bob)
 })

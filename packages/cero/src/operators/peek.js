@@ -9,6 +9,4 @@ import { Device } from '../lib/device.js'
  * @param {{ storageKey?: Uint8Array }} [opts]  The key `cero()` encrypts the local store with, if any.
  * @returns {Promise<'ready' | 'recovering' | 'linking' | null>}  `null` when it holds nothing.
  */
-export async function peek(dir, spec, opts) {
-  return Device.peek(dir, spec, opts)
-}
+export const peek = async (dir, spec, opts) => Device.peek(dir, spec, opts)

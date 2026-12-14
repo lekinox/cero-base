@@ -7,7 +7,8 @@ import * as acorn from 'acorn'
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src')
 
 // raised on purpose, in the change that adds the feature needing it, never to make a check pass
-const LIMITS = { total: 4554, file: 220, fn: 40, depth: 3 }
+// Public rows, pagination, status filters and resumable delivery share this budget.
+const LIMITS = { total: 4900, file: 220, fn: 40, depth: 3 }
 
 // one file for one concern: these are larger than the rest, and named
 const LARGER = {
@@ -146,9 +147,22 @@ test('light: the entries a UI bundle pulls in import nothing native', (t) => {
     const below = local.flatMap((name) => reached(path.join(path.dirname(file), name), seen))
     return [...from.filter((name) => !name.startsWith('.')), ...below]
   }
-  // the spec a UI loads imports the app's extensions, and those import the extensions entry
+  // UI code may also import the extension helpers directly.
   for (const entry of [path.join('rpc', 'client.js'), path.join('extensions', 'index.js')]) {
     const heavy = reached(entry).filter((name) => !LIGHT.includes(name))
+    t.alike([...new Set(heavy)], [], entry)
+  }
+  const allowed = new Set([
+    ...LIGHT,
+    'events',
+    'framed-stream',
+    'hyperschema/runtime',
+    'protomux',
+    'safety-catch'
+  ])
+  for (const entry of ['call/index', 'rpc/index', 'lib/utils', 'lib/errors', 'lib/schema']) {
+    const file = path.join('..', '..', 'core', 'src', entry + '.js')
+    const heavy = reached(file).filter((name) => !allowed.has(name))
     t.alike([...new Set(heavy)], [], entry)
   }
 })

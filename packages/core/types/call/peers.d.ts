@@ -1,6 +1,6 @@
 import ReadyResource from 'ready-resource';
-import { toKey } from '../lib/keys.js';
-export { toKey };
+/** @type {(key: string | Uint8Array) => Uint8Array} */
+export declare const toKey: (key: string | Uint8Array) => Uint8Array;
 /** @type {(key: string | Uint8Array) => string} */
 export declare function toId(key: string | Uint8Array<ArrayBufferLike>): string;
 export type Conn = {
@@ -157,8 +157,6 @@ export declare class Peers extends ReadyResource {
      * @returns {Promise<void>}
      */
     resume(): Promise<void>;
-    /** @private */
-    private _clearTimers;
     /** @private */
     private _wanted;
     /** @private */

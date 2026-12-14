@@ -1,4 +1,22 @@
 import { Readable } from 'streamx'
+import { subscribe } from '@cero-base/core/utils'
+
+// Local views share the same subscription lifetime and supply their own get().
+export class Live {
+  _told = new Set()
+
+  watch(name, query) {
+    const watch = (fn) => {
+      this._told.add(fn)
+      return () => this._told.delete(fn)
+    }
+    return subscribe({ get: () => this.get(name, query), watch })
+  }
+
+  _changed() {
+    for (const fn of this._told) fn()
+  }
+}
 
 class Snapshots extends Readable {
   constructor({ changes = false } = {}) {
@@ -31,12 +49,14 @@ class Snapshots extends Readable {
     this._newest = item
     if (!this._wanted || !item || this.destroying) return
     this._newest = null
-    this._wanted = this.push(this.show(item)) !== false
+    const next = this.show(item)
+    if (next) this._wanted = this.push(next) !== false
   }
 }
 
 function withChanges() {
   let last = null
+  let total
   return (item) => {
     const data = Array.isArray(item.data) ? item.data : [item.data]
     const before = last ?? []
@@ -59,6 +79,8 @@ function withChanges() {
     for (const prev of was.values()) changes.push({ prev, next: null })
     const reset = last === null
     last = replace(before, start, drop, rows)
+    if (!reset && !changes.length && total === item.total && !drop && !rows.length) return null
+    total = item.total
     return { ...item, changes, reset }
   }
 }

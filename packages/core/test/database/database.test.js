@@ -5,6 +5,7 @@ import z32 from 'z32'
 import c from 'compact-encoding'
 import { Readable } from 'streamx'
 
+import { plan } from '../../src/database/rows.js'
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
 import { Network } from '../../src/network/index.js'
@@ -582,7 +583,7 @@ test('get: reverse/limit reads push down to the order index (bounded read)', asy
     'latest first, index order'
   )
   t.is(r.total, null, 'full page → total skipped')
-  const { path, range } = db._plan('messages', query)
+  const { path, range } = plan(db.ref('messages'), query)
   t.ok(path.endsWith('/messages-index'), 'served from the order index, no collection scan')
   t.alike(range, { reverse: true, limit: 2 }, 'reverse and limit reach hyperdb')
 
@@ -1171,7 +1172,7 @@ test('get range queries: id order, reverse and limit read off the range', async 
     ['d', 'c'],
     'reverse walks down from it'
   )
-  t.is(db._plan('messages', { gt: 'a', limit: 2 }).range.limit, 2, 'the read stops at the page')
+  t.is(plan(db.ref('messages'), { gt: 'a', limit: 2 }).range.limit, 2, 'the read stops at the page')
   t.is(
     (await db.get('messages', { gt: 'a', limit: 2, total: true })).total,
     4,
@@ -1346,7 +1347,7 @@ test('get: an indexed-field query pushes reverse/limit down to the index', async
     'last even row'
   )
   t.is(r.total, null, 'full page, total skipped: one read')
-  const { path, range } = db._plan('messages', query)
+  const { path, range } = plan(db.ref('messages'), query)
   t.ok(path.endsWith('/messages-by-text'), 'served by the secondary index')
   t.is(range.limit, 1, 'limit reached hyperdb')
 })
@@ -1784,12 +1785,13 @@ test('the genesis device row is keyed by the writer, bound to the identity', asy
   t.absent(ghost, 'no ghost device row keyed by identity.id')
 })
 
-test('put on a collection stamps memberId from the writer→member backlink', async (t) => {
+test('put on a collection stamps the creator and editor from the writer→member backlink', async (t) => {
   const { db, identity } = await bootstrapped(t)
   const { data: row } = await db.put('messages', { text: 'hello' })
-  // memberId is stamped by the apply handler, so read it back from the view.
+  // Authorship is stamped by the apply handler, so read it back from the view.
   const { data: stored } = await db.get('messages', row.id)
-  t.is(stored.memberId, identity.id)
+  t.is(stored.createdBy, identity.id)
+  t.is(stored.updatedBy, identity.id)
 })
 
 // ─── addWriter / removeWriter ─────────────────────────────────────────────
@@ -1981,6 +1983,33 @@ test('multiple before hooks chain in registration order', async (t) => {
   await db.put('messages', { text: 'x' })
   // the writer runs its hooks twice: once in the dry run, once at apply
   t.alike(calls, ['a', 'b', 'a', 'b'])
+})
+
+test('removing a repeated hook twice preserves the first registration and its order', async (t) => {
+  const { db } = await bootstrapped(t)
+  const calls = []
+  const mark = () => calls.push('first')
+  db.before('put', mark)
+  db.before('put', () => calls.push('second'))
+  const off = db.before('put', mark)
+  off()
+  off()
+  await db.put('messages', { text: 'saved' })
+  t.alike(calls, ['first', 'second', 'first', 'second'])
+})
+
+test('removing hooks during a write leaves both phases of that run intact', async (t) => {
+  const { db } = await bootstrapped(t)
+  const calls = []
+  db.before('put', () => {
+    calls.push('start')
+    before()
+    after()
+  })
+  const before = db.before('put', () => calls.push('before'))
+  const after = db.after('put', () => calls.push('after'))
+  await db.put('messages', { text: 'saved' })
+  t.alike(calls, ['start', 'before', 'after', 'start'], 'only the dry run still has both rules')
 })
 
 test('first before hook to return false short-circuits', async (t) => {
@@ -2629,7 +2658,8 @@ test('replication: a join fires put on members, its after hook writes as the joi
   await admit(a.db, b.db, 'member')
   const { data } = await a.db.get('messages', { text: `joined ${b.identity.id}` })
   t.is(data.length, 1, 'the join ran the hook')
-  t.is(data[0]?.memberId, b.identity.id, 'written as the joiner, a member once its join landed')
+  t.is(data[0]?.createdBy, b.identity.id, 'the joiner created the row once its join landed')
+  t.is(data[0]?.updatedBy, b.identity.id, 'the initial edit belongs to the same member')
 })
 
 test('replication: a reader leaves on its own, without a writer seat', async (t) => {
@@ -2974,17 +3004,17 @@ test('replication: a held writer sits in the room’s wakeup group; a view stays
     return core
   }
   const groupOf = async (key) => {
-    const { core } = db._held.get(b4a.toHex(key))
+    const { core } = db._replica._held.get(b4a.toHex(key))
     await core.ready()
     return core.core.header.group?.key || null
   }
 
   const writer = await fresh('another device')
-  db._hold(writer.key, 0)
+  db._replica._hold(writer.key, 0)
   t.alike(await groupOf(writer.key), group, 'another device’s writer is in the wakeup group')
 
   const view = await fresh('a view')
-  db._hold(view.key)
+  db._replica._hold(view.key)
   t.is(await groupOf(view.key), null, 'a view is not, or autobee would take it for a writer')
 })
 
@@ -2995,8 +3025,8 @@ test('replication: a joined device holds its own writer out of the wakeup group'
   const { b } = await pairOnTestnet(t, testnet)
   const { db } = b
   await db.bee.local.ready()
-  db._hold(db.bee.local.key, 0)
-  const { core } = db._held.get(b4a.toHex(db.bee.local.key))
+  db._replica._hold(db.bee.local.key, 0)
+  const { core } = db._replica._held.get(b4a.toHex(db.bee.local.key))
   await core.ready()
   t.ok(db.bee.wakeupCapability, 'the room has a wakeup group')
   t.absent(core.core.header.group, 'its own writer is not in it')
@@ -3106,9 +3136,9 @@ test('known: a list that changes while the database re-boots throws nothing, and
   // a re-boot holds a bee with no writer core until it is ready
   const bee = a.db.bee
   const booting = { local: null, ready: async () => (booting.local = bee.local) }
-  a.db.bee = booting
-  t.execution(() => a.db._keep([]))
-  a.db.bee = bee
+  a.db._replica.bee = booting
+  t.execution(() => a.db._replica._keep([]))
+  a.db._replica.bee = bee
   await waitFor(async () => !(await bee.local.getUserData('cero/known')))
   t.pass('written once the bee is ready')
 
@@ -3121,12 +3151,12 @@ test('known: a list that changes while the database re-boots throws nothing, and
     },
     ready: async () => {}
   }
-  a.db.bee = replaced
-  a.db._keep([networkKey(b)])
-  a.db.bee = bee
+  a.db._replica.bee = replaced
+  a.db._replica._keep([networkKey(b)])
+  a.db._replica.bee = bee
   await waitFor(() => failed)
   t.alike(a.errors, [], 'nothing is reported')
-  a.db._keep([networkKey(b)])
+  a.db._replica._keep([networkKey(b)])
   await waitFor(async () => await bee.local.getUserData('cero/known'))
   t.pass('the same list is written at its next change')
 })
@@ -3798,8 +3828,8 @@ test('gate: a landed view applied again with no peer in reach holds what the oth
   // a writer still open here may wake the new bee in time: each time has to find the rows
   for (let i = 0; i < 8; i++) {
     db.version += 1
-    db._onmove()
-    await db._rebuilding
+    db._replica._onmove()
+    await db._replica.rebuilding
     seen.add(await messages(db))
   }
   t.alike([...seen], [5], 'every row it held before')
@@ -3813,9 +3843,9 @@ async function marker(db, name) {
 
 // runs `fn` once the database's first boot is over, where an op applied during it leaves its markers
 function afterFirstBoot(db, fn) {
-  const boot = db._boot.bind(db)
+  const boot = db._replica._boot.bind(db._replica)
   let first = true
-  db._boot = async () => {
+  db._replica._boot = async () => {
     await boot()
     if (!first) return
     first = false
@@ -3838,9 +3868,10 @@ test('gate: an update applies what it skipped, though an op past it is skipped a
   t.teardown(() => again.close().catch(() => {}), { order: 4 })
   // an op one version further is skipped during the boot, and its marker is stored
   afterFirstBoot(again, async () => {
-    again._skip(next + 1)
+    again._replica.skip(next + 1)
     await waitFor(
-      async () => again._skipped === next || (await marker(again, 'cero/skipped')) === next + 1
+      async () =>
+        again._replica._skipped === next || (await marker(again, 'cero/skipped')) === next + 1
     )
   })
   await again.ready()
@@ -3884,7 +3915,7 @@ test('gate: a marker still on its way to the store when a rebuild begins costs n
   t.teardown(() => again.close().catch(() => {}), { order: 4 })
   // an op one version further is skipped during the boot: its marker is not stored yet when the
   // open decides to rebuild
-  afterFirstBoot(again, () => again._skip(next + 1))
+  afterFirstBoot(again, () => again._replica.skip(next + 1))
   await again.ready()
   t.alike(
     errors.map((e) => e.message),
@@ -4087,7 +4118,10 @@ test('gate: the view carries the build that applied it, and what it skipped', as
 
 // a device on one build away while an admin's device on another writes, through a hook that
 // build has and this one does not: the owner gone, it is about to land on that admin's view
-async function away(t, { mine = rebuilt({ version: spec.meta.version + 1 }), theirs = spec } = {}) {
+async function away(
+  t,
+  { mine = rebuilt({ version: spec.meta.version + 1 }), theirs = spec, rotations = 0 } = {}
+) {
   const testnet = await makeTestnet(t)
   const topic = randomTopic()
   const a = await makePeer(t, testnet, { topic, spec: mine })
@@ -4106,6 +4140,8 @@ async function away(t, { mine = rebuilt({ version: spec.meta.version + 1 }), the
   })
   await admit(a.db, c.db, 'admin')
   await waitFor(() => b.db.writable && c.db.writable)
+  for (let i = 0; i < rotations; i++) await c.db.rotate()
+  await waitFor(async () => (await b.db.getStatus()).epoch === rotations)
   await b.network.suspend()
 
   for (let i = 0; i < 100; i++) {
@@ -4120,18 +4156,19 @@ async function away(t, { mine = rebuilt({ version: spec.meta.version + 1 }), the
   return { b, c, mine, applied }
 }
 
-async function landing(t, { checked = (built) => built, ...builds } = {}) {
-  const { b, c, mine, applied } = await away(t, builds)
-  const bee = b.db.bee
-  b.db.dispatcher.built = checked(b.db.dispatcher.built, bee, mine)
-  await b.network.resume()
-  await waitFor(() => bee.stats.fastForwards > 0, { timeout: 30000 })
-  t.pass("it landed on the other build's view")
-  // the view it landed on holds every message already: the rows count once a bee of its own applied them
-  await waitFor(() => b.db.bee !== bee && !b.db._rebuilding, { timeout: 30000 })
-  await waitFor(async () => (await messages(b.db)) === 300, { timeout: 30000 })
-  t.alike(await rows(b.db), applied, 'and holds the rows of the device that applied the log')
-  return { b, c }
+// once it found the other build's view foreign: it lands on none and applies the writes with the bee it has
+async function unlanded(t, db, total, { applied, epoch } = {}) {
+  let found = 0
+  const foreign = db._replica._foreign.bind(db._replica)
+  db._replica._foreign = async (view) => (await foreign(view)) && ++found > 0
+  await db.ready()
+  const bee = db.bee
+  await waitFor(() => found > 0, { timeout: 30000 })
+  await waitFor(async () => (await messages(db)) === total, { timeout: 30000 })
+  t.is(bee.stats.fastForwards, 0, 'it lands on no view the other build applied')
+  t.ok(db.bee === bee, 'and applies the writes itself, with no log applied again')
+  if (applied) t.alike(await rows(db), applied, 'with the rows of the device that applied the log')
+  if (epoch) t.is((await db.getStatus()).epoch, epoch, 'at the epoch the room is at')
 }
 
 const messages = async (db) => (await db.get('messages')).data.length
@@ -4145,26 +4182,21 @@ async function rows(db) {
   return ids.sort()
 }
 
-test('gate: a device that fast-forwards onto a view another build applied applies the log again, and ends with the rows of one that applied it', async (t) => {
-  const { b, c } = await landing(t)
-  // away again while the admin writes past the gap a fast-forward takes
-  const again = b.db.bee
-  await b.network.suspend()
+test('gate: a device never lands on a view another build applied, at this open or the next: it applies the writes itself', async (t) => {
+  // a room with a long key history
+  const { b, c, mine, applied } = await away(t, { rotations: 40 })
+  const { epoch } = await c.db.getStatus()
+  const resumed = b.network.resume()
+  await unlanded(t, b.db, 300, { applied, epoch })
+  await resumed
+  const { key, keyPair, encryptionKey } = b.db
+  await b.db.close()
+  // closed while the admin writes past the gap a fast-forward takes: the head it would land on stays ahead of it
   for (let i = 0; i < 30; i++) await c.db.put('messages', { text: `after.${i}` })
-  await b.network.resume()
-  await waitFor(async () => (await messages(b.db)) === 330, { timeout: 30000 })
-  t.is(again.stats.fastForwards, 0, 'and lands on no view until it closes')
-  t.is(b.db.bee, again, 'so it applies them itself')
-})
-
-test('gate: a batch applied between a landing and its check leaves the row of the build that applied the view', async (t) => {
-  await landing(t, {
-    checked: (built, bee, spec) => async (view) => {
-      await bee.append(wrap(1, spec.dispatch.encode('@cero/del-messages', { id: genId() })))
-      await bee.update()
-      return built(view)
-    }
-  })
+  const { store, identity, network } = b
+  const again = new Database({ store, identity, network, spec: mine, key, keyPair, encryptionKey })
+  t.teardown(() => again.close().catch(() => {}), { order: 4 })
+  await unlanded(t, again, 330, { epoch })
 })
 
 test('gate: ops skipped while nothing else had applied are applied once this build reaches them', async (t) => {
@@ -4181,7 +4213,7 @@ test('gate: ops skipped while nothing else had applied are applied once this bui
   const again = new Database({ store, identity, spec, key, keyPair, encryptionKey })
   await again.ready()
   t.teardown(() => again.close().catch(() => {}))
-  t.is(again._skipped, null, 'the log is applied again')
+  t.is(again._replica._skipped, null, 'the log is applied again')
   t.is(await marker(again, 'cero/skipped'), null, 'and nothing is left marked')
 })
 
@@ -4196,9 +4228,9 @@ test('gate: a read while a landed view is applied again waits for it, and never 
   await db.set('profile', { name: 'kept' })
   // a landing on a view another build applied: the log is applied again from an empty view
   db.version += 1
-  db._onmove()
+  db._replica._onmove()
   let rebuilt = false
-  db._rebuilding.then(() => (rebuilt = true))
+  db._replica.rebuilding.then(() => (rebuilt = true))
   const seen = new Set()
   while (!rebuilt) {
     seen.add((await db.get('profile')).data?.name ?? null)
@@ -4207,41 +4239,30 @@ test('gate: a read while a landed view is applied again waits for it, and never 
   t.alike([...seen], ['kept'], 'every read in between found the row')
 })
 
-test('gate: a landing on a view of the same contract under other rules is applied again', async (t) => {
-  await landing(t, { mine: spec, theirs: rebuilt({ rules: (spec.meta.rules || 1) + 1 }) })
+test('gate: a status read while the log is applied again waits for it, and reads the version the view holds', async (t) => {
+  const { db } = await bootstrapped(t, { spec: rebuilt({ version: 2, target: 2 }) })
+  await raise(db, 2)
+  // a landing on a view another build applied: the log is applied again from an empty view
+  db.version += 1
+  db._replica._onmove()
+  let done = false
+  db._replica.rebuilding.then(() => (done = true))
+  const seen = new Set()
+  while (!done) {
+    seen.add((await db.getStatus()).version)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  t.alike([...seen], [2], 'every status in between read it')
 })
 
-test('gate: a device that stops between a landing and its check applies its log again at the next open', async (t) => {
-  const { b, mine, applied } = await away(t)
-  // the process ends once the landing is stored, before its check runs
-  b.db._onmove = async () => {}
-  const bee = b.db.bee
-  await b.network.resume()
-  await waitFor(() => bee.stats.fastForwards > 0, { timeout: 30000 })
-  // a batch it applies on that view meanwhile leaves the row of the build that applied it
-  await bee.append(wrap(1, mine.dispatch.encode('@cero/del-messages', { id: genId() })))
-  await bee.update()
-  t.is((await b.db.get('records')).data.length, 300, "it holds the other build's rows")
-  const { key, keyPair, encryptionKey } = b.db
-  await b.db.close()
-
-  const again = new Database({
-    store: b.store,
-    identity: b.identity,
-    network: b.network,
-    spec: mine,
-    key,
-    keyPair,
-    encryptionKey
+test('gate: a view of the same contract under other rules is not landed on either', async (t) => {
+  const { b, applied } = await away(t, {
+    mine: spec,
+    theirs: rebuilt({ rules: (spec.meta.rules || 1) + 1 })
   })
-  await again.ready()
-  t.teardown(() => again.close().catch(() => {}), { order: 4 })
-  await waitFor(async () => (await rows(again)).length === applied.length, { timeout: 30000 })
-  t.alike(
-    await rows(again),
-    applied,
-    'and the rows of the device that applied the log once it opens'
-  )
+  const resumed = b.network.resume()
+  await unlanded(t, b.db, 300, { applied })
+  await resumed
 })
 
 test('gate: writes in flight as a landing is checked are all saved', async (t) => {
@@ -4251,8 +4272,8 @@ test('gate: writes in flight as a landing is checked are all saved', async (t) =
     for (let j = 0; j < 5; j++) writes.push(db.put('messages', { text: `${i}.${j}` }))
     // a view another build applied, as one a fast-forward lands on
     db.version += 1
-    db._onmove()
-    await db._rebuilding
+    db._replica._onmove()
+    await db._replica.rebuilding
   }
   const failed = (await Promise.allSettled(writes)).filter((r) => r.status === 'rejected')
   t.alike(
@@ -4268,12 +4289,12 @@ test('gate: two landings checked back to back apply the log again once', async (
   const { db } = await bootstrapped(t, { onerror: (err) => errors.push(err) })
   const bee = db.bee
   let boots = 0
-  const boot = db._boot
-  db._boot = (...args) => (boots++, boot.apply(db, args))
+  const boot = db._replica._boot
+  db._replica._boot = (...args) => (boots++, boot.apply(db._replica, args))
   db.version += 1
-  db._onmove()
-  db._onmove()
-  await waitFor(() => db.bee !== bee && !db._rebuilding)
+  db._replica._onmove()
+  db._replica._onmove()
+  await waitFor(() => db.bee !== bee && !db._replica.rebuilding)
   t.alike(errors, [], 'nothing reported')
   t.is(boots, 1, 'one rebuild')
   t.ok(db.bee.opened && !db.bee.closing, 'and its bee open')
@@ -4288,7 +4309,7 @@ test('gate: a write made as the log is applied again waits for it', async (t) =>
   )
   // a view another build applied, as one a fast-forward lands on
   db.version += 1
-  await db._onmove()
+  await db._replica._onmove()
   await deleting
   t.absent((await db.get('messages', row.id)).data, 'it lands on the view applied again')
 })
@@ -4299,8 +4320,8 @@ test('gate: a database closed as it applies its log again leaves no bee open, an
   // closed once the bee that held the view closed, before the next one opens
   const closing = new Promise((resolve) => db.bee.once('close', () => resolve(db.close())))
   db.version += 1
-  await db._onmove()
-  const rebuilding = db._rebuilding
+  await db._replica._onmove()
+  const rebuilding = db._replica.rebuilding
   await closing
   await rebuilding
   t.is(db.bee, null, 'no bee open')
@@ -5201,7 +5222,7 @@ test('since: a view applied again loses no change, and a call made meanwhile wai
   await db.put('messages', { text: 'b' })
   // a view another build applied, as one a fast-forward lands on: the log is applied again
   db.version += 1
-  db._onmove()
+  db._replica._onmove()
   const { changes } = await db.since('messages', 'index')
   t.ok(
     changes.some(({ next }) => next?.text === 'b'),
@@ -5218,9 +5239,9 @@ test('since: asked as a view starts being applied again, or while it is, it neve
   // under way before the view moves: it reads the view it started on
   const early = db.since('messages', 'index')
   db.version += 1
-  db._onmove()
+  db._replica._onmove()
   let rebuilt = false
-  db._rebuilding.then(() => (rebuilt = true))
+  db._replica.rebuilding.then(() => (rebuilt = true))
   t.absent(gone(await early), 'one already under way')
   let missed = false
   while (!rebuilt) {
@@ -5282,8 +5303,8 @@ test('since: a point settled after the view moved to another core is dropped, no
   await db.put('messages', { text: 'a' })
   const { settle } = await db.since('messages', 'index')
   db.version += 1
-  db._onmove()
-  await db._rebuilding
+  db._replica._onmove()
+  await db._replica.rebuilding
   await t.execution(settle(), 'nothing to keep')
   t.is((await db.since('messages', 'index')).reset, true, 'the next call starts over')
 })

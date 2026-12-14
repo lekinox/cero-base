@@ -70,7 +70,7 @@ async function launch(dir, opts) {
 const [mode, dir, ...rest] = process.argv.slice(2)
 const testnet = await createTestnet(3)
 // a closed room is closed: none is kept open for a reopen
-const opts = { bootstrap: testnet.bootstrap, maxIdleOpen: 0 }
+const opts = { bootstrap: testnet.bootstrap, handles: { idle: 0 } }
 
 let me = null
 let result = null

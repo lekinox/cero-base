@@ -1,13 +1,14 @@
 import test from 'brittle'
 import createTestnet from '@hyperswarm/testnet'
 import b4a from 'b4a'
-import { hash } from 'hypercore-crypto'
+import { discoveryKey, hash } from 'hypercore-crypto'
 import process from 'process'
 import { spawn } from 'child_process'
 
 import { Duplex } from 'streamx'
 import c from 'compact-encoding'
 
+import { guard, purge } from '../../src/network/purge.js'
 import { Network, channelTopic } from '../../src/network/index.js'
 import { Database } from '../../src/database/index.js'
 import { spec } from '../fixtures/spec/index.js'
@@ -37,6 +38,37 @@ function until(fn) {
 }
 
 // ─── channel ──────────────────────────────────────────────────────────────
+
+test('overlapping purges share one removal and hold new requests until it finishes', async (t) => {
+  const key = randomTopic()
+  const events = []
+  const gate = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const store = {
+    async _attachMaybe() {
+      events.push('attach')
+    },
+    async purge(target) {
+      t.alike(target.discoveryKey, discoveryKey(key), 'purge keeps the key it guarded')
+      events.push('purge')
+      started.resolve()
+      await gate.promise
+      events.push('done')
+      return [discoveryKey(key)]
+    }
+  }
+  guard(store)
+  const input = b4a.from(key)
+  const first = purge(store, input)
+  input.fill(0)
+  await started.promise
+  const second = purge(store, b4a.from(key))
+  const attached = store._attachMaybe(null, discoveryKey(key))
+  gate.resolve()
+  const [a, b] = await Promise.all([first, second, attached])
+  t.alike(a, b)
+  t.alike(events, ['purge', 'done', 'attach'])
+})
 
 test('channelTopic: no channel = identity, channel = deterministic salt', (t) => {
   const topic = randomTopic()
@@ -144,7 +176,10 @@ test('join(topic) pins the topic: it announces and looks up at once', async (t) 
   const testnet = await makeTestnet(t)
   const net = await makeNet(t, testnet)
   const topic = randomTopic()
-  const discovery = net.join(topic)
+  const input = b4a.from(topic)
+  const discovery = net.join(input)
+  input.fill(0)
+  t.alike(discovery.session.topic, topic)
   t.is(discovery.state, 'pinned')
   t.is(net.state(topic), 'pinned')
   await discovery.destroy()
@@ -385,12 +420,31 @@ test('channel: leaving a topic removes its swarm discovery — no announce leak'
   t.is(a.replicator.sessions.size, 0, 'left — the session is gone, topic unannounced')
 })
 
-test('peering(): built once, refused on a closed network', async (t) => {
+test('peering(): a client first needed while suspended waits for resume', async (t) => {
   const testnet = await makeTestnet(t)
   const a = await makeNet(t, testnet)
-  t.is(a.peering(), a.peering(), 'one client per network')
+  await a.suspend()
+  const client = a.peering()
+  t.ok(client.suspended, 'mail cannot start a connection while the network sleeps')
+  await a.resume()
+  t.is(a.peering(), client, 'one client per network')
+  t.absent(client.suspended, 'resume reaches the client')
   await a.close()
+  t.ok(client.closed, 'the client closed with the network')
   t.exception(() => a.peering(), /closed/i, 'no client on a dead swarm')
+})
+
+test('leaving releases the store even if discovery fails to close', async (t) => {
+  const testnet = await makeTestnet(t)
+  const net = await makeNet(t, testnet)
+  const topic = net.join(randomTopic())
+  const { store, session } = topic.entry
+  session.destroy = async () => {
+    await session.close()
+    throw new Error('discovery failed')
+  }
+  await topic.destroy()
+  t.ok(store.closed, 'the topic released its store')
 })
 
 test('attach: a core is required', async (t) => {

@@ -9,7 +9,8 @@
     ".": "./index.js",
     "./schema": "./schema.js",
     "./spec": "./spec/index.js",
-    "./client": "./client.js",
+    "./client": "./spec/client.js",
+    "./errors": "./errors.js",
     "./server": "./server.js"
   },
   "imports": {

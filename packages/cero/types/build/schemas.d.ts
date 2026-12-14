@@ -16,22 +16,22 @@ export declare const main: {
         value: import("@cero-base/core").Prim;
     };
     member: {
+        createdAt: import("@cero-base/core").Prim;
+        updatedAt: import("@cero-base/core").Prim;
+        index: import("@cero-base/core").Prim;
         id: import("@cero-base/core").Prim;
         key: import("@cero-base/core").Prim;
         role: import("@cero-base/core").Prim;
         name: import("@cero-base/core").Prim;
+    };
+    device: {
         createdAt: import("@cero-base/core").Prim;
         updatedAt: import("@cero-base/core").Prim;
         index: import("@cero-base/core").Prim;
-    };
-    device: {
         id: import("@cero-base/core").Prim;
         memberId: import("@cero-base/core").Prim;
         name: import("@cero-base/core").Prim;
         isMobile: import("@cero-base/core").Prim;
-        createdAt: import("@cero-base/core").Prim;
-        updatedAt: import("@cero-base/core").Prim;
-        index: import("@cero-base/core").Prim;
         key: import("@cero-base/core").Prim;
         proof: import("@cero-base/core").Prim;
         chain: import("@cero-base/core").Prim;
@@ -39,7 +39,7 @@ export declare const main: {
     invite: {
         id: import("@cero-base/core").Prim;
         role: import("@cero-base/core").Prim;
-        expires: import("@cero-base/core").Prim;
+        expiresAt: import("@cero-base/core").Prim;
         reuse: import("@cero-base/core").Prim;
         createdAt: import("@cero-base/core").Prim;
         index: import("@cero-base/core").Prim;
@@ -49,28 +49,28 @@ export declare const main: {
         keys: import("@cero-base/core").Prim;
     };
     handle: {
+        createdAt: import("@cero-base/core").Prim;
+        updatedAt: import("@cero-base/core").Prim;
+        index: import("@cero-base/core").Prim;
         id: import("@cero-base/core").Prim;
         type: import("@cero-base/core").Prim;
         key: import("@cero-base/core").Prim;
         encryptionKey: import("@cero-base/core").Prim;
         name: import("@cero-base/core").Prim;
-        createdAt: import("@cero-base/core").Prim;
-        updatedAt: import("@cero-base/core").Prim;
-        index: import("@cero-base/core").Prim;
         epochs: import("@cero-base/core").Prim;
-        state: import("@cero-base/core").Prim;
+        status: import("@cero-base/core").Prim;
         reason: import("@cero-base/core").Prim;
-        by: import("@cero-base/core").Prim;
+        removedBy: import("@cero-base/core").Prim;
         invite: import("@cero-base/core").Prim;
         writer: import("@cero-base/core").Prim;
     };
     file: {
-        id: import("@cero-base/core").Prim;
-        memberId: import("@cero-base/core").Prim;
-        name: import("@cero-base/core").Prim;
         createdAt: import("@cero-base/core").Prim;
         updatedAt: import("@cero-base/core").Prim;
         index: import("@cero-base/core").Prim;
+        id: import("@cero-base/core").Prim;
+        memberId: import("@cero-base/core").Prim;
+        name: import("@cero-base/core").Prim;
         stamp: import("@cero-base/core").Prim;
         from: import("@cero-base/core").Prim;
     };
@@ -98,8 +98,8 @@ export declare const main: {
         reply: import("@cero-base/core").Prim;
         createdAt: import("@cero-base/core").Prim;
         index: import("@cero-base/core").Prim;
-        admitted: import("@cero-base/core").Prim;
-        expires: import("@cero-base/core").Prim;
+        status: import("@cero-base/core").Prim;
+        expiresAt: import("@cero-base/core").Prim;
         role: import("@cero-base/core").Prim;
         key: import("@cero-base/core").Prim;
         promised: import("@cero-base/core").Prim;
@@ -134,7 +134,7 @@ export declare const main: {
         id: import("@cero-base/core").Prim;
         reply: import("@cero-base/core").Prim;
         reason: import("@cero-base/core").Prim;
-        expires: import("@cero-base/core").Prim;
+        expiresAt: import("@cero-base/core").Prim;
         invite: import("@cero-base/core").Prim;
         spent: import("@cero-base/core").Prim;
         identity: import("@cero-base/core").Prim;
@@ -142,7 +142,7 @@ export declare const main: {
     spent: {
         id: import("@cero-base/core").Prim;
         reason: import("@cero-base/core").Prim;
-        expires: import("@cero-base/core").Prim;
+        expiresAt: import("@cero-base/core").Prim;
         secret: import("@cero-base/core").Prim;
         confirm: import("@cero-base/core").Prim;
     };
@@ -175,31 +175,24 @@ export declare const main: {
         pass: import("@cero-base/core").Prim;
         createdAt: import("@cero-base/core").Prim;
     };
-    'line-peer': {
+    log: {
         id: import("@cero-base/core").Prim;
-        member: import("@cero-base/core").Prim;
-        audio: import("@cero-base/core").Prim;
-        video: import("@cero-base/core").Prim;
-        sharing: import("@cero-base/core").Prim;
-        connected: import("@cero-base/core").Prim;
-        reconnecting: import("@cero-base/core").Prim;
+        createdAt: import("@cero-base/core").Prim;
         level: import("@cero-base/core").Prim;
-    };
-    'line-lanes': {
-        id: import("@cero-base/core").Prim;
-        audio: import("@cero-base/core").Prim;
-        video: import("@cero-base/core").Prim;
-        screen: import("@cero-base/core").Prim;
-    };
-    'line-port': {
-        id: import("@cero-base/core").Prim;
-        port: import("@cero-base/core").Prim;
-        seq: import("@cero-base/core").Prim;
-        type: import("@cero-base/core").Prim;
-        sdp: import("@cero-base/core").Prim;
+        event: import("@cero-base/core").Prim;
+        code: import("@cero-base/core").Prim;
     };
 };
 export declare const local: {
+    'pending-task': {
+        createdAt: import("@cero-base/core").Prim;
+        updatedAt: import("@cero-base/core").Prim;
+        index: import("@cero-base/core").Prim;
+        id: import("@cero-base/core").Prim;
+        op: import("@cero-base/core").Prim;
+        scope: import("@cero-base/core").Prim;
+        args: import("@cero-base/core").Prim;
+    };
     master: {
         seed: import("@cero-base/core").Prim;
     };
@@ -287,32 +280,17 @@ export declare const contract: {
 };
 export declare const rpc: {
     'req-empty': {
-        ok: import("@cero-base/core").Prim;
+        signature: import("@cero-base/core").Prim;
     };
     'req-restore': {
         phrase: import("@cero-base/core").Prim;
+        from: import("@cero-base/core").Prim;
+        signature: import("@cero-base/core").Prim;
     };
     'req-link': {
         invite: import("@cero-base/core").Prim;
-    };
-    'req-row': {
-        handle: import("@cero-base/core").Prim;
-        ref: import("@cero-base/core").Prim;
-        data: import("@cero-base/core").Prim;
-        local: import("@cero-base/core").Prim;
-        noUpsert: import("@cero-base/core").Prim;
-        fields: {
-            prim: string;
-            required?: boolean;
-            later?: boolean;
-            array: boolean;
-        };
-    };
-    'req-id': {
-        handle: import("@cero-base/core").Prim;
-        ref: import("@cero-base/core").Prim;
-        id: import("@cero-base/core").Prim;
-        local: import("@cero-base/core").Prim;
+        from: import("@cero-base/core").Prim;
+        signature: import("@cero-base/core").Prim;
     };
     'req-query': {
         handle: import("@cero-base/core").Prim;
@@ -320,74 +298,38 @@ export declare const rpc: {
         query: import("@cero-base/core").Prim;
         local: import("@cero-base/core").Prim;
     };
-    'req-call': {
-        handle: import("@cero-base/core").Prim;
-        op: import("@cero-base/core").Prim;
-        data: import("@cero-base/core").Prim;
-    };
     'req-verb': {
         handle: import("@cero-base/core").Prim;
         verb: import("@cero-base/core").Prim;
         args: import("@cero-base/core").Prim;
-    };
-    'req-join': {
-        parent: import("@cero-base/core").Prim;
-        ref: import("@cero-base/core").Prim;
-        invite: import("@cero-base/core").Prim;
-    };
-    'req-open': {
-        parent: import("@cero-base/core").Prim;
-        row: import("@cero-base/core").Prim;
-        type: import("@cero-base/core").Prim;
-    };
-    'req-handle': {
-        handle: import("@cero-base/core").Prim;
     };
     'res-data': {
         data: import("@cero-base/core").Prim;
     };
     'res-rows': {
         data: import("@cero-base/core").Prim;
-        total: import("@cero-base/core").Prim;
-        size: import("@cero-base/core").Prim;
         start: import("@cero-base/core").Prim;
         drop: import("@cero-base/core").Prim;
-    };
-    'res-handle': {
-        id: import("@cero-base/core").Prim;
-        type: import("@cero-base/core").Prim;
-        name: import("@cero-base/core").Prim;
-        denied: import("@cero-base/core").Prim;
-        reason: import("@cero-base/core").Prim;
-    };
-    'req-add-file': {
-        handle: import("@cero-base/core").Prim;
-        data: import("@cero-base/core").Prim;
-        name: import("@cero-base/core").Prim;
-        type: import("@cero-base/core").Prim;
+        error: import("@cero-base/core").Prim;
     };
     'res-identity': {
-        id: import("@cero-base/core").Prim;
-        deviceId: import("@cero-base/core").Prim;
-        fileBase: import("@cero-base/core").Prim;
-        fileToken: import("@cero-base/core").Prim;
-        deviceName: import("@cero-base/core").Prim;
-    };
-    'res-link': {
         request: import("@cero-base/core").Prim;
         id: import("@cero-base/core").Prim;
         deviceId: import("@cero-base/core").Prim;
         deviceName: import("@cero-base/core").Prim;
-        fileBase: import("@cero-base/core").Prim;
-        fileToken: import("@cero-base/core").Prim;
-    };
-    'res-ok': {
-        ok: import("@cero-base/core").Prim;
+        error: import("@cero-base/core").Prim;
     };
     'res-error': {
         message: import("@cero-base/core").Prim;
         code: import("@cero-base/core").Prim;
         stack: import("@cero-base/core").Prim;
         reason: import("@cero-base/core").Prim;
+        level: import("@cero-base/core").Prim;
+        fatal: import("@cero-base/core").Prim;
+        rule: import("@cero-base/core").Prim;
+    };
+    'res-peek': {
+        state: import("@cero-base/core").Prim;
+        error: import("@cero-base/core").Prim;
     };
 };

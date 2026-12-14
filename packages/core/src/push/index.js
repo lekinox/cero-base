@@ -4,8 +4,9 @@ import b4a from 'b4a'
 import autobeeEncryption from 'autobee/lib/encryption.js'
 import autobeeEncoding from 'autobee/lib/encoding.js'
 
-import { Keyring } from '../database/encryption.js'
+import '../database/encryption.js'
 import { unwrap } from '../database/envelope.js'
+import { checkEpoch, hasKey } from '../lib/keys.js'
 
 const { AutobeeEncryption, WriterEncryption } = autobeeEncryption
 const { decodeOplog } = autobeeEncoding
@@ -59,7 +60,7 @@ export async function verify(storage, payload, handles) {
   if (!read) return null
   const ref = read.extra?.length ? b4a.toString(read.extra) : null
   const { block, key: writer } = read.result
-  if (!handle.writers?.some((w) => b4a.equals(w, writer))) return null
+  if (!handle.writers || !hasKey(handle.writers, writer)) return null
   return {
     ...handle,
     length: read.result.length,
@@ -75,12 +76,12 @@ export async function verify(storage, payload, handles) {
  * carried no block, the writer is not stored here, or the epoch is not among `epochs`.
  *
  * @param {import('hypercore-storage')} storage  The same storage `verify` read.
- * @param {Hit} hit
+ * @param {Hit | null} hit
  * @param {{ encryptionKey: Uint8Array, epochs?: Array<{ epoch: number, stamp: number, entropy: Uint8Array }> }} keys  The handle's encryption key and the rotation epochs it has learned.
  * @returns {Promise<Uint8Array | null>}
  */
 export async function decrypt(storage, hit, { encryptionKey, epochs = [] }) {
-  if (!hit.block) return null
+  if (!hit?.block) return null
   const core = await storage.resumeCore(crypto.discoveryKey(hit.block.writer))
   if (!core) return null
   const rx = core.read()
@@ -88,13 +89,12 @@ export async function decrypt(storage, hit, { encryptionKey, epochs = [] }) {
   rx.tryFlush()
   const manifest = (await auth)?.manifest
   if (!manifest) return null
-  const keyring = new Keyring()
-  for (const e of epochs) keyring.add(e.stamp, e.entropy, e.epoch)
+  for (const { stamp, entropy } of epochs) checkEpoch(stamp, entropy)
   const auto = {
     key: hit.key,
     encryptionKey,
     getEntropy: (id) => {
-      const entropy = keyring.entropy(id)
+      const entropy = epochs.findLast((entry) => entry.stamp === id)?.entropy
       if (!entropy) throw new Error(`unknown epoch ${id}`)
       return entropy
     }

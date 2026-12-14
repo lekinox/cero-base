@@ -1,6 +1,31 @@
+/** Stable public codes for row filters and snapshots. Zero is a valid status. */
+export declare const STATUS: Readonly<{
+    CONNECTING: 0;
+    CONNECTED: 1;
+    RECONNECTING: 2;
+    RINGING: 3;
+    ANSWERED: 4;
+    ENDED: 5;
+    MISSED: 6;
+    ASKING: 7;
+    ADMITTED: 8;
+    JOINING: 9;
+    IN: 10;
+    LEAVING: 11;
+    LEFT: 12;
+    REMOVED: 13;
+    DENIED: 14;
+    EXPIRED: 15;
+    CANCELLED: 16;
+    OFF: 17;
+    ON: 18;
+    WAITING: 19;
+    STARTING: 20;
+    UNAUTHORIZED: 21;
+    UNSUPPORTED: 22;
+}>;
 export declare const SINGLE = "single";
 export declare const COLLECTION = "collection";
-export declare const HANDLE = "handle";
 export declare const ACTION = "action";
 export declare const ROCKS = "rocks";
 export declare const BEE = "bee";

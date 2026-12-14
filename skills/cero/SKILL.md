@@ -11,43 +11,53 @@ description: >-
 
 # Cero
 
-Cero is a local-first, peer-to-peer SDK on the Pear stack by Holepunch: describe your data, and Cero
-stores it on the device, syncs it between a user's devices and shares it with the people they
-invite. No server, no accounts. Runs on Node and on Bare. It is one of the two packages of Cero Base;
-the other, Core (`@cero-base/core`), holds the primitives Cero is built from.
+Cero is a local-first SDK for Node.js and Bare. It syncs encrypted data between a user's
+devices and the people they invite. Use `@cero-base/cero` for apps, `@cero-base/core`
+for lower-level primitives and `@cero-base/tools` for local development.
 
-Experimental: the API is subject to change and may break at any time.
+These guides target Cero 4.x. When upgrading from 3.x, back up the original store and spec,
+export data with the old app, and use fresh directories for 4.x. Upgrade the worker, UI and
+peers together. See [migration](references/api.md#upgrading-from-311).
 
-This file is the short version. `references/` holds the full guides; the table at the end names the
-file for each task.
+Start with [a working app](references/quickstart.md). The [guide index](#where-to-read)
+lists the other tasks.
 
 ## Mental model
 
 - `me = await cero(dir, spec)` is the root: the user, their devices, their handles.
 - A handle is a space shared with other people: `cero.open(me.room, { name })` creates one,
-  `cero.open(me.room, invite)` joins one, `cero.open(me.room, { id })` reopens one.
-  `cero.get(me.room)` lists the rooms you are in; name a `state` (`asking`, `joining`, `leaving`,
-  `removed`, `denied`, `expired`) to list the others. A room read by its id comes whatever its state.
+  `cero.open(me.room, { invite })` joins one, `cero.open(me.room, { id })` reopens one.
+  Supply exactly one selector. Use `{ name: null }` for an unnamed room.
+  `cero.get(me.room)` lists joined rooms. Use `{ status: cero.STATUS.ASKING }` for waiting joins
+  or `{ status: [cero.STATUS.ASKING, cero.STATUS.JOINING] }` for both stages. An id reads any stage.
 - `me` and every handle are contexts: plain state, no methods. Refs hang off them: `me.notes`,
   `room.messages`, and the builtins `members`, `devices`, `invites`, `requests`, `handles`,
-  `files`, `status` on every context, `joins` and `nearby` on `me`.
-- Every act is a verb on the `cero` facade. Data verbs take a ref first
-  (`cero.put(room.messages, row)`); the rest take the context first (`cero.invite(room)`,
-  `cero.leave(room)`, `cero.suspend(me)`). What changes is read with `get` and followed with `watch`.
-- The identity is a phrase. The same phrase on another device is the same user; each device writes
-  its own log.
+  `files`, `status` on every context, `topics`, `nearby` and `logs` on `me`.
+- Call verbs on `cero`. Read data with `cero.get(ref)` and follow updates with `cero.watch(ref)`.
+  `cero.set(ref, row)` edits the supplied fields. `cero.put(ref, row)` replaces the entire row,
+  dropping omitted optional fields. `cero.del(ref, id)` deletes one row.
+- `get` on one row, `set` and `put` return `{ data }` with `null` for a miss. `del` resolves to `undefined`. A list returns
+  `{ data, size, limit, offset, total }`. A skipped count is `null`. Use `total: true` to force one.
+  Shared collection rows preserve `id`, `index`, `createdAt` and `createdBy` across edits.
+  `updatedAt` and `updatedBy` track the latest write. Older rows can have a null creator.
+  Pass a resolved `t.file` back to `set` to keep it, or `null` to clear it.
+  Declare `metadata: t.json` for optional app details and `status: t.uint` for an app lifecycle.
+- Use `cero.hook(ref, { before, after })` for deterministic rules on every peer. Either rule can
+  stand alone. Group writes with `cero.tx(room, async (batch) => { ... })` using the batch's refs.
+- A user can have several devices. A device linked by invite has no recovery phrase to reveal.
+  Each device writes its own log.
 
 ## The workflow, always the same three files
 
 ```js
 // schema.js
-import { cero, t } from '@cero-base/cero'
+import { t } from '@cero-base/cero'
 
-export const schema = cero.schema({
+export const schema = {
   notes: t.collection({ title: t.string, body: t.string }),
   room: { messages: t.collection({ text: t.string }) }, // an object is a room type
   local: { settings: t.collection({ key: t.string, value: t.string }) } // this device only
-})
+}
 ```
 
 ```js
@@ -72,24 +82,24 @@ await cero.put(room.messages, { text: 'hi' })
 for await (const { data } of cero.watch(room.messages)) console.log(data)
 ```
 
-A friend with the same `spec/` joins with `cero.open(me.room, invite)`. Another device of yours:
+A friend with the same `spec/` joins with `cero.open(me.room, { invite })`. Another device of yours:
 `cero('./data', spec, { phrase })` in a fresh directory.
 
 ## Rules
 
 1. **Open against the built spec**, never the raw schema. The app, the worker and the UI import the
-   same generated `spec/index.js`. Keep `spec/` in git.
-2. **Business logic is your own code, in any shape.** Cero has no recipe: functions, classes or a
-   store all work. The recommended start is plain functions, one file per feature, context first,
-   importing `cero` from `@cero-base/cero/extensions` so the same file runs in the worker and the UI:
-   `guest.create(expo, data)`. Use hooks and actions for a rule every device must enforce. See
-   [operators](references/operators.md).
-3. **Name extensions at build time, by module path**:
-   `build('./spec', schema, { extensions: '../extensions.js' })`, so the spec carries them:
-   `spec.extensions` is the list `cero()` runs. A list of objects passed to `build` cannot be
-   written into the spec: pass the same list to `cero(dir, spec, { extensions })`, or it throws
-   `INVALID`. `setup(me)` runs before the root opens and may write, so hooks registered there see
-   every op; a hook on a type ref (`me.room.notes`) reaches every handle of the type.
+   same generated spec. Import `spec/index.js` in process, `spec/worker.js` in the worker and `spec/client.js` in the UI. Keep `spec/` in git.
+2. **Keep simple helpers local.** For one worker request across several steps, register
+   `{ operators: '../operators.js' }` at build time or pass `{ operators }` at build and startup.
+   Import `operators` from the generated client and call `operators.upload(me, file)`. Use
+   `cero.tx` inside the operator for grouped writes. Hooks and actions enforce rules on every
+   device. See [operators](references/operators.md).
+3. **Register extensions once.** Use `build('./spec', schema, { extensions: '../extensions.js' })`
+   for automatic worker registration. With `build('./spec', schema, { extensions })`, repeat a
+   nonempty inline list in `cero(dir, spec, { extensions })` or `serve(ipc, { storage, extensions })`.
+   Omit the option for the bundled defaults or use `[]` to disable them. Give named extensions
+   unique names. Both `setup(me)` and `open(handle)` may be async and return cleanup functions.
+   A hook on a type ref (`me.room.notes`) reaches every handle of the type.
 4. **Add fields at the end.** Removing a field or changing its type fails the build; reordering two
    fields of the same type swaps their data. To ship something before handles use it, mark it
    `t.later(...)`: handles stay at the previous version, so older devices keep writing, until a
@@ -98,25 +108,31 @@ A friend with the same `spec/` joins with `cero.open(me.room, invite)`. Another 
 5. **`put` writes a whole row, `set` merges.** `put` creates a row, or replaces it whole when you
    pass an existing `id`. `set` merges your fields over the stored row on this device and writes it:
    of two devices setting one row at once, the one applied last wins. On a single, always `set`.
-6. **Use the facade.** `import { cero } from '@cero-base/cero'` (or `/client` in a UI) and call
+   Add `files: t.extend({ metadata: t.json })` at the root for file metadata. Upload with `put`
+   and edit with `set(room.files, { id, metadata })`. Read the full row for metadata. A `t.file`
+   reference contains only `id`, `type`, `size` and `url`.
+6. **Use the facade.** `import { cero } from '@cero-base/cero'` (or `./spec/client.js` in a UI) and call
    `cero.put`, `cero.get`, `cero.open`. Never alias named imports. Contexts have no methods.
 7. **Cleanup follows the context.** `watch` streams end with their context, or pass
    `cero.watch(ref, query, { signal })`; `await cero.close(me)` on shutdown.
 8. **Invites come from handles.** `cero.invite(room, { role })` admits a member at that rank
    (`owner`, `admin`, `member`, `reader`; `member` by default). A `confirm` invite holds each join in
-   `room.requests` until `cero.accept(room, request)` or `cero.deny(room, request, reason)`.
+   `room.requests` until `cero.accept(room, request)` or `cero.decline(room, request, { reason })`.
    `cero.del(room.members, id)` removes a member and rotates the handle's key in the same step;
    `await cero.rotate(room)` rotates it at any other time. `cero.revoke(room, invite)` takes the code
    or the `id` of its `room.invites` row. `cero.invite(room, { to, from, ttl })` lets in `to`, a member
    of `from`, a handle you both are in, by member id: the room appears in their list with nothing
-   called on their side, and revoking the invite it returns takes it back.
+   called on their side. A new invite returns a code. A retry with the same role returns `null`
+   after delivery, during admission or once joined. Use the pending invite id for revocation.
    A join waiting for approval is ended from any device with `cero.cancel(me, invite)`; the latest
    ask stands, so asking again under another invite takes the older request back. A leave deletes
    the room's row; a row that ended otherwise (`denied`, `expired`, `removed`, `cancelled`) stays
-   30 days at most, and `cero.del(me.room, id)` deletes an ended row sooner.
-9. **A phrase recovers, it never creates.** `cero(dir, spec)` with no phrase makes a new identity;
-   show `await cero.phrase(me)` to the user once. With a phrase, Cero finds one of the user's devices
-   (same `channel` and `mirrors`) and recovers, or rejects with `TIMEOUT` past `pairingTimeout`
+   until cleanup at launch after two days. Cancelled joins can clear sooner. Use
+   `cero.del(me.room, id)` to delete an ended row yourself.
+9. **A phrase recovers, it never creates.** `cero(dir, spec)` in an empty directory makes a new identity.
+   Use `identity: { words: 24 }` for a longer phrase or `handles: { idle: 0 }` to close idle handles immediately.
+   Show `await cero.reveal(me)` to the user once. With a phrase, Cero finds one of the user's devices
+   (same `channel` and `mirrors`) and recovers, or rejects with `TIMEOUT` past `pairing.timeout`
    (30 s by default, `0` waits as long as it takes). `await cero.peek(dir, spec)` reads `null` on a
    first run, `'ready'`, or `'recovering'` / `'linking'` while a recovery or a link waits for another
    device. `cero.set(me.devices, { id, name })` names a device; `cero.del(me.devices, id)` removes a
@@ -124,9 +140,24 @@ A friend with the same `spec/` joins with `cero.open(me.room, invite)`. Another 
 10. **Bare has no Node globals.** Import `fs`, `path`, `crypto` plainly, no `node:` prefix, and map
     them in your package.json `imports` (`"fs": { "bare": "bare-fs", "default": "fs" }`), as Cero
     does for its own.
-11. **An action is its `after` hook.** `cero.after(me.room.promote, fn)` in an extension's `setup`
+11. **An action is its `after` hook.** `cero.hook(me.room.promote, { after: fn })` in an extension's `setup`
     is what `cero.call(room.promote, args)` does, on every peer. An action with no `after` hook
     throws `INVALID`. In a hook, `row` is `null` on a delete.
+
+## Identity, mail and calls
+
+- Use `cero.switch(me, { phrase })` or `cero.switch(me, { invite, onpairing })` to replace an
+  existing identity on this device. A successful change deletes the previous local store.
+  `cero.erase(me.device)` erases this device unless it is the last one.
+- Use `cero.derive(secret)` for the shareable address, `cero.send(me, address, value)`
+  to queue mail and `cero.receive(me, secret, fn)` to handle it. Import `verify` from
+  `@cero-base/cero/push` for a live push.
+- Add `calls()` to the extensions for `cero.calls.dial(room)`, `mute(line.audio)`,
+  `share(line.screen, stream)`, `decline(room, ring)`, `leave(line)` and `end(line)`.
+  `cero.calls.share(line.screen, null)` stops sharing. Leaving is local. Ending closes every line.
+  `cero.get(line.call)` reads the call row. Use `{ status: cero.STATUS.CONNECTED }` on `line.peers`,
+  `{ endedAt: 0 }` on `room.calls`, or `{ status: cero.STATUS.ANSWERED }` for ongoing answered calls.
+  Peer rows use `memberId`. Participant rows have `callId`, `memberId` and `seenAt`. Incoming rings have `rungBy`, `rungAt` and `expiresAt`.
 
 ## Reading
 
@@ -137,9 +168,9 @@ const { data: status } = await cero.get(room.status) // { role, writable, epoch,
 ```
 
 - `get(ref)` lists, `get(ref, id)` fetches one, `get(ref, { field })` filters. Queries: equality on
-  fields, `gt` / `gte` / `lt` / `lte` on the id, `reverse`, `limit`, `total`, `search` with
+  fields, `gt` / `gte` / `lt` / `lte` on the id, `reverse`, `limit`, `offset`, `total`, `search` with
   optional `fields`. There is no sort: sort in memory.
-- `watch(ref, query)` streams `{ data }`: the result now and after every change, local or remote.
+- `watch(ref, query)` streams the same shape as `get`: the result now and after every change, local or remote.
   With `changes: true` in the query each item also carries `changes`, the `{ prev, next }` rows
   that changed since the item before, and `reset` on the first.
 - `status` is this device's view of a context: `writable` and `role` turn `false` / `null` when you
@@ -147,29 +178,43 @@ const { data: status } = await cero.get(room.status) // { role, writable, epoch,
   foreground), `behind` asks for an app update (a device behind in its root is behind in every
   handle), `version` is the app version the handle is at. `cero.activate(room)` ranks the handle on screen first
   on the swarm.
-- Bluetooth is only a transport, always there with the radio off: `cero.nearby(me, true)` turns it on
-  from the app's own setting at every start, `cero.nearby(me, true, { topic })` narrows it to a
+- Bluetooth is only a transport, always there with the radio off: `cero.discover(me)` turns it on
+  from the app's own setting at every start, `cero.discover(me, true, { topic })` narrows it to a
   topic within the channel. Joins, sync and recovery run over it unchanged.
 
 ## Apps with a UI
 
 ```js
-// the worker (Node, a Bare worker or worklet)
-import { serve } from '@cero-base/cero/server'
-const server = await serve(ipc, spec, { storage: './data' })
+// Worker
+import { serve } from './spec/worker.js'
+const server = await serve(ipc, { storage: './data', onlog: (entry) => logger[entry.level](entry) })
 ```
 
 ```js
-// the UI
-import { cero } from '@cero-base/cero/client'
-const me = await cero(ipc, spec, { onerror: console.error })
+// UI
+import { cero } from './spec/client.js'
+const held = await cero.peek(ipc)
+const me = await cero(ipc, { onerror: handleError })
 ```
 
-On a new store the worker opens nothing until the UI connects: `cero(ipc, spec, { phrase })` recovers,
-`{ invite, onpairing }` links, neither creates, as `cero(dir, spec, opts)` does for a new device.
-The UI gets every verb over the wire but `before`, `after` and `tx`, which take functions and run
-only in the worker. Match errors on `err.code`: the code and message cross, and a denied join's reason. Electron uses a
-Bare worker, Expo a Bare worklet, tests a duplex pair.
+`peek` returns `null` on a new store without creating an identity. Reuse the same pipe.
+Pass `{ phrase }` to recover, `{ invite, onpairing }` to link or neither to create.
+Both generated entry points come from the same build. With a runtime spec use
+`@cero-base/cero/client` and `@cero-base/cero/server` and pass `spec` after `ipc`.
+Keep `hook`, `tx`, `derive` and `receive` in the worker. Match errors on `err.code`.
+The optional `onlog` receives structured events. With `logs: 100` on the worker, read or watch
+`me.logs` using `{ level: cero.LOGS.WARN }`. The bounded history lives in memory, including
+when read over IPC. Use `cero.LOGS.CRITICAL` for fatal failures. Catch startup failures in the
+app and monitor worker exits. Keep private messages, reasons and `stack` from `onerror` out
+of telemetry. Check `cero.SETUP.READY`, `RECOVERING` and `LINKING` when reopening.
+
+## Optional services
+
+- Pass `mirrors` for encrypted offline delivery and `relays` to connect peers that cannot reach each other directly.
+- Use `[...bundled, pulse(key)]` to sync closed rooms while the app runs.
+- For mobile notifications when the app is closed, configure a mirror with `PUSH_GATEWAY_KEY`.
+  Deploy the gateway from `services/push` or the mirror's optional `push` profile.
+  Keep Firebase credentials on the gateway. See [push notifications](references/network.md#push-notifications).
 
 ## Where to read
 
@@ -180,7 +225,7 @@ Bare worker, Expo a Bare worklet, tests a duplex pair.
 | Writes, queries, watch, hooks, batches, files                        | [data](references/data.md)                 |
 | Handles, invites, confirming joins, roles, removing, leaving         | [sharing](references/handles.md)           |
 | The phrase, a second device, recovery, restore                       | [your devices](references/identity.md)     |
-| Mirrors, channels, background, many handles, Bluetooth, versions     | [network](references/network.md)           |
+| Mirrors, relays, Pulse, push notifications, Bluetooth and versions   | [network](references/network.md)           |
 | A worker behind an Electron or Expo UI, the examples                 | [apps](references/apps.md)                 |
 | Your business logic: your own operators                              | [operators](references/operators.md)       |
 | Rules every device enforces: hooks, actions, extensions              | [extensions](references/extensions.md)     |

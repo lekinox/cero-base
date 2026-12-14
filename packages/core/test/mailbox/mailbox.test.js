@@ -4,6 +4,7 @@ import crypto from 'hypercore-crypto'
 import Hypercore from 'hypercore'
 
 import { Network } from '../../src/network/index.js'
+import { keyPair } from '@cero-base/core/mailbox/keys'
 import { Mailbox } from '../../src/mailbox/index.js'
 import { Inbox, erase } from '../../src/mailbox/inbox.js'
 import { Post } from '../../src/mailbox/post.js'
@@ -44,6 +45,36 @@ function kept() {
   }
 }
 
+test('send before ready seals the original message for the original recipient', async (t) => {
+  const network = await peer(t, await makeTestnet(t))
+  const outbox = kept()
+  const sender = new Mailbox({ network, outbox })
+  t.teardown(() => sender.close())
+  const first = crypto.encryptionKeyPair()
+  const second = crypto.encryptionKeyPair()
+  const address = b4a.from(first.publicKey)
+  const message = b4a.from('original')
+  const pending = sender.send(address, message)
+  address.set(second.publicKey)
+  message.fill(0)
+  await pending
+  const [mail] = await outbox.list()
+  t.alike(mail.address, first.publicKey)
+  t.alike(crypto.decrypt(mail.message, first), b4a.from('original'))
+  t.is(crypto.decrypt(mail.message, second), null)
+})
+
+test('mailbox keys reflect the current secret and callers cannot change the next pair', (t) => {
+  const secret = b4a.alloc(32, 1)
+  const address = Mailbox.getAddress(secret)
+  const expected = Mailbox.keyPair(b4a.from(secret))
+  address.fill(0)
+  Mailbox.keyPair(secret).secretKey.fill(0)
+  t.alike(Mailbox.keyPair(secret), expected)
+  secret.fill(2)
+  t.alike(Mailbox.getAddress(secret), Mailbox.getAddress(b4a.from(secret)))
+})
+
 test('Mailbox.getAddress: one secret, one address', (t) => {
   const secret = crypto.randomBytes(32)
   t.alike(Mailbox.getAddress(secret), Mailbox.getAddress(secret))
@@ -55,6 +86,18 @@ test('Mailbox.getAddress: what is no secret is INVALID', (t) => {
   for (const secret of [null, undefined, 'secret', {}]) {
     t.exception(() => Mailbox.getAddress(secret), /INVALID: secret must be a buffer/)
   }
+})
+
+test('the standalone mailbox keys open messages for the same address', (t) => {
+  const secret = b4a.alloc(32, 7)
+  const pair = keyPair(secret)
+  t.is(
+    b4a.toHex(pair.publicKey),
+    'f71d00114d59ba7f755be9c0f20e2aa9d7166d17748436c1a1361a5323e53f44'
+  )
+  const sealed = crypto.encrypt(b4a.from('hello'), Mailbox.getAddress(b4a.from(secret)))
+  t.alike(crypto.decrypt(sealed, pair), b4a.from('hello'))
+  t.alike(secret, b4a.alloc(32, 7))
 })
 
 test('Mailbox.keyPair opens what was encrypted to the address', (t) => {
@@ -914,11 +957,12 @@ test('Inbox: two inboxes at one address never open a core while the other erases
 
 // holds the first purge of `key` in `store` until released, and counts the opens of it meanwhile
 function gated(store, key) {
+  const dk = crypto.discoveryKey(key)
   const gate = { opened: 0, purging: false, purged: false, started: null, release: null }
   gate.started = new Promise((resolve) => {
     const purge = store.purge.bind(store)
     store.purge = async (keys) => {
-      if (!b4a.equals(keys, key) || gate.release) return purge(keys)
+      if (gate.release || !b4a.equals(keys.discoveryKey, dk)) return purge(keys)
       gate.purging = true
       resolve()
       await new Promise((resolve) => (gate.release = resolve))
@@ -2036,12 +2080,13 @@ test('Inbox: a handled that is no time counts as handled now', async (t) => {
   const box = kept()
   const secret = crypto.randomBytes(32)
   const [counted] = await fill(box, Mailbox.getAddress(secret), 1, 7)
+  const original = Object.freeze(box.mail.get(counted))
   const b = await mailbox(t, testnet, { inbox: box })
   const before = Date.now()
   const inbox = b.receive(secret, () => {})
   await inbox.ready()
   await waitFor(() => box.mail.get(counted)?.handled >= before)
-  t.pass('kept, from now on')
+  t.is(original.handled, 7, 'the row supplied by the box is unchanged')
 })
 
 test('Inbox: at its ceiling of 65536 handled ids the inbox still reads, and the oldest goes', async (t) => {

@@ -1,4 +1,5 @@
 import test from 'brittle'
+import { STATUS } from '../../src/index.js'
 import b4a from 'b4a'
 import { Identity, Invite } from '@cero-base/core'
 import { Pass } from '@cero-base/core/pairing'
@@ -17,7 +18,7 @@ function strayOffer(general, plans, bob, createdAt = Date.now()) {
 }
 
 test('the looks begun from a shared context end with it: what they opened to read is closed', async (t) => {
-  const { alice, bob, room: general, theirs } = await joined(t, { maxIdleOpen: 0 })
+  const { alice, bob, room: general, theirs } = await joined(t, { handles: { idle: 0 } })
   const plans = await open(alice.team, { name: 'Plans' })
   const read = bob.shared.read.bind(bob.shared)
   const readers = []
@@ -35,7 +36,7 @@ test('the looks begun from a shared context end with it: what they opened to rea
 
 test('an offer whose look cannot open is reported, and another for the same shared context is still taken', async (t) => {
   const errors = []
-  const launch = { maxIdleOpen: 0, onerror: (err) => errors.push(err.message) }
+  const launch = { handles: { idle: 0 }, onerror: (err) => errors.push(err.message) }
   const { alice, bob, room: general, theirs } = await joined(t, launch)
   const plans = await open(alice.team, { name: 'Plans' })
   await close(theirs)
@@ -50,7 +51,7 @@ test('an offer whose look cannot open is reported, and another for the same shar
     return reader
   }
   await open(bob.team, { id: general.id })
-  await waitFor(async () => (await get(bob.handles, plans.id)).data?.state === 'in')
+  await waitFor(async () => (await get(bob.handles, plans.id)).data?.status === STATUS.IN)
   t.pass('in, by the offer that could be read')
   t.ok(errors.includes('no such store'), 'and the one that could not is reported')
   await close(bob)
