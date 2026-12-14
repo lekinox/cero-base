@@ -1,65 +1,158 @@
 # Cero Base
 
-Build a local-first app with [Cero](packages/cero/README.md). Writes go to the device first.
-Peers sync encrypted data directly, so a shared room works without a server.
+Cero Base is a JavaScript toolkit for building apps that work offline. Use it for a
+field notebook, a team checklist or a shared photo album. Each device saves changes
+locally and shares encrypted updates over the internet or nearby over Bluetooth.
 
-> [!IMPORTANT]
-> This branch documents **Cero 4.0**. Upgrading from 3.x? Back up your data and read the
-> [migration guide](docs/api.md#upgrading-from-311) before opening a store.
-> Use separate directories for the 4.x spec and data.
+[Quick start](#quick-start) · [Read and edit data](#read-and-edit-data) · [Add features](#add-features) · [All guides](docs/README.md)
 
-## Try it in two terminals
+## Quick start
 
-Use Node.js 22 or newer. Run these commands from the repository root.
+Build a notebook that two people can use together. Ana records a bird sighting. Leo joins
+by invitation and sees it on his device. You can simulate both devices on one computer
+without setting up a database server.
+
+Use Node.js 22 or newer and an internet connection so the devices can find each other.
+From the root of this **4.0 source checkout**, run these commands.
 
 ```sh
 npm install
-npm run build -w chat-backend
-node example/chat-terminal/index.js --name alice
+mkdir field-notes
+cd field-notes
 ```
 
-Leave Alice running. Copy the **room invite** printed after `# invite`. Keep the recovery phrase private.
-In a second terminal at the repository root, replace `PASTE_INVITE_HERE` with the full invite.
+Upgrading from 3.x? Back up your data and use separate directories for the 4.x spec and
+store. Read the [migration guide](docs/api.md#upgrading-from-311) before opening existing data.
 
-```sh
-node example/chat-terminal/index.js --name bob --join PASTE_INVITE_HERE
-```
+### 1. Describe the data
 
-Type a message in either terminal and press Enter. Both should show it. Use `/quit` to exit.
-The [terminal guide](example/chat-terminal/README.md) explains how to keep your data between runs.
-
-## Build your own app
-
-The [quickstart](docs/quickstart.md) builds the same chat from a schema, a build script and
-a small Node.js app. Once you have the generated `spec`, these are the main steps.
+Create **`build.js`**. The schema says each notebook holds a collection of sightings.
+The build turns this description into a **spec** that both devices use.
 
 ```js
+// build.js
+import { t } from '@cero-base/cero'
+import { build } from '@cero-base/cero/build'
+
+const schema = {
+  notebook: {
+    sightings: t.collection({ bird: t.string, place: t.string })
+  }
+}
+
+await build('./spec', schema)
+```
+
+Run `node build.js` now and whenever you change the schema. Keep the generated `spec/`
+directory between builds of your app.
+
+### 2. Save a sighting and share it
+
+Create **`app.js`**. Each person has their own identity and private data directory.
+Ana creates a notebook and adds a sighting. Leo joins with the invite and watches
+the collection until the first sighting arrives.
+
+```js
+// app.js
 import { cero } from '@cero-base/cero'
 import { spec } from './spec/index.js'
 
-const me = await cero('./data', spec)
-const room = await cero.open(me.room, { name: 'general' })
-await cero.put(room.messages, { text: 'Hello' })
+const ana = await cero('./ana', spec)
+const leo = await cero('./leo', spec)
 
-const { data } = await cero.get(room.messages)
-console.log(data[0].text) // Hello
-await cero.close(me)
+try {
+  const book = await cero.open(ana.notebook, { name: 'River trail' })
+  await cero.put(book.sightings, { bird: 'Toucan', place: 'Bridge' })
+
+  const invite = await cero.invite(book)
+  const joined = await cero.open(leo.notebook, { invite })
+
+  for await (const { data } of cero.watch(joined.sightings)) {
+    if (!data.length) continue
+    console.log(data[0].bird, 'at', data[0].place)
+    break
+  }
+} finally {
+  await cero.close(leo)
+  await cero.close(ana)
+}
 ```
 
-`me` holds your private data. A room is a **handle**, a space with its own members and
-encryption key. `room.messages` is a **ref** that tells Cero which collection to read or write.
+### 3. Run it
 
-| I want to…                            | Start here                                                                                                       |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Define a collection or attach files   | [Schema](docs/schema.md) and [Data](docs/data.md)                                                                |
-| Invite a person or link my own device | [Sharing](docs/handles.md) and [Your devices](docs/identity.md)                                                  |
-| Build a desktop or mobile UI          | [Worker and UI](docs/apps.md), [Electron](example/chat-desktop/README.md), [Expo](example/chat-mobile/README.md) |
-| See who is connected to a call        | [Calls](docs/calls.md#follow-a-call)                                                                             |
-| Look up an option, status or error    | [API](docs/api.md), [Errors](docs/errors.md) and [Changelog](CHANGELOG.md)                                       |
+```sh
+node app.js
+```
 
-The [docs index](docs/README.md) links to every guide.
+You should see **`Toucan at Bridge`**. Leo read the sighting from his own copy.
+Each run creates a new notebook. The data stays on disk after the app closes.
+Keep `ana/` and `leo/` private and out of version control.
+
+In a real app, each device opens just its own identity, usually called `me`. Share the
+invite privately. Use `{ name }` to create a notebook, `{ invite }` to join one and
+`{ id }` to reopen one you already have. [Sharing](docs/handles.md) covers members and roles.
+
+## Read and edit data
+
+A notebook is a **handle**, a shared space with its own members and encryption key.
+`book.sightings` is a **ref**. It tells Cero which collection to use. While the book is
+open, the same five verbs work on any collection you define.
+
+| Goal                           | Call                                              |
+| ------------------------------ | ------------------------------------------------- |
+| Add a sighting                 | `await cero.put(book.sightings, { bird, place })` |
+| Read the first 20              | `await cero.get(book.sightings, { limit: 20 })`   |
+| Follow that page as it changes | `cero.watch(book.sightings, { limit: 20 })`       |
+| Edit one field                 | `await cero.set(book.sightings, { id, place })`   |
+| Delete a sighting              | `await cero.del(book.sightings, id)`              |
+
+Read `result.data` for the row or list. A watch gives you the current result first and
+then updates. Cero records the ID, time and author in `id`, `createdAt` and `createdBy`.
+See [Data](docs/data.md) for filters, pagination, files and transactions.
+
+## Add features
+
+### Work nearby without internet
+
+On supported devices, turn on Bluetooth discovery in both apps. Use `me.nearby` to list
+connected devices. A person still needs an invite to join the notebook.
+
+```js
+await cero.discover(me, true)
+const { data: devices } = await cero.get(me.nearby)
+```
+
+[Watch nearby devices](docs/network.md#sync-nearby-over-bluetooth) as they come and go.
+The same notebook, invites and data verbs work over Bluetooth.
+
+### Build a desktop or mobile app
+
+A **worker** runs storage and networking in the background. Your UI uses the same Cero
+verbs as the Node.js example. Follow the [worker guide](docs/apps.md) or try the
+[Electron](example/chat-desktop/README.md) and [Expo](example/chat-mobile/README.md) examples.
+
+- [Link another device](docs/identity.md) so the same person can work on a phone and laptop.
+- [Attach a photo](docs/data.md#files) to a sighting and display it in the app.
+- [Register an operator](docs/operators.md) to run several steps in one worker request.
+- [Add an extension](docs/extensions.md) to enforce a rule on every device.
+
+### Add voice or video calls
+
+Enable the [calls extension](docs/calls.md#add-it) for your shared space. In a UI with
+microphone access, `dial` starts a call or joins the one already in progress. It returns a
+**line**, this device's connection to the call.
+
+```js
+const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+const line = await cero.calls.dial(book, { stream })
+```
+
+Now [follow the connected participants](docs/calls.md#follow-a-call) through `line.peers`.
+Use `cero.calls.leave(line)` to leave locally or `cero.calls.end(line)` to end the call for everyone.
 
 ## Optional services
+
+Direct sharing works without these services. Add one when your app needs it.
 
 | Service                             | When to use it                                                                                                                                                       |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -69,6 +162,8 @@ The [docs index](docs/README.md) links to every guide.
 | [Push](services/push/README.md)     | Firebase should notify a phone while the app is closed. Run the gateway separately or with the [mirror's push profile](services/mirror/README.md#run-both-together). |
 
 ## Packages and development
+
+[API reference](docs/api.md) · [Errors and logs](docs/errors.md) · [Changelog](CHANGELOG.md)
 
 - [Cero](packages/cero/README.md) is the SDK for apps. It runs on Node.js and Bare.
 - [Core](packages/core/README.md) provides the underlying [primitives](docs/core.md).
