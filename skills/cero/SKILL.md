@@ -1,7 +1,7 @@
 ---
 name: cero
 description: >-
-  How to build local-first, peer-to-peer apps with Cero (@cero-base/cero), the
+  How to build decentralized peer-to-peer apps with Cero (@cero-base/cero), the
   SDK of Cero Base. Use for any task on a project that depends on @cero-base/*:
   designing a schema, reading and writing data, handles and invites, roles,
   confirming joins, multi-device identity and phrase recovery, apps with a UI
@@ -11,8 +11,9 @@ description: >-
 
 # Cero
 
-Cero is a local-first SDK for Node.js and Bare. It syncs encrypted data between a user's
-devices and the people they invite. Use `@cero-base/cero` for apps, `@cero-base/core`
+Cero Base is a decentralized peer-to-peer toolkit for building unstoppable apps.
+The Cero SDK runs on Node.js and Bare. Devices exchange encrypted updates directly.
+Use `@cero-base/cero` for apps, `@cero-base/core`
 for lower-level primitives and `@cero-base/tools` for local development.
 
 These guides target Cero 4.x. When upgrading from 3.x, back up the original store and spec,
