@@ -59,10 +59,10 @@ export declare function plan({ col, meta }: {
  * @param {Map<string | symbol, { rows: ReturnType<typeof liveList> }>} [lists]
  * @returns {Promise<import('./index.js').SingleResult | import('./index.js').ListResult>}
  */
-export declare function readRows(view: object, ref: import('../lib/refs.js').Ref, query?: string | import('./index.js').Query, lists?: Map<string | symbol, {
+export declare function get(view: object, ref: import('../lib/refs.js').Ref, query?: string | import('./index.js').Query, lists?: Map<string | symbol, {
     rows: ReturnType<typeof liveList>;
 }>): Promise<import('./index.js').SingleResult | import('./index.js').ListResult>;
-export declare function watchRows(db: any, ref: any, query: any, lists: any): import("streamx").Readable<any>;
+export declare function watch(db: any, ref: any, query: any, lists: any): import("streamx").Readable<any>;
 /**
  * @param {{ diff: (col: string, opts: { from?: { key: Uint8Array, length: number } }) => AsyncIterable<{ left: Row | null, right: Row | null }> & { destroy: () => void } }} snapshot
  * @param {string} col
@@ -71,7 +71,7 @@ export declare function watchRows(db: any, ref: any, query: any, lists: any): im
  * @param {boolean} boundRead  Bound the read, as for a point this device may never have applied.
  * @returns {Promise<Array<{ prev: Row | null, next: Row | null }> | null>}
  */
-export declare function diffRows(snapshot: {
+export declare function diff(snapshot: {
     diff: (col: string, opts: {
         from?: {
             key: Uint8Array;

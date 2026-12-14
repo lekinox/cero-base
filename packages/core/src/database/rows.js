@@ -73,7 +73,7 @@ function page(rows, { reverse, limit, skipCount }, publish) {
  * @param {Map<string | symbol, { rows: ReturnType<typeof liveList> }>} [lists]
  * @returns {Promise<import('./index.js').SingleResult | import('./index.js').ListResult>}
  */
-export async function readRows(view, ref, query, lists) {
+export async function get(view, ref, query, lists) {
   if (ref.kind === SINGLE) return { data: queries.clone(await view.get(ref.col, {})) }
   if (queries.byId(query)) return queries.readById(view, ref.col, query, query.limit)
   const target = plan(ref, query)
@@ -85,7 +85,7 @@ export async function readRows(view, ref, query, lists) {
   return page(exact ? rows : queries.filter(rows, scan.where), scan, queries.clone)
 }
 
-export function watchRows(db, ref, query, lists) {
+export function watch(db, ref, query, lists) {
   const { name } = ref
   const scan = ref.kind === COLLECTION && !queries.byId(query) && scanOf(plan(ref, query))
   if (!scan) {
@@ -131,7 +131,7 @@ function kept(row, matches) {
  * @param {boolean} boundRead  Bound the read, as for a point this device may never have applied.
  * @returns {Promise<Array<{ prev: Row | null, next: Row | null }> | null>}
  */
-export async function diffRows(snapshot, col, from, matches, boundRead) {
+export async function diff(snapshot, col, from, matches, boundRead) {
   const stream = snapshot.diff(col, from ? { from } : {})
   const read = async () => {
     const changes = []
@@ -235,7 +235,7 @@ function changedSince(view, col, from, head) {
   const same = last?.from === from.length && last.to === head.length
   if (same && b4a.equals(last.key, head.key)) return last.changes
   const snapshot = view.snapshot()
-  const changes = diffRows(snapshot, col, from, null, false).finally(() =>
+  const changes = diff(snapshot, col, from, null, false).finally(() =>
     snapshot.close().catch(() => {})
   )
   lists.set(col, { from: from.length, to: head.length, key: head.key, changes })

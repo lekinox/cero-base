@@ -21,7 +21,7 @@ import { keyId } from '../lib/keys.js'
 import { decodeId } from '../blobs/codec.js'
 import { plainId } from './encryption.js'
 import { unwrap } from './envelope.js'
-import { registerMembership, must, writerIdOf } from './membership.js'
+import { register, must, writerId } from './membership.js'
 
 const UNSETTLED = new Set([STATUS.ASKING, STATUS.JOINING])
 export const BESPOKE = new Set(['member', 'device'])
@@ -132,23 +132,23 @@ export function makeDispatcher(db) {
     const maxField = entries.reduce((max, [, version]) => Math.max(max, version), 0)
     return { fields, entries, maxField }
   }
+  const verb = (name) => refs[name]?.verb || name
   const empty = columns(null)
   for (const [name, ref] of Object.entries(refs)) {
     if (ref.live || ref.kind === 'handle') continue
     const action = ref.kind === ACTION
-    const verb = action ? name : ref.verb || name
     const push = ref.push ? name : undefined
     const touch = action ? '*' : name
-    const info = { name: verb, thing: name, touch, push }
+    const info = { name: action ? name : verb(name), thing: name, touch, push }
     const fields = columns(ref.schema)
     if (action) {
       routes.set(col(name), { ...info, op: name, ...fields })
       continue
     }
     const row = { ...info, table: name, ...fields }
-    if (ref.kind !== SINGLE) routes.set(col('add-' + verb), { ...row, op: 'add' })
-    routes.set(col('set-' + verb), { ...row, op: 'set' })
-    routes.set(col('del-' + verb), { ...info, op: 'del', ...empty })
+    if (ref.kind !== SINGLE) routes.set(col('add-' + info.name), { ...row, op: 'add' })
+    routes.set(col('set-' + info.name), { ...row, op: 'set' })
+    routes.set(col('del-' + info.name), { ...info, op: 'del', ...empty })
   }
 
   const roleCache = new Map()
@@ -168,7 +168,7 @@ export function makeDispatcher(db) {
     await view.insert(countersCol, { name, value })
     return value
   }
-  const versionOf = async (view) => (await view.get(countersCol, { name: VERSION }))?.value ?? start
+  const version = async (view) => (await view.get(countersCol, { name: VERSION }))?.value ?? start
 
   const built = async (view) => {
     const row = await Promise.all(
@@ -217,8 +217,7 @@ export function makeDispatcher(db) {
   const pick = (op, ctx) => (ctx.nested ? null : hooks.get(op))
   const refName = (ref) => (typeof ref === 'string' ? ref : ref?.name)
   const isSingle = (name) => refs[name]?.kind === SINGLE
-  const verbOf = (name) => refs[name]?.verb || name
-  const storedOf = (view, name, id) =>
+  const read = (view, name, id) =>
     isSingle(name) ? view.get(col(name), {}) : view.get(col(name), { id })
 
   function encode(route, value, stamp) {
@@ -263,7 +262,7 @@ export function makeDispatcher(db) {
     const routeSince = since?.routes[op.name] ?? 0
     must(!(routeSince > stamp), 'route', `${op.name} is newer than its op`)
     if (!routeInfo || routeInfo.maxField <= stamp) return op
-    const row = routeInfo.table ? await storedOf(view, routeInfo.table, op.value.id) : null
+    const row = routeInfo.table ? await read(view, routeInfo.table, op.value.id) : null
     for (const [field, version] of routeInfo.entries) {
       if (version > stamp) op.value[field] = row?.[field] ?? null
     }
@@ -290,15 +289,15 @@ export function makeDispatcher(db) {
   function operators(ctx) {
     ctx.mint ??= mintId(ctx)
     const mint = ctx.mint
-    const send = async (name, verb, next) => {
+    const send = async (name, op, next) => {
       ctx.touched?.push(name)
-      const value = spec.dispatch.encode(`@${ns}/${verb}-${verbOf(name)}`, next)
+      const value = spec.dispatch.encode(`@${ns}/${op}-${verb(name)}`, next)
       return router.dispatch(await decode(value, ctx.stamp, ctx.view), { ...ctx, nested: true })
     }
-    const write = (name, verb, row, next) => {
+    const write = (name, op, row, next) => {
       checkFields(name, refs[name], row)
       checkRequired(name, refs[name], next)
-      return send(name, verb, next)
+      return send(name, op, next)
     }
     return {
       get: (ref, query) => db._read(ctx.view, refName(ref), query),
@@ -312,16 +311,16 @@ export function makeDispatcher(db) {
           row,
           stamp(single ? row : { ...row, id }, null, ctx.ts)
         )
-        return { data: await storedOf(ctx.view, name, id) }
+        return { data: await read(ctx.view, name, id) }
       },
       set: async (ref, row) => {
         const name = refName(ref)
         const single = isSingle(name)
         if (!single && !row.id) throw CeroError.INVALID(`set('${name}') needs an id`)
-        const was = await storedOf(ctx.view, name, row.id)
-        const verb = single || BESPOKE.has(verbOf(name)) ? 'set' : 'add'
-        await write(name, verb, row, stamp({ ...was, ...row }, was?.createdAt, ctx.ts))
-        return { data: await storedOf(ctx.view, name, row.id) }
+        const was = await read(ctx.view, name, row.id)
+        const op = single || BESPOKE.has(verb(name)) ? 'set' : 'add'
+        await write(name, op, row, stamp({ ...was, ...row }, was?.createdAt, ctx.ts))
+        return { data: await read(ctx.view, name, row.id) }
       },
       del: (ref, id) => {
         const name = refName(ref)
@@ -360,7 +359,7 @@ export function makeDispatcher(db) {
       existing: null,
       ...meta,
       ...writer,
-      device: writerIdOf(ctx),
+      device: writerId(ctx),
       ts: ctx.ts ?? 0,
       ...operators(ctx)
     }
@@ -403,7 +402,7 @@ export function makeDispatcher(db) {
   }
 
   const load = async (ctx, name, id, needed = true) => {
-    const stored = needed ? storedOf(ctx.view, name, id) : null
+    const stored = needed ? read(ctx.view, name, id) : null
     const who = await together(requireWrite(ctx), stored)
     return { who, stored, existing: await stored }
   }
@@ -469,19 +468,11 @@ export function makeDispatcher(db) {
     })
   }
 
-  const { author, roleOf, stands } = registerMembership(db, {
-    add,
-    load,
-    save,
-    pick,
-    hooked,
-    bump,
-    versionOf
-  })
+  const { author, stands } = register(db, { add, load, save, pick, hooked, bump, version })
 
   add('upgrade', async (op, ctx) => {
-    must(ctx.host.genesis || RANK[await roleOf(ctx)] >= RANK[ADMIN], 'upgrade')
-    if (op.version > (await versionOf(ctx.view))) {
+    must(ctx.host.genesis || RANK[(await author(ctx)).role] >= RANK[ADMIN], 'upgrade')
+    if (op.version > (await version(ctx.view))) {
       await ctx.view.insert(countersCol, { name: VERSION, value: op.version })
     }
   })
@@ -523,9 +514,9 @@ export function makeDispatcher(db) {
       ctx.raw = value
       return router.dispatch(op, ctx)
     },
-    role: (view, writer, writerId) => roleOf({ view, key: writer, writerId }),
+    role: async (view, key, id) => (await author({ view, key, writerId: id })).role,
     stands,
-    version: versionOf,
+    version,
     built,
     async apply(nodes, view, host) {
       const dbKey = db.key
@@ -543,7 +534,7 @@ export function makeDispatcher(db) {
       const landed = []
       const decodedOps = []
       let refusal = null
-      let version = cached ? lastVersion : null
+      let current = cached ? lastVersion : null
       const { plain } = db.bee
       const onAuthDirty = () => {
         authDirty = true
@@ -571,15 +562,15 @@ export function makeDispatcher(db) {
             continue
           }
         }
-        version ??= await versionOf(tx)
-        const stamp = Math.min(entry.version, version)
+        current ??= await version(tx)
+        const stamp = Math.min(entry.version, current)
         if (stamp > db.version) {
           db._replica.skip(stamp)
           continue
         }
         try {
           const op = await decode(entry.body, stamp, tx, join)
-          if (op.name === upgrade) version = null
+          if (op.name === upgrade) current = null
           await router.dispatch(op, {
             view: tx,
             host: deferred,
@@ -621,7 +612,7 @@ export function makeDispatcher(db) {
           await tx.insert(countersCol, { name: BUILT[i], value: own[i] })
         }
       }
-      version ??= await versionOf(tx)
+      current ??= await version(tx)
       await tx.flush()
       if (changed) for (const name of touched) db._touched.add(name)
       for (const [fn, args] of calls) await host[fn](...args)
@@ -636,7 +627,7 @@ export function makeDispatcher(db) {
       lastView = view
       lastHead = view.engine?.head?.() ?? null
       lastBuilt = ours ? own : before
-      lastVersion = version
+      lastVersion = current
       let vouched = null
       const last = nodes.at(-1)
       if (!authDirty && last?.key && last === landed.at(-1)) {
@@ -645,7 +636,7 @@ export function makeDispatcher(db) {
           vouched = { key: last.key, length: last.length }
         }
       }
-      return { landed, ops: decodedOps, changed, vouched, version }
+      return { landed, ops: decodedOps, changed, vouched, version: current }
     }
   }
 }
