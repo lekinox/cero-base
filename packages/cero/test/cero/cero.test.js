@@ -77,10 +77,10 @@ test('watched reads, a commit and an aborted transaction leave exactly the expec
   const page = await get(me.messages, { reverse: true, limit: 2, total: true })
   page.data[0].text = 'only in memory'
   page.data.pop()
-  await cero.transact(me, async (tx) => {
-    await cero.set(tx.messages, { id: 'a', text: 'saved edit' })
-    await cero.del(tx.messages, 'b')
-    await put(tx.messages, { id: 'd', text: 'saved d' })
+  await cero.tx(me, async (batch) => {
+    await cero.set(batch.messages, { id: 'a', text: 'saved edit' })
+    await cero.del(batch.messages, 'b')
+    await put(batch.messages, { id: 'd', text: 'saved d' })
   })
   const next = (await reader.next()).value
   t.is(JSON.stringify(first), original, 'the first snapshot and changes were not rewritten')
@@ -90,9 +90,9 @@ test('watched reads, a commit and an aborted transaction leave exactly the expec
     ['b', undefined]
   ])
   await t.exception(
-    cero.transact(me, async (tx) => {
-      await cero.del(tx.messages, 'c')
-      await put(tx.messages, { id: 'e', text: 'never committed' })
+    cero.tx(me, async (batch) => {
+      await cero.del(batch.messages, 'c')
+      await put(batch.messages, { id: 'e', text: 'never committed' })
       throw new Error('abort')
     }),
     /abort/

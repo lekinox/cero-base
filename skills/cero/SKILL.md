@@ -42,7 +42,7 @@ file for each task.
   Pass a resolved `t.file` back to `set` to keep it, or `null` to clear it.
   Declare `metadata: t.json` for optional app details and `status: t.uint` for an app lifecycle.
 - Use `cero.hook(ref, { before, after })` for deterministic rules on every peer. Either rule can
-  stand alone. Group writes with `cero.transact(room, async (batch) => { ... })` using the batch's refs.
+  stand alone. Group writes with `cero.tx(room, async (batch) => { ... })` using the batch's refs.
 - A user can have several devices. A device linked by invite has no recovery phrase to reveal.
   Each device writes its own log.
 
@@ -199,7 +199,7 @@ const me = await cero(ipc, { onerror: handleError })
 Pass `{ phrase }` to recover, `{ invite, onpairing }` to link or neither to create.
 Both generated entry points come from the same build. With a runtime spec use
 `@cero-base/cero/client` and `@cero-base/cero/server` and pass `spec` after `ipc`.
-Keep `hook`, `transact`, `derive` and `receive` in the worker. Match errors on `err.code`.
+Keep `hook`, `tx`, `derive` and `receive` in the worker. Match errors on `err.code`.
 The optional `onlog` receives structured events. With `logs: 100` on the worker, read or watch
 `me.logs` using `{ level: cero.LOGS.WARN }`. The bounded history lives in memory, including
 when read over IPC. Use `cero.LOGS.CRITICAL` for fatal failures. Catch startup failures in the

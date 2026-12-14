@@ -213,17 +213,16 @@ cero.hook(me.room.members, {
 ## Batch writes
 
 ```js
-await cero.transact(me, async (tx) => {
-  await cero.put(tx.todos, { text: 'a' })
-  await cero.put(tx.todos, { text: 'b' })
+await cero.tx(me, async (batch) => {
+  await cero.put(batch.todos, { text: 'a' })
+  await cero.put(batch.todos, { text: 'b' })
 })
 ```
 
-Writes through `tx`, which the function must take, land together or not at all; a write through
-`me` inside it lands on its own. Reads through `tx` see what has landed, not the batch's own
-writes, so two `set`s on one row both merge over the old row, and the second wins. A batch is
-atomic, not isolated: other writes can land between its reads and its commit. `cero.transact` runs in
-the worker only, not over RPC.
+Writes through `batch` commit together. A write through `me` commits independently.
+Reads show committed data. Two `set` calls on the same row keep both edits. If both change
+the same field, the later value wins. Other writers can commit during the callback.
+Run [`cero.tx`](api.md#tx) in the worker or in process.
 
 ## Files
 

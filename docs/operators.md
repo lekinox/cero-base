@@ -138,7 +138,7 @@ cero.watch(fair.guests, { seen: false }).on('data', ({ data }) => render(data))
 ```
 
 In the UI the verbs inside the operator travel to the worker, so the checks, errors and results are
-the same as in process. Keep `hook`, `transact`, `derive` and `receive` in the worker.
+the same as in process. Keep `hook`, `tx`, `derive` and `receive` in the worker.
 
 ## As classes
 

@@ -1,7 +1,7 @@
 import { ROUTES } from './routed.js'
 import { end, leave as hangup, mute, share } from './calls.js'
 
-export const { get, watch, put, set, del, call, transact, supports, hook } = ROUTES
+export const { get, watch, put, set, del, call, tx, supports, hook } = ROUTES
 export const { open, close, suspend, resume, activate, discover } = ROUTES
 export const { invite, accept, decline, revoke, cancel, leave, rotate, reveal, send, receive } =
   ROUTES

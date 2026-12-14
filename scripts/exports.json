@@ -133,7 +133,7 @@
     "suspend",
     "switch",
     "t",
-    "transact",
+    "tx",
     "watch"
   ],
   "@cero-base/cero/build": ["build"],
@@ -206,7 +206,7 @@
     "suspend",
     "sync",
     "t",
-    "transact",
+    "tx",
     "watch"
   ],
   "@cero-base/cero/push": ["push", "read", "receive", "verify"],

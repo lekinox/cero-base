@@ -256,7 +256,7 @@ test('before can refuse a write, after sees it, and a tx lands its writes togeth
   await put(ctx.messages, { text: 'no' })
   t.is((await get(ctx.messages)).data.length, 2, 'with before gone, it lands')
 
-  await operators.transact(ctx, async (batch) => {
+  await operators.tx(ctx, async (batch) => {
     await put(batch.messages, { text: 'one' })
     await put(batch.messages, { text: 'two' })
     t.is((await get(ctx.messages)).data.length, 2, 'nothing lands before the batch ends')
@@ -391,25 +391,25 @@ test('status: where you stand in a context, read and watched as its one row', as
   await close(alice)
 })
 
-test('transact: its writes land together, or none do when one is refused; fn takes the batch', async (t) => {
+test('tx commits both writes or rolls back the batch on refusal', async (t) => {
   const testnet = await makeTestnet(t)
   const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   const room = await open(me.team, { name: 'Builders' })
   hook(room.notes, { before: (hook) => hook.row.text !== 'no' })
-  const batch = (note) =>
-    operators.transact(room, async (tx) => {
-      await put(tx.messages, { text: 'hi' })
-      await put(tx.notes, { text: note })
+  const save = (note) =>
+    operators.tx(room, async (batch) => {
+      await put(batch.messages, { text: 'hi' })
+      await put(batch.notes, { text: note })
       return note
     })
 
-  await t.exception(batch('no'), /REFUSED/)
+  await t.exception(save('no'), /REFUSED/)
   t.is((await get(room.messages)).data.length, 0, 'the refused note took the message with it')
-  t.is(await batch('yes'), 'yes', 'it gives back what fn returns')
+  t.is(await save('yes'), 'yes', 'it gives back what fn returns')
   t.is((await get(room.messages)).data.length, 1)
   t.is((await get(room.notes)).data.length, 1)
   await t.exception(
-    operators.transact(room, async () => {}),
+    operators.tx(room, async () => {}),
     /fn takes the batch/
   )
   await close(me)

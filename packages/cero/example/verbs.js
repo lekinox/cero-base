@@ -81,7 +81,7 @@ async function notes(check, me) {
   check.absent((await cero.get(me.notes, 'draft')).data.title, 'put replaces the row')
 
   await check.exception(
-    cero.transact(me, async (batch) => {
+    cero.tx(me, async (batch) => {
       await cero.del(batch.notes, 'draft')
       await cero.call(batch.publish, { text: '' })
     }),
@@ -92,7 +92,7 @@ async function notes(check, me) {
     'Goodbye',
     'a refused action rolls back the delete'
   )
-  await cero.transact(me, async (batch) => {
+  await cero.tx(me, async (batch) => {
     await cero.call(batch.publish, { text: 'Ready' })
     await cero.del(batch.notes, 'draft')
   })

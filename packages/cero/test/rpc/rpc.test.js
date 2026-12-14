@@ -61,7 +61,7 @@ test('the UI is you, as the worker has you: your id, this device, your tables by
   const here = Object.keys(real).filter((name) => !client.cero[name])
   t.alike(
     here.sort(),
-    ['derive', 'hook', 'receive', 'transact'],
+    ['derive', 'hook', 'receive', 'tx'],
     'every operator but these: local storage, address derivation and worker callbacks'
   )
   const shared = Object.keys(client.cero).filter((name) => name !== 'peek' && name in real)
@@ -96,7 +96,7 @@ test('one operator serves both sides: given what the UI holds it asks the worker
   await client.cero.put(server.me.messages, { text: 'from the worker' })
   t.is((await get(me.messages)).data.length, 2, 'both wrote the same table')
   // what takes a function runs where the data is
-  t.exception(() => cero.transact(me, async () => {}), /INVALID: transact runs in the worker/)
+  t.exception(() => cero.tx(me, async () => {}), /INVALID: tx runs in the worker/)
   t.exception(
     () => cero.hook(me.messages, { before: () => {} }),
     /INVALID: hook runs in the worker/

@@ -68,7 +68,7 @@ declare const cero: {
     set: typeof import("../operators/crud.js").set;
     del: typeof import("../operators/crud.js").del;
     call: typeof import("../operators/crud.js").call;
-    transact: typeof import("../operators/transact.js").transact;
+    tx: typeof import("../operators/tx.js").tx;
     supports: typeof import("../operators/supports.js").supports;
     hook: typeof import("../operators/hooks.js").hook;
     open: typeof import("../operators/context.js").open;

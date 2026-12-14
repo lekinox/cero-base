@@ -117,7 +117,7 @@ Reconnecting keeps the identity already in the store. To replace it, use
 [`cero.switch`](identity.md#switch-to-another-identity) explicitly.
 
 The UI has the same app refs and builtins as the worker. Refs under `me.local` stay
-on this device. The UI can use all app verbs except `hook`, `transact`,
+on this device. The UI can use all app verbs except `hook`, `tx`,
 `derive` and `receive`, which run where the store is open.
 
 `cero(ipc, { push: firebase(messaging()) })` subscribes the device to pushes for its handles and acts on each push, with the platform's messaging service: see [Push while the app is dead](network.md#push-while-the-app-is-dead).
@@ -210,7 +210,7 @@ document.addEventListener('visibilitychange', () => {
 
 ## What runs in the worker
 
-- `hook`, `receive` and `transact` take functions, so they run in the worker and the client has none. Register hooks in an extension's `setup`, which runs there.
+- `hook`, `receive` and `tx` take functions, so they run in the worker and the client has none. Register hooks in an extension's `setup`, which runs there.
 - `cero.peek(ipc)` asks the worker what its store holds. A pending recovery or link can show a waiting screen while the worker continues.
 - Errors cross as `code` and `message`, and a denied join with its `reason`, so match `err.code`. A hook that refuses a UI's write arrives as `REFUSED`.
 
