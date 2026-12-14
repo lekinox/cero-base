@@ -40,6 +40,12 @@ test('the README chat saves and reads a message', async (t) => {
   t.is(stdout.trim(), 'Hello, Cero!')
 })
 
+test('the README invite delivers a message to the second peer’s watch', async (t) => {
+  const cwd = await example(t, 'README.md')
+  const { stdout } = await run(process.execPath, ['peers.js'], { cwd, timeout: 30000 })
+  t.is(stdout.trim(), 'See you on Saturday!')
+})
+
 test('the quickstart chat saves messages, quits and reopens', { timeout: 60000 }, async (t) => {
   const dir = await example(t, 'docs/quickstart.md')
   const alice = launch(t, ['alice'], dir)

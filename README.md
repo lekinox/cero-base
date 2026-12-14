@@ -5,12 +5,12 @@ Cero Base is a decentralized peer-to-peer (P2P) toolkit for building **unstoppab
 Devices store their own data and exchange encrypted updates directly. Your app can
 run without a central server. The [Cero SDK](packages/cero/README.md) runs on Node.js and Bare.
 
-[Quick start](#quick-start) · [Chat in two terminals](#chat-in-two-terminals) · [All guides](docs/README.md)
+[Quick start](#quick-start) · [Options](#options) · [Cheat sheet](docs/cheatsheet.md) · [Printable PDF](output/pdf/cero-cheat-sheet.pdf) · [All guides](docs/README.md)
 
 ## Quick start
 
-Create a chat room, save a message and read it back. Then connect two peers to see
-messages sync.
+Create a room, save a message and read it back. Then connect two peers in code
+or [chat in two terminals](#chat-in-two-terminals).
 
 ### 1. Install Cero
 
@@ -72,6 +72,62 @@ node app.js
 
 You should see **`Hello, Cero!`**. Each run creates a new room. To keep chatting
 in the same room, [reopen it by ID](docs/handles.md#open-a-handle).
+
+### 4. Connect two peers
+
+Save **`peers.js`** next to `app.js`. Alice creates a room and invites Bob. Each
+peer gets its own directory. In a real app, share the invite privately.
+
+```js
+// peers.js
+import { cero } from '@cero-base/cero'
+import { spec } from './spec/index.js'
+
+const alice = await cero('./alice/data', spec)
+const bob = await cero('./bob/data', spec)
+try {
+  const room = await cero.open(alice.room, { name: 'weekend' })
+  const invite = await cero.invite(room, { ttl: '1h' })
+  const joined = await cero.open(bob.room, { invite })
+  await cero.put(room.messages, { text: 'See you on Saturday!' })
+
+  for await (const { data } of cero.watch(joined.messages, { reverse: true, limit: 1 })) {
+    if (!data.length) continue
+    console.log(data[0].text)
+    break
+  }
+} finally {
+  await cero.close(bob)
+  await cero.close(alice)
+}
+```
+
+Run `node peers.js`. Bob prints **`See you on Saturday!`**. The watch sends the
+current result first, then updates as messages arrive. `break` stops the watch.
+
+## Options
+
+Pass startup options as the third argument to `cero`. For example, give a new
+device a name, choose a discovery channel and keep the last 100 log events in memory.
+
+```js
+const me = await cero('./demo/data', spec, {
+  name: 'Laptop',
+  channel: 'hello-chat',
+  logs: 100
+})
+```
+
+Use the same channel on both peers. Each directory remembers its first channel.
+
+| Goal                                                          | Example                                                       |
+| ------------------------------------------------------------- | ------------------------------------------------------------- |
+| Invite a reader for a day                                     | `await cero.invite(room, { role: 'reader', ttl: '1d' })`      |
+| [Review each join](docs/handles.md#confirm-joins)             | `await cero.invite(room, { confirm: true })`                  |
+| Read the latest 20 messages                                   | `await cero.get(room.messages, { reverse: true, limit: 20 })` |
+| [Discover nearby peers](docs/network.md#watch-nearby-devices) | `await cero.discover(me, true)` then `cero.watch(me.nearby)`  |
+
+See [all startup options](docs/api.md#cerodir-spec-opts) or keep the [Cero cheat sheet](docs/cheatsheet.md) handy.
 
 ## Chat in two terminals
 
