@@ -34,16 +34,11 @@ async function example(t, file) {
   return dir
 }
 
-for (const [file, expected] of [
-  ['README.md', 'Toucan at Bridge'],
-  ['docs/cheatsheet.md', 'Toucan at Pond']
-]) {
-  test(`the field notebook in ${file} runs as written`, async (t) => {
-    const cwd = await example(t, file)
-    const { stdout } = await run(process.execPath, ['app.js'], { cwd, timeout: 30000 })
-    t.is(stdout.trim(), expected)
-  })
-}
+test('the README chat saves and reads a message', async (t) => {
+  const cwd = await example(t, 'README.md')
+  const { stdout } = await run(process.execPath, ['app.js'], { cwd, timeout: 30000 })
+  t.is(stdout.trim(), 'Hello, Cero!')
+})
 
 test('the quickstart chat saves messages, quits and reopens', { timeout: 60000 }, async (t) => {
   const dir = await example(t, 'docs/quickstart.md')
@@ -237,3 +232,9 @@ function waitFor(proc, pred, timeoutMs = 60000) {
     }
   })
 }
+
+test('the cheat sheet chat saves and reads a message', async (t) => {
+  const cwd = await example(t, 'docs/cheatsheet.md')
+  const { stdout } = await run(process.execPath, ['app.js'], { cwd, timeout: 30000 })
+  t.is(stdout.trim(), 'Hello, Cero!')
+})
