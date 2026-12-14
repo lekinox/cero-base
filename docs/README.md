@@ -7,6 +7,8 @@ The [full quickstart](quickstart.md) walks through an interactive app you can ru
 > Coming from 3.x? Read the [4.0 migration guide](api.md#upgrading-from-311) and
 > [changelog](../CHANGELOG.md) before you build a spec or open a data directory.
 
+Keep the **[Cero cheat sheet](cheatsheet.md)** handy or [print it](../output/pdf/cero-cheat-sheet.pdf).
+
 ## Learn the basics
 
 | Task                                                                             | Guide                           |
@@ -26,6 +28,7 @@ The [full quickstart](quickstart.md) walks through an interactive app you can ru
 | Enforce a rule on every device                        | [Extensions](extensions.md)                                       |
 | Start a call, show connected peers and share a screen | [Calls](calls.md)                                                 |
 | Configure sync, Bluetooth or background behavior      | [Network](network.md)                                             |
+| Watch nearby devices join and leave                   | [Bluetooth discovery](network.md#sync-nearby-over-bluetooth)      |
 
 ## Choose an optional service
 

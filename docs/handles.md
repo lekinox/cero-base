@@ -131,82 +131,80 @@ back, with the remove permission. It lets in only Ben: a join by anyone else wit
 
 ## Join a handle
 
+Use the invite on the other person's device. `open` returns the existing room if you've already joined.
+
 ```js
 try {
   const room = await cero.open(me.room, { invite })
-  await cero.put(room.messages, { text: 'hi, I am in' })
+  console.log('Joined', room.id)
 } catch (err) {
-  // tell is your UI
-  if (err.code === 'TIMEOUT') tell('no member online yet, the room arrives once one answers')
+  if (err.code === 'TIMEOUT') console.log('Still waiting for a member')
+  else if (err.code === 'DENIED') console.log('Join declined', err.reason)
+  else throw err
 }
 ```
 
-`cero.open` waits a fixed 30 s, then rejects `TIMEOUT`. The join goes on, across restarts: once a
-member answers, the handle appears in `me.room`, so watch that list. An expired invite rejects
-`EXPIRED` at once, a string that is not an invite `INVALID_INVITE`. The latest ask stands: a join
-with another invite on another device of yours asks again, and the device that asked first takes
-its request back once it is online, its waiting `open` rejecting `CANCELLED`. A cancel, with any
-invite to the room, or a row the app deletes, takes the request back the same way, and so does a
-new ask under the same invite after either.
+**After 30 seconds**, `open` returns `TIMEOUT` but the join continues across restarts.
+Watch your room list to see when the keys arrive. Later denials and expiry reach `onerror`.
 
 ```js
-const { data: waiting } = await cero.get(me.room, { status: cero.STATUS.ASKING })
-await cero.cancel(me, invite) // give up for good: true when it cancelled one
-const { data: row } = await cero.get(me.room, id) // read row.status at any stage
+const { ASKING, JOINING, IN } = cero.STATUS
+const rooms = cero.watch(me.room, { status: [ASKING, JOINING, IN] })
+rooms.on('error', (err) => console.error(err.code))
+rooms.on('data', ({ data }) => {
+  for (const room of data) console.log(room.name, room.status === IN ? 'Ready' : 'Waiting')
+})
 ```
 
-`cero.cancel` ends a join that is `cero.STATUS.ASKING` or `cero.STATUS.JOINING`. One not in after 2 days is cancelled at a launch.
+| `cero.STATUS`        | Meaning                                  |
+| -------------------- | ---------------------------------------- |
+| `ASKING`             | Waiting for a member to answer.          |
+| `JOINING`            | Keys received. This device is joining.   |
+| `IN`                 | Ready to [reopen by ID](#open-a-handle). |
+| `DENIED` / `EXPIRED` | Check `reason` or ask for a new invite.  |
 
-A join the handle turns away rejects `DENIED` once a member who can invite is online, with
-`err.reason` saying why: `'revoked'`, `'spent'` for a single-use invite someone already used,
-`'removed'` for an invite minted before your removal or spent by one, or `'denied'` for an invite
-made `to` someone else. An invite to a handle you already have returns
-that handle; a newer invite to the same handle takes over. Once nobody waits on a join, a denial or
-expiry reaches `onerror`.
+Call `rooms.destroy()` to stop watching. To stop **joining**, call `await cero.cancel(me, invite)`.
+Any device can cancel an `ASKING` or `JOINING` attempt with any invite for that room.
+Cero cancels incomplete joins on startup after two days.
+
+<details>
+<summary>Retries and refusals</summary>
+
+- The same invite waits on the existing join. A new invite replaces it across devices. The old `open` rejects with `CANCELLED` once the requesting device reconnects.
+- After `NETWORK_ERROR`, retry `open`. Replace an invalid (`INVALID_INVITE`) or expired (`EXPIRED`) code.
+- For `DENIED`, read `err.reason`. A member can supply a reason. Automatic reasons are `revoked`, `spent` (already used), `removed` (invalidated by a removal) and `denied` (intended for someone else).
+
+</details>
 
 ## Confirm joins
 
-A plain invite lets the joiner in by itself: the invite is the approval. To approve each join
-yourself, mint the invite with `confirm: true`. Its joins wait in `room.requests`: every member sees
-them, and members who can invite answer them.
+Set `confirm: true` to review each join. Otherwise the invite grants access automatically.
+Every member can see requests. Only members with invite permission can answer.
 
 ```js
-// the host; approve is your app's prompt
 const invite = await cero.invite(room, { confirm: true })
+const pending = cero.watch(room.requests, { status: cero.STATUS.ASKING })
 
-for await (const { data: requests } of cero.watch(room.requests, { status: cero.STATUS.ASKING })) {
-  for (const request of requests) {
-    // request.identity: the joiner's key, as bytes. request.role: the invite's role
+for await (const { data } of pending) {
+  for (const request of data) {
     if (await approve(request)) await cero.accept(room, request)
-    else await cero.decline(room, request, { reason: 'not now' })
+    else await cero.decline(room, request, { reason: 'Not now' })
   }
 }
 ```
 
-```js
-// the joiner; tell is your UI
-try {
-  const room = await cero.open(me.room, { invite }) // resolves once a member accepts
-  await cero.put(room.messages, { text: 'thanks' })
-} catch (err) {
-  if (err.code === 'DENIED') tell(err.reason || 'the room said no')
-  if (err.code === 'TIMEOUT') tell('waiting for a member to accept')
-}
-```
+`approve` is your prompt. Show the requested `role` and identify the person with
+`hid.encode(request.identity)` from `hypercore-id-encoding`. The `ASKING` filter excludes
+`ADMITTED` requests awaiting delivery or a claim.
 
-- `hid.encode(request.identity)`, from `hypercore-id-encoding`, is the id their member row will have.
-  `room.requests` also holds admitted joins until their keys are delivered (`status: cero.STATUS.ADMITTED`), hence
-  the `{ status: cero.STATUS.ASKING }` filter.
-- `cero.accept(room, request)` admits at the invite's role, `{ role: 'reader' }` at a lower one.
-  `cero.decline(room, request, { reason })` turns the joiner away. The first answer settles the request for
-  everyone, and it survives restarts.
-- Both reject `UNKNOWN` once the request is settled, here or by another member, and a reader's
-  `NOT_WRITABLE`.
-  `accept` also rejects `EXPIRED` past the invite's ttl, `INVALID` for a role above the invite's and
-  `REFUSED` for one above your own.
-- On the joiner's side an answer after 30 s arrives as `TIMEOUT` first: an accept adds the handle to
-  `me.room`, a later `DENIED` reaches `onerror`. Either way the reason is `err.reason`, in the
-  worker and in a UI.
+The first answer wins across devices. Requests survive restarts.
+
+| To handle              | Do this                                                |
+| ---------------------- | ------------------------------------------------------ |
+| A lower role           | `await cero.accept(room, request, { role: 'reader' })` |
+| `UNKNOWN` or `EXPIRED` | Refresh the list. The request may already be settled.  |
+| `NOT_WRITABLE`         | Ask a member with write access.                        |
+| `INVALID` or `REFUSED` | Check the invite's role and your own permissions.      |
 
 ## Set roles
 
@@ -222,13 +220,12 @@ await cero.set(room.members, { id: memberId, role: 'admin' })
 | `member` | yes   | yes    | no     | no     |
 | `reader` | no    | no     | no     | no     |
 
-The ranks run owner, admin, member, reader. Changing a role needs assign, a new role within your own
-and a rank above the member's current one, `REFUSED` otherwise. `can(role, 'invite')` from
-`@cero-base/core/utils` checks a rank in your UI; it knows the four names in the table, and any
-other is `INVALID`. Every member sets the `name` and `avatar` of her own row in `room.members`, a
-reader too, which is how `sync('profile')` shows her profile; a reader sets nothing else of it. In a
-handle at a version from before readers wrote, a reader's write to her row is `REFUSED`, and
-`sync('profile')` leaves her row as it is.
+Admins and owners can change a lower-ranked member's role up to their own rank.
+Otherwise the change fails with `REFUSED`. Use `can(role, 'invite')` from
+`@cero-base/core/utils` to check permissions in your UI.
+
+All members can edit their own `name` and `avatar`. On older handles that restrict
+reader profile edits, a direct edit fails with `REFUSED` and `sync('profile')` skips it.
 
 ## Check membership
 
@@ -255,61 +252,57 @@ await cero.del(room.members, memberId) // the member and every device of theirs
 await cero.del(room.devices, deviceId) // one device, the member stays: an id from room.devices
 ```
 
-Removing needs the remove permission and a higher rank: removing an equal or higher rank rejects
-`REFUSED`. Anyone may remove themselves, a reader too, except the last owner of a handle others are
-in: `INVALID`. The removed member's `room.status` shows `role: null`, and
-they come back only through an invite minted after the removal: an older one rejects `DENIED` with
-`err.reason` `'removed'`. A removal by an admin or the owner, of a member, of a device, or of someone
-who already left, also spends the invites that let people in without `confirm`, since the one
-removed may hold one: a join with one rejects `DENIED` with `err.reason` `'removed'`, and a join one
-had let in that has not taken its seat yet ends the same, unless a member accepted it. Invites with
-`confirm` stay. Mint a new
-invite for anyone still expected.
+Admins and owners can remove lower-ranked members. Removing a peer of equal or higher rank
+fails with `REFUSED`. The removed member sees `role: null` in `room.status`.
+
+- **Returning after removal** requires a new invite. Older codes fail with `DENIED` and reason `removed`.
+- **Other invitees** also need fresh codes after a member or device removal. Cero invalidates automatic invites and unfinished automatic joins. Confirmed invites and explicitly accepted joins survive.
 
 ## Remove and rotate the key
 
+Removing a member or device as an admin or owner [rotates the key](how-it-works.md)
+before `cero.del` resolves. That blocks access to future writes.
+
 ```js
-await cero.del(room.members, memberId) // removed, and the room has a new key
-await cero.rotate(room) // { epoch }: a new key at any other time
+const { epoch } = await cero.rotate(room) // rotate without removing anyone
 ```
 
-A removal by an admin or the owner rotates the handle's key in the same step: when `cero.del`
-resolves the key is in place, and the removed member reads nothing written after it. `cero.rotate`
-rotates it at any other time. It needs the remove permission, `REFUSED` otherwise, and cannot run
-inside a transaction: `cero.rotate(tx)` throws `INVALID`. [How it works](how-it-works.md) has the
-mechanism.
+Manual rotation requires removal permission (`REFUSED`) and must run outside a transaction (`INVALID`).
 
 ## Leave a handle
 
+Choose one action.
+
+| Goal                                        | Call                          |
+| ------------------------------------------- | ----------------------------- |
+| Close on this device and keep membership    | `await cero.close(room)`      |
+| Leave on all your devices and drop the keys | `await cero.leave(room)`      |
+| Dismiss an ended entry from your list       | `await cero.del(me.room, id)` |
+
+If other members remain, the last owner must promote someone before leaving or `leave` fails with `INVALID`.
+
 ```js
-await cero.leave(room) // its row reads leaving, then is gone on every device
+await cero.set(room.members, { id: memberId, role: 'owner' })
+await cero.leave(room)
 ```
 
-`cero.leave` writes `cero.STATUS.LEAVING` on the handle's row. Every device of yours seated in the handle
-carries it: it takes you out of the handle's members, at any role, waits until another device or a
-mirror holds that, then deletes the row, keeps none of the handle's keys and closes it. Alone in the
-handle, with nobody let in who has yet to come, there is nobody to wait for and the row goes at once.
-An app closed on the way goes on at its next launch, and a leave nobody held in 2 days is given up
-at one. Removed by someone else, the row reads `cero.STATUS.REMOVED`, with
-the remover's id in `removedBy`. A seat taken with an invite that had already ended, where this device
-could not see it yet, reads `cero.STATUS.REMOVED` too, with no `removedBy` and the `reason` its join would have been
-turned away with. A removal, and a join that ended `cero.STATUS.DENIED` or `cero.STATUS.EXPIRED`, stays 2 days so
-the app can show why, then goes at a launch; a cancelled join goes at a launch of the device that asked once the room holds the cancel, 2 days at most, and a leave
-leaves no row. The app deletes an ended row whenever it likes, with `cero.del(me.room, id)`, and a
-new code joins again; a row still `cero.STATUS.IN`, `cero.STATUS.LEAVING`, `cero.STATUS.ASKING` or `cero.STATUS.JOINING` is `REFUSED`. The last
-owner of a handle others are in gets `INVALID` from `cero.leave`, and nothing is written: make
-another member an owner first, with `cero.set(room.members, { id, role: 'owner' })`. Leaving is yours, not a removal: a code minted
-after you left brings you back; an older one, or the handle's reusable one, puts you in
-`room.requests` until a member accepts or denies you, so leaving first never dodges a removal. The
-handle still rotates its key, sealing you out. Removed by someone else, only a code minted after the removal does.
+**Leaving** sets `cero.STATUS.LEAVING` until another device or mirror stores the change.
+The row then disappears. If you're alone and nobody is waiting to join, it disappears immediately.
+Cero resumes unfinished leaves on startup and stops retrying after two days.
 
-`cero.close(room)` lets go of a handle on this device and keeps it in your list, to reopen by id.
-A device opens a handle once and counts who holds it: every `open`
-(by id, name or code) holds it once and every `cero.close` lets go once. The last close ends every
-`watch` its holders started, and it stays open, so a reopen gets it as it is. A watch an extension's
-`open(handle)` starts follows the handle for as long as it is open. A
-device keeps `handles.idle` of them, 16 by default; one more closes the least recently used. Leaving, a
-removal and `cero.close(me)` close it at once. Over RPC, the page's holds end when it reloads.
+**Rejoining** with a fresh invite works as usual. After a voluntary departure, an older or reusable
+code needs [approval](#confirm-joins). After removal, only a fresh code works.
+
+<details>
+<summary>When rows and watches disappear</summary>
+
+- `REMOVED` records the actor in `removedBy`. If a late join used an invalidated invite, the row has a `reason` instead.
+- `REMOVED`, `DENIED` and `EXPIRED` clear on startup after two days. `CANCELLED` can clear sooner once the requesting device sees the cancellation in the room.
+- Deleting an `IN`, `LEAVING`, `ASKING` or `JOINING` row fails with `REFUSED`.
+- Pair each `open` with a `close`. The last close stops app watches. An RPC page reload releases that page's opens.
+- Cero keeps the most recently used idle handles open (`handles.idle` defaults to 16). Extension watches run until the handle actually closes. Leaving, removal or `cero.close(me)` closes it immediately.
+
+</details>
 
 ## List your handles
 

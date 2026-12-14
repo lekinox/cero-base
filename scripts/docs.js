@@ -51,6 +51,18 @@ const CONTEXTS = new Set(['me', 'room', 'client'])
 
 const problems = []
 
+const sheet = readFileSync(resolve(root, 'docs/cheatsheet.md'), 'utf8')
+for (const [name, api] of [
+  ['cero', cero],
+  ['cero.calls', cero.calls]
+]) {
+  for (const [verb, value] of Object.entries(api)) {
+    if (typeof value === 'function' && !sheet.includes(`${name}.${verb}(`)) {
+      problems.push(`docs/cheatsheet.md: missing ${name}.${verb}()`)
+    }
+  }
+}
+
 for (const file of files) {
   const text = readFileSync(resolve(root, file), 'utf8')
   const core = file === 'docs/core.md' || file === 'packages/core/README.md'

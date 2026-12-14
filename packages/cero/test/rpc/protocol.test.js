@@ -1697,9 +1697,15 @@ test('rpc: the UI turns the radio off and on, and reads it', async (t) => {
   t.is(await radio(), STATUS.ON, 'true with a topic comes on')
 })
 
-test('rpc: the UI reads who is nearby, with their name and device type', async (t) => {
+test('rpc: the UI watches nearby devices arrive, change names and leave', async (t) => {
   const radio = makeMockBluetooth()
   const { me, client } = await openPair(t, { bluetooth: { on: true, backend: radio } })
+  let devices
+  const peers = cero.watch(client.nearby)
+  t.teardown(() => peers.destroy())
+  peers.on('data', ({ data }) => (devices = data))
+  peers.on('error', (err) => t.fail(err.message))
+  t.alike(await waitUntil(() => devices), [], 'no devices yet')
   const testnet = await makeTestnet(t)
   const opts = {
     bootstrap: testnet.bootstrap,
@@ -1710,9 +1716,8 @@ test('rpc: the UI reads who is nearby, with their name and device type', async (
   t.teardown(() => other.close().catch(() => {}), { order: 5 })
   await set(other.profile, { name: 'bee' })
 
-  const peer = await waitUntil(
-    async () => (await get(client.nearby)).data.find((p) => p.name) ?? null
-  )
+  const peer = await waitUntil(() => devices.find((p) => p.name === 'bee'))
+  t.alike((await get(client.nearby)).data, [peer])
   t.alike(
     peer,
     await waitUntil(async () => (await get(me.nearby)).data[0] ?? null),
@@ -1722,6 +1727,14 @@ test('rpc: the UI reads who is nearby, with their name and device type', async (
     { ...peer, device: typeof peer.device },
     { id: other.id, device: 'string', name: 'bee', isMobile: true }
   )
+  await set(other.profile, { name: 'Bee' })
+  await waitUntil(() => devices[0]?.name === 'Bee')
+  t.is(devices[0].device, peer.device)
+  t.is(peer.name, 'bee', 'earlier snapshots stay unchanged')
+  await cero.discover(other, false)
+  await waitUntil(() => devices.length === 0)
+  peers.destroy()
+  t.is((await get(client.status)).data.nearby, STATUS.ON, 'closing the watch keeps discovery on')
 })
 
 test('rpc: an app function runs the same in the worker and in the UI', async (t) => {

@@ -250,38 +250,39 @@ const v1 = { todos: t.collection({ text: t.string, done: t.bool }) }
 const v2 = { todos: t.collection({ text: t.string, done: t.bool, due: t.int }) }
 ```
 
-Fields are stored by position, so add new ones at the end. A field added later is optional: the
-rows stored before it do not have it, so `t.required` on one fails the build. Removing or renaming
-a field, or changing its type or `required`, fails the build too, and so does turning `own` on or
-off for a collection that shipped: a new rule needs a new collection. A collection, a single or an
-action that shipped stays in the schema: removing one, or declaring it as another kind, fails the
-build, because every log holds writes to it. Reordering two fields of the same type builds, and
-swaps their data on every row. A build that fails leaves `spec/` as it was. Keep
-`spec/` in git and rebuild over it for later versions of the same 4.x app.
-When moving from 3.x, start with a separate spec and store as described in the
-[upgrade guide](api.md#upgrading-from-311).
+**Append optional fields.** Storage uses field positions. Reordering fields of the same
+type can pass the build and swap their values in every existing row.
 
-The build keeps one version for the app, its contract, in `spec/contract.json`. It rises by one in
-a build that changes what is stored, a type, a collection or an action, at the root or in any handle
-type, and never goes down. A build that changes nothing stored keeps it, and so does an upgrade of
-Cero that changes only what a device computes on read, such as `status`, or how a UI talks to its
-worker. An upgrade of Cero that changes what a write means raises it on the next build, as a stored
-change does. An index added by a rebuild fills on the next open: the rows written before it are
-found through it.
+| Change to a shipped schema                                | What to do                                                      |
+| --------------------------------------------------------- | --------------------------------------------------------------- |
+| Add a field                                               | Put it last. Old rows lack it, so `t.required` fails the build. |
+| Rename, remove or change a field's type or requirement    | Keep the old field. Add a new one for the new data.             |
+| Change `own`                                              | Create a new collection.                                        |
+| Remove a collection, single or action, or change its kind | Keep the original declaration so old writes can replay.         |
+
+Commit `spec/` and rebuild over it for the same 4.x app. A failed build leaves it intact.
+[Moving from 3.x](api.md#upgrading-from-311) requires a separate spec and store.
+
+`spec/contract.json` tracks one app version. A build increments it when storage or
+write behavior changes. Read-only computations and UI transport changes leave it alone.
+A new index includes existing rows on the next open.
 
 ### A handle's version
 
-The root and every handle each have a version of their own, `status.version`. A new one starts at the version its build asks for, and an owner's or an admin's device on a newer build moves it there when
-it opens it. Until then every device writes as the handle's version: what a newer build added and the
-handle does not have yet is left alone, and a write naming it throws `UNSUPPORTED`. A field is
-named by a value: `null`, `false`, `0` and `''` are how it reads where nothing wrote it, so a row
-read and written back goes in. Once the handle has moved past a device's build, that device reads, `status.behind` says so, and its writes throw
-`BEHIND` until it updates. A device behind in its root is behind in every handle too.
+```js
+const { data } = await cero.get(room.status)
+if (data.behind) console.log('Update required for version', data.behind)
+```
+
+The root and each handle have their own `status.version`. An owner or admin on a newer
+build upgrades a handle by opening it.
+
+- **`UNSUPPORTED`** means a write uses a feature the handle hasn't enabled. Default values such as `null`, `false`, `0` and `''` can still round-trip.
+- **`BEHIND`** means this build is too old to write. Reads continue. A root that's behind affects every handle. [Watch for updates](network.md#mixed-app-versions).
 
 ### Hold back what a release adds
 
-A release can ship a field, a collection, a single or an action before handles use it, so that the
-devices still on the previous release keep writing. Mark it with `t.later`:
+Use `t.later` when older devices still need to write. Check support before showing the feature.
 
 ```js
 const v3 = {
@@ -290,20 +291,14 @@ const v3 = {
 }
 ```
 
-The build then asks handles for the version below the first thing held back, and an owner's or an admin's device
-moves them no further. A later release removes the mark, and a handle turns it on once an owner's or an admin's
-device has that release. In the app, check before showing it:
-
 ```js
-if (await cero.supports(room.todos, 'tag')) showTags()
-if (await cero.supports(room.visits)) showVisits()
+if (await cero.supports(me.todos, 'tag')) showTags()
+if (await cero.supports(me.visits)) showVisits()
 ```
 
-`t.later` takes a field of a collection, a single or an action, a field of a builtin through
-`t.extend`, or a whole collection, single or action, at the root or in a handle type. Things turn on
-in the order they shipped: a build that adds something after a thing it holds back fails unless that
-is held too, and a thing handles use already cannot be held. What one build adds turns on together,
-and a handle type, an index or a change in an extension cannot be held back on its own.
+- Hold back fields (including `t.extend`), collections, singles or actions. Handle types, indexes and extension changes cannot be deferred separately.
+- Changes activate in release order. Hold back everything added alongside or after a deferred change. Already active features must stay active.
+- Remove `t.later` in a later release. An owner or admin opening the handle with that build enables the feature.
 
 ## Next
 

@@ -305,73 +305,88 @@ own. Check the device clock if notices are missing.
 
 ## Sync nearby over Bluetooth
 
-```js
-const me = await cero('./data', spec, { channel: 'my-app' })
+Turn on discovery on both devices. Use the same channel, topic and Bluetooth transport.
+This works offline on macOS 13+, iOS and Android.
 
+### Watch nearby devices
+
+```js
 await cero.discover(me, true)
-const { data: status } = await cero.get(me.status)
-status.nearby // see the table
-const { data: peers } = await cero.get(me.nearby) // [{ id, device, name, isMobile }]
+
+const peers = cero.watch(me.nearby)
+peers.on('error', (err) => console.error(err.code))
+peers.on('data', ({ data }) => {
+  console.table(data.map(({ device, name }) => ({ device, name: name ?? 'Nearby device' })))
+})
 ```
 
-Bluetooth is a transport, not another API: the same refs, roles and data ride over it with no
-internet, between your own devices too, and a phrase recovers over it. `me.nearby` lists the devices
-linked, one row each: `id` is the person (`me.id` on your other devices), `device` tells two devices
-of one person apart, strangers on the same channel included; a stranger syncs nothing it has no key for. macOS 13+, iOS and Android are supported.
+Each update replaces the list, including the first one. An empty list means no linked
+devices. Use `peers.destroy()` when the screen closes. Discovery stays on until
+`await cero.discover(me, false)` or app shutdown.
 
-`name` comes from the peer's `me.profile`, else their member row in a handle you share and have open, else
-`null`; `isMobile` is their device's option. Only Bluetooth carries them, with proof of whose device
-it is. `cero.watch` follows both refs, renames included.
+| Field      | Use                                                                |
+| ---------- | ------------------------------------------------------------------ |
+| `device`   | Key each row by device. One person can have several.               |
+| `id`       | Group by identity. Your other devices have `id === me.id`.         |
+| `name`     | Profile name, then a name from an open shared handle, then `null`. |
+| `isMobile` | The peer's device setting.                                         |
 
-| `status.nearby`            | means                         | do                                  |
-| -------------------------- | ----------------------------- | ----------------------------------- |
-| `cero.STATUS.ON`           | the radio runs                |                                     |
-| `cero.STATUS.STARTING`     | the radio is coming up        |                                     |
-| `cero.STATUS.WAITING`      | the OS Bluetooth is off       | ask the user to turn it on          |
-| `cero.STATUS.UNAUTHORIZED` | no Bluetooth permission       | send the user to the app's settings |
-| `cero.STATUS.OFF`          | stopped                       | `cero.discover(me, true)`           |
-| `cero.STATUS.UNSUPPORTED`  | no Bluetooth on this platform |                                     |
+The list can include strangers. Seeing a device grants no access to its data.
+[Join with an invite](handles.md#join-a-handle) as usual while a member is in range.
 
-Every `cero()` has Bluetooth, with the radio off. The app turns it on and off from its own setting,
-`cero.discover(me, true)` and `cero.discover(me, false)`, at every start: Cero stores neither the radio
-nor the topic.
+### Check the radio
 
-The radio links with the devices in range on the same channel and topic. The default topic is the
-channel's own; `cero.discover(me, true, { topic: 'hall-1' })` moves to another, such as one hall of an
-event, and a call without a topic goes back to the default. A new topic drops the links on the old
-one. The channel still bounds it: the same topic on another channel is another topic, so a preview
-build never meets production.
+```js
+const radio = cero.watch(me.status)
+radio.on('error', (err) => console.error(err.code))
+radio.on('data', ({ data }) => {
+  if (data.nearby === cero.STATUS.UNAUTHORIZED) console.log('Allow Bluetooth in Settings')
+  if (data.nearby === cero.STATUS.WAITING) console.log('Turn on Bluetooth')
+})
+```
+
+Call `radio.destroy()` to stop listening. For a single check, read
+`(await cero.get(me.status)).data.nearby`.
+
+| `cero.STATUS`              | Meaning                                                 |
+| -------------------------- | ------------------------------------------------------- |
+| `OFF`                      | Discovery is off by default.                            |
+| `STARTING` / `ON`          | The radio is starting or running.                       |
+| `WAITING` / `UNAUTHORIZED` | Bluetooth is off in the OS or the app needs permission. |
+| `UNSUPPORTED`              | Bluetooth is unavailable on this platform.              |
+
+### Set a topic or recover offline
 
 ```js
 const me = await cero('./data', spec, { channel: 'my-app', bluetooth: { on: true, topic: 'expo' } })
+await cero.discover(me, true, { topic: 'hall-1' }) // switch groups
+await cero.discover(me, true) // return to 'expo'
 ```
 
-`bluetooth` sets the start: `on`, and `topic`, which becomes the default one. A phrase recovers
-over Bluetooth only with the radio on at start, since the recovery runs inside `cero()`.
-`pipe: 'gatt'` picks the other data pipe, `'l2cap'` by default, and both peers must match;
-`maxOutbound` and `maxInbound` cap the links.
-
-An invite works over Bluetooth too, with no internet: the joiner runs the same
-`cero.open(me.room, { invite })` as online, and the join travels over the link to a member's device in
-range.
+- Changing topics drops existing links. Without a configured topic, Cero uses the channel.
+- Pass `bluetooth.on` at startup for [phrase recovery](identity.md) over Bluetooth. Cero does not save the radio setting or topic.
+- Both peers must use the same `pipe`, either `'l2cap'` (default) or `'gatt'`. Limit links with `maxInbound` and `maxOutbound`.
 
 ## Mixed app versions
 
+Watch both `me.status` and each open handle. A root that falls behind affects every handle.
+
 ```js
-// showUpdatePrompt is your UI
-for await (const { data } of cero.watch(room.status)) if (data.behind) showUpdatePrompt()
+const controller = new AbortController()
+for (const ref of [me.status, room.status]) {
+  const status = cero.watch(ref, {}, { signal: controller.signal })
+  status.on('error', (err) => console.error(err.code))
+  status.on('data', ({ data }) => {
+    if (data.behind) console.log('Update required for version', data.behind)
+  })
+}
 ```
 
-Devices on different releases of the app keep working together. Each handle, and the root, is at a
-version of the app, `status.version`, and every device writes as that version: a device on a newer
-release leaves out what the handle has not turned on, and an owner's or an admin's device moves the handle to the
-version its release asks for ([Schema](schema.md#a-handles-version)). A device on a release below
-that version is behind: it reads and syncs, `status.behind` holds the version, and `put`, `set`,
-`del`, `call`, `tx`, `invite`, `accept`, `decline`, `revoke` and `rotate` throw `BEHIND` until the
-update, since a write from a view missing the newer rows would overwrite them for everyone. Only
-`leave` goes through, unless the root is behind. Once the app upgrades, the next open applies what
-it skipped. A device behind in its root is behind in every handle, so watch `me.status` as well as
-`room.status` for each open handle.
+Call `controller.abort()` to stop both watches.
+
+- **Current app, older handle.** Writes follow `data.version`. An owner or admin can [upgrade the handle](schema.md#a-handles-version).
+- **Older app, newer handle.** Reads and sync continue. Writes fail with `BEHIND` to protect newer fields. You can leave if the root is current.
+- **After updating**, reopen the handle to apply the skipped changes.
 
 ## Next
 

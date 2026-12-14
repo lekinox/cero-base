@@ -232,3 +232,9 @@ function waitFor(proc, pred, timeoutMs = 60000) {
     }
   })
 }
+
+test('the cheat sheet chat saves and reads a message', async (t) => {
+  const cwd = await example(t, 'docs/cheatsheet.md')
+  const { stdout } = await run(process.execPath, ['app.js'], { cwd, timeout: 30000 })
+  t.is(stdout.trim(), 'Hello, Cero!')
+})
