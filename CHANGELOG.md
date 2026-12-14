@@ -96,6 +96,9 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
   specified mirror. Connections omit optional OS and client version information.
 - A mirror client first opened for mail while the network is suspended waits for resume.
   Leaving a topic releases its store even if discovery fails to close.
+- Deploy the [push gateway](services/push/README.md) on its own from `services/push`.
+  The mirror's optional `push` profile builds the same image and keeps its existing credential
+  paths and storage volume. Direct Docker builds should use `services/push` as the build context.
 - The desktop and mobile examples declare `events` directly. The desktop build no longer
   installs the Node polyfill plugin. The mobile example uses Expo 58.1.3 with its matching
   React Native version. The workspace pins a patched `minimatch` for Expo fingerprinting.
@@ -104,8 +107,8 @@ contract history. See the [migration table](docs/api.md#upgrading-from-311) and 
   Status reads wait for a rebuild to finish.
 - Opening or inspecting an outdated generated spec fails with `INVALID` and a rebuild
   instruction before Cero opens the store.
-- Closing a room while a second Pulse notification is waiting now saves that notification
-  for delivery after restart.
+- Closing a room while a second Pulse notification is waiting saves it for delivery after restart.
+  A newer notification also triggers a sync when a room is closing or idle in the cache.
 - Import `keyPair` from `@cero-base/core/mailbox/keys` to derive the same mailbox keys
   in a UI without loading the native storage stack.
 - New and resumed inbox messages share the same delivery path. A restart still preserves

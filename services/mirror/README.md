@@ -46,25 +46,30 @@ For redundancy run this on a **separate** machine and pass both keys to your app
 
 ## Push notifications
 
-The `push-gateway` service forwards the mirror's encrypted push proofs to Firebase, which delivers
-them to the app's devices. It sees a topic name and ciphertext, never a message or a member. One
-gateway per app: it carries the app's Firebase project and iOS bundle id.
+By default only the mirror starts. To use a [standalone push gateway](../push/README.md),
+set `PUSH_GATEWAY_KEY` in the mirror's environment to the public key the gateway logs, then
+redeploy the mirror. Only the gateway needs the Firebase credentials.
 
-1. In Firebase, create a service account key for the app's project and enable APNs for iOS.
-2. Copy `gateway/config.example.json` to `gateway/config.json`, set `apnsTopic` to the iOS bundle
-   id and the title and body iOS falls back to when the worklet does not answer in time, and put
-   the key at `gateway/service-account.json`.
-3. Deploy with the `push` profile, which starts the gateway beside the mirror: set
-   `COMPOSE_PROFILES=push` in the environment, or run `docker compose --profile push up -d`.
-   Without the profile only the mirror starts.
-4. In the gateway's logs, copy its public key into the mirror's `PUSH_GATEWAY_KEY` and redeploy
-   the mirror. Without the key the mirror forwards nothing.
+### Run both together
 
-A mirror forwards push for one app: its gateway carries that app's Firebase project and bundle
-id, and the mirror sends every notice to it, whatever app the room is of. A second app that needs
-push runs a mirror and a gateway of its own. The gateway can also run as a service apart from the
-mirror, from `gateway/Dockerfile` with the same two files: it needs no port, the mirror reaches it
-by its key.
+The optional `push` profile builds the gateway from `../push`. Keep both service directories in
+the checkout. Existing deployments keep their files in `./gateway` and their `push-gateway-data`
+volume. Keep the same Compose project name to reuse the volume and the gateway's key.
 
-The app side is `connect(ipc, spec, { push: firebase(messaging()) })` and the push worklet: see
-[Push while the app is dead](../../docs/network.md#push-while-the-app-is-dead).
+For a new setup, run these commands from `services/mirror` once.
+
+```sh
+mkdir -p gateway
+cp ../push/config.example.json gateway/config.json
+```
+
+[Configure the gateway](../push/README.md#configuration) in `gateway/`, including
+`gateway/service-account.json`. Start both services and read the gateway's public key.
+
+```sh
+docker compose --profile push up -d --build
+docker compose logs push-gateway
+```
+
+Set `PUSH_GATEWAY_KEY` in the mirror's `.env` and rerun `docker compose --profile push up -d`.
+You can also set `COMPOSE_PROFILES=push` to enable the profile on every run.

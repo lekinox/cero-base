@@ -1,0 +1,11 @@
+services:
+  push-gateway:
+    build: .
+    restart: unless-stopped
+    volumes:
+      - ./config.json:/home/app/.blind-push-gateway/config.json:ro
+      - ./service-account.json:/home/app/.blind-push-gateway/service-account.json:ro
+      - push-gateway-data:/home/app/.blind-push-gateway/storage
+
+volumes:
+  push-gateway-data:
