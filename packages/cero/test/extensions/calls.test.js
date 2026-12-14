@@ -881,7 +881,7 @@ test('rings: a callee whose clock is a minute ahead still rings, for the ring ti
 
 test('rings: a device that first sees a ring older than the fresh time does not ring', async (t) => {
   shorten(t, { fresh: 1000 })
-  const { people } = await ward(t, 2, { maxIdleOpen: 0 })
+  const { people } = await ward(t, 2, { handles: { idle: 0 } })
   const [a, b] = people
   await cero.close(b.room)
   const line = await cero.calls.dial(a.room, { to: [b.me.id] })
@@ -1236,7 +1236,7 @@ test('rings: a redial after a crash rings again', async (t) => {
 
 test('dial: a line holds its room open until it closes', async (t) => {
   const testnet = await makeTestnet(t)
-  const me = await device(t, testnet, { maxIdleOpen: 0 })
+  const me = await device(t, testnet, { handles: { idle: 0 } })
   const room = await cero.open(me.room, { name: 'ward' })
   const line = await cero.calls.dial(room)
   await cero.close(room)

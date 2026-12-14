@@ -193,6 +193,7 @@
     "invite",
     "leave",
     "open",
+    "operatorsOf",
     "pulse",
     "put",
     "receive",

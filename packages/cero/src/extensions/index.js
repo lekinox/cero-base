@@ -66,4 +66,5 @@ function extensionsOf(spec, given) {
 const cero = { t, ...operators }
 
 export * from '../operators/shared.js'
+export { operatorsOf } from '../operators/routed.js'
 export { bundled, extensionsOf, sync, pulse, calls, t, cero }

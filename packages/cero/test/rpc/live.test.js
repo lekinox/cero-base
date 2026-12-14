@@ -271,7 +271,7 @@ test('live list: a file no key serves yet is tried again at the next snapshot, a
   const team = await open(me.team, { name: 'team' })
   await team.database.call('add-file', { id: far, name: 'far', stamp: 0, from: null })
   await get(team.files)
-  // closed for good, as a handle pushed out past maxIdleOpen is
+  // closed for good, as a handle pushed out past handles.idle is
   await team.close({ all: true })
   t.absent(me.device.served.has(entry), 'the team took the key as it closed')
 

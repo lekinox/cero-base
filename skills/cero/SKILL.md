@@ -89,11 +89,11 @@ A friend with the same `spec/` joins with `cero.open(me.room, { invite })`. Anot
 
 1. **Open against the built spec**, never the raw schema. The app, the worker and the UI import the
    same generated spec. Import `spec/index.js` in process, `spec/worker.js` in the worker and `spec/client.js` in the UI. Keep `spec/` in git.
-2. **Business logic is your own code, in any shape.** Cero has no recipe: functions, classes or a
-   store all work. The recommended start is plain functions, one file per feature, context first,
-   importing `cero` from `@cero-base/cero/extensions` so the same file runs in the worker and the UI:
-   `guest.create(expo, data)`. Use hooks and actions for a rule every device must enforce. See
-   [operators](references/operators.md).
+2. **Keep simple helpers local.** For one worker request across several steps, register
+   `{ operators: '../operators.js' }` at build time or pass `{ operators }` at build and startup.
+   Import `operators` from the generated client and call `operators.upload(me, file)`. Use
+   `cero.tx` inside the operator for grouped writes. Hooks and actions enforce rules on every
+   device. See [operators](references/operators.md).
 3. **Register extensions once.** Use `build('./spec', schema, { extensions: '../extensions.js' })`
    for automatic worker registration. With `build('./spec', schema, { extensions })`, repeat a
    nonempty inline list in `cero(dir, spec, { extensions })` or `serve(ipc, { storage, extensions })`.
@@ -130,8 +130,9 @@ A friend with the same `spec/` joins with `cero.open(me.room, { invite })`. Anot
    until cleanup at launch after two days. Cancelled joins can clear sooner. Use
    `cero.del(me.room, id)` to delete an ended row yourself.
 9. **A phrase recovers, it never creates.** `cero(dir, spec)` in an empty directory makes a new identity.
+   Use `identity: { words: 24 }` for a longer phrase or `handles: { idle: 0 }` to close idle handles immediately.
    Show `await cero.reveal(me)` to the user once. With a phrase, Cero finds one of the user's devices
-   (same `channel` and `mirrors`) and recovers, or rejects with `TIMEOUT` past `pairingTimeout`
+   (same `channel` and `mirrors`) and recovers, or rejects with `TIMEOUT` past `pairing.timeout`
    (30 s by default, `0` waits as long as it takes). `await cero.peek(dir, spec)` reads `null` on a
    first run, `'ready'`, or `'recovering'` / `'linking'` while a recovery or a link waits for another
    device. `cero.set(me.devices, { id, name })` names a device; `cero.del(me.devices, id)` removes a

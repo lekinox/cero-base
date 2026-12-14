@@ -10,7 +10,8 @@ import { Storage, Network, Mailbox, Identity, CeroError } from '@cero-base/core'
 import { isOptions } from '@cero-base/core/utils'
 import { FileServer } from '@cero-base/core/blobs/server'
 import { Mail } from './mail.js'
-import { Logs, onerror } from './log.js'
+import { Logs } from './log.js'
+import { settings } from './options.js'
 import { get, put, set, del } from '../operators/crud.js'
 import { SETUP, ME, SWAP_NEXT, SWAP_OLD, FILE_UNSERVED, WAITS } from './constants.js'
 import { checkSpec } from './spec.js'
@@ -18,24 +19,12 @@ import { overdue } from './wait.js'
 
 const fsp = fs.promises
 
-const DEFAULTS = {
-  name: null,
-  isMobile: false,
-  phraseWords: 12,
-  pairingTimeout: 30000,
-  maxIdleOpen: 16,
-  channel: null,
-  bluetooth: {},
-  onerror
-}
-
 class Device extends ReadyResource {
   constructor(dir, spec, { lock = null, ...options } = {}) {
     if (!dir) throw CeroError.REQUIRED('dir')
     checkSpec(spec)
     super()
-    const given = Object.entries(options).filter(([, value]) => value !== undefined)
-    this.options = { ...DEFAULTS, ...Object.fromEntries(given) }
+    this.options = settings(options)
     const { bluetooth } = this.options
     if (!isOptions(bluetooth)) throw CeroError.INVALID('bluetooth is an object')
     if (typeof (bluetooth.on ?? false) !== 'boolean') throw CeroError.INVALID('on is true or false')

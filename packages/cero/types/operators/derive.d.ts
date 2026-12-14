@@ -4,4 +4,4 @@
  * @param {Uint8Array} secret
  * @returns {string}
  */
-export declare function derive(secret: Uint8Array): string;
+export declare const derive: (secret: Uint8Array) => string;

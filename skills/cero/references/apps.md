@@ -29,9 +29,9 @@ the user to choose how to continue before calling `cero(ipc)`. Reuse the same pi
 
 ## Why two processes
 
-The worker owns storage, native modules and extensions. The generated client imports only the
-UI API, RPC bindings and the ref names and kinds. Vite and Metro can bundle it without loading
-the app's extension module or database code.
+The worker owns storage, native modules, extensions and registered [operators](operators.md).
+The generated client knows the ref and operator names. The UI can call a function
+such as `operators.upload(me, file)` without bundling its implementation or the database.
 
 ## Try it in one file
 
@@ -73,13 +73,17 @@ await server.close()
 ```js
 const server = await serve(ipc, {
   storage: './data', // required: the worker owns the directory
-  name: 'laptop', // this device's name
+  bootstrap, // optional discovery nodes
+  pairing: { timeout: 0 }, // keep recovery open until the user cancels
   logs: 100,
   onlog: (entry) => logger.write(entry)
 })
 ```
 
-See [Structured logs](errors.md#structured-logs) for the fields in `onlog`. Other worker options include `channel`, `mirrors`, `bluetooth`, `storageKey`, `extensions`. Background errors reach `onerror` while no UI is connected, and the UI's `onerror` once one is.
+Passing `bootstrap: undefined` uses the default network. Set `identity: { words: 24 }`
+for a longer phrase on first launch or `handles: { idle: 0 }` to close unused rooms immediately.
+See [startup options](api.md#cerodir-spec-opts) and [structured logs](errors.md#structured-logs).
+Background errors reach the worker's `onerror` until a UI connects, then the UI's `onerror`.
 
 `serve` inspects the store and starts opening an existing identity. Catch failures in the
 worker and signal the UI through the worker exit. The app owns [boot recovery](errors.md#background-errors).
@@ -266,7 +270,7 @@ covers rebuilding and testing the worker.
 
 ## Next
 
-- [Operators](operators.md) for your business logic, one file per feature, called from either side.
+- [Operators](operators.md) for running a whole workflow in one worker request.
 - [Extensions](extensions.md) to put hooks in a `setup` that runs in the worker.
 - [Network](network.md) for mirrors, Bluetooth and what backgrounding pauses.
 - [How it works](how-it-works.md) for what happens between the two devices.

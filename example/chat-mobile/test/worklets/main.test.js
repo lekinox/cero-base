@@ -1,6 +1,6 @@
 import test from 'brittle'
 import b4a from 'b4a'
-import { cero } from 'chat-backend/client'
+import { cero, operators } from 'chat-backend/client'
 import { makeTestnet, streamPair } from '../../../chat-backend/test/helpers/index.js'
 import start from '../../worklets/main.js'
 
@@ -26,10 +26,18 @@ test('mobile worker opens the phone store and keeps the same identity after a re
 
   const first = await boot(null)
   await cero.set(first.me.profile, { name: 'Alice' })
+  const { data: profile } = await operators.upload(first.me, {
+    name: 'icon.png',
+    type: 'image/png',
+    data: new Uint8Array([1, 2, 3])
+  })
+  t.ok(profile.avatar.id)
   await first.stop()
 
   const { me } = await boot(cero.SETUP.READY)
   t.is(me.id, first.me.id)
   t.is(me.device.id, first.me.device.id)
-  t.is((await cero.get(me.profile)).data.name, 'Alice')
+  const { data } = await cero.get(me.profile)
+  t.is(data.name, 'Alice')
+  t.is(data.avatar.id, profile.avatar.id)
 })

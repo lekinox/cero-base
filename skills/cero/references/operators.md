@@ -1,255 +1,124 @@
 # Operators
 
-An operator is a function you write to group an app task, such as creating an event or
-adding a guest. Pass a context as the first argument. You can call the same function
-from a UI, worker, terminal or test without registering it with Cero.
+An operator is a function your app calls by name. Use one when a button needs several
+steps in the worker. For a single write, call `cero.put` or `cero.set` directly.
+
+The [chat example](../example/chat-backend/operators.js) lets someone change their avatar.
+The UI sends the file once. The worker writes the file record and the profile change
+together, then returns the updated profile.
+
+## Write the function
+
+The chat [schema](../example/chat-backend/schema.js) declares `profile.avatar` as `t.file`.
+Create a module next to the build script and export a map named `operators`.
 
 ```js
-import { expo, guest } from './operators/index.js'
+// operators.js
+import { cero } from '@cero-base/cero/extensions'
 
-const fair = await expo.create(me, { name: 'Health 2026', city: 'San José' })
-await guest.create(fair, { name: 'Ana' })
-```
-
-For rules every device must enforce, use [extensions](extensions.md).
-
-## Contexts
-
-An operator takes a context: the thing its data hangs off. There are two kinds.
-
-| Context        | Is                                                                                     | Its refs                                                                                       |
-| -------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `me`, the root | the user on this device, from `cero('./data', spec)` in process or `cero(ipc)` in a UI | the schema's top level, such as `me.settings`; a handle ref such as `me.expo` lists your expos |
-| a handle       | a space opened from `me`, such as an expo, with its own members, roles and key         | its handle type's entries, such as `fair.guests` and `fair.profile`                            |
-
-Both are plain state with refs hanging off them and no methods, which is why an operator takes one
-as its first argument. `me.expo` is a ref on the root, not a handle: `cero.open(me.expo, …)` gives
-you one. [Sharing](handles.md) explains handles, [Schema](schema.md#share-a-space-with-other-people)
-how a type is declared, and the [API reference](api.md#contexts) lists everything a context holds.
-
-## Write them
-
-Given a schema:
-
-```js
-// schema.js
-import { t } from '@cero-base/cero'
-
-export const schema = {
-  settings: t.single({ lang: t.string }),
-  expo: {
-    profile: t.single({ name: t.string, city: t.string }),
-    guests: t.collection({ name: t.required(t.string), seen: t.bool }),
-    stations: t.collection({ name: t.string })
+export const operators = {
+  async upload(me, file) {
+    await cero.tx(me, async (batch) => {
+      const { data } = await cero.put(batch.files, file)
+      await cero.set(batch.profile, { avatar: data.id })
+    })
+    return cero.get(me.profile)
   }
 }
 ```
 
-a file per feature works well, with a function for each thing the app does:
+The first argument is `me` or an open handle such as `room`. Pass ordinary data or bytes
+after it. Return data the UI can read, or a handle you opened for the caller. The caller
+owns that handle and closes it with `cero.close`. Keep the original context in the caller.
+
+Use `cero.tx` to group writes to **one context**. A failed transaction leaves the rows
+unchanged. Read the result after the transaction because reads inside it see committed
+rows. File bytes and external effects such as a network request are outside that guarantee.
+
+## Register a module
 
 ```js
-// operators/guest.js
-import { cero } from '@cero-base/cero/extensions'
+// build.js
+import { build } from '@cero-base/cero/build'
+import { schema } from './schema.js'
 
-export const create = (expo, data) => cero.put(expo.guests, data)
-export const seen = (expo, id) => cero.set(expo.guests, { id, seen: true })
-export const remove = (expo, id) => cero.del(expo.guests, id)
-export const waiting = (expo) => cero.get(expo.guests, { seen: false })
+await build('./spec', schema, {
+  extensions: '../extensions.js',
+  operators: '../operators.js'
+})
+```
+
+Paths are relative to `spec/`. Omit `extensions` to use the bundled defaults.
+The build reads the names. The generated worker loads the implementations automatically.
+Only functions listed in `operators` become callable. Other exports stay private.
+
+```js
+// worker.js
+import { serve } from './spec/worker.js'
+
+const server = await serve(ipc, { storage: './data' })
 ```
 
 ```js
-// operators/expo.js
-import { cero } from '@cero-base/cero/extensions'
+// ui.js
+import { cero, operators } from './spec/client.js'
 
-// one operator, several verbs: create the expo, then write its profile
-export async function create(me, profile) {
-  const expo = await cero.open(me.expo, { name: profile.name })
-  await cero.set(expo.profile, profile)
-  return expo
-}
+const me = await cero(ipc)
+const { data } = await operators.upload(me, { name: 'avatar.png', type: 'image/png', data: bytes })
+console.log(data.avatar.id)
 ```
 
-```js
-// operators/settings.js
-import { cero } from '@cero-base/cero/extensions'
+One UI request runs the whole function. Errors reject the call. The worker sends the
+error message and stack to the UI, so handle them as private information. See
+[Errors](errors.md) for safe ways to display failures.
 
-export const update = (me, values) => cero.set(me.settings, values)
-```
-
-and an index that turns each file into a namespace:
-
-```js
-// operators/index.js
-import * as expo from './expo.js'
-import * as guest from './guest.js'
-import * as settings from './settings.js'
-
-export { expo, guest, settings }
-```
-
-What has worked well for us:
-
-- **Context first.** `me` for the root's data, a handle for its own: `guest.create(expo, data)`.
-  It reads like the verbs, and the same function works on any handle of the type.
-- **Return what the caller needs**, often what the verb returns: `{ data }` from `put`, the handle
-  from `open`.
-- **Import `cero` from `@cero-base/cero/extensions`** when the file should run on both sides. It
-  carries the verbs without the runtime, so
-  the file runs in the worker and bundles into the UI. `@cero-base/cero` would pull the runtime into
-  the UI, and `@cero-base/cero/client` would only run on a client.
-- **Anything goes inside**: several verbs, the clock, an HTTP call, a quick check for the UI's
-  sake. The determinism rules are for hooks only.
-
-## Call them
-
-The same file serves every process. In the worker, a terminal app or a test:
+A Node.js app can run the same operator in process.
 
 ```js
 import { cero } from '@cero-base/cero'
-import { spec } from './spec/index.js'
-import { expo, guest, settings } from './operators/index.js'
+import { spec, operators } from './spec/index.js'
 
 const me = await cero('./data', spec)
-const fair = await expo.create(me, { name: 'Health 2026', city: 'San José' })
-const { data: ana } = await guest.create(fair, { name: 'Ana' })
-await guest.seen(fair, ana.id)
-await settings.update(me, { lang: 'es' })
-const { data: waiting } = await guest.waiting(fair)
+const { data } = await operators.upload(me, file)
 ```
 
-In a UI over the worker ([Apps](apps.md)):
+## Pass functions directly
+
+For tests or a worker that supplies its own dependencies, pass the map itself at build
+time and again at startup. Each store keeps its own functions.
 
 ```js
-import { cero } from './spec/client.js'
-import { guest } from './operators/index.js'
+// At build time
+await build('./spec', schema, { extensions, operators })
 
-const me = await cero(ipc)
-const fair = await cero.open(me.expo, { id })
-await guest.create(fair, { name: 'Marta' })
-cero.watch(fair.guests, { seen: false }).on('data', ({ data }) => render(data))
+// At startup, use one of these
+const server = await serve(ipc, { storage, extensions, operators })
+const me = await cero(dir, spec, { extensions, operators })
 ```
 
-In the UI the verbs inside the operator travel to the worker, so the checks, errors and results are
-the same as in process. Keep `hook`, `tx`, `derive` and `receive` in the worker.
+The generated UI import is the same either way. Keep app functions out of the UI bundle.
+For a dynamically selected spec, `operatorsOf(spec)` from `@cero-base/cero/extensions`
+creates the same bindings.
 
-## As classes
+## When to rebuild
 
-If your app is organised around objects, a class works just as well: a wrapper that holds a
-context and puts your methods on top of it.
+Use simple names like `upload` or `publish`. Start with a letter and use letters, digits
+or underscores. Reserved names include `then`, `prototype` and methods on `Object.prototype`.
+A name like `get` is safe because `operators.get` and `cero.get` are separate.
 
-```js
-// operators/guests.js
-import { cero } from '@cero-base/cero/extensions'
+Rebuild when the list changes and ship the matching UI and worker together. A missing
+or extra function at startup or a mismatched client signature rejects with `INVALID`.
+Names affect the UI signature only. You still need to coordinate changes to arguments
+and return values between your UI and worker.
 
-export class Guests {
-  constructor(expo) {
-    this.expo = expo
-  }
+## When every device must enforce a rule
 
-  create(data) {
-    return cero.put(this.expo.guests, data)
-  }
-
-  seen(id) {
-    return cero.set(this.expo.guests, { id, seen: true })
-  }
-
-  waiting() {
-    return cero.get(this.expo.guests, { seen: false })
-  }
-}
-```
-
-```js
-// operators/expo.js
-import { cero } from '@cero-base/cero/extensions'
-import { Guests } from './guests.js'
-
-export class Expo {
-  // { id } opens a fair, { profile } makes one
-  constructor({ me, id, profile }) {
-    this.me = me
-    this.id = id
-    this.profile = profile
-  }
-
-  // a constructor cannot await: ready() opens the handle
-  async ready() {
-    const { me, id, profile } = this
-    this.handle = await cero.open(me.expo, id ? { id } : { name: profile.name })
-    if (profile) await cero.set(this.handle.profile, profile)
-    this.id = this.handle.id
-    this.guests = new Guests(this.handle)
-  }
-
-  rename(name) {
-    return cero.set(this.handle.profile, { name })
-  }
-
-  close() {
-    return cero.close(this.handle)
-  }
-}
-```
-
-```js
-const fair = new Expo({ me, profile: { name: 'Health 2026', city: 'San José' } })
-await fair.ready()
-const { data: ana } = await fair.guests.create({ name: 'Ana' })
-await fair.guests.seen(ana.id)
-await fair.rename('Health Fair 2026')
-
-// in a UI, the same class on the client's me
-const again = new Expo({ me, id })
-await again.ready()
-await again.guests.create({ name: 'Marta' })
-```
-
-- **Wrap the handle, never extend it.** Keep it in a field, as `this.handle`. A handle is Cero's: do
-  not subclass `Handle` or add methods to one.
-- **Build it as Cero builds its own.** `new Expo({ … })` with one options object, then `ready()`: a
-  constructor cannot await, so `ready()` opens the handle.
-- **Hand Cero the handle, not the class.** Outside the class, call `cero.watch(fair.handle.guests)`,
-  not `cero.watch(fair.guests)`.
-- **It runs where it is called**, like a function: only the verbs inside travel to the worker.
-  `close()` closes the handle, and every `watch` on it ends with it.
-
-## In TypeScript
-
-Type the context by the refs the operator touches:
-
-```ts
-// operators/guest.ts
-import { cero } from '@cero-base/cero/extensions'
-import type { Ref } from '@cero-base/cero'
-
-type Expo = { guests: Ref }
-
-export const create = (expo: Expo, data: { name: string }) => cero.put(expo.guests, data)
-```
-
-## When every device must enforce it
-
-However you shape your code, it runs only where it is called. A check inside it holds for the device
-that runs it, not for a peer that writes without it. It is the one case where the place your logic
-lives changes what it can do. A rule every device must apply goes in an [extension](extensions.md):
-
-| Logic                                                                        | Where                                                 |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------- |
-| What the app does: compose verbs, read the clock, call an API, check for UI  | your operators                                        |
-| A rule every write must pass, whoever writes it: who may edit, what is valid | a [`before` hook](data.md#react-to-writes)            |
-| A write that must follow another on every device                             | an [`after` hook](data.md#react-to-writes)            |
-| A named operation every device runs the same way, such as an archive         | an [action](extensions.md#give-an-action-its-handler) |
-
-The operator stays the app's API either way. When its logic moves into an action, it becomes a thin
-call and its callers do not change. The clock is read here, never in the hook:
-
-```js
-// operators/guest.js, with an `archive` action on expo and its after hook in an extension
-export const archive = (expo, until = Date.now()) => cero.call(expo.archive, { until })
-```
+An operator runs when your app calls it. A peer can write through other code paths.
+Use [hooks](data.md#react-to-writes) or [actions](extensions.md#give-an-action-its-handler)
+for rules every peer must enforce. A helper that only formats data can stay a plain
+JavaScript function.
 
 ## Next
 
-- [Extensions](extensions.md): hooks and actions that every device runs.
-- [Data](data.md): every verb an operator can call.
+- [Extensions](extensions.md) explains how to add fields and behavior to every device.
+- [Apps](apps.md) shows how to connect a UI and a worker.

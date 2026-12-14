@@ -658,7 +658,7 @@ test('rpc: a reloaded UI re-attaches, init answers again and the old watches end
 const openOn = (server, id) => server.me.shared.contexts.some((c) => c.id === id && !c.closing)
 
 test('rpc: a reloaded UI lets go of every room the old page held, however many times it opened them', async (t) => {
-  const { server, client } = await openPair(t, { maxIdleOpen: 0 })
+  const { server, client } = await openPair(t, { handles: { idle: 0 } })
   const made = await open(client.team, { name: 'clinic' })
   await open(client.team, { id: made.id })
   await client[CLIENT].rpc.init({})
@@ -667,7 +667,7 @@ test('rpc: a reloaded UI lets go of every room the old page held, however many t
 })
 
 test('rpc: a room the worker holds itself stays open through a page reload', async (t) => {
-  const { server, client } = await openPair(t, { maxIdleOpen: 0 })
+  const { server, client } = await openPair(t, { handles: { idle: 0 } })
   const made = await open(client.team, { name: 'clinic' })
   const mine = await open(server.me.team, { id: made.id })
   t.teardown(() => mine.close())
@@ -678,7 +678,7 @@ test('rpc: a room the worker holds itself stays open through a page reload', asy
 })
 
 test('rpc: a room the old page already closed is not closed again on reload', async (t) => {
-  const { server, client } = await openPair(t, { maxIdleOpen: 0 })
+  const { server, client } = await openPair(t, { handles: { idle: 0 } })
   const made = await open(client.team, { name: 'clinic' })
   await cero.close(made)
   const mine = await open(server.me.team, { id: made.id })
@@ -688,7 +688,7 @@ test('rpc: a room the old page already closed is not closed again on reload', as
 })
 
 test('rpc: the new page’s opens after a reload count from zero', async (t) => {
-  const { server, client } = await openPair(t, { maxIdleOpen: 0 })
+  const { server, client } = await openPair(t, { handles: { idle: 0 } })
   const made = await open(client.team, { name: 'clinic' })
   await client[CLIENT].rpc.init({})
   const again = await open(client.team, { id: made.id })
@@ -700,15 +700,15 @@ test('rpc: the new page’s opens after a reload count from zero', async (t) => 
 // the room the worker serves under `id`, whoever holds it
 const servedOn = (server, id) => server.me.shared.contexts.find((c) => c.id === id)
 
-// a worker that keeps `maxIdleOpen` rooms nobody holds, and `count` rooms its page made and still holds
-async function pageRooms(t, maxIdleOpen, count) {
-  const { server, client } = await openPair(t, { maxIdleOpen })
+// a worker that keeps `handles.idle` rooms nobody holds, and `count` rooms its page made and still holds
+async function pageRooms(t, idle, count) {
+  const { server, client } = await openPair(t, { handles: { idle } })
   const made = []
   for (let i = 0; i < count; i++) made.push(await open(client.team, { name: `room ${i}` }))
   return { server, client, made }
 }
 
-test('rpc: past maxIdleOpen, the worker closes the room the page let go longest ago', async (t) => {
+test('rpc: past handles.idle, the worker closes the room the page let go longest ago', async (t) => {
   const { server, made } = await pageRooms(t, 2, 3)
   const [first, second, third] = made
   await cero.close(first)
@@ -756,7 +756,7 @@ test('rpc: the close that pushes a room out is answered before it closes, and it
   const errors = []
   const { server, client } = await openPair(
     t,
-    { maxIdleOpen: 1 },
+    { handles: { idle: 1 } },
     { onerror: (err) => errors.push(err) }
   )
   await waitUntil(() => server.errors.size === 1)
@@ -801,7 +801,7 @@ test('rpc: closing the worker closes its idle rooms with it', async (t) => {
 
 // a restore or link that fails over the wire leaves the worker serving the identity it had
 test('rpc: a restore no device answers keeps the worker serving this identity', async (t) => {
-  const { client } = await openPair(t, { pairingTimeout: 1000 })
+  const { client } = await openPair(t, { pairing: { timeout: 1000 } })
   const id = client.id
   await put(client.messages, { text: 'mine' })
   const phrase = Identity.toPhrase(Identity.randomBytes(32))
@@ -834,7 +834,7 @@ test('rpc: the root closing while a link waits ends it CLOSED on the client', as
 })
 
 test('rpc: the root closing while a restore looks for a device ends it CLOSED on the client', async (t) => {
-  const { me, client } = await openPair(t, { pairingTimeout: 0 })
+  const { me, client } = await openPair(t, { pairing: { timeout: 0 } })
   const restoring = cero.switch(client, { phrase: Identity.toPhrase(Identity.randomBytes(32)) })
   restoring.catch(() => {})
   await waitUntil(() => existsSync(`${me.device.dir}/main.next/main`))
@@ -1231,11 +1231,16 @@ test('rpc: a start at boot the worker closes under stays out of onerror', async 
   const opts = { bootstrap: testnet.bootstrap }
   const storage = await t.tmp()
   const phrase = Identity.toPhrase(Identity.randomBytes(32))
-  await t.exception(cero(storage, spec, { ...opts, phrase, pairingTimeout: 500 }), /TIMEOUT/)
+  await t.exception(cero(storage, spec, { ...opts, phrase, pairing: { timeout: 500 } }), /TIMEOUT/)
   const errors = []
   const [serverStream] = pair()
   const onerror = (err) => errors.push(err)
-  const server = await serve(serverStream, spec, { storage, ...opts, pairingTimeout: 0, onerror })
+  const server = await serve(serverStream, spec, {
+    storage,
+    ...opts,
+    pairing: { timeout: 0 },
+    onerror
+  })
   t.ok(server._starting, 'the recovery goes on at boot')
   await server.close()
   t.alike(errors, [], 'nothing reached onerror')
@@ -1300,7 +1305,7 @@ test('rpc: a link on a new store whose accepting device goes before its seat rej
       return ready()
     }
   }
-  const { open } = await fresh(t, testnet, { pairingTimeout: 1000, extensions: [hook] })
+  const { open } = await fresh(t, testnet, { pairing: { timeout: 1000 }, extensions: [hook] })
   const linking = open({ invite: await cero.invite(owner) })
   linking.catch(() => {})
   accepting = accept(owner, await nextRequest(owner))
@@ -1316,7 +1321,7 @@ test('rpc: a recovery the worker closes on goes on at its next open and ends onc
   const phrase = await cero.reveal(owner)
   await owner.close()
 
-  const first = await fresh(t, testnet, { pairingTimeout: 0 })
+  const first = await fresh(t, testnet, { pairing: { timeout: 0 } })
   first.open({ phrase }).catch(() => {})
   await waitUntil(() => first.server._starting !== null)
   await first.server.close()
@@ -1326,7 +1331,7 @@ test('rpc: a recovery the worker closes on goes on at its next open and ends onc
 
   const [serverStream, clientStream] = pair()
   const storage = first.storage
-  const server = await serve(serverStream, spec, { storage, ...opts, pairingTimeout: 0 })
+  const server = await serve(serverStream, spec, { storage, ...opts, pairing: { timeout: 0 } })
   t.teardown(() => server.close().catch(() => {}), { order: 5 })
   const resumed = ui.cero(clientStream, spec)
   const again = await cero(ownerDir, spec, opts)

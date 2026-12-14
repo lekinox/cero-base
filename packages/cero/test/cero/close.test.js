@@ -137,7 +137,7 @@ test('close: a root suspended with nothing in flight closes', async (t) => {
 })
 
 test('close: a room still closing on its own is waited for, so the local store outlives it', async (t) => {
-  const { me } = await device(t, { maxIdleOpen: 0 })
+  const { me } = await device(t, { handles: { idle: 0 } })
   const room = await cero.open(me.team, { name: 'clinic' })
   await me.topics.store._turn
   const errors = []
@@ -183,7 +183,7 @@ function hold(target, method) {
 }
 
 test('close: a room opened as the root closes fails as closed, and none is opened', async (t) => {
-  const { me, errors } = await device(t, { maxIdleOpen: 0 })
+  const { me, errors } = await device(t, { handles: { idle: 0 } })
   const room = await cero.open(me.team, { name: 'clinic' })
   const { id } = room
   await cero.close(room)
@@ -211,7 +211,7 @@ test('close: a room opened as the root closes fails as closed, and none is opene
 })
 
 test('close: a room opened as the stores close under it fails as closed, not as its storage', async (t) => {
-  const { me } = await device(t, { maxIdleOpen: 0 })
+  const { me } = await device(t, { handles: { idle: 0 } })
   const room = await cero.open(me.team, { name: 'clinic' })
   const { id } = room
   await cero.close(room)
@@ -253,7 +253,7 @@ test('close: an app closed as a room it serves reopens at launch reports nothing
 })
 
 test("close: a room's failure in the background reaches the app's onerror", async (t) => {
-  const { me, errors } = await device(t, { maxIdleOpen: 0 })
+  const { me, errors } = await device(t, { handles: { idle: 0 } })
   const room = await cero.open(me.team, { name: 'clinic' })
   await me.topics.store._turn
   // its last writers row fails to write

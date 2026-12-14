@@ -16,13 +16,8 @@ for (const event of ['uncaughtException', 'unhandledRejection']) {
 
 let server
 try {
-  // a phrase waits for a device of the profile as long as it takes: the user cancels, not a timer
-  server = await serve(ipc, {
-    storage,
-    logs: 100,
-    pairingTimeout: 0,
-    ...(bootstrap && { bootstrap })
-  })
+  // Keep recovery open until the user cancels.
+  server = await serve(ipc, { storage, bootstrap, logs: 100, pairing: { timeout: 0 } })
 } catch {
   Bare.exit(1)
 }

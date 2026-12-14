@@ -11,6 +11,7 @@ import { buildDir } from './dir.js'
 import { serve } from '../../src/rpc/server.js'
 import * as ui from '../../src/rpc/client.js'
 import { reserved } from '../../src/lib/reserved.js'
+import { CLIENT } from '../../src/lib/constants.js'
 import { bundled } from '../../src/extensions/index.js'
 import { fields } from '../../src/build/internal.js'
 import { rpc, contract, main } from '../../src/build/schemas.js'
@@ -1290,4 +1291,152 @@ test('generated client uses only the wire spec and the worker loads the extensio
 test('build rejects a status field on members', async (a) => {
   const members = t.extend({ status: t.uint })
   await refused(a, 'member-status', { members }, /'status' in 'members'/)
+})
+
+test('operators: the client sends one request and only the worker loads the module', async (a) => {
+  const dir = join(buildRoot, 'app-operators')
+  const file = join(buildRoot, 'operations.js')
+  await fs.writeFile(
+    file,
+    `
+    import { cero } from '@cero-base/cero/extensions'
+    export const extensions = [{ setup(me) { me.readyForApp = true } }]
+    export const hidden = () => 'worker only'
+    export const operators = {
+      borrow: (ctx) => ctx,
+      fail() { throw new Error('operator failed') },
+      create: (me, opts) => me.readyForApp && cero.open(me.team, opts),
+      publish: (team, rows) => cero.tx(team, async (batch) => {
+        for (const row of rows) await cero.put(batch.messages, row)
+        return { data: rows.length }
+      })
+    }
+  `
+  )
+  const from = '../operations.js'
+  await build(dir, fixture, { extensions: from, operators: from })
+  const load = (name) => import(pathToFileURL(join(dir, name + '.js')).href)
+  const source = await fs.readFile(join(dir, 'client.js'), 'utf8')
+  a.absent(source.includes(from) || source.includes('worker only'), 'no app code in the UI')
+  const { operators, cero } = await load('client')
+  a.alike(Object.keys(operators), ['borrow', 'create', 'fail', 'publish'])
+  const { bootstrap } = await makeTestnet(a)
+  const [up, down] = pair()
+  const worker = await load('worker')
+  const server = await worker.serve(up, { storage: await a.tmp(), bootstrap })
+  a.teardown(() => server.close())
+  const errors = []
+  const me = await cero(down, { onerror: (error) => errors.push(error) })
+  await a.exception(operators.borrow(me), /INVALID/)
+  a.absent(server.held.has(me.id), 'the identity is never counted as a returned handle')
+  const failure = await operators.fail(me).catch((err) => err)
+  a.is(failure.message, 'operator failed')
+  a.ok(failure.stack.includes('operations.js'))
+  const team = await operators.create(me, { name: 'News' })
+  await a.exception(operators.borrow(team), /INVALID/)
+  a.is(server.held.get(team.id), 1, 'a borrowed handle keeps its original reference count')
+  a.alike(errors, [], 'operator errors reject once without a second background report')
+  const client = me[CLIENT]
+  const requests = []
+  const send = client.rpc.verb.bind(client.rpc)
+  client.rpc.verb = (req) => {
+    requests.push(req.verb)
+    return send(req)
+  }
+  const rows = [{ text: 'a' }, { text: 'b' }]
+  a.alike(await operators.publish(team, rows), { data: 2 })
+  a.is(requests.length, 1, 'one request for both writes')
+  a.alike(rows, [{ text: 'a' }, { text: 'b' }], 'input stays intact')
+  const read = async () => (await cero.get(team.messages)).data
+  const before = await read()
+  a.alike(
+    before.map((row) => row.text),
+    ['a', 'b']
+  )
+  const err = await operators.publish(team, [{ text: 'rollback' }, { typo: true }]).catch((e) => e)
+  a.is(err.code, 'INVALID')
+  a.ok(err.stack)
+  a.alike(await read(), before, 'a rejected transaction leaves all rows unchanged')
+  for (const name of ['hidden', 'constructor', 'toString', 'tx', ['publish']]) {
+    await a.exception(client.verb(team, 'operator', [null, false, name, rows]), /UNKNOWN/)
+  }
+  await a.exception(operators.publish(team.messages, rows), /INVALID/)
+  await a.exception(operators.publish(me.local, rows), /INVALID/)
+  a.alike(await read(), before, 'rejected calls ran nothing')
+  await cero.close(team)
+  await a.exception(operators.publish(team, rows), /UNKNOWN/)
+  await cero.close(me)
+})
+
+test('operators: inline bindings are isolated per store and checked before startup', async (a) => {
+  const dir = join(buildRoot, 'inline-operators')
+  const operators = { get: (me) => me.id, echo: (me, value) => value }
+  await build(dir, fixture, { operators })
+  const { spec, operators: local } = await importSpec(dir)
+  a.alike(spec.meta.operators, ['echo', 'get'])
+  const { bootstrap } = await makeTestnet(a)
+  const storage = await a.tmp()
+  for (const invalid of [undefined, {}, { ...operators, extra() {} }, { ...operators, get: 1 }]) {
+    const opts = { bootstrap, operators: invalid }
+    await a.exception(cero(storage, spec, opts), /INVALID/)
+    const [up, down] = pair()
+    await a.exception(serve(up, spec, { storage, ...opts }), /INVALID/)
+    up.destroy()
+    down.destroy()
+  }
+  a.is(await cero.peek(storage, spec), null, 'no identity created')
+  const first = await cero(storage, spec, { bootstrap, operators })
+  a.teardown(() => cero.close(first))
+  const [up, down] = pair()
+  const other = { echo: operators.echo, get: () => 'second store' }
+  const worker = await serve(up, spec, { storage: await a.tmp(), bootstrap, operators: other })
+  a.teardown(() => worker.close())
+  other.get = () => 'changed'
+  const ui = await import(pathToFileURL(join(dir, 'client.js')).href)
+  const second = await ui.cero(down)
+  a.is(await local.get(first), first.id)
+  a.is(await ui.operators.get(second), 'second store', 'startup captures the registered functions')
+  a.alike(await ui.operators.echo(second, { n: 0, flag: false }), { n: 0, flag: false })
+  a.alike((await ui.cero.get(second.messages)).data, [], 'the built-in verb is unchanged')
+  await ui.cero.close(second)
+})
+
+test('operators: a changed list affects only the UI signature and bad builds leave it intact', async (a) => {
+  const original = await buildInto(a, 'without-operators')
+  const { meta: before } = await importSpec(original)
+  const dir = join(buildRoot, 'with-operators')
+  await build(dir, fixture, { operators: { publish() {} } })
+  const { spec, meta } = await importSpec(dir)
+  a.is(meta.version, before.version)
+  a.is(meta.target, before.target)
+  a.not(meta.signature, before.signature)
+  const saved = () => fs.readFile(join(dir, 'index.js'), 'utf8')
+  const source = await saved()
+  await fs.writeFile(join(buildRoot, 'missing.js'), 'export const other = {}')
+  for (const operators of [
+    '../missing.js',
+    [],
+    null,
+    { publish: 1 },
+    { '': () => {} },
+    { then() {} },
+    { constructor() {} },
+    { prototype() {} },
+    { ['__proto__']() {} },
+    Object.create({ hidden() {} })
+  ]) {
+    await a.exception(build(dir, fixture, { operators }), /INVALID/)
+  }
+  a.is(await saved(), source)
+  const [up, down] = pair()
+  const { bootstrap } = await makeTestnet(a)
+  const server = await serve(up, spec, {
+    storage: await a.tmp(),
+    bootstrap,
+    operators: { publish() {} }
+  })
+  a.teardown(() => server.close())
+  const old = await import(pathToFileURL(join(original, 'client.js')).href)
+  await a.exception(old.cero.peek(down), /INVALID: worker spec mismatch/)
+  a.absent(server.me)
 })

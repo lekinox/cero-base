@@ -830,7 +830,7 @@ test('seat: retries preserve one invite and one pass through admission and membe
 test('seat: a device that closes a room as soon as nothing holds it keeps the writer it came in on, and opens it seated on that one', async (t) => {
   const errors = []
   const { b, general, plans } = await apart(t, {
-    maxIdleOpen: 0,
+    handles: { idle: 0 },
     onerror: (err) => errors.push(err)
   })
   await cero.invite(plans, { to: b.me.id, from: general })
@@ -1039,7 +1039,7 @@ test('seat: a seat she took on her device that never counted in the room does no
 test('seat: taken out while the room is closed on her device and seated again, she takes the new seat', async (t) => {
   const errors = []
   const { b, general, plans } = await apart(t, {
-    maxIdleOpen: 0,
+    handles: { idle: 0 },
     onerror: (err) => errors.push(err)
   })
   await cero.invite(plans, { to: b.me.id, from: general })

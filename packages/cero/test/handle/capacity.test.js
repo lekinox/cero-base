@@ -173,12 +173,12 @@ test("capacity: a push is verified with one topics row read, its handle's", asyn
   })
 })
 
-test('capacity: handles opened and closed past maxIdleOpen leave maxIdleOpen of them open', async (t) => {
-  const maxIdleOpen = 2
-  await flat(t, { lists: 0, open: maxIdleOpen }, async (testnet, size) => {
-    const { me } = await root(t, testnet, size, { maxIdleOpen })
+test('capacity: handles opened and closed past handles.idle leave handles.idle of them open', async (t) => {
+  const idle = 2
+  await flat(t, { lists: 0, open: idle }, async (testnet, size) => {
+    const { me } = await root(t, testnet, size, { handles: { idle } })
     const made = []
-    for (let i = 0; i < maxIdleOpen + 2; i++) made.push(await open(me.team, { name: `room ${i}` }))
+    for (let i = 0; i < idle + 2; i++) made.push(await open(me.team, { name: `room ${i}` }))
     const { lists } = await counted(async () => {
       for (const room of made) await cero.close(room)
       await waitUntil(() => made.every((room) => room.closed || !room.closing))

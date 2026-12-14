@@ -34,9 +34,7 @@ async function dial(ctx, opts = {}) {
  * @param {Line} line
  * @returns {Promise<void>}
  */
-function end(line) {
-  return lined(line, 'end takes a line').finish()
-}
+const end = (line) => lined(line, 'end takes a line').finish()
 
 /**
  * Send a stream on a line where WebRTC runs: on `line` the camera and microphone, in place of the
@@ -57,9 +55,7 @@ function share(given, stream) {
  * @param {Line} line
  * @returns {Promise<void>}
  */
-function leave(line) {
-  return lined(line, 'leave takes a line').close()
-}
+const leave = (line) => lined(line, 'leave takes a line').close()
 
 /**
  * Decline an incoming call using its row in me.local.rings.
@@ -91,15 +87,9 @@ function mute(lane, flag = true) {
 
 const BRIDGE = {
   end,
-  lane(line, name, on) {
-    return lined(line).lane(name, on)
-  },
-  signal(line, id, port, data) {
-    return lined(line).send(id, port, data)
-  },
-  level(line, loud) {
-    return lined(line).say(loud)
-  }
+  lane: (line, name, on) => lined(line).lane(name, on),
+  signal: (line, id, port, data) => lined(line).send(id, port, data),
+  level: (line, loud) => lined(line).say(loud)
 }
 
 function lined(given, why = 'not a line') {

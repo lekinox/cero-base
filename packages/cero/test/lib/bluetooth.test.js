@@ -579,7 +579,7 @@ test('recovery: a phrase restores this person over Bluetooth with no internet', 
   const b = await open(t, {
     channel: 'recover',
     phrase: a.identity.toPhrase(),
-    pairingTimeout: 15000,
+    pairing: { timeout: 15000 },
     bluetooth: { on: true, backend: radio }
   })
   t.is(b.id, a.id, 'the identity of the phrase')

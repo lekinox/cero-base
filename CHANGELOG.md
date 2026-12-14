@@ -17,6 +17,14 @@ exercises the public API on a private network.
 
 ### Public API
 
+- Group startup settings under `identity.words` (12 or 24 words), `pairing.timeout` (milliseconds)
+  and `handles.idle` (open handles). These replace `phraseWords`, `pairingTimeout` and
+  `maxIdleOpen`. Zero waits indefinitely for pairing or closes unused handles immediately.
+  Pass `bootstrap` directly even when it is undefined.
+- Register [app operators](docs/operators.md) as a map at build and startup or as a module path
+  at build time. Import `operators` from the generated client or in-process spec. One UI request
+  runs the whole function in the worker. Operator names participate in the UI compatibility check
+  without changing the stored schema. The chat examples use this for avatar uploads.
 - Pass a plain object of `t` declarations to `build`. Remove the `schema()` wrapper.
   An extension can have `schema`, `setup` and `open`. A function alone registers setup.
   Use `sync('profile')` and `sync('handles')` for the bundled synchronization rules.

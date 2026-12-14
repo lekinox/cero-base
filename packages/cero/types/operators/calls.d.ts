@@ -26,7 +26,7 @@ declare function dial(ctx: Context, opts?: {
  * @param {Line} line
  * @returns {Promise<void>}
  */
-declare function end(line: Line): Promise<void>;
+declare const end: (line: Line) => Promise<void>;
 /**
  * Send a stream on a line where WebRTC runs: on `line` the camera and microphone, in place of the
  * ones before; on `line.screen` a screen, beside them. In a worker with no UI it does nothing.
@@ -41,7 +41,7 @@ declare function share(given: Line | Ref, stream: MediaStream | null): Promise<v
  * @param {Line} line
  * @returns {Promise<void>}
  */
-declare function leave(line: Line): Promise<void>;
+declare const leave: (line: Line) => Promise<void>;
 /**
  * Decline an incoming call using its row in me.local.rings.
  * @param {Context} ctx
@@ -66,8 +66,8 @@ declare function decline(ctx: Context, ring: {
 declare function mute(lane: Ref, flag?: boolean): Promise<void>;
 declare const BRIDGE: {
     end: typeof end;
-    lane(line: any, name: any, on: any): Promise<void>;
-    signal(line: any, id: any, port: any, data: any): any;
-    level(line: any, loud: any): any;
+    lane: (line: any, name: any, on: any) => Promise<void>;
+    signal: (line: any, id: any, port: any, data: any) => any;
+    level: (line: any, loud: any) => any;
 };
 export { dial, end, share, mute, leave, decline, BRIDGE };

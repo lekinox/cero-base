@@ -120,7 +120,7 @@ async function ask(ctx, row, signal) {
   const identity = mine ? new Identity({ device, bare: true }) : ctx.identity
   await identity.ready()
   const spec = mine ? ctx.device.spec : ctx.device.spec.handles[row.type]
-  const timeout = mine ? (options.replyTimeout ?? options.pairingTimeout) : 0
+  const timeout = mine ? (options.replyTimeout ?? options.pairing.timeout) : 0
   try {
     await Pairing.join(mailbox, row.invite, { identity, spec, writer, keep, signal, timeout })
   } catch (err) {

@@ -16,7 +16,7 @@ const asked = (me) =>
   )
 
 // a recovery nobody answers ends soon, in the tests that end one that way
-const SOON = { pairingTimeout: 1000 }
+const SOON = { pairing: { timeout: 1000 } }
 
 // this device with something written, and the phrase of an identity nobody here can recover: no device holds it
 async function mine(t, opts = {}) {
@@ -63,7 +63,7 @@ test('switch with a phrase: the launch after a failed recovery opens this identi
   const id = me.id
   await t.exception(cero.switch(me, { phrase }), /TIMEOUT/)
   await me.close()
-  const again = await cero(dir, spec, { bootstrap: testnet.bootstrap, pairingTimeout: 1000 })
+  const again = await cero(dir, spec, { bootstrap: testnet.bootstrap, pairing: { timeout: 1000 } })
   t.teardown(() => again.close().catch(() => {}), { order: 4 })
   await kept(t, again, id)
   t.absent(fs.existsSync(`${dir}/main.next`), 'no half-made identity on disk')
@@ -217,7 +217,7 @@ test('switch with an invite: a close while the new device waits for its seat, th
     }
   }
   // no timeout: only the close ends the wait
-  const opts = { bootstrap: a.testnet.bootstrap, extensions: [hook], pairingTimeout: 0 }
+  const opts = { bootstrap: a.testnet.bootstrap, extensions: [hook], pairing: { timeout: 0 } }
   const { me, dir } = await mine(t, opts)
   const id = me.id
   const linking = cero.switch(me, { invite: await cero.invite(a.me) })
@@ -287,7 +287,7 @@ test('switch with an invite: a close once the new device has its seat ends it CL
 
 test('switch with a phrase: a close while it looks for a device ends it CLOSED, and the next launch opens this identity', async (t) => {
   // no timeout: only the close ends the wait
-  const { me, dir, testnet, phrase } = await mine(t, { pairingTimeout: 0 })
+  const { me, dir, testnet, phrase } = await mine(t, { pairing: { timeout: 0 } })
   const id = me.id
   const restoring = cero.switch(me, { phrase })
   restoring.catch(() => {})

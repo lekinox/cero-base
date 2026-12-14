@@ -47,9 +47,7 @@ export async function invite(ctx, opts) {
  * @param {{ role?: string }} [opts]
  * @returns {Promise<void>}
  */
-export async function accept(ctx, request, opts) {
-  return ctx.pair.accept(request.id, opts)
-}
+export const accept = async (ctx, request, opts) => ctx.pair.accept(request.id, opts)
 
 export function reason(opts = {}) {
   if (!isOptions(opts) || (opts.reason !== undefined && typeof opts.reason !== 'string')) {
@@ -80,9 +78,7 @@ export async function decline(ctx, request, opts) {
  * @param {string} invite  The code `invite` returned, or the id its `invites` row holds.
  * @returns {Promise<boolean>}  Whether it was live.
  */
-export async function revoke(ctx, invite) {
-  return ctx.pair.revoke(invite)
-}
+export const revoke = async (ctx, invite) => ctx.pair.revoke(invite)
 
 /**
  * Give up a join still waiting for an answer, for good: it is not resumed on the next boot.
@@ -91,6 +87,4 @@ export async function revoke(ctx, invite) {
  * @param {string} invite
  * @returns {Promise<boolean>}  Whether a join was waiting.
  */
-export async function cancel(ctx, invite) {
-  return ctx.entry.me.shared.cancel(invite)
-}
+export const cancel = async (ctx, invite) => ctx.entry.me.shared.cancel(invite)

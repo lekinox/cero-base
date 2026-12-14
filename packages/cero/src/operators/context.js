@@ -28,9 +28,7 @@ export function selector(opts) {
  * @param {OpenOpts} opts
  * @returns {Promise<Context>}
  */
-export async function open({ ctx, name: type }, opts) {
-  return ctx.shared.enter(type, selector(opts))
-}
+export const open = async ({ ctx, name: type }, opts) => ctx.shared.enter(type, selector(opts))
 
 /**
  * Stop using a context on this device; everything stays. Closing the root closes it all. On a line,
@@ -39,9 +37,7 @@ export async function open({ ctx, name: type }, opts) {
  * @param {Context | Line} ctx
  * @returns {Promise<void>}
  */
-export async function close(ctx) {
-  return ctx.close()
-}
+export const close = async (ctx) => ctx.close()
 
 /**
  * Mark a handle as the one in use: it ranks first on the swarm, searching and announcing. Handles are
@@ -51,9 +47,7 @@ export async function close(ctx) {
  * @param {boolean} [on]
  * @returns {Promise<void>}
  */
-export async function activate(ctx, on = true) {
-  return ctx.database.setActive(on)
-}
+export const activate = async (ctx, on = true) => ctx.database.setActive(on)
 
 /**
  * The app goes to the background: networking, storage and the Bluetooth radio pause together,
@@ -62,9 +56,7 @@ export async function activate(ctx, on = true) {
  * @param {Context} ctx
  * @returns {Promise<void>}
  */
-export async function suspend(ctx) {
-  return ctx.device && ctx.suspend()
-}
+export const suspend = async (ctx) => ctx.device && ctx.suspend()
 
 /**
  * The app is back in the foreground: everything `suspend` paused resumes. On `me` only.
@@ -72,9 +64,7 @@ export async function suspend(ctx) {
  * @param {Context} ctx
  * @returns {Promise<void>}
  */
-export async function resume(ctx) {
-  return ctx.device && ctx.resume()
-}
+export const resume = async (ctx) => ctx.device && ctx.resume()
 
 /**
  * Turn the device's Bluetooth radio on or off, on `opts.topic` or else the default topic: the one
@@ -87,9 +77,7 @@ export async function resume(ctx) {
  * @param {{ topic?: string }} [opts]
  * @returns {Promise<void>}
  */
-export async function discover(ctx, on = true, opts) {
-  return ctx.entry.me.device.nearby(on, opts)
-}
+export const discover = async (ctx, on = true, opts) => ctx.entry.me.device.nearby(on, opts)
 
 /**
  * Rotate a handle's key now: a new epoch sealed to its members, so one removed before it reads
@@ -99,9 +87,7 @@ export async function discover(ctx, on = true, opts) {
  * @param {Context} ctx
  * @returns {Promise<{ epoch: number }>}
  */
-export async function rotate(ctx) {
-  return ctx.database.rotate()
-}
+export const rotate = async (ctx) => ctx.database.rotate()
 
 /**
  * Reveal the recovery phrase.
@@ -109,6 +95,4 @@ export async function rotate(ctx) {
  * @param {Context} ctx
  * @returns {Promise<string>}
  */
-export async function reveal(ctx) {
-  return ctx.identity.toPhrase()
-}
+export const reveal = async (ctx) => ctx.identity.toPhrase()

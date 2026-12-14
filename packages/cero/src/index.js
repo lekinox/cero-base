@@ -16,7 +16,9 @@ import { derive } from './operators/derive.js'
  * @property {string} [phrase] Recover an identity in a new directory with its BIP-39 phrase.
  * @property {string} [invite] Link a new device with an invite from another device of yours.
  * @property {(id: string) => void} [onpairing] Receives the id shown in `me.requests` on the accepting device.
- * @property {12 | 24} [phraseWords] Word count for a fresh identity.
+ * @property {{ words?: 12 | 24 }} [identity] Recovery phrase length for a new identity. Defaults to 12 words.
+ * @property {{ timeout?: number }} [pairing] Wait per pairing step in milliseconds. Defaults to 30000. Zero waits indefinitely.
+ * @property {{ idle?: number }} [handles] Number of unused handles to keep open. Defaults to 16. Zero closes them immediately.
  * @property {string | null} [name] Device name saved on first open.
  * @property {boolean} [isMobile] Marks this device as mobile.
  * @property {Array<{ host: string, port: number }>} [bootstrap] Custom DHT bootstrap nodes.
@@ -28,10 +30,9 @@ import { derive } from './operators/derive.js'
  * @property {import('./lib/log.js').Logger} [onlog] Receive structured lifecycle and error events.
  * @property {number} [logs] Recent events retained in memory for `me.logs`. Defaults to zero.
  * @property {(err: Error) => void} [onerror] Handle private background errors. Defaults to redacted console output.
- * @property {number} [maxIdleOpen] Keep this many idle handles for reuse. Defaults to 16. Zero closes immediately.
- * @property {number} [pairingTimeout] Maximum wait for admission in ms. Defaults to 30000.
  * @property {Uint8Array} [storageKey] App-managed 32-byte key for local storage. Keep it in the OS keychain.
  * @property {import('./extensions/index.js').Extension[]} [extensions] Pass the same array as the build when using inline extensions.
+ * @property {import('./lib/spec.js').Operators} [operators] Pass the functions registered inline at build time. A module path in the build supplies them automatically.
  * @property {{ on?: boolean, topic?: string, backend?: object | null, maxOutbound?: number, maxInbound?: number, pipe?: 'l2cap' | 'gatt' }} [bluetooth] Discovery starts off. Peers must use the same topic and pipe. The default pipe is l2cap.
  * @property {import('./calls/media.js').Bindings} [webrtc] WebRTC bindings for local media. Defaults to the window's own.
  */

@@ -34,6 +34,22 @@ const raw = (me, verb, on) =>
     .catch((err) => err.code || err)
 const said = (stream) => new Promise((resolve) => stream.once('data', resolve))
 
+test('worker startup snapshots settings and treats undefined bootstrap as omitted', async (t) => {
+  const [worker, ui] = pair()
+  const pairing = { timeout: 0 }
+  const server = await serve(worker, spec, {
+    storage: await t.tmp(),
+    bootstrap: undefined,
+    pairing
+  })
+  t.teardown(() => server.close())
+  pairing.timeout = 10
+  t.is(server.options.pairing.timeout, 0)
+  t.absent(Object.hasOwn(server.options, 'bootstrap'))
+  t.is(await client.cero.peek(ui, spec), null)
+  t.absent(server.me)
+})
+
 // Cero in a worker and the UI of its app, at the two ends of one pipe
 async function served(t, opts = {}, how = {}) {
   const testnet = await makeTestnet(t)
@@ -176,7 +192,7 @@ test('a page that reloads lets go of what the old page held and watched', async 
   const server = await serve(theirs, spec, {
     storage: await t.tmp(),
     bootstrap: testnet.bootstrap,
-    maxIdleOpen: 0
+    handles: { idle: 0 }
   })
   t.teardown(() => server.close())
   const me = await client.cero(mine, spec)
@@ -317,7 +333,7 @@ test('what goes wrong in the background is heard by the UI while one is connecte
 })
 
 test('a watch: one the UI drops ends in the worker, one whose context closes ends in the UI, one on what is not listed says why', async (t) => {
-  const { server, me } = await served(t, { maxIdleOpen: 0 })
+  const { server, me } = await served(t, { handles: { idle: 0 } })
   const dropped = watch(me.messages)
   await said(dropped)
   const owned = server.me._owned.size
@@ -338,7 +354,7 @@ test('a watch: one the UI drops ends in the worker, one whose context closes end
 })
 
 test('a UI that goes away closes nothing of yours: what it held is let go, and you stay open in the worker', async (t) => {
-  const { server, me } = await served(t, { maxIdleOpen: 0 })
+  const { server, me } = await served(t, { handles: { idle: 0 } })
   await open(me.team, { name: 'Builders' })
   const stream = watch(me.messages)
   stream.on('error', (err) => t.fail(err.message))
@@ -425,7 +441,7 @@ function messaging() {
 
 test('with a messaging service the UI follows your topics, and a push about new rows opens its context to fetch them', async (t) => {
   const push = messaging()
-  const { server, me, errors, testnet } = await served(t, { maxIdleOpen: 1 }, { push })
+  const { server, me, errors, testnet } = await served(t, { handles: { idle: 1 } }, { push })
   const alice = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap })
   const room = await real.open(alice.team, { name: 'clinic' })
   const mine = await open(me.team, { invite: await real.invite(room) })

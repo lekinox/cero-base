@@ -16,9 +16,7 @@ import { CeroError } from '@cero-base/core/errors'
  * @param {{ keep?: boolean }} [opts]
  * @returns {Promise<void>}
  */
-function send(ctx, to, value, opts) {
-  return ctx.entry.me.device.mail.send(ctx.identity, to, value, opts)
-}
+const send = (ctx, to, value, opts) => ctx.entry.me.device.mail.send(ctx.identity, to, value, opts)
 
 /**
  * Receive what is sent to the address `secret` owns, with its id and who sent it. A message stays

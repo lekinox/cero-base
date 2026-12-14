@@ -359,9 +359,9 @@ class SharedContexts {
   }
 
   _letGo(context) {
-    const { maxIdleOpen, onerror } = this.me.device.options
+    const { handles, onerror } = this.me.device.options
     this._idle.add(context)
-    if (this._idle.size <= maxIdleOpen) return Promise.resolve()
+    if (this._idle.size <= handles.idle) return Promise.resolve()
     const [oldest] = this._idle
     this._idle.delete(oldest)
     if (oldest === context) return context.close({ all: true })

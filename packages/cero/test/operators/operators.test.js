@@ -438,7 +438,7 @@ test('open takes nothing or a name to make one, an id, or an invite, and nothing
 
 test('by id, a shared context of another type is not opened, and not read through that type', async (t) => {
   const testnet = await makeTestnet(t)
-  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, maxIdleOpen: 0 })
+  const me = await cero(await t.tmp(), spec, { bootstrap: testnet.bootstrap, handles: { idle: 0 } })
   const team = await open(me.team, { name: 'Builders' })
 
   await t.exception(open(me.group, { id: team.id }), /INVALID/, 'while it is open')

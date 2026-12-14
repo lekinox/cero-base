@@ -2,7 +2,9 @@
 
 Use an extension for behavior every device needs, such as enforcing a rule or updating
 a second row when a message arrives. For app workflows that call several verbs, start
-with [operators](operators.md).
+with [operators](operators.md). Register both together using
+`build('./spec', schema, { extensions: '../extensions.js', operators: '../operators.js' })`.
+You can also pass `{ extensions, operators }` directly at build and startup.
 
 [Register a module](#name-them-in-the-build) · [Use an inline array](#use-an-inline-list) · [Built-in sync rules](#the-two-that-ship) · [Actions](#give-an-action-its-handler)
 

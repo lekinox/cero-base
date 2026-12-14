@@ -58,7 +58,7 @@ test('a device of yours taken out is cut from the shared contexts open here as t
 })
 
 test('a device taken out while a shared context is closed here: a pass tells it, and opened again it writes under a new key', async (t) => {
-  const { laptop, phone, room, mine } = await seated(t, { maxIdleOpen: 0 })
+  const { laptop, phone, room, mine } = await seated(t, { handles: { idle: 0 } })
   await close(mine)
   t.ok(mine.closed, 'closed here')
 
@@ -152,7 +152,7 @@ test('a removal that arrives from another device of yours tells the ones open he
 
 test('taken out while three are closed: each is told by the pass, none stays open, and a launch after opens none', async (t) => {
   const testnet = await makeTestnet(t)
-  const opts = { bootstrap: testnet.bootstrap, maxIdleOpen: 0 }
+  const opts = { bootstrap: testnet.bootstrap, handles: { idle: 0 } }
   const dir = await t.tmp()
   const phone = await cero(dir, spec, opts)
   const ids = []
@@ -261,7 +261,7 @@ test('taken out while one with others in it is closed: the pass keeps it open un
   const opts = { bootstrap: testnet.bootstrap }
   const alice = await cero(await t.tmp(), spec, opts)
   const room = await open(alice.team, { name: 'Builders' })
-  const phone = await cero(await t.tmp(), spec, { ...opts, maxIdleOpen: 0 })
+  const phone = await cero(await t.tmp(), spec, { ...opts, handles: { idle: 0 } })
   const mine = await open(phone.team, { invite: await invite(room) })
   const laptop = await second(phone, await t.tmp(), opts)
   await close(mine)
@@ -279,7 +279,7 @@ test('taken out while one with others in it is closed: the pass keeps it open un
 
 test('a writer kept for a shared context that is on your list no more holds up no pass', async (t) => {
   const errors = []
-  const launch = { maxIdleOpen: 0, onerror: (err) => errors.push(err) }
+  const launch = { handles: { idle: 0 }, onerror: (err) => errors.push(err) }
   const { laptop, phone, mine } = await seated(t, launch)
   await close(mine)
   await put(phone.local['handle-keypairs'], { ...Identity.randomKeyPair(), id: 'k'.repeat(52) })
@@ -295,7 +295,7 @@ test('a writer kept for a shared context that is on your list no more holds up n
 
 test('a second device taken out while the pass for the first runs is told to every shared context, the ones already done too', async (t) => {
   const testnet = await makeTestnet(t)
-  const opts = { bootstrap: testnet.bootstrap, maxIdleOpen: 0 }
+  const opts = { bootstrap: testnet.bootstrap, handles: { idle: 0 } }
   const phone = await cero(await t.tmp(), spec, opts)
   const laptop = await second(phone, await t.tmp(), opts)
   const tablet = await second(phone, await t.tmp(), opts)
@@ -333,7 +333,7 @@ test('a second device taken out while the pass for the first runs is told to eve
 })
 
 test('a store whose told row holds no lists yet, as the release before left it, is told a first removal', async (t) => {
-  const { laptop, phone, room, mine } = await seated(t, { maxIdleOpen: 0 })
+  const { laptop, phone, room, mine } = await seated(t, { handles: { idle: 0 } })
   await close(mine)
   await set(phone.local.told, { removed: null, standing: null, stamp: null })
   const errors = []
