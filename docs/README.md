@@ -17,7 +17,7 @@ Keep the **[Cero cheat sheet](cheatsheet.md)** handy or [print it](../output/pdf
 | Add, edit and watch rows, filter a page, save a file or group writes             | [Data](data.md)                 |
 | Create a room, invite people and control who can write                           | [Sharing](handles.md)           |
 | Link a second device, recover an identity or remove a lost device                | [Your devices](identity.md)     |
-| Understand offline writes, conflicts and key rotation                            | [How it works](how-it-works.md) |
+| See how peers sync data, resolve conflicts and rotate keys                       | [How it works](how-it-works.md) |
 
 ## Build an app
 

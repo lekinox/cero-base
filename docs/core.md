@@ -355,7 +355,8 @@ const joined = await cero.open(me.room, { invite })
 ```
 
 With Core, each device needs its own [identity](#identity), [network](#network) and
-[mailbox](#mailbox). Configure the same mirrors on both devices if they need to pair offline.
+[mailbox](#mailbox). If the devices come online at different times, configure the same
+[mirrors](network.md#sync-through-a-mirror) on both.
 
 ### Create an invite
 
