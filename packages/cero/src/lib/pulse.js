@@ -251,8 +251,8 @@ class Pulse extends ReadyResource {
     if (bumped === track.prior) return
     if (bumped === track.told && this._live) this._tell(track)
     const recent = Date.now() - track.heard < PULSE_DIRECT
-    const direct = recent && (bumped <= track.heard || this.me.shared.byId(track.id))
-    if (track.due <= track.since && direct) {
+    // An open context can close or be evicted before a newer write arrives.
+    if (track.due <= track.since && recent && bumped <= track.heard) {
       track.since = Math.max(track.since, bumped)
       return this._keep(track)
     }
