@@ -88,35 +88,62 @@ await net.flush({ timeout: 2000 }) // wait for the DHT, 2 s at most
 net.attach(core) // keep it on the mirrors too
 ```
 
-| Option         | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `store`        | A Corestore. `REQUIRED`. Every connection replicates it.                                                                                                                                                                                                                                                                                                                                                                          |
-| `channel`      | Only peers on the same channel meet.                                                                                                                                                                                                                                                                                                                                                                                              |
-| `mirrors`      | Mirror keys, strings or bytes: attached cores are kept on them.                                                                                                                                                                                                                                                                                                                                                                   |
-| `bootstrap`    | `[{ host, port }]` DHT nodes.                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `firewall`     | `(remotePublicKey, payload) => boolean`: `true` refuses the connection.                                                                                                                                                                                                                                                                                                                                                           |
-| `relayThrough` | Blind relay keys, strings or bytes: a connection uses one only when a direct one fails.                                                                                                                                                                                                                                                                                                                                           |
-| `presence`     | `{ active, idle, known, connections }`, the budget for topics in the rotation: how many announce at once besides the ones in use, 8, and the ms a topic keeps announcing after its last use, or keeps a slot, 30000. `known` is how many devices a database keeps to dial by their keys, 8, 0 for none. `connections` is how many connections the network keeps at once, 40: a device that dials in past it is told to try later. |
-| `onerror`      | Background errors. The console without one.                                                                                                                                                                                                                                                                                                                                                                                       |
+| Option         | Meaning                                                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `store`        | A Corestore. `REQUIRED`. Every connection replicates it.                                                                     |
+| `channel`      | Only peers on the same channel meet.                                                                                         |
+| `mirrors`      | Mirror keys, strings or bytes: attached cores are kept on them.                                                              |
+| `bootstrap`    | `[{ host, port }]` DHT nodes.                                                                                                |
+| `firewall`     | `(remotePublicKey, payload) => boolean`: `true` refuses the connection.                                                      |
+| `relayThrough` | Blind relay keys, strings or bytes: a connection uses one only when a direct one fails.                                      |
+| `presence`     | By default, rotate 8 extra active topics, keep slots for 30 seconds, remember 8 peers per database and allow 40 connections. |
+| `onerror`      | Background errors. The console without one.                                                                                  |
 
-| Member                                                                         | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `net.join(topic, { pin })`                                                     | A `Discovery`. Pinned by default: it announces and looks up until destroyed, outside the budget; `pin: false` puts it in the rotation. It has `state`, `active`, `activate()` to pin and look up now, `deactivate()` to unpin, `touch()` to say it was just used (it ranks first and reads `pinned` until `idle` ms after its last use) and `release()` to rank it last, `know(keys)` to name the devices that held the topic before, each dialed by its network key whenever the topic is on the network, `flush()`, which waits for the current query with no bound, and `destroy()`. A topic joined twice is one session, pinned while any join pins it and left on the last destroy. |
-| `net.state(topic)`                                                             | `'pinned'`, `'autostarted'`, `'discovering'` or `'inactive'`; `null` when not joined.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `net.flush({ timeout })`                                                       | Wait for pending announces, lookups and dials, `timeout` ms at most (500).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `net.mirrorsFor(key)`                                                          | The two closest configured mirror keys for a room or core, or all keys if fewer. A room and its push notifications use the same selection.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `net.attach(core)`                                                             | Keep a core or a database's bee on the mirrors while its writers are offline. A mirror drops it once it closes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `net.replicates(store)`                                                        | Whether `store` is this network's store or a session of it: only those cores ride its connections.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `net.suspend()`, `net.resume()`                                                | Drop the sockets and keep the state; come back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `net.inject(stream, { isInitiator })`                                          | Feed in a connection you made yourself, a Bluetooth link or an in-process pipe. `isInitiator` picks the handshake side of a raw duplex. Returns the encrypted stream.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `net.peering()`                                                                | The mirror client, built on first use.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `net.closePeering()`                                                           | Stop mirroring before the databases close; `peering()` throws `CLOSED` after.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `replicator`, `dht`, `peers`, `connections`, `suspended`, `wakeup`, `presence` | The live Hyperjoin replicator, its DHT and their state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `'connection'` event                                                           | `(stream, info)` per connection.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Member                                                                         | Does                                                                                                                                                                  |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `net.join(topic, { pin })`                                                     | Returns a `Discovery`. Pinned by default. Use `{ pin: false }` for topic rotation.                                                                                    |
+| `net.state(topic)`                                                             | `'pinned'`, `'autostarted'`, `'discovering'` or `'inactive'`; `null` when not joined.                                                                                 |
+| `net.flush({ timeout })`                                                       | Wait for pending announces, lookups and dials, `timeout` ms at most (500).                                                                                            |
+| `net.mirrorsFor(key)`                                                          | The two closest configured mirror keys for a room or core, or all keys if fewer. A room and its push notifications use the same selection.                            |
+| `net.attach(core)`                                                             | Keep a core or a database's bee on the mirrors while its writers are offline. A mirror drops it once it closes.                                                       |
+| `net.replicates(store)`                                                        | Whether `store` is this network's store or a session of it: only those cores ride its connections.                                                                    |
+| `net.suspend()`, `net.resume()`                                                | Drop the sockets and keep the state; come back.                                                                                                                       |
+| `net.inject(stream, { isInitiator })`                                          | Feed in a connection you made yourself, a Bluetooth link or an in-process pipe. `isInitiator` picks the handshake side of a raw duplex. Returns the encrypted stream. |
+| `net.peering()`                                                                | The mirror client, built on first use.                                                                                                                                |
+| `net.closePeering()`                                                           | Stop mirroring before the databases close; `peering()` throws `CLOSED` after.                                                                                         |
+| `replicator`, `dht`, `peers`, `connections`, `suspended`, `wakeup`, `presence` | The live Hyperjoin replicator, its DHT and their state.                                                                                                               |
+| `'connection'` event                                                           | `(stream, info)` per connection.                                                                                                                                      |
 
-Two peers that join a topic at once meet right away. A connection whose peer never answers is dropped after 3 s; one that drops is redialed, backing off up to 10 min. On `resume()` and on a network change the topics that announce run their queries again. A query that fails, then or when a topic starts announcing, runs again after 1 s, 5 s, 20 s, then every 60 s until it goes through. After a network change this peer also announces where it is now reached. The rotation runs on every join, pin and touch, and every 5 s: the top `active` topics by their last touch announce, and a touched topic moves in once a slot has been held `idle` ms.
+### Control discovery
 
-`channelTopic(topic, channel)` is the topic a channel really joins.
+```js
+const presence = { active: 8, idle: 30000, known: 8, connections: 40 }
+const net = new Network({ store, presence })
+await net.ready()
+```
+
+Set `known: 0` to disable dialing remembered peers. Devices over the connection limit retry later.
+
+Repeated joins share one session per topic. Any pinned join keeps the session pinned.
+`channelTopic(topic, channel)` gives the actual topic on the network.
+
+| On `discovery`                | Effect                                            |
+| ----------------------------- | ------------------------------------------------- |
+| `state`, `active`             | Check the topic's current state and activity.     |
+| `activate()` / `deactivate()` | Pin and look up immediately, or unpin.            |
+| `touch()` / `release()`       | Prioritize until the idle timeout, or rank last.  |
+| `know(keys)`                  | Dial known devices by network key while active.   |
+| `flush()`                     | Wait for the current query with no timeout.       |
+| `destroy()`                   | Release this join. The last one ends the session. |
+
+<details>
+<summary>Retries and topic rotation</summary>
+
+- Peers joining together connect immediately. A silent peer has three seconds to answer. Redials back off to ten minutes.
+- Resume and network changes restart active queries. A network change also announces the new address. Failed queries retry after 1, 5 and 20 seconds, then every minute.
+- Rotation runs on join, pin, touch and every five seconds. The most recently used topics fill the `active` slots. A slot can rotate after `idle` milliseconds.
+
+</details>
 
 ## Database
 
@@ -172,25 +199,25 @@ const { data } = await db.get('messages', { limit: 10, reverse: true })
 | `onerror`       | Ops skipped or refused at apply, and the log's own errors.                                                                                                                                        |
 | `parent`        | A database this one follows, as a handle follows its root: behind there, it is behind here too.                                                                                                   |
 
-| Method                                               | Does                                                                                                                                                                                                                                                                                                                                                                           |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `put(name, row)`                                     | `{ data }`: insert into a collection, or overwrite by id, keeping `createdAt`. It stamps the timestamps, ignoring any you pass.                                                                                                                                                                                                                                                |
-| `set(name, row, { upsert })`                         | `{ data }`, or `null` when `{ upsert: false }` finds no row. Merges, keeping `createdAt`.                                                                                                                                                                                                                                                                                      |
-| `get(name, idOrQuery)`                               | `{ data }`, or `{ data, total, size }` for a query, as Cero's `get`.                                                                                                                                                                                                                                                                                                           |
-| `del(name, id)`                                      | Delete by id, or clear a single.                                                                                                                                                                                                                                                                                                                                               |
-| `watch(name, query)`                                 | A stream of current `get` results. A slow reader may receive one snapshot for several changes.                                                                                                                                                                                                                                                                                 |
-| `changes(name, query)`                               | A stream of `{ changes, reset }`, the `{ prev, next }` rows since the last item.                                                                                                                                                                                                                                                                                               |
-| `since(name, mark)`                                  | `{ changes, reset, settle }`: rows changed since `settle()` last ran under `mark`, restarts included; all rows on `reset`. One caller.                                                                                                                                                                                                                                         |
-| `call(name, data)`                                   | Run an action. `INVALID` when no `after` hook is registered for it.                                                                                                                                                                                                                                                                                                            |
-| `tx(fn)`                                             | Writes through the provided transaction handle land in one atomic append. Other writes can land while the callback runs.                                                                                                                                                                                                                                                       |
-| `before(op, fn)`, `after(op, fn)`                    | Hooks on `'put'`, `'set'`, `'del'` or an action's name, for every ref, builtins included: check `ctx.name`. Each returns its remover.                                                                                                                                                                                                                                          |
-| `rotate()`                                           | `{ epoch }`: a new key sealed to every device. `INVALID` inside `tx`.                                                                                                                                                                                                                                                                                                          |
-| `bootstrap({ name, isMobile, recovering, timeout })` | Set this device up: the first writer and owner, or with `recovering: true` another device of an identity already in it.                                                                                                                                                                                                                                                        |
-| `claim({ timeout, own })`                            | Seat this device's writer once your identity's member row arrives, or the promise a join on an invite with its own address got: the claim then writes the member row. A member's reader device takes none. With `own`, a promise made for another of your devices is left to that device. `TIMEOUT` after 30000 ms; `DENIED`, with the reason, when the promise was withdrawn. |
-| `whenWritable({ timeout })`                          | Resolves once this device can write. `TIMEOUT` after 30000 ms; `0` waits for good.                                                                                                                                                                                                                                                                                             |
-| `learn(epochs)`                                      | Keep epochs handed over after the open: each once its announcement applied here and the secret meets the commitment it carries.                                                                                                                                                                                                                                                |
-| `removeWriter(publicKey)`                            | Remove a device, by its writer keypair's public key.                                                                                                                                                                                                                                                                                                                           |
-| `setActive(on)`                                      | `true` ranks it as just used on the swarm, `false` ranks it last: a slot only while one is spare, until the next update.                                                                                                                                                                                                                                                       |
+| Method                                               | Does                                                                                                                                                            |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `put(name, row)`                                     | `{ data }`: insert into a collection, or overwrite by id, keeping `createdAt`. It stamps the timestamps, ignoring any you pass.                                 |
+| `set(name, row, { upsert })`                         | `{ data }`, or `null` when `{ upsert: false }` finds no row. Merges, keeping `createdAt`.                                                                       |
+| `get(name, idOrQuery)`                               | `{ data }`, or `{ data, total, size }` for a query, as Cero's `get`.                                                                                            |
+| `del(name, id)`                                      | Delete by id, or clear a single.                                                                                                                                |
+| `watch(name, query)`                                 | A stream of current `get` results. A slow reader may receive one snapshot for several changes.                                                                  |
+| `changes(name, query)`                               | A stream of `{ changes, reset }`, the `{ prev, next }` rows since the last item.                                                                                |
+| `since(name, mark)`                                  | `{ changes, reset, settle }`: rows changed since `settle()` last ran under `mark`, restarts included; all rows on `reset`. One caller.                          |
+| `call(name, data)`                                   | Run an action. `INVALID` when no `after` hook is registered for it.                                                                                             |
+| `tx(fn)`                                             | Writes through the provided transaction handle land in one atomic append. Other writes can land while the callback runs.                                        |
+| `before(op, fn)`, `after(op, fn)`                    | Hooks on `'put'`, `'set'`, `'del'` or an action's name, for every ref, builtins included: check `ctx.name`. Each returns its remover.                           |
+| `rotate()`                                           | `{ epoch }`: a new key sealed to every device. `INVALID` inside `tx`.                                                                                           |
+| `bootstrap({ name, isMobile, recovering, timeout })` | Set this device up: the first writer and owner, or with `recovering: true` another device of an identity already in it.                                         |
+| `claim({ timeout, own })`                            | Claim membership and register this device. `own: true` skips promises made to another device. Times out after 30 seconds. A withdrawn promise returns `DENIED`. |
+| `whenWritable({ timeout })`                          | Resolves once this device can write. `TIMEOUT` after 30000 ms; `0` waits for good.                                                                              |
+| `learn(epochs)`                                      | Keep epochs handed over after the open: each once its announcement applied here and the secret meets the commitment it carries.                                 |
+| `removeWriter(publicKey)`                            | Remove a device, by its writer keypair's public key.                                                                                                            |
+| `setActive(on)`                                      | `true` ranks it as just used on the swarm, `false` ranks it last: a slot only while one is spare, until the next update.                                        |
 
 It also has `key`, `discoveryKey`, `writerKey`, `writable`, `encryptionKey`, `address` (where joins are sealed to), `keyPair`, `length`, `view`, `behind`, `pushing` and `known` (the network keys of the devices it last replicated with, the latest first, kept on this device's writer core), and emits:
 
@@ -202,16 +229,34 @@ It also has `key`, `discoveryKey`, `writerKey`, `writable`, `encryptionKey`, `ad
 | `epoch`                  | The keyring learned an epoch, from an envelope or its own rotation.                                                                                                                    |
 | `behind`                 | The database's version, once it is past this build's contract.                                                                                                                         |
 
-A database is at a version of the app, kept in its view. A new one starts at `spec.meta.target`, and an owner's or an admin's device on a build whose target is higher moves it there with an `upgrade` op of its own once it opens it, or with its first write if that comes sooner, in the same batch. It never goes down. Every device writes as the database's version: a write naming what that version lacks throws `UNSUPPORTED`, and an op applies as the version it was written at, so what its author's version lacked stays as stored. Past this build's contract, `spec.meta.version`, the database is behind: `behind` holds the version, ops written past the contract wait until an update applies the log again, and every write throws `BEHIND` but a member's own leaving.
+### Database versions
 
-Who writes:
+New databases start at `spec.meta.target`. An owner or admin upgrades an older database
+on open or in the first write batch. Versions only increase.
 
-- **Another device of yours** opens the same key and runs `db.bootstrap({ recovering: true })`. It claims its seat, then records its device row.
-- **A member you invited** needs nothing: its join seats it, and `db.whenWritable()` resolves once that lands.
-- **A member's new device** opening a database it has the key of runs `db.claim()`. Once its identity's member row arrives it admits itself, an add-writer its device signs from its own core, and resolves when it writes. A reader's device holds no seat. A claim the database refused is made again once the member row or a promise is new. A device whose identity was let in through an invite with its own address runs it too: there is no member row until then, the claim writes it, and for a reader it resolves at that row.
-- Only the genesis batch names a member directly. Everyone after comes in through a join, and a device seats only itself: an add-writer for another core is ignored.
+- **`UNSUPPORTED`** means the database version lacks a field or operation. Each operation replays at its original version.
+- **`BEHIND`** means the database passed this build's `spec.meta.version`. Check `db.behind` and update. Newer operations wait for replay. Only leaving is allowed.
 
-Keys: `db.rotate()` opens a new key sealed to every device row, and rotations on one device run one after another. A removal by a device that may remove carries its rotation: it resolves with the new key in place, sealed to the devices that stay, and the device's other writes wait until both are in the log. Such a device also rotates the key by itself when the devices change any other way, a database's first removal included. A device joining later reads the epochs it is handed, `epochs`, never the envelopes sealed to others. See [How it works](how-it-works.md).
+### Register a device
+
+| Device                                     | Action                                                                           |
+| ------------------------------------------ | -------------------------------------------------------------------------------- |
+| First device on a new database             | `await db.bootstrap({ name })` creates the owner.                                |
+| Recovering another device of your identity | `await db.bootstrap({ recovering: true })` claims access and records the device. |
+| Invited member or new device of a member   | [Open with the keys](#join-and-claim-membership), then call `await db.claim()`.  |
+
+Only the first batch adds an owner directly. Each later device signs for its own writer.
+A claim waits for membership or a promise of admission and retries if that record changes.
+Readers claim membership without write access.
+
+### Rotate keys
+
+`await db.rotate()` encrypts the new key for each device. A removal by an authorized
+device includes a rotation for the remaining devices. Other local writes wait for both
+operations. Rotations run one at a time.
+
+A device with removal permission also rotates when the device list changes.
+New devices use the [epochs delivered during pairing](how-it-works.md).
 
 ### Confirming delivery
 
@@ -237,7 +282,9 @@ await db.tx(async (tx) => {
 
 ## Mailbox
 
-A device's mailbox: it receives at the addresses it holds the secret of, and sends to any address. An address is 32 bytes you can share; anyone can send to it, only its secret opens what arrives. A message is delivered directly when the two devices connect, and otherwise through a mirror: at once to an owner who is receiving, or when they come back.
+Share the 32-byte address. Keep its secret private. Messages travel directly between
+connected devices or wait on a shared mirror. Sign the message if the receiver needs to
+verify who sent it.
 
 ```js
 import b4a from 'b4a'
@@ -265,109 +312,180 @@ If a UI only needs to derive the address or open a sealed message, import
 `Mailbox.keyPair(secret)` without loading Hypercore or its native storage bindings.
 Keep the secret and secret key private.
 
-- **Kept until stored.** The outbox keeps a message until a device or a mirror stored it, the inbox until `onmessage` resolves. Persistent boxes, `new Mailbox({ network, inbox, outbox })`, each any `{ list, get, put, del }`, keep that across a restart. A message nobody stored 30 days after it was sent is dropped at the next start, unsent, and its core erased; the age is the `createdAt` `send` puts on its row, so a box that keeps no `createdAt` keeps it until stored. A message may arrive twice, and short of those 30 days never not at all; once handled, it is not handed over again, though a mirror still holds it. The inbox remembers what it handled at an address for 30 days: one a mirror still announces after that comes again.
-- **No message in the boxes.** The outbox keeps a message sealed to its address; the inbox keeps which core it came in, and reads it from there.
-- **A throwing `onmessage`** keeps the message and reports to `onerror`, the constructor option.
-- **A slow `onmessage`.** Sixteen messages are read and handled at a time; one still being handled after 30 seconds stays in the inbox and makes room for the next. `receive(secret, onmessage, { timeout })` sets those 30 seconds, and how long an announced message has to arrive.
-- **An `onmessage` that resolves `false`** turns the message away: nothing of it stays on this device, as for one that does not open.
-- **Mirrors.** `send(address, message, { mirrors })` picks where a message waits, the network's mirrors by default. An open inbox hears of it from its own network's mirrors the moment one stores it, so the two sides need a mirror in common. A mirror storing it counts as delivered, and a mirror hands over only the newest 32 messages waiting for one address: with more waiting while the owner is offline, the older ones are not delivered.
-- **Kept by default.** Each message travels in a core of its own, which both ends keep. `send(address, message, { keep: false })` erases the sender's copy once a device or a mirror stored it; `receive(secret, onmessage, { keep: false })` erases each message from the receiving device once handled; one handled as its inbox closed is erased when the mailbox next opens, before it readies its network. A message that was being read when the app was killed or its inbox closed is handed over at the next start and stays on the device, whatever `keep` says or `onmessage` resolves. A mirror keeps its copy either way.
-- **Anonymous.** A message carries no sender. One that needs a sender signs itself.
+### Delivery and retries
+
+```js
+const mailbox = new Mailbox({ network, inbox, outbox, onerror })
+const inboxHandle = mailbox.receive(secret, onmessage, { timeout: 30000, keep: false })
+await mailbox.send(address, message, { keep: false })
+```
+
+Supply `inbox` and `outbox` stores with `list`, `get`, `put` and `del` to survive restarts.
+The outbox stores sealed messages until a device or mirror accepts them. The inbox tracks
+the source core. Make `onmessage` safe to run twice.
+
+| `onmessage` result | What happens                                                                |
+| ------------------ | --------------------------------------------------------------------------- |
+| Resolves           | Marks the message handled for 30 days. A mirror can deliver it again later. |
+| Returns `false`    | Discards the message locally, like a message that cannot be decrypted.      |
+| Throws             | Calls `onerror` and keeps the message for retry.                            |
+| Takes too long     | Frees one of 16 slots after `timeout`. The message stays in the inbox.      |
+
+<details>
+<summary>Storage limits and cleanup</summary>
+
+- The receive timeout also limits how long an announced message can take to arrive.
+- `send` uses the network's mirrors unless you pass `{ mirrors }`. Both sides need a common mirror for offline delivery. A mirror returns only the newest 32 waiting messages per address.
+- On startup, the outbox drops undelivered messages older than 30 days and erases their cores. Preserve `createdAt` in a custom store to enforce this limit.
+- Each end keeps a copy by default. `keep: false` erases the sender's copy after delivery or the receiver's after handling. Mirrors keep their copies.
+- If the inbox closes during cleanup, erasure resumes on startup. An interrupted read is retried on startup and the local copy stays regardless of `keep`.
+
+</details>
 
 ## Pairing
 
-A Cero handle is a Core `Database`: its log holds the rows, members and invites. Pairing is how someone new gets into it: a member mints an invite, the joiner uses it and gets back the keys that open the database. In Cero, a handle does all of this for you: `cero.invite(room)` on one side, `cero.open(me.room, invite)` on the other.
-
-A device sets up once, then pairs per database:
+Using Cero? [Share a handle](handles.md#invite-someone) in two calls.
 
 ```js
-import { Identity, Network, Mailbox } from '@cero-base/core'
+// On the member's device
+const invite = await cero.invite(room)
 
-// once per device: who you are, how you connect, where replies arrive. store: a Corestore
-const identity = new Identity()
-await identity.ready()
-const network = new Network({ store })
-const mailbox = new Mailbox({ network })
+// On the other device
+const joined = await cero.open(me.room, { invite })
 ```
+
+With Core, each device needs its own [identity](#identity), [network](#network) and
+[mailbox](#mailbox). Configure the same mirrors on both devices if they need to pair offline.
+
+### Create an invite
+
+On the member's device, use the open [database](#database). Share the returned string privately.
+Keep `pairing` open to answer joins. Close it with `await pairing.close()` when done.
 
 ```js
 import { Pairing } from '@cero-base/core'
 
-// a member, with the room open: room is a ready Database
-const pairing = new Pairing({ mailbox, db: room })
-const invite = await pairing.invite({ role: 'member', ttl: '1h' }) // share this string
+const pairing = new Pairing({ mailbox, db })
+await pairing.ready()
+const invite = await pairing.invite({ role: 'member', ttl: '1h' })
 ```
+
+`ttl` accepts milliseconds or a duration. Reusable invites grant at most `member`.
+
+### Join and claim membership
+
+On the other device, open the database with the **same store and writer** that sent the join.
 
 ```js
 import { Database, Pairing } from '@cero-base/core'
 
-// the joiner, with only the invite; spec from build()
-const keys = await Pairing.join(mailbox, invite, { identity, spec: spec.handles.room })
-
-// the keys open the room
-const room = new Database({
-  store,
-  identity,
+const roomSpec = spec.handles.room
+const keys = await Pairing.join(mailbox, invite, { identity, spec: roomSpec })
+const db = new Database({
+  store: network.store,
   network,
-  spec: spec.handles.room,
-  key: keys.key, // which room
-  encryptionKey: keys.encryptionKey, // how to read it
-  epochs: keys.epochs, // and every key it rotated to
-  keyPair: keys.writer // the writer core the join was written in
+  identity,
+  spec: roomSpec,
+  key: keys.key,
+  encryptionKey: keys.encryptionKey,
+  epochs: keys.epochs,
+  keyPair: keys.writer
 })
-await room.ready()
-await room.whenWritable() // skip for a reader: it never becomes writable
+await db.ready()
+await db.claim()
 ```
 
-The invite string carries:
-
-- `key`, the database's key, and `address`, where its join is sealed to. An invite has an address of its own once the database's version keeps the secret behind it on the invite's record; until then it is the address the database's encryption key owns.
-- `seed`, whose keypair proves the join.
-- `link`, the node that added the invite's record. The join links it, so no member applies a join before its invite, even one minted on a device that was offline.
-- `expires`, and `data`, an optional payload the app reads before joining.
-- `stamp`, the version of the database its record was written at. The join is written at it too, and `Pairing.join` throws `BEHIND` on an app built below it: update the app, then join. Once the database is past the version it started at, a Cero release from before the stamp refuses the invite with `INVALID_INVITE`, as it does any invite with an address of its own.
-
-It names no mirrors: each side waits on its own network's, so give every device the same ones. The database keeps the invite's public id, role, expiry, and whether it is reusable or needs confirming, never its seed. With an address of its own it also keeps that address's secret, so every device that has the record opens the invite's joins and proves their answers. `ttl` is ms or a duration like `'12h'`. A reusable invite grants member at most, so a higher rank is handed out once.
-
-How a join goes:
-
-1. **Write.** `Pairing.join` writes the join as the first block of the joiner's own writer core, in the network's store: open the database from that same store. It is sealed to the invite's address, so only members read who joins. It carries two signatures: the invite's over the writer, and the joiner's over the invite, the writer and the reply address.
-2. **Reach.** The core is announced to the database's peers and left on the mirrors. Any member device with the database open pulls it in.
-3. **Admit.** Apply checks both signatures and the invite's record, and turns away a member removed after the invite was minted. Then, in one step, it adds the member and the device, seats the writer when the role writes, and spends a single-use invite. Under an invite with its own address it adds nobody yet: it writes the join's row in `requests` as `admitted` and `promised`, at the role, and spends a single-use invite.
-4. **Keys.** Every device of a member that can invite, and is not behind, offers the keys to the joiner's reply address while it is online, directly and on the mirrors. The first one read settles it for everyone, and a member back online picks up what is still owed. A promised joiner is offered its keys until its invite expires or the join is 30 days old, and a read settles nothing: the joiner opens the database with the keys and runs `db.claim()`, which adds the member at the promised role and seats the device. Any device of that identity holding the keys may run it. A member that can invite deletes the promised row once the joiner's device is seated. A rotation is sealed to promised devices too, while their invite lasts, so a joiner let in before one reads on after her claim. A device that is removed takes with it every request that stands on its key: its own promise, and a join, waiting or promised, whose chain passes through it. A promise is withdrawn by `pairing.deny(id, reason)` from a member that can remove, by revoking its invite unless that join used it up, and at the invite's expiry or 30 days after the join when no device took the seat: the joiner gets `DENIED` and the reason, and so does a `db.claim()` on a device that holds the keys, waiting or made after. Under an invite with its own address an answer, the keys or a refusal, carries a tag only that invite's secret and the joiner's reply address make, and `Pairing.join` ignores any other.
-5. **Expiry.** Apply has no clock: past an invite's expiry, a member that can remove drops the invite and any joiner still without keys. A joiner still without keys 30 days after the join is dropped the same way, whatever the invite's expiry.
-
-A join resumed with the same `writer` still hears its reply. `Pairing.join` takes a `timeout` (30000 ms; `0` waits until the invite expires, or for good when it never does) and a `signal`; closing the mailbox stops it too. Pass `keep` to save the answer, the keys or the `DENIED`, before the join settles: the reply stays in the mailbox until it resolves, so a join resumed after a crash gets it again. An answer being kept when the invite expires still settles the join; one `keep` fails on past the expiry ends it with `EXPIRED`.
-
-`Pairing.cancel(mailbox, invite, { spec, writer })` takes a waiting join back: the same `writer` says so after its join, and the database drops its request unless a member let it in first. Nobody is turned away, and the request is gone from `requests` on every device. It resolves once a peer or a mirror holds the cancel, and rejects `CLOSED` if the mailbox closes first; called again with the same `writer`, it announces the cancel it wrote.
+`claim()` completes membership for readers too. Only roles with write access become writable.
 
 ### Accepting or rejecting a join
 
-A plain invite admits the joiner by itself: the invite is the approval. An invite minted with `confirm: true` holds each join as a request until a member answers it:
+Invites work automatically by default. To review each join, create the invite with `confirm: true`.
+Here `approve` asks the user for a decision.
 
 ```js
 import { STATUS } from '@cero-base/core/utils'
 
-// The app decides which requests to approve.
 const invite = await pairing.invite({ confirm: true })
-
-for await (const { data: requests } of room.watch('requests', { status: STATUS.ASKING })) {
-  for (const request of requests) {
-    // request.identity: who is asking. request.role: what for, the invite's role
+for await (const { data } of db.watch('requests', { status: STATUS.ASKING })) {
+  for (const request of data) {
     if (await approve(request)) await pairing.accept(request.id)
-    else await pairing.deny(request.id, 'not now')
+    else await pairing.deny(request.id, 'Not now')
   }
 }
 ```
 
-- Requests are rows of `requests`, by the joiner's writer id, with the `role` they ask for: they survive a restart and the first member to answer settles it for all. The rows also hold admitted joins until their keys are read (`status: STATUS.ADMITTED`), hence the filter.
-- `pairing.accept(id)` admits the joiner at the invite's role. `pairing.accept(id, { role })` can grant a lower one: `INVALID` for a role that is not a rank or is above the invite's, `REFUSED` above your own. It throws `EXPIRED` once the invite has expired.
-- `pairing.accept(id, { proof })` admits the joiner as a device of your own identity, not as a member: `proof` is `identity.link(request.key)`, your device attesting theirs. Apply checks the chain ends at the request's key under your identity (`REFUSED` otherwise), seats the writer under your member with the proof on its device row, and the reply carries that `proof`. A joiner with no identity yet joins as `new Identity({ device, bare: true })` and becomes `new Identity({ publicKey, encryptionKey, device, proof })` from the reply.
-- `pairing.deny(id, reason)` turns the joiner away; their `Pairing.join` rejects with `DENIED` and your reason.
-- Both throw `UNKNOWN` for an id nothing waits under: answered already, here or on another device, or not seen yet.
-- `pairing.revoke(invite)` takes the code or the id of its `invites` row, needs the remove permission and turns the invite's waiting requests away too.
-- A join the database turns away with an invite it knows is answered like an admission: `Pairing.join` rejects `DENIED` with `err.reason` `'revoked'`, `'spent'` or `'removed'`. A join with an invite it never held gets no answer. An invite that is spent or revoked answers the newest join made with it: an earlier one nobody had answered yet ends at its timeout. A live invite answers a removed identity the same way, the newest of her joins. `'removed'` also answers a device whose chain holds a removed device key: a removal keeps the key beside the removed members, for good.
-- `Invite.parse(invite).discoveryKey` tells you which database an invite opens.
+Requests survive restarts. The first answer wins across devices.
+
+| Task                                 | Core call                                                                 |
+| ------------------------------------ | ------------------------------------------------------------------------- |
+| Grant a lower role                   | `await pairing.accept(request.id, { role: 'reader' })`                    |
+| Link your own device                 | `await pairing.accept(request.id, { proof: identity.link(request.key) })` |
+| Revoke a code and deny pending joins | `await pairing.revoke(invite)`                                            |
+| Identify the target database         | `Invite.parse(invite).discoveryKey`                                       |
+
+### Resume or cancel a join
+
+Generate a writer once with `Identity.randomKeyPair()` and save it privately. Reuse it after a restart.
+An async `keep` callback can persist the keys or denial before the mailbox releases the reply.
+
+```js
+const result = await Pairing.join(mailbox, invite, { identity, spec: roomSpec, writer, keep })
+```
+
+To withdraw a pending request, use `await Pairing.cancel(mailbox, invite, { spec: roomSpec, writer })`.
+It waits for a peer or mirror to store the cancellation. Repeating it is safe. An admitted member stays in.
+
+| Result                   | What to do                                                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `TIMEOUT`                | Retry with the same writer. The default is 30 seconds. `timeout: 0` waits until expiry, indefinitely for an invite without expiry. |
+| `CLOSED`                 | Check the abort signal or reopen the mailbox.                                                                                      |
+| `DENIED`                 | Read `err.reason`. A member can give a reason, or the database can return `revoked`, `spent` or `removed`.                         |
+| `EXPIRED`                | Ask for a new invite.                                                                                                              |
+| `BEHIND`                 | Update the app before joining.                                                                                                     |
+| `UNKNOWN` when answering | Refresh the pending list. Another device may have answered.                                                                        |
+
+<details>
+<summary>How Core verifies a join and delivers keys</summary>
+
+#### The invite
+
+| Field             | Purpose                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `key`, `address`  | Identify the database and the address that receives the encrypted join.                                                  |
+| `seed`            | Signs the writer key. The database stores the public invite ID, never the seed.                                          |
+| `link`            | Ensures the invite record applies before the join, even if created offline.                                              |
+| `stamp`           | Sets the database version required to write the join. Older clients can reject unfamiliar invites with `INVALID_INVITE`. |
+| `expires`, `data` | Set the deadline and optional app payload.                                                                               |
+
+The record also stores the role, expiry, reuse and confirmation rules. For a dedicated invite
+address it holds the address secret. Otherwise the address comes from the database encryption key.
+
+#### Admission
+
+1. The writer's first block contains the encrypted join. The invite signs the writer. The joiner signs the invite, writer and reply address.
+2. Peers and mirrors announce the writer. Members check both signatures and reject identities removed since the invite was issued.
+3. Approval spends a single-use invite. A dedicated address creates a promise in `requests` with `STATUS.ADMITTED`. A database address admits the member and device immediately.
+
+#### Delivery and cleanup
+
+- Members with invite permission and a current app version send keys directly and through mirrors. They resume pending deliveries when reconnected.
+- For immediate admission, the first read settles delivery. For a promise, any device of that identity with the keys can claim. A member with invite permission clears the promise after the claim.
+- A dedicated address authenticates keys and denials with the invite secret and reply address. Core ignores invalid replies. Pending devices also receive key rotations while the invite is valid.
+- A member with removal permission can deny an outstanding promise. Revocation also withdraws it unless the join spent that invite. Both `join` and `claim` report `DENIED`.
+- Removing a device cancels requests that depend on its key, including proof chains. Removed keys stay blocked.
+- A member with removal permission clears pending joins at expiry or after 30 days, whichever comes first. An in-progress `keep` can still finish after expiry. If it fails then, the join expires.
+- An unknown invite gets no reply. For spent or revoked invites, only the newest join gets a refusal. The same limit applies per removed identity on a live invite.
+
+#### Roles and device proofs
+
+An invalid rank or one above the invite returns `INVALID`. Granting more than your own rank
+returns `REFUSED`. Revocation requires removal permission and accepts a code or invite ID.
+
+For a linked device, start with `new Identity({ device, bare: true })`. Core checks that the proof
+chain ends at the requesting device under the approving identity. The reply includes the proof
+for `new Identity({ publicKey, encryptionKey, device, proof })`.
+
+</details>
 
 ## Push
 
@@ -385,13 +503,18 @@ const hit = await verify(storage, payload, handles) // { id, key, length, newer,
 const op = await decrypt(storage, hit, { encryptionKey, epochs }) // the op's bytes, or null
 ```
 
-`topic` reads which database a push is about before anything is verified. `newer` is whether the
-device is behind the proved length, `ref` the ref the write was on, as the sender's meta names it,
-`block` the written block when it fit the push. `decrypt` opens that block as the writer's core
-would, with the database's encryption key and the rotation epochs it has learned (`keyring.all()`),
-and strips the envelope: the op bytes, for the spec's dispatch to decode. Null without a block, for
-an epoch not among `epochs`, or another key. A database opened with `push: true` sends one through
-its network's mirrors after a local write to a ref whose meta entry declares `push`.
+Treat `topic(payload)` as a hint until `verify` succeeds.
+
+| Field on `hit` | Meaning                                           |
+| -------------- | ------------------------------------------------- |
+| `newer`        | The proved length exceeds the local copy.         |
+| `ref`          | The ref the sender wrote to.                      |
+| `block`        | The written block, if it fit in the notification. |
+
+`decrypt` returns operation bytes for the spec's dispatcher. A missing block, unknown
+rotation epoch or wrong key returns `null`. Pass the epochs from `keyring.all()`.
+
+Open the database with `push: true` to notify mirrors after local writes to refs marked `push`.
 
 ## Call
 
@@ -431,9 +554,30 @@ await call.close()
 | `'signal'` event                               | `(key, { type, sdp })` from a device.                                                                                                                                                                                         |
 | `'level'` event                                | `(key, level)` from a device.                                                                                                                                                                                                 |
 
-Both devices dial, and of two connections opening at once both keep the newer; a connection that still carries packets is never replaced, and another dialing in meanwhile is turned away, so a device that comes back is reached once its old connection has been silent 3 s, plus a retry. Only the keys held are let in. A connection that drops is dialed again after 0.5 s, 1 s, then every 2 s, each plus up to 250 ms, for as long as the key is held; one that carried packets for 5 s starts that over. A dial goes through a relay after 3 failed tries, after 8 s without a connection, after a holepunch error, and from the start behind a randomizing NAT. Each side sends a keepalive every second, and a connection with no packet for 3 s, or no hello 3 s after it opens, is dropped. A network change dials the waiting devices at once. The port takes datagrams from this host only, and sends what comes from the other device to the local port pinned, or else to the one that last sent to it. Until the other end opens, the newest 32 signals and 64 datagrams wait, and so do the newest 64 datagrams that come before the app has sent any. A signal from the other end that is not JSON or is over 64 KiB closes that bridge. A key pair holds one `Call` at a time on a DHT; another can take it once the first is closed.
+Only listed device keys can connect. Close the first `Call` before reusing its key pair
+on the same DHT.
 
-`Call` is made of two parts, exported beside it. `new Peers({ dht, keyPair, relayThrough })` holds the connections: `add(key)`, `remove(key)`, `set(keys)`, `keys`, `connections`, `connecting(key)`, `suspend()`, `resume()`, `'connection'` and `'disconnection'` events with the stream, and `'gone'` with the key once no connection to it is open or opening. `new Bridge({ stream, id, udx })` is one call's port over one open connection, `udx` the DHT's: `port`, `opened`, `signal({ type, sdp })`, `level(level)`, `close()`, and `'open'`, `'signal'`, `'level'` and `'close'` events. A release before `level` ignores it, as a channel ignores a message it does not declare. A connection carries up to 256 bridges, one per `id`.
+<details>
+<summary>Connections, relays and media ports</summary>
+
+| Event             | Behavior                                                                                                                                            |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Both sides dial   | Keep the newer connection. A connection carrying packets stays in place.                                                                            |
+| Silent peer       | Send a keepalive every second. Drop after three seconds without a packet or initial hello.                                                          |
+| Disconnect        | Retry after 0.5 s, 1 s, then every 2 s with up to 250 ms of jitter. Five seconds of traffic resets the delay. A network change retries immediately. |
+| Direct dial fails | Try a relay after three failures, eight seconds disconnected or a holepunch error. Use one immediately behind a randomizing NAT.                    |
+| Waiting for media | Buffer the newest 32 signals and 64 datagrams. Keep up to 64 inbound datagrams until the app sends.                                                 |
+| Invalid signal    | Non-JSON input or more than 64 KiB closes the bridge.                                                                                               |
+
+The port accepts datagrams only from this host. Incoming media goes to the pinned local
+port or the last one that sent to it.
+
+#### Lower-level exports
+
+- `new Peers({ dht, keyPair, relayThrough })` manages connections with `add`, `remove`, `set`, `keys`, `connections`, `connecting`, `suspend` and `resume`. Events are `connection`, `disconnection` and `gone`.
+- `new Bridge({ stream, id, udx })` creates a port per call ID using the DHT's UDX. One connection supports 256 bridges. Use `port`, `opened`, `signal`, `level` and `close`. Events are `open`, `signal`, `level` and `close`.
+
+</details>
 
 ## Storage
 

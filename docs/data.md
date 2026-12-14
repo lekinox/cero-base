@@ -117,33 +117,42 @@ await cero.del(me.profile) // wipes the single
 
 ## Follow changes
 
+Use the same query as `get`. A watch sends the current result first, then a fresh
+snapshot when local or remote writes change it.
+
 ```js
-const ac = new AbortController()
-cero.watch(me.todos, { done: false }, { signal: ac.signal }).on('data', ({ data }) => {
-  console.log(data.length, 'open')
-})
+const todos = cero.watch(me.todos, { done: false })
+todos.on('error', (err) => console.error(err.code))
+todos.on('data', ({ data }) => console.log(data.length, 'open'))
 ```
 
-The stream sends the result at once and after every change, local or remote; a slow reader
-gets only the newest. It ends when the signal aborts or the handle closes, and a
-`for await` loop then throws an error with the code `STREAM_DESTROYED`, so `break` out to stop.
+Stop with `todos.destroy()`. To stop several watches together, pass
+`{ signal: controller.signal }` as the third argument and call `controller.abort()`.
+
+**Follow one row** by ID. Deleting it gives `data: null`. Use `break` to stop the loop.
+Closing the handle or aborting during iteration can throw `STREAM_DESTROYED`.
 
 ```js
 for await (const { data } of cero.watch(me.todos, row.id)) {
-  if (data?.done) break // one row followed by id: data is the row, or null once deleted
+  if (!data || data.done) break
 }
 ```
 
-`changes: true` in the query adds `changes`, the `{ prev, next }` rows that changed since the item
-before, and `reset`, true on the first item, whose changes list every row with `prev: null`. A
-slow reader gets fewer items, never fewer changes, and a row that leaves the query shows up with
-`next: null`.
+**Show only changes.** With `changes: true`, the first snapshot has `reset: true` and
+lists every match as new. Skip it to react only to later updates.
 
 ```js
-for await (const { changes } of cero.watch(me.todos, { changes: true })) {
-  for (const { prev, next } of changes) console.log(prev ? (next ? 'changed' : 'gone') : 'new')
+for await (const { reset, changes } of cero.watch(me.todos, { done: false, changes: true })) {
+  if (reset) continue
+  for (const { prev, next } of changes) {
+    if (!next) console.log('Left the list', prev.id)
+    else console.log(prev ? 'Edited' : 'Added', next.id)
+  }
 }
 ```
+
+A slow reader gets the latest snapshot with the accumulated changes.
+See [nearby devices](network.md#watch-nearby-devices) and [call participants](calls.md#follow-a-call).
 
 ## React to writes
 
@@ -169,12 +178,11 @@ export const rules = (me) => {
 }
 ```
 
-When `before` returns `false` or either hook throws, no device stores the write and the writer's
-call rejects with `REFUSED`. Register hooks in an extension's `setup`, on type refs like
-`me.room.messages`: every handle of the type has them before it opens, so every device runs the same
-rules on every write ([Extensions](extensions.md)). Both return a function that removes the hook
-and take `{ signal }` as a third argument. Hooks fire on the builtins too, such as
-`me.room.members`, where a join is a `put`.
+Register `cero.hook` on a type ref in [extension setup](extensions.md).
+Each device then runs the same rules, including on built-ins. A join is a `put` on `members`.
+
+Returning `false` from `before` or throwing from either hook rejects the whole write
+with `REFUSED`. To unregister, call the returned function or pass `{ signal }` as the third argument.
 
 | ctx                        | Is                                                                                                                               |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -188,29 +196,29 @@ and take `{ signal }` as a third argument. Hooks fire on the builtins too, such 
 | `ts`                       | the time of the write, the same on every device                                                                                  |
 | `get`, `put`, `set`, `del` | read and write inside this write                                                                                                 |
 
-The `cero.` operators throw inside a hook: use the ones on ctx. `ctx.put` mints the same id on
-every device and resolves `{ data }`, the row it stored, `ctx.set` needs an id on a collection, and `ctx.get` returns `t.file` fields as bare
-ids. A row written through ctx carries the time of the write that ran the hook. A write through ctx is judged as the writer's own, rank and `own` included, and one they may
-not make refuses the whole write: a hook that writes on every join checks `ctx.role` first, or a
-reader's join is refused. A hook reads only ctx, never a clock, random numbers or local state, or
-devices store different rows; the writing device runs it twice, to check the write and to store it.
+**Inside a hook**, use `ctx` methods. Calling the app's `cero.` methods throws.
 
-### Who may remove a member, or change her rank
+- `ctx.put` produces the same ID on each device and returns `{ data }`. `ctx.set` needs an ID for collections. `ctx.get` returns file IDs.
+- Writes inherit the original timestamp, role and ownership rules. Check `ctx.role` before writing on join so readers can join.
+- The writer runs the hook twice, for validation and storage. Use `ctx.ts` and deterministic inputs. Clocks, randomness and local state can produce different rows across devices.
 
-By default the rank decides: a writer removes or re-ranks only someone she outranks, and an owner is
-above all. An app whose own records say who may act (a team list, an admin chosen by role) decides
-in a rule on `members` instead: on a `del`, or a `set` that changes `role`, `ctx.ranked` says
-whether rank alone allows it. Return `'grant'` to allow it anyway, or `false` to refuse it. A bare
-`true` grants nothing, since every rule returns it for "no objection", and one rule refusing wins
-over another granting. It is decided before anything moves, so a refused removal leaves the member,
-her devices and her seat as they were. A grant counts only for a member who writes, never a reader,
-and a rank must be one cero names. The last owner is never removed nor demoted, whatever a rule
-grants.
+### Control removals and role changes
+
+For a removal or role change, `ctx.ranked` tells you whether the member's rank allows it.
+A rule on `members` can also check your team's records.
+
+| Return            | Effect                                                    |
+| ----------------- | --------------------------------------------------------- |
+| `'grant'`         | Allow a writer to override the rank check.                |
+| `false`           | Reject the entire change, even if another rule grants it. |
+| `true` or nothing | Keep the existing decision.                               |
+
+A grant cannot authorize a reader, invent a role or remove or demote the last owner.
 
 ```js
 cero.hook(me.room.members, {
   before: async ({ op, row, existing, ranked, memberId, get }) => {
-    if (op !== 'del' && row?.role === existing?.role) return // a name, a profile: not this rule's
+    if (op !== 'del' && row?.role === existing?.role) return
     const { data: team } = await get(me.room.team, memberId)
     if (team?.role === 'admin') return 'grant' // an admin by the app's own record
     if (!ranked) return false
