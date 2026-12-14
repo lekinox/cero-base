@@ -151,15 +151,11 @@ const { data: devices } = await cero.get(me.devices) // [{ id, memberId, name, i
 await cero.del(me.devices, lostId) // lostId: the id of the device you lost
 ```
 
-`me.device.id` is this device's own id. A removed device loses its seat in your root and in every
-handle, the root rotates its key so the device reads nothing written after, and the device's key
-never comes back: not by a
-claim, a join or a link, nor through a device it links. It returns only as a new device, after a
-wipe, with the phrase or an invite you accept. A device that holds the phrase can still come back
-that way: anyone with the phrase is you. A handle where you only read hears of the removal from a
-device of yours, and a member there who may remove rotates its key. A handle at a
-version from before Cero told handles of removals hears of it once an owner or an admin moves it up, the next
-time a device of yours opens it or your devices change.
+Check `me.device.id` to avoid selecting the device you're using.
+
+- **Future access.** Cero removes the lost device from your identity and shared handles. It rotates your identity key and permanently blocks the old device key and its links.
+- **Shared handles.** For read-only access, one of your devices reports the removal and a member with removal permission rotates the key. Older handles need an owner or admin to upgrade first.
+- **Recovery.** A wiped device can return with a new key through an approved link or the recovery phrase. Anyone who knows the phrase can recover your identity.
 
 ## Encrypt the seed at rest
 

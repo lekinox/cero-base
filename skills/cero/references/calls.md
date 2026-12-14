@@ -62,18 +62,29 @@ for await (const { data } of cero.watch(line.peers)) {
 
 ## Follow a call
 
-`line.call` is the current call row. `line.peers` lists the other devices on that call.
-To list ongoing calls in a room before joining, query `room.calls`.
+**Before joining**, show ongoing calls. The filter includes ringing and answered calls.
+`renderCalls` and `renderPeers` below are your UI functions.
 
 ```js
-const { RINGING, ANSWERED, CONNECTED } = cero.STATUS
-const { data: ongoing } = await cero.get(room.calls, { status: [RINGING, ANSWERED] })
-const { data: current } = await cero.get(line.call)
-const { data: connected } = await cero.get(line.peers, { status: CONNECTED })
+const active = cero.watch(room.calls, { endedAt: 0 })
+active.on('error', (err) => console.error(err.code))
+active.on('data', ({ data }) => renderCalls(data))
 ```
 
-`{ endedAt: 0 }` also selects ongoing calls. To react only when a call enters the answered list,
-skip the initial snapshot and check which rows entered. When a call ends, its change has `next: null`.
+**After dialing**, read the call row and show connected devices. Each update replaces the list.
+
+```js
+const { data: current } = await cero.get(line.call)
+const peers = cero.watch(line.peers, { status: cero.STATUS.CONNECTED })
+peers.on('error', (err) => console.error(err.code))
+peers.on('data', ({ data }) => renderPeers(data))
+```
+
+Call `active.destroy()` and `peers.destroy()` when the screen closes.
+[Leaving the call](#leave-or-end) is a separate action.
+
+**Notify once when a call becomes answered.** Skip the initial list and look for
+rows entering the filter. A call leaving the list has `next: null`.
 
 ```js
 const answered = cero.watch(room.calls, { status: cero.STATUS.ANSWERED, changes: true })
@@ -99,56 +110,51 @@ Each row of `line.peers` represents one remote device.
 | `status`   | `cero.STATUS.CONNECTING`, `CONNECTED` or `RECONNECTING`                            |
 | `level`    | 0 while nothing is heard from it, 1 to 3 by how loud it says it speaks             |
 
-Show `stream` in a `<video>` with `srcObject`, or an `RTCView` on React Native. A device whose link
-drops stays in `line.peers` with `status: cero.STATUS.RECONNECTING` and no media.
-A connection still down 5 seconds after its offer, or 2 seconds after it
-dropped, is started over by the side that offers. That includes a device whose app is in the background: a suspended app
-holds no connection, and its media is back once it resumes. In a worker with no UI, `stream` and
-`screen` are `null`. In that process `status` reports the transport connection.
+Render `stream` with `video.srcObject` or React Native's `RTCView`. Media stays in the UI.
+A worker sees `null` streams and the transport connection status.
 
-Each device reads its own microphone ten times a second, from its WebRTC, and tells the others its
-`level` when it changes: it rises at once, falls a step at a time and holds at 1 for half a second.
-The app hears of a level as it arrives, then ten times a second at most.
-The cost is the same on a call of two or of twenty. A muted device, or one whose WebRTC runs
-nowhere, says 0.
+<details>
+<summary>Reconnections, voice levels and changes</summary>
 
-With `changes: true`, a device joining is a change with `prev: null`, one leaving a change with
-`next: null`, a mute a change of `audio` or `video`, media coming or going a change of `stream`,
-`screen` or `status`, and a voice rising or falling a change of `level`. A new watch starts with
-everyone on the call.
+- A disconnected device stays in the unfiltered list as `RECONNECTING` without media. The offering side retries after five seconds without a connection or two seconds after a drop. A suspended app reconnects on resume.
+- Devices sample their own microphone ten times per second and send only level changes. The level rises immediately, falls gradually and holds at 1 for half a second. Muted devices and devices without WebRTC report 0.
+- With `changes: true`, check `prev` and `next` for changes to media, mute flags, sharing, connection status or voice level. See [Follow changes](data.md#follow-changes).
+
+</details>
 
 ## Mute and share
 
 ```js
-await cero.calls.mute(line.audio) // or line.video
-await cero.calls.mute(line.audio, false) // back on
-
-const screen = await navigator.mediaDevices.getDisplayMedia({ video: true })
-await cero.calls.share(line.screen, screen) // beside the camera
-await cero.calls.share(line.screen, null)
-
-await cero.calls.share(line, other) // another camera and microphone, in place of the ones before
-await cero.calls.share(line, null) // send none, and stay on the call
-
-const { data: on } = await cero.get(line.audio) // true while your microphone is on
+await cero.calls.mute(line.audio) // mute now
+await cero.calls.mute(line.audio, false) // unmute
+const { data: micOn } = await cero.get(line.audio)
 ```
 
-A mute turns the track off on this device at once, so nothing more leaves it, and every device on
-the call sees the flag in `line.peers`. A lane is sent only while this device's row shows it
-on, so a flag turned off from anywhere stops its track. Anything but `line.audio` or `line.video` is `INVALID`.
+Mute `line.audio` or `line.video` to disable the track immediately. Other devices see
+the new flag in `line.peers`. Watch `line.audio`, `line.video` or `line.screen` for button
+state. Each returns `true` while active and `null` after the line closes.
 
-Read a lane with `cero.get` or `cero.watch` for what your buttons say: `line.audio` and
-`line.video` are `true` while your microphone and camera are on, `line.screen` while you share a
-screen. They come from this device's row on the call, so a window that reloads shows what the call
-has. On a closed line each is `null`.
+**Share a screen alongside the camera** in the UI. Stop sharing when the browser's
+own control ends the capture.
 
-`cero.calls.share(line.screen, stream)` shows a screen beside the camera: the others get it as `screen`.
-`cero.calls.share(line, stream)` replaces the camera and microphone, and keeps the mutes on the new
-tracks. Passing `null` to `cero.calls.share` stops sending. Your tracks stay as they are, so stop them yourself when you
-are done with them, and call `cero.calls.share(line.screen, null)` when the user stops a screen share from
-the browser's own control. None of them renegotiates or interrupts the call. A share target that
-is not a line or `line.screen`, or a `stream` that is no `MediaStream`, is `INVALID`. In a worker
-with no UI, `share` does nothing.
+```js
+const screen = await navigator.mediaDevices.getDisplayMedia({ video: true })
+screen.getVideoTracks()[0].addEventListener('ended', () => {
+  cero.calls.share(line.screen, null).catch((err) => console.error(err.code))
+})
+await cero.calls.share(line.screen, screen)
+```
+
+**Stop from your app** and release the capture tracks yourself.
+
+```js
+await cero.calls.share(line.screen, null)
+for (const track of screen.getTracks()) track.stop()
+```
+
+Use `await cero.calls.share(line, stream)` to replace the camera and microphone while
+preserving mute settings. Pass `null` to stop sending both and stay on the call.
+Invalid targets or streams give `INVALID`. In a worker without a UI, `share` does nothing.
 
 ## Leave or end
 
@@ -185,51 +191,47 @@ for await (const { data } of cero.watch(me.local.rings)) {
 }
 ```
 
-`me.local.rings` holds one row for each room whose call rings this device:
-`{ id, type, name, rungBy, rungAt, expiresAt }`. The id identifies the room. `rungBy` identifies the
-caller and `rungAt` records when they rang. `expiresAt` is the local deadline. A call rings while the room is open on
-it, the call rang its member, the one who rang is on it, and no device of that member has joined or
-turned it down. It rings for 45 seconds from when this device first sees it, on its own clock, and
-not at all when it rang more than 2 minutes before this device first sees it.
+Each ring gives you the room (`id`, `type`, `name`), caller (`rungBy`), ring time (`rungAt`)
+and local deadline (`expiresAt`).
 
-`cero.calls.decline(room, ring, { reason })` turns the call down for your member: your devices stop ringing, the
-call goes on for the others, and its row in `room.calls` shows who turned it down and why. When
-every member it rang turns it down before anyone answers, it ends.
+- A room must be open and the caller still present. A ring lasts 45 seconds from first sight. Cero ignores rings already over two minutes old.
+- Answering or declining stops the ring on all your devices. Declines appear in `room.calls` with the reason. If everyone declines before anyone answers, the call ends.
 
 ## A device that goes quiet
 
-A device on a call writes a beat every 5 minutes, none while the app is suspended, and one at once
-when it comes back or finds its own row stale. One silent for 11 minutes by this device's clock is a
-ghost: it leaves `line.peers` here, and this device lets its connection go. Nobody's leave ends a
-call for its ghosts; the call ends when its last device leaves, and a `dial` onto a call with only
-ghosts on it ends that call and starts a new one. A device whose clock is more than 11 minutes off
-can take a live call for one of ghosts.
+Devices send a heartbeat every five minutes, pause in the background and send one on
+resume. A device with a stale row also sends one immediately.
 
-A device back from a crash calls `dial` again. With another device heard on its call, it takes up
-its place there with a join: its mutes stay as its row has them, a screen it shared is cleared, and
-the others reach it by the same key, so their connections to it come back on their own. With
-nobody else heard on it, it leaves that call and starts a new one, which rings again.
+After 11 minutes of silence, the local device drops the connection and hides the peer.
+Check the system clock if live devices disappear. A call ends when its last device
+leaves. Dialing a call with only stale devices ends it and starts a new one.
 
 ## After a crash
 
+Cero tracks unfinished calls in `me.local.lines`. Let the user choose whether to
+rejoin or leave. Here `renderLines` draws a list of rooms.
+
 ```js
-// at launch, with no room opened
-for await (const { data } of cero.watch(me.local.lines)) askAbout(data) // [{ id, type, name }]
-
-// the person joins the call again
-const room = await cero.open(me.room, { id })
-const line = await cero.calls.dial(room, { stream })
-
-// or leaves it
-await cero.call(room.callLeave)
+const lines = cero.watch(me.local.lines)
+lines.on('error', (err) => console.error(err.code))
+lines.on('data', ({ data }) => renderLines(data)) // [{ id, type, name }]
 ```
 
-`me.local.lines` holds one row for each room this device holds a seat in on a call: `id` the
-room's, its `type` and its `name`. A device on a call is listed, and one that left, or whose call
-ended, is not. An app that crashed left no leave, so its room stays listed: read the list at
-launch and ask the person whether to join the call again or leave it. Cero does neither on its
-own. It opens the rooms listed, so the list follows their calls with no room opened by your app:
-a call that ended while the app was away drops off the list once that room syncs.
+For a selected room ID, open the room and run the chosen action.
+
+```js
+const room = await cero.open(me.room, { id })
+if (rejoin) {
+  const line = await cero.calls.dial(room, { stream })
+  showCall(line)
+} else {
+  await cero.call(room.callLeave)
+}
+```
+
+Cero syncs listed rooms automatically. Ended calls disappear after sync. Rejoining
+a live call keeps mute settings and clears the previous screen share. If no other
+device is active, dialing starts a new call and rings again.
 
 ## The rows
 
@@ -256,15 +258,12 @@ Read them with `cero.get` and `cero.watch` for a call log. A write to them from 
 
 ## In a UI
 
-The media runs in the UI, with the WebRTC the UI has: a window's own on desktop and in a browser,
-`react-native-webrtc` on a phone. The worker holds the connections to the other devices and a
-local port for each, and the UI's WebRTC sends to that port only, so no STUN or TURN server is
-involved. A UI calls the same verbs through `@cero-base/cero/client`: the worker joins the call,
-and the line the UI gets reads the worker's, its peers and its signal included. A `MediaStream`
-never leaves the UI. A page that reloads or goes away leaves the calls it dialed, as it lets go of
-the handles it held.
+A `MediaStream` stays in the UI. WebRTC sends media through a local port per peer.
+The worker handles the connections without STUN or TURN. Reloading or closing the
+page leaves calls it dialed.
 
-React Native hands its WebRTC over once, when it connects:
+Browsers and desktop windows use their built-in WebRTC. In React Native, pass it
+once when connecting to the worker.
 
 ```js
 import { cero } from './spec/client.js'
@@ -273,8 +272,7 @@ import { cero } from './spec/client.js'
 const me = await cero(ipc, { webrtc: require('react-native-webrtc') })
 ```
 
-A window passes nothing. Where Cero runs in the UI itself, `cero(dir, spec, { webrtc })` takes the
-same option.
+For an in-process app, pass the same option to `cero(dir, spec, { webrtc })`.
 
 ### Two platform switches
 
