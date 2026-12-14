@@ -1,15 +1,16 @@
 # Cero Base
 
-Cero Base is a JavaScript toolkit for building apps that work offline. The
-[Cero SDK](packages/cero/README.md) saves data on each device and syncs encrypted
-changes directly with the people you invite. It runs on Node.js and Bare.
+Cero Base is a decentralized peer-to-peer (P2P) toolkit for building **unstoppable apps**.
+
+Devices store their own data and exchange encrypted updates directly. Your app can
+run without a central server. The [Cero SDK](packages/cero/README.md) runs on Node.js and Bare.
 
 [Quick start](#quick-start) · [Chat in two terminals](#chat-in-two-terminals) · [All guides](docs/README.md)
 
 ## Quick start
 
-Create a chat room, save a message and read it back. You can do this offline after
-installing the dependencies.
+Create a chat room, save a message and read it back. Then connect two peers to see
+messages sync.
 
 ### 1. Install Cero
 
@@ -74,8 +75,8 @@ in the same room, [reopen it by ID](docs/handles.md#open-a-handle).
 
 ## Chat in two terminals
 
-Try the [terminal app](example/chat-terminal/README.md) included in the repository.
-Start both terminals at the repository root.
+Run the [terminal app](example/chat-terminal/README.md) twice, once for Alice and once
+for Bob. Each terminal runs a peer with its own identity. Start both at the repository root.
 
 **Alice** creates a room. Keep this terminal open.
 

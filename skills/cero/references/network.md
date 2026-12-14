@@ -3,13 +3,13 @@
 Cero discovers peers and syncs directly by default. Start with `await cero('./data', spec)`.
 Add a service only when you need it.
 
-| What you need                                               | How to enable it                                                   |
-| ----------------------------------------------------------- | ------------------------------------------------------------------ |
-| A device can catch up while other members are offline       | [Store encrypted data on a mirror](#sync-offline-through-a-mirror) |
-| Two online devices cannot connect directly                  | [Use a relay](#connect-through-a-relay)                            |
-| The app is running with a room closed                       | [Sync closed rooms with Pulse](#bring-closed-handles-up-to-date)   |
-| The app is closed and a phone should receive a notification | [Set up push notifications](#push-notifications)                   |
-| Nearby devices have no internet connection                  | [Enable Bluetooth](#sync-nearby-over-bluetooth)                    |
+| What you need                                               | How to enable it                                                 |
+| ----------------------------------------------------------- | ---------------------------------------------------------------- |
+| Peers come online at different times                        | [Store encrypted data on a mirror](#sync-through-a-mirror)       |
+| Two online devices cannot connect directly                  | [Use a relay](#connect-through-a-relay)                          |
+| The app is running with a room closed                       | [Sync closed rooms with Pulse](#bring-closed-handles-up-to-date) |
+| The app is closed and a phone should receive a notification | [Set up push notifications](#push-notifications)                 |
+| Nearby devices have no internet connection                  | [Enable Bluetooth](#sync-nearby-over-bluetooth)                  |
 
 For apps with a worker, set `channel`, `mirrors` and `relays` in [`serve`](apps.md#run-the-worker).
 The examples below use the [quickstart](quickstart.md) imports and run in one process.
@@ -33,7 +33,7 @@ fails. Both peers must be online. Copy the relay's public key from its startup l
 const me = await cero('./data', spec, { relays: [relayKey] })
 ```
 
-## Sync offline through a mirror
+## Sync through a mirror
 
 A mirror keeps encrypted blocks for rooms and files.
 Alice can send a message, sync with the mirror and go offline. Bob can then download it
@@ -303,8 +303,9 @@ own. Check the device clock if notices are missing.
 
 ## Sync nearby over Bluetooth
 
-Turn on discovery on both devices. Use the same channel, topic and Bluetooth transport.
-This works offline on macOS 13+, iOS and Android.
+Nearby peers can sync over Bluetooth without an internet connection on macOS 13+,
+iOS and Android. Turn on discovery on both devices and use the same channel, topic
+and Bluetooth transport.
 
 ### Watch nearby devices
 
@@ -353,7 +354,7 @@ Call `radio.destroy()` to stop listening. For a single check, read
 | `WAITING` / `UNAUTHORIZED` | Bluetooth is off in the OS or the app needs permission. |
 | `UNSUPPORTED`              | Bluetooth is unavailable on this platform.              |
 
-### Set a topic or recover offline
+### Set a topic or recover over Bluetooth
 
 ```js
 const me = await cero('./data', spec, { channel: 'my-app', bluetooth: { on: true, topic: 'expo' } })

@@ -1,8 +1,11 @@
 # @cero-base/cero
 
-Cero stores data on the device and syncs encrypted rooms between the people you invite.
-The SDK runs on Node.js and Bare. [Core](https://www.npmjs.com/package/@cero-base/core)
-provides the underlying primitives.
+Cero is the JavaScript SDK for [Cero Base](https://github.com/lekinox/cero-base),
+a decentralized peer-to-peer toolkit for building unstoppable apps.
+
+Devices exchange encrypted updates directly, without a central app server.
+Cero runs on Node.js and Bare and uses [Core](https://www.npmjs.com/package/@cero-base/core)
+for storage, networking and identity.
 
 > [!IMPORTANT]
 > This guide uses the 4.x API. For a 3.x app, follow the
