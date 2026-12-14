@@ -15,11 +15,10 @@ services:
       # never wipe this or the key (and every app's `mirrors` entry) changes.
       - blind-peer-data:/data
 
-  # push notifications: forwards the mirror's encrypted proofs to Firebase. One per app.
-  # behind the `push` profile: it cannot start without its two files in ./gateway
+  # Keep the existing profile's credentials and persistent key in place.
   push-gateway:
     profiles: ['push']
-    build: ./gateway
+    build: ../push
     restart: unless-stopped
     volumes:
       - ./gateway/config.json:/home/app/.blind-push-gateway/config.json:ro

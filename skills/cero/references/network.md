@@ -114,10 +114,12 @@ await cero.put(room.messages, { text: 'dinner at 8?' })
 
 ### What to run
 
-Next to the mirror, run the push gateway with the app's Firebase credentials: `services/mirror`
-ships both, and its README has the setup. The mirror tells the gateway a handle has new data and
-the gateway asks Firebase to wake the members' devices. Neither reads the data: they hold it
-encrypted, and Firebase only sees which devices listen for which handle.
+Run `services/push` with the app's Firebase credentials. Set `PUSH_GATEWAY_KEY` on the mirror
+to the public key the gateway logs. To run both together, enable the optional `push` profile in
+`services/mirror`. Each service's README covers setup.
+
+The mirror tells the gateway a handle has new data. The gateway asks Firebase to wake the
+members' devices. The data stays encrypted. Firebase sees which devices follow a topic.
 
 ### The app while it runs
 

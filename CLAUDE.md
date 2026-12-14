@@ -16,6 +16,9 @@ example/         chat-backend (shared spec), chat-terminal, chat-desktop (Electr
 docs/            the guides, one flat folder
 skills/cero      self-contained agent skill, copy it into a .claude folder
 services/mirror  a blind-peer mirror to self-host
+services/push    the app's Firebase push gateway
+services/pulse   notifications for closed handles
+services/relay   a blind relay for connections
 ```
 
 ESM everywhere. The three packages publish at one version, in lockstep.
