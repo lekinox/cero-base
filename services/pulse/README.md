@@ -1,15 +1,15 @@
 # pulse
 
-Pulse helps a running app sync rooms it has closed. When a member writes, the service
-sends other devices a timestamp. The devices fetch the data from peers or a mirror.
-The service stores one timestamp per room under a key derived from the room's current
-encryption key. It cannot read the messages.
+Run Pulse when your app should hear about new messages in rooms it has closed. When a member writes,
+Pulse sends the other members' devices a timestamp, and a running app syncs that room right away
+from a peer or mirror. Pulse keeps one timestamp per room, under a key derived from the room's
+current encryption key, which only members have. It never sees the messages.
 
-For notifications while the app is closed, see the [push gateway](../push/README.md).
+To notify a phone while the app is closed, use the [push gateway](../push/README.md).
 
 ## Run locally
 
-From the repository root, run the following commands.
+From the repository root, run these commands.
 
 ```sh
 cd services/pulse
@@ -17,16 +17,16 @@ npm install
 STORAGE="$HOME/cero-pulse" PORT=49739 node pulse.js
 ```
 
-Leave the process running. Copy the public key after `Listening at` in the startup log.
+Leave it running and copy the public key after `Listening at` in the log.
 
-To test sync and recovery after a restart, run `npm install` and
-`node services/pulse/test.mjs` from the repository root. The test starts its own
-service on a private network.
+To test sync and recovery after a restart, run `npm install` and `node services/pulse/test.mjs` from
+the repository root. The test starts its own service on a private network.
 
 ## Connect an app
 
-Replace `PASTE_PUBLIC_KEY_HERE` with the key you copied. Add Pulse to the app's
-`extensions.js` beside `build.js`. The `bundled` list keeps the default sync rules.
+Pulse is an [extension](../../docs/extensions.md), code that every device of your app runs. Add it
+to `extensions.js`, next to `build.js`. Keep `bundled`, the default extensions that sync profiles
+and room names.
 
 ```js
 // extensions.js
@@ -35,7 +35,7 @@ import { bundled, pulse } from '@cero-base/cero/extensions'
 export const extensions = [...bundled, pulse('PASTE_PUBLIC_KEY_HERE')]
 ```
 
-Rebuild the spec so the app has the local `me.local.pulses` collection.
+Pulse adds the local collection `me.local.pulses`, so rebuild the spec.
 
 ```js
 // build.js
@@ -45,38 +45,46 @@ import { schema } from './schema.js'
 await build('./spec', schema, { extensions: '../extensions.js' })
 ```
 
-The module path is relative to `spec/`. See [Sync closed rooms](../../docs/network.md#bring-closed-handles-up-to-date)
-for inline extensions and how to show unread activity.
+The `extensions` path is relative to `spec/`. [Sync closed
+rooms](../../docs/network.md#bring-closed-handles-up-to-date) covers inline extensions and how to
+show unread activity.
 
-## Deploy on Coolify
+## Deploy on a server
 
-1. Create a Docker Compose resource from this repository. Set the base directory to
-   `/services/pulse`.
-2. Keep the `49739:49739/udp` port mapping and allow UDP port 49739 through the
-   host firewall. The service needs no domain.
-3. Keep the `pulse-data` volume across deployments. It holds the service key and room timestamps.
-4. Deploy and open **Logs**. Copy the public key after `Listening at` into `pulse(key)` and rebuild the app spec.
+Run this from `services/pulse` on a server with Docker.
+
+```sh
+docker compose up -d --build
+docker compose logs pulse
+```
+
+Copy the key after `Listening at` into `pulse(...)` in your app's `extensions.js`. Keep the
+`49739:49739/udp` port mapping and allow that UDP port through the firewall. Pulse needs no domain.
+Keep the `pulse-data` volume across deployments. It holds the service key and the room timestamps,
+and a new volume means a new key.
+
+On Coolify, create a Docker Compose resource with the base directory `/services/pulse`, deploy it
+and read the key in **Logs**.
 
 ## Configuration
 
-| Variable    | Default        | Purpose                                                    |
-| ----------- | -------------- | ---------------------------------------------------------- |
-| `STORAGE`   | `/data`        | Private directory for the key and room timestamps.         |
-| `PORT`      | `49739`        | UDP port to listen on.                                     |
-| `BOOTSTRAP` | Public network | Comma-separated `host:port` entries for a private network. |
+| Variable    | Default        | Purpose                                                  |
+| ----------- | -------------- | -------------------------------------------------------- |
+| `STORAGE`   | `/data`        | Private folder for the key and room timestamps           |
+| `PORT`      | `49739`        | UDP port to listen on                                    |
+| `BOOTSTRAP` | Public network | `host:port` list, comma-separated, for a private network |
 
 ## Restarts and outages
 
-Use `docker stop` or Ctrl+C to save pending timestamps before exit. A crash can lose
-recent timestamps. The actual messages stay on members' devices.
+Stop Pulse with `docker stop` or Ctrl+C so it saves recent timestamps first. A crash can lose recent
+timestamps but no messages, which stay on members' devices.
 
-Apps keep writing and syncing open rooms while Pulse is offline. They reconnect
-automatically. If Pulse missed a timestamp for a closed room, opening the room or
-receiving the next update lets the device catch up.
+While Pulse is down, apps keep writing and syncing the rooms they have open, and they reconnect on
+their own. A closed room that missed a timestamp catches up when the device opens it or hears of the
+next write.
 
 ## Capacity
 
-Pulse stores one timestamp per room on disk. Memory use grows with the number of
-rooms each connected device follows. In one test, following 10,000 rooms from a single
-device used about 4 MB of heap and 65 MB of process memory. Each write sends one
-small update to each device following that room.
+Pulse stores one timestamp per room on disk. Its memory grows with the rooms each connected device
+belongs to. In one test, one device in 10,000 rooms used about 4 MB of heap and 65 MB of process
+memory. Each write sends one small update to each connected device in that room.

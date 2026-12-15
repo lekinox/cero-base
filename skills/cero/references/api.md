@@ -1,9 +1,10 @@
 # API reference
 
-[Upgrade to 4.0](#upgrading-from-311) · [Startup options](#cerodir-spec-opts) · [Built-in refs](#builtin-refs) · [Row status](#row-status) · [Worker and UI](#generated-entry-points) · [Push](#cero-baseceropush) · [Errors](errors.md)
+[Startup options](#cerodir-spec-opts) · [Built-in refs](#builtin-refs) · [Row status](#row-status) · [Worker and UI](#generated-entry-points) · [Push](#cero-baseceropush) · [Errors](errors.md)
 
-Use a **ref** to tell each verb which data to work on. In this example, `me.room` refers to
-your list of rooms and `room.messages` refers to the messages in one room.
+Every verb takes a **ref** first: a pointer to a collection (rows with ids), a single (one
+record), an action, or a type of **handle**, a space you share with others, such as a room.
+Below, `me.room` is your list of rooms and `room.messages` holds the messages in one room.
 
 ```js
 import { cero } from '@cero-base/cero'
@@ -15,18 +16,20 @@ await cero.put(room.messages, { text: 'hi' })
 const { data } = await cero.get(room.messages, { limit: 20 })
 ```
 
-Use `get` for one row, `put` to replace it and `set` to edit fields. Each returns `{ data }`.
-A missing row has `data: null`. `del` resolves to `undefined`. A collection
-read returns `{ data, size, limit, offset, total }`. Ask for `total: true` when you need the
-exact count. [Watch](#watch) takes the same query and sends results as the data changes.
+`get`, `put` and `set` resolve to `{ data }`, and a list read to
+`{ data, size, limit, offset, total }`. See [Data](#data).
 
 ## The package
 
-Import `{ cero, t }` from `@cero-base/cero`. Start with `cero(dir, spec, opts)` and use
-`cero.get`, `cero.set` and the other verbs below. Each is also a named export.
-`STATUS` contains numeric row and connection states, `SETUP` gives the possible results of `peek`
-for an existing store, and `LOGS` gives the four event levels. Import them by name or read
-`cero.STATUS`, `cero.SETUP` and `cero.LOGS` in the worker and UI.
+Import `{ cero, t }` from `@cero-base/cero`. Start with `cero(dir, spec, opts)`, then call the
+verbs on `cero`, such as `cero.get` and `cero.set`. Each verb is also a named export.
+
+Three sets of constants come too, as named exports and on `cero`, so `cero.STATUS` also works in
+the worker and UI:
+
+- `STATUS`: numbers for row and connection states ([Row status](#row-status)).
+- `SETUP`: what `cero.peek` finds in an existing store ([Recovery](#recovery)).
+- `LOGS`: the four event levels ([structured logs](errors.md#structured-logs)).
 
 | Task                                            | Verbs on `cero`                                                                       |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -37,52 +40,21 @@ for an existing store, and `LOGS` gives the four event levels. Import them by na
 | [Networking and app lifecycle](#app-and-device) | `activate`, `discover`, `suspend`, `resume`                                           |
 | [Mail](#mail)                                   | `derive`, `send`, `receive`                                                           |
 
-The optional [calls extension](calls.md) uses `cero.calls.dial`, `mute`, `share`, `decline`,
+The optional [calls extension](calls.md) adds `cero.calls.dial`, `mute`, `share`, `decline`,
 `leave` and `end`. The [runnable example](https://github.com/lekinox/cero-base/blob/main/packages/cero/example/verbs.js)
-exercises all 29 verbs and all six call controls on a private test network.
-
-### Upgrading from 3.11
-
-Cero 4 changes the stored format, replication contract and IPC protocol. Keep a backup of
-the 3.x store and spec. Build the 4.x spec in a new folder, start with a separate data directory
-and upgrade the worker, UI and cooperating peers together. There is no automatic migration
-of 3.x data. Use the old app to export anything you need before switching.
-For later builds of the same 4.x app, keep the generated directory so the builder can track its contract.
-
-Unknown filters on declared rows reject with `INVALID`.
-Shared app collections store `createdBy` and `updatedBy`. Files keep `memberId` for the uploader.
-Use `cero.decline(room, request, { reason })` for join requests and `cero.calls.decline(room, ring, { reason })` for calls.
-
-| In 3.11                                                 | Use now                                                                                                          |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `schema(defs)`                                          | Pass the plain object `defs` to `build`. Use `t` for the field types.                                            |
-| `connect(ipc, spec, opts)`                              | Import `cero` from `./spec/client.js` and call `cero(ipc, opts)`.                                                |
-| `open(ref, code)` or `open(ref)`                        | Use `cero.open(ref, { invite: code })` to join or `cero.open(ref, { name: null })` to create an unnamed room.    |
-| `phrase(me)`, `restore(me, phrase)`, `link(me, invite)` | Use `cero.reveal(me)`, `cero.switch(me, { phrase })` or `cero.switch(me, { invite })`.                           |
-| `leave(me)`                                             | Use `cero.erase(me.device)` to remove this device and delete local data. Use `cero.leave(room)` to leave a room. |
-| `before(ref, fn)`, `after(ref, fn)`                     | Use `cero.hook(ref, { before: fn })`, `cero.hook(ref, { after: fn })` or provide both rules together.            |
-| `nearby(me, true)`                                      | Use `cero.discover(me, true)`.                                                                                   |
-| `address(secret)`, `inbox(me, secret, fn)`              | Use `cero.derive(secret)` and `cero.receive(me, secret, fn)` for mail.                                           |
-| `receive(me, payload)` for a live push                  | Import `verify` from `@cero-base/cero/push`. The closed-app `receive(dir, spec, payload)` stays there.           |
-| `profileSync(opts)`, `handleSync(opts)`                 | Import `sync` from `@cero-base/cero/extensions` and use `sync('profile', opts)` or `sync('handles', opts)`.      |
-| `dial`, `mute`, `share`, `end`                          | Use the same names under `cero.calls`.                                                                           |
-| `unshare(target)`, `deny(room, ring)`                   | Use `cero.calls.share(target, null)` and `cero.calls.decline(room, ring)`.                                       |
-| `close(line)`                                           | Use `cero.calls.leave(line)` to leave locally. `cero.calls.end(line)` ends the call for everyone.                |
-| `phraseWords: 24`                                       | `identity: { words: 24 }`                                                                                        |
-| `pairingTimeout: 0`                                     | `pairing: { timeout: 0 }`                                                                                        |
-| `maxIdleOpen: 4`                                        | `handles: { idle: 4 }`                                                                                           |
-
-**Protect local data.** Ask the user before switching to a different identity.
-A successful switch replaces the previous local store. Keep the returned `me` and
-use its current device for any later erase. Closing `me` leaves the store intact.
+uses all 29 verbs and all six call controls on a private test network.
 
 ## cero(dir, spec, opts)
 
-Cero stores data under `dir/main` and returns `me`. Pass a directory and the spec generated by `build`.
-A missing directory argument or spec raises `REQUIRED`. A stale or unbuilt spec raises `INVALID`.
+`cero(dir, spec, opts)` opens your identity on this device and resolves to `me`, the root
+context. On first use it creates, recovers or links an identity.
 
-Most apps can use the defaults. Pass only the settings you need. With a worker,
-put these settings on `serve` and pass `phrase`, `invite` and `onpairing` on the client.
+`dir` is the data directory: Cero keeps its data under `dir/main`. `spec` is the code
+[`build`](#cero-basecerobuild) generates from your schema. A missing `dir` or `spec` throws
+`REQUIRED`. An old or unbuilt spec throws `INVALID`.
+
+Most apps keep the defaults. In a worker app, give these options to
+[`serve`](#cero-baseceroserver), and pass `phrase`, `invite` and `onpairing` to the UI client.
 
 ```js
 const me = await cero(dir, spec, {
@@ -94,104 +66,150 @@ const me = await cero(dir, spec, {
 
 ### Identity and storage
 
-| Option            | Default | Meaning                                                                                                                          |
-| ----------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `name`            | `null`  | Device name saved on first open.                                                                                                 |
-| `isMobile`        | `false` | Marks this device as mobile on first open.                                                                                       |
-| `identity.words`  | `12`    | Choose 12 or 24 words for a new recovery phrase. Existing identities keep their phrase.                                          |
-| `phrase`          | none    | Recover an identity from a BIP-39 phrase. An existing store accepts only its own phrase. Use `cero.switch` to change identities. |
-| `invite`          | none    | Link a fresh store using a device invite. Another device must accept the request. A timeout leaves it pending for the next open. |
-| `onpairing`       | none    | Receives the request ID. Show it on both devices before accepting.                                                               |
-| `pairing.timeout` | `30000` | Milliseconds per pairing step. Zero waits indefinitely. Interactive approval over IPC always waits for a reply.                  |
-| `handles.idle`    | `16`    | Number of unused handles kept open. The least recently used closes first. Zero closes each after its last user lets go.          |
-| `storageKey`      | none    | App-managed 32-byte key for the seed, device key, pending joins and local data. Keep it in the OS keychain.                      |
+| Option            | Default | Meaning                                            |
+| ----------------- | ------- | -------------------------------------------------- |
+| `name`            | `null`  | This device's name, saved on first open.           |
+| `isMobile`        | `false` | Marks this device as mobile on first open.         |
+| `identity.words`  | `12`    | A new recovery phrase has 12 or 24 words.          |
+| `phrase`          | none    | Recovers an identity from its BIP-39 phrase.       |
+| `invite`          | none    | Links a fresh store with a device invite.          |
+| `onpairing`       | none    | Receives the request id to show on both devices.   |
+| `pairing.timeout` | `30000` | Milliseconds per pairing step. `0` waits forever.  |
+| `handles.idle`    | `16`    | Unused handles kept open. `0` keeps none.          |
+| `storageKey`      | none    | A 32-byte key that encrypts local secrets on disk. |
 
-Database keys remain readable in the directory. Keep the entire directory private.
-See [Your devices](identity.md) for recovery, approval and timeout behavior.
+- An existing store keeps its phrase length and accepts only its own `phrase`. Use
+  [`cero.switch`](#switch-an-open-app) to change identities.
+- With `invite`, another of your devices must accept the request. A timeout leaves it pending
+  for the next open. Linking from a UI client always waits for the answer.
+- Past `handles.idle`, the least recently used handle closes first.
+- `storageKey` encrypts the seed, the device key, pending joins and local data. Keep it in the
+  OS keychain. The keys that open your data stay readable either way, so keep the directory private.
+
+See [Your devices](identity.md) for recovery, approval and timeouts.
 
 ### Connections
 
-| Option                 | Default        | Meaning                                                                                                                           |
-| ---------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `bootstrap`            | public network | Discovery nodes as `[{ host, port }]`. Use a private network for tests. Passing `undefined` keeps the default.                    |
-| `channel`              | none           | Peers must share the same channel. Changing it for an existing store raises `CHANNEL_MISMATCH`.                                   |
-| `mirrors`              | `[]`           | Mirror keys for syncing encrypted data when devices are online at different times.                                                |
-| `relays`               | none           | Relay keys for forwarding encrypted traffic when peers cannot connect directly.                                                   |
-| `firewall`             | none           | Return `true` from `(remotePublicKey, payload) => boolean` to refuse an incoming connection. Runs where Cero opens the store.     |
-| `presence.active`      | `8`            | Extra handles that search for peers in the background. The root always searches.                                                  |
-| `presence.idle`        | `30000`        | Milliseconds a recently used handle keeps its search slot. `handles.idle` counts open handles separately.                         |
-| `presence.known`       | `8`            | Devices remembered for direct dialing per handle. Zero disables this.                                                             |
-| `presence.connections` | `40`           | Device connection limit.                                                                                                          |
-| `bluetooth`            | `{}`           | Set `on`, `topic`, `pipe`, `maxOutbound` or `maxInbound`. Discovery starts off. Peers must use the same pipe (`l2cap` or `gatt`). |
+| Option                 | Default        | Meaning                                              |
+| ---------------------- | -------------- | ---------------------------------------------------- |
+| `bootstrap`            | public network | Discovery nodes, as `[{ host, port }]`.              |
+| `channel`              | none           | Only peers on the same channel connect.              |
+| `mirrors`              | `[]`           | Mirror keys, as strings or bytes.                    |
+| `relays`               | none           | Relay keys, as strings or bytes.                     |
+| `firewall`             | none           | `(remotePublicKey, payload) => boolean`              |
+| `presence.active`      | `8`            | Extra handles that look for peers in the background. |
+| `presence.idle`        | `30000`        | Milliseconds a recently used handle keeps its slot.  |
+| `presence.known`       | `8`            | Devices remembered per handle for direct dialing.    |
+| `presence.connections` | `40`           | The most connections this device keeps.              |
+| `bluetooth`            | `{}`           | `on`, `topic`, `pipe`, `maxOutbound`, `maxInbound`.  |
 
-Both mirrors and relays accept string or byte keys. See [Network](network.md) for setup.
+- Use a private `bootstrap` network in tests. Passing `undefined` keeps the default.
+- Changing `channel` for an existing store throws `CHANNEL_MISMATCH`.
+- A **mirror** keeps your encrypted data, so devices online at different times still sync. A
+  **relay** forwards encrypted traffic between peers that cannot connect directly. See
+  [Network](network.md).
+- `firewall` returns `true` to refuse an incoming connection. It runs where Cero opens the store.
+- The root always looks for peers. `presence.known: 0` turns direct dialing off.
+- Bluetooth discovery starts off. Peers must use the same `pipe`, `'l2cap'` or `'gatt'`.
 
 ### App behavior
 
-| Option       | Default          | Meaning                                                                                                                |
-| ------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `extensions` | from the spec    | An inline list of [extensions](#extensions) registered at build time.                                                  |
-| `operators`  | from the spec    | The inline map of [operator functions](operators.md) registered at build time. A module path loads them automatically. |
-| `webrtc`     | window bindings  | WebRTC bindings where media runs. Pass these to the UI client in a worker app. See [Calls](calls.md).                  |
-| `onlog`      | off              | Receives [structured events](errors.md#structured-logs) in process or in the worker.                                   |
-| `logs`       | `0`              | Recent events kept in memory. Read or watch `me.logs` locally or over IPC.                                             |
-| `onerror`    | redacted console | Receives private background errors. See [Errors](errors.md).                                                           |
+| Option       | Default          | Meaning                                                      |
+| ------------ | ---------------- | ------------------------------------------------------------ |
+| `extensions` | from the spec    | The inline [extension](#extensions) list given to `build`.   |
+| `operators`  | from the spec    | The inline [operator](operators.md) map given to `build`.    |
+| `webrtc`     | the window's     | WebRTC bindings where media runs. See [Calls](calls.md).     |
+| `onlog`      | off              | Receives [structured events](errors.md#structured-logs).     |
+| `logs`       | `0`              | How many recent events `me.logs` keeps in memory.            |
+| `onerror`    | redacted console | Receives private background errors. See [Errors](errors.md). |
+
+A module path in the build loads extensions and operators on its own. In a worker app, pass
+`webrtc` to the UI client. `onlog` runs in process or in the worker, and `me.logs` can be read or
+watched locally or over IPC.
 
 ## Contexts
 
-`me` and each handle are contexts: they hold state, and every act on one is an operator.
+A **context** is either `me`, your identity on this device (the root), or an open handle.
 
-| Member        | On     | Holds                                                                                                                                                                                    |
-| ------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`          | both   | `me`: your identity id. A handle: its id. Both z32.                                                                                                                                      |
-| `device`      | root   | `{ id, name }`: this device's id in `me.devices`, and the `name` option of this `cero()` call. The stored name is on `me.devices`. `null` on a handle.                                   |
-| `type`        | handle | Its handle type, such as `'room'`. `null` on the root.                                                                                                                                   |
-| your refs     | both   | One ref per schema entry: `me.todos`, `room.messages`. A handle ref, `me.room`, lists the handles of that type you are in: `{ status }` filters the list, an id reads one at any status. |
-| builtin refs  | both   | [Below](#builtin-refs).                                                                                                                                                                  |
-| `local.<ref>` | root   | The schema's `local` block: `put`, `set`, `get`, `del` and `watch`, never replicated. No hooks, actions or `tx`.                                                                         |
+| Member        | On     | Holds                                                  |
+| ------------- | ------ | ------------------------------------------------------ |
+| `id`          | both   | A z32 string: your identity id, or the handle's id.    |
+| `device`      | root   | `{ id, name }` for this device.                        |
+| `type`        | handle | The handle type, such as `'room'`.                     |
+| your refs     | both   | One ref per schema entry: `me.todos`, `room.messages`. |
+| builtin refs  | both   | [Below](#builtin-refs).                                |
+| `local.<ref>` | root   | The schema's `local` block, kept on this device only.  |
 
-A ref is `{ ctx, name, kind, type }`, where `kind` is `'collection'`, `'single'`, `'action'` or `'handle'`, or `'lane'` on a [line](#calls). A type ref, `me.room.messages`, names that ref in every handle of the type and carries `type: 'room'`: hooks take it, reads and writes go through a handle's own refs.
+- `me.device.id` is this device's id in `me.devices`. `me.device.name` is the `name` option of
+  this `cero()` call. The stored name is in `me.devices`.
+- A handle ref such as `me.room` lists your handles of that type. `{ status }` filters the list,
+  and an id reads one entry at any status.
+- `local` refs take `put`, `set`, `get`, `del` and `watch`, but no hooks, actions or `tx`.
+
+A ref is `{ ctx, name, kind, type }`. `kind` is `'collection'`, `'single'`, `'action'` or
+`'handle'`, or `'lane'` on a call [line](#calls). A **type ref** such as `me.room.messages` names
+that ref in every handle of the type and carries `type: 'room'`. Hooks take type refs; reads and
+writes take a handle's own refs.
 
 ### For extensions
 
-An extension's `setup(me)` also reads these, in process only. App code sticks to the operators.
+An extension's `setup(me)` can also read these, in process only.
 
-| Member     | On     | Holds                                                                                                 |
-| ---------- | ------ | ----------------------------------------------------------------------------------------------------- |
-| `identity` | both   | The Core `Identity`: `id`, `publicKey`, `sign`.                                                       |
-| `signal`   | both   | An `AbortSignal` that fires when the context closes.                                                  |
-| `name`     | handle | The name this device created it with. `sync('handles')` keeps it in step with the handle's `profile`. |
+| Member     | On     | Holds                                                |
+| ---------- | ------ | ---------------------------------------------------- |
+| `identity` | both   | The Core `Identity`: `id`, `publicKey`, `sign`.      |
+| `signal`   | both   | An `AbortSignal` that fires when the context closes. |
+| `name`     | handle | The name this device created the handle with.        |
+
+`sync('handles')` keeps `name` in step with the handle's `profile`.
 
 ## Builtin refs
 
-Every context carries these, undeclared. `t.extend` adds fields to the first six.
+Every context has these refs without declaring them. [`t.extend`](#schema-types) adds fields to
+the first six. The last four are read-only.
 
-| Ref        | On    | Rows                                                                                                                                                                                                                                                                                                                                                       |
-| ---------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `members`  | every | `{ id, role, name, key, createdAt, updatedAt, index }`. `id` is the member's identity id.                                                                                                                                                                                                                                                                  |
-| `devices`  | every | `{ id, memberId, name, isMobile, createdAt, updatedAt, index }`: each member's devices.                                                                                                                                                                                                                                                                    |
-| `invites`  | every | `{ id, role, expiresAt, reuse, confirm, to, createdAt, index }`. The id is public hex. An expiry of `0` means never. A directed invite names its recipient in `to`.                                                                                                                                                                                        |
-| `requests` | every | `{ id, identity, key, invite, role, status, expiresAt, reply, createdAt, index }`. The id names the writer. `identity` and `key` hold the joiner's identity and device keys. `invite` is the invite id in hex. Filter with `{ status: cero.STATUS.ASKING }` for requests awaiting an answer.                                                               |
-| `handles`  | every | `{ id, type, key, encryptionKey, name, createdAt, updatedAt, index, status, reason, removedBy, invite, writer }`. Lists default to `cero.STATUS.IN`. A lookup by id returns any status. `writer` identifies the pending request.                                                                                                                           |
-| `files`    | every | The file row includes `id`, `name`, `memberId` (uploader), `type`, `size`, `url`, `index`, `createdAt`, `updatedAt` and any [declared fields](data.md#file-metadata). A copy records its source in `from`.                                                                                                                                                 |
-| `status`   | every | One row, [below](#status). Read-only.                                                                                                                                                                                                                                                                                                                      |
-| `nearby`   | root  | `{ id, device, name, isMobile }`: the devices linked over Bluetooth, one row each: `id` is the person's identity (your own other devices carry yours), `device` a key that stays the same for that device. `name` is their `profile`'s, else theirs in a handle you share and have open here, else `null`; `isMobile` is their device's option. Read-only. |
-| `topics`   | root  | `{ id, handle, type, name }`: the push topic of each handle, `id` the string a device subscribes to. Read-only.                                                                                                                                                                                                                                            |
-| `logs`     | root  | Read-only [recent events](errors.md#structured-logs). Each has `id`, `createdAt`, `level`, `event` and an optional `code`.                                                                                                                                                                                                                                 |
+| Ref        | On    | Row fields                                                                                                       |
+| ---------- | ----- | ---------------------------------------------------------------------------------------------------------------- |
+| `members`  | every | `{ id, role, name, key, createdAt, updatedAt, index }`                                                           |
+| `devices`  | every | `{ id, memberId, name, isMobile, createdAt, updatedAt, index }`                                                  |
+| `invites`  | every | `{ id, role, expiresAt, reuse, confirm, to, createdAt, index }`                                                  |
+| `requests` | every | `{ id, identity, key, invite, role, status, expiresAt, reply, createdAt, index }`                                |
+| `handles`  | every | `{ id, type, key, encryptionKey, name, createdAt, updatedAt, index, status, reason, removedBy, invite, writer }` |
+| `files`    | every | `{ id, name, memberId, type, size, url, index, createdAt, updatedAt }`                                           |
+| `status`   | every | One row, [below](#status).                                                                                       |
+| `nearby`   | root  | `{ id, device, name, isMobile }`                                                                                 |
+| `topics`   | root  | `{ id, handle, type, name }`                                                                                     |
+| `logs`     | root  | `{ id, createdAt, level, event, code }`                                                                          |
+
+- **`members`**: `id` is the member's identity id. In `devices`, `memberId` names the device's member.
+- **`invites`**: `id` is the invite's public id in hex. An `expiresAt` of `0` means never. A
+  directed invite names its recipient in `to`.
+- **`requests`**: joins waiting for an answer. `identity` and `key` are the joiner's identity and
+  device keys, and `invite` is the invite id in hex. `{ status: cero.STATUS.ASKING }` lists those
+  still waiting.
+- **`handles`**: a list returns only status `cero.STATUS.IN` unless you filter by `status`. A
+  read by id returns any status. `writer` is the `id` of your pending join in that handle's `requests`.
+- **`files`**: `memberId` is the uploader, and [declared fields](data.md#file-metadata) appear
+  too. `url` is served by this device. A copy records its source in `from`.
+- **`nearby`**: one row per device linked over Bluetooth. `id` is the person's identity, so your
+  other devices carry yours. `device` stays the same for that device. `name` comes
+  from their `profile`, else from a handle you share and have open here, else `null`.
+- **`topics`**: one row per handle. `id` is the push topic a device subscribes to.
+- **`logs`**: [recent events](errors.md#structured-logs), `code` optional. Saving them elsewhere
+  is up to your app.
 
 Cero reserves `status` on every context and `nearby`, `topics` and `logs` on the root.
-The app controls how many events Cero retains in memory and whether to persist them elsewhere.
 
-A shared app collection adds `id`, `index`, `createdAt`, `createdBy`, `updatedAt` and `updatedBy`.
-`put` and `set` preserve the original id, position, creation time and creator. The latest
+A shared app collection adds `id`, `index`, `createdAt`, `createdBy`, `updatedAt` and
+`updatedBy`. `put` and `set` keep the original id, position, creation time and creator. The latest
 authenticated write sets the update time and editor. Times are milliseconds since the Unix epoch.
-Local app collections omit the actors. A device's `memberId` identifies its member.
+Local app collections leave out `createdBy` and `updatedBy`.
 
 ### Row status
 
-Use `cero.STATUS` or the named export `STATUS`. Each value is an integer. Compare explicitly
-because `CONNECTING` is zero. A context's `status` ref gives a snapshot of this device's capabilities.
-A row's `status` field identifies one stage of its lifecycle.
+`cero.STATUS` gives a number to each stage a row can be in.
+Compare with `===`, since `CONNECTING` is `0`. A row's `status` field holds one of these numbers.
+A context's `status` ref is different: one row about this device, [below](#status).
 
 | Rows                              | Constants in `cero.STATUS`                                                                                         |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -202,63 +220,99 @@ A row's `status` field identifies one stage of its lifecycle.
 | `me.handles` and handle types     | `ASKING` 7, `JOINING` 9, `IN` 10, `LEAVING` 11, `LEFT` 12, `REMOVED` 13, `DENIED` 14, `EXPIRED` 15, `CANCELLED` 16 |
 | `nearby` in `me.status`           | `OFF` 17, `ON` 18, `WAITING` 19, `STARTING` 20, `UNAUTHORIZED` 21, `UNSUPPORTED` 22                                |
 
-For [membership by id](handles.md#check-membership), check `member?.status === cero.STATUS.IN`.
-A recorded departure returns `{ id, status, removedBy }`. An unknown id returns `null` in `data`.
-The status is computed on individual reads and watches. Lists include only current members.
+To [check membership](handles.md#check-membership), read the member by id and test
+`member?.status === cero.STATUS.IN`. Someone who left or was removed reads as
+`{ id, status, removedBy }`, and an unknown id as `null` in `data`. Cero computes this status on
+reads and watches by id. Lists hold current members only.
 
-App rows opt in with `status: t.uint`. Choose the values for your own workflow.
-A message with only a `text` field has no status.
+Your own rows get a status only if you declare `status: t.uint`, with numbers you choose.
 
 ### status
 
-| Field       | Value                                                                                                                                                       |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `role`      | Your role here, `null` when you are not a member.                                                                                                           |
-| `writable`  | `true` once this device can write here: its admission is in the view, so its own row reads back.                                                            |
-| `epoch`     | The key in use, by number: `0` before the first rotation.                                                                                                   |
-| `suspended` | `true` between `cero.suspend(me)` and `cero.resume(me)`.                                                                                                    |
-| `behind`    | `0`, or the version of a newer app this handle or the root is at: this device reads, and its writes throw `BEHIND`, until it updates.                       |
-| `version`   | The version of the app this handle is at, which `cero.supports` answers from. An owner's or an admin's device on a newer app moves it forward.              |
-| `nearby`    | The [Bluetooth radio status](network.md) as a numeric `cero.STATUS` value. List devices through `me.nearby`.                                                |
-| `topic`     | On a handle, its push topic: the discovery key in hex. The string a device subscribes to for pushes about it.                                               |
-| `owed`      | `true` while this device waits for keys it asked the other devices for: it reads and writes on with the keys it holds, and reads the rest once they arrive. |
+This read-only row describes this device in a context. Read it with `cero.get(room.status)`.
+
+| Field       | Value                                                             |
+| ----------- | ----------------------------------------------------------------- |
+| `role`      | Your role here, or `null` when you are not a member.              |
+| `writable`  | `true` once this device has been let in and can write here.       |
+| `epoch`     | The number of the key in use, `0` before the first rotation.      |
+| `suspended` | `true` between `cero.suspend(me)` and `cero.resume(me)`.          |
+| `behind`    | `0`, or the newer app version this context is at.                 |
+| `version`   | The app version this context is at.                               |
+| `nearby`    | The [Bluetooth radio status](network.md), a `cero.STATUS` number. |
+| `topic`     | On a handle, the push topic a device subscribes to.               |
+| `owed`      | `true` while this device waits for keys from your other devices.  |
+
+- While `behind` is above `0`, this device reads, but its writes throw `BEHIND` until you update the app.
+- `cero.supports` checks `version`. An owner's or an admin's device on a newer app moves it forward.
+- While `owed`, the device works with the keys it has and reads the rest once they arrive.
+- List nearby devices through `me.nearby`.
 
 ## Data
 
-| Call                                        | Resolves                               | Notes                                                                                                                                                                                                                                                         |
-| ------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cero.put(ref, row)`                        | `{ data }`                             | Insert a collection row or replace its app fields by id. Omitted optional fields clear. Use `set` for singles.                                                                                                                                                |
-| `cero.put(ctx.files, { data, type, name })` | `{ data }` with the full file row      | Upload bytes and any fields declared with `files: t.extend(...)`.                                                                                                                                                                                             |
-| `cero.set(ctx.files, { id, ...fields })`    | `{ data }`                             | Edit the name or declared fields. The bytes and uploader stay the same. A missing row returns `{ data: null }`.                                                                                                                                               |
-| `cero.set(ref, row, { upsert })`            | `{ data }`                             | Merge supplied fields. A new id inserts a row. With `upsert: false` a miss returns `{ data: null }`. A `t.file` accepts a file id, the resolved file object or `null` to clear it.                                                                            |
-| `cero.get(ref)` on a single                 | `{ data }`, the row or `null`          |                                                                                                                                                                                                                                                               |
-| `cero.get(ref, id)`                         | `{ data }`, the row or `null`          | On a handle ref, that handle's row in your list.                                                                                                                                                                                                              |
-| `cero.get(ref, query)`                      | `{ data, size, limit, offset, total }` | `size` counts rows returned. `limit` defaults to `null` and `offset` to `0`. `total` counts all matches or is `null` if the count was skipped. Ask for `total: true` to force a count.                                                                        |
-| `cero.del(ref, id)`                         | `undefined`                            | Delete by id. `cero.del(ref)` clears a single.                                                                                                                                                                                                                |
-| `cero.watch(ref, query, { signal })`        | a `Readable`                           | Each item is what `get` returns at that moment; `query` may be an id. [Below](#watch).                                                                                                                                                                        |
-| `cero.call(ref, data)`                      | `undefined`                            | Run an action: its `after` hooks are what it does. `INVALID` when it has none on this device.                                                                                                                                                                 |
-| `cero.supports(ref, field)`                 | `true` or `false`                      | Whether the handle has turned on a collection, a single or an action held back with `t.later`, or with `field` one of its fields. A write naming one it has not throws `UNSUPPORTED`. `ref` is on `me` or an open handle; a field the ref lacks is `UNKNOWN`. |
+| Call                                        | Resolves                               | Notes                                              |
+| ------------------------------------------- | -------------------------------------- | -------------------------------------------------- |
+| `cero.put(ref, row)`                        | `{ data }`                             | Adds a row, or replaces the row with that `id`.    |
+| `cero.put(ctx.files, { data, type, name })` | `{ data }` with the full file row      | Uploads bytes.                                     |
+| `cero.set(ref, row, { upsert })`            | `{ data }`                             | Merges the fields you pass into the row.           |
+| `cero.set(ctx.files, { id, ...fields })`    | `{ data }`                             | Edits a file's name or declared fields.            |
+| `cero.get(ref)` on a single                 | `{ data }`, the row or `null`          |                                                    |
+| `cero.get(ref, id)`                         | `{ data }`, the row or `null`          |                                                    |
+| `cero.get(ref, query)`                      | `{ data, size, limit, offset, total }` | Lists rows.                                        |
+| `cero.del(ref, id)`                         | `undefined`                            | Deletes by id. `cero.del(ref)` clears a single.    |
+| `cero.watch(ref, query, { signal })`        | a `Readable`                           | [Below](#watch).                                   |
+| `cero.call(ref, data)`                      | `undefined`                            | Runs an action.                                    |
+| `cero.supports(ref, field)`                 | `true` or `false`                      | Whether the handle has turned on a held-back part. |
 
-A write with a field the schema does not declare, or a row missing a `t.required` field, throws `INVALID` naming the field. Through an index, rows come back ordered by the index fields, then `id`; a range (`gt`, `gte`, `lt`, `lte`) in `id` order, reading only the page; otherwise in insertion order. `me.local` lists in `id` order.
+- **`put`** clears optional fields you leave out. Use `set` for a single.
+- **`put` on `files`**: `data` is the bytes, `type` the MIME type, plus any fields declared with
+  `files: t.extend(...)`.
+- **`set`** inserts a row for a new id. With `upsert: false`, a missing row gives
+  `{ data: null }`. A `t.file` field takes a file id, the file object you read, or `null` to clear it.
+- **`set` on `files`** keeps the bytes and the uploader. A missing file gives `{ data: null }`.
+- **On a handle ref**, `get(me.room, id)` reads that handle's entry in your list, and
+  `del(me.room, id)` dismisses an ended one.
+- **A list**: `size` counts the rows returned. `limit` defaults to `null` and `offset` to `0`.
+  `total` counts all matches, or is `null` when Cero skipped the count. `total: true` forces it.
+- **`call`** runs the action's `after` [hooks](#hooks). With none on this device, it throws `INVALID`.
+- **`supports`** checks a collection, single or action held back with
+  [`t.later`](schema.md#hold-back-what-a-release-adds), or one of its fields. Writing one the
+  handle has not turned on throws `UNSUPPORTED`. `ref` is on `me` or an open handle. A `field`
+  the ref lacks throws `UNKNOWN`.
 
-| Query key                | Meaning                                                                                                              |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| any declared field       | Equality, as in `{ done: false }`. A `status` filter also accepts an array of codes. An empty array matches nothing. |
-| `offset`                 | Skip this many matches before applying `limit`. Both take nonnegative safe integers.                                 |
-| `gt`, `gte`, `lt`, `lte` | Bounds on `id`.                                                                                                      |
-| `limit`                  | At most this many rows.                                                                                              |
-| `reverse`                | Last first.                                                                                                          |
-| `search`                 | Every word must appear in some string field, case and accents ignored.                                               |
-| `fields`                 | Restrict search to these fields. Default search skips `id`, `memberId`, `createdBy` and `updatedBy`.                 |
-| `total`                  | `true` counts every match even when `limit` filled the page.                                                         |
+A write with a field the schema does not declare, or without a `t.required` field, throws
+`INVALID` naming the field. Lists come back in this order:
 
-Omit unused options or pass `undefined`. A status code is a nonnegative safe integer.
-`{ status: 4 }`, `{ status: [4] }` and `{ status: [4, 4] }` use the same index when available
-and return identical pages, including order and totals. With several distinct codes, Cero
-filters rows before applying `offset` and `limit`. The order of codes in the array has no
-effect on the row order.
+- When equality filters match an index: by the index fields, then `id`.
+- With a range (`gt`, `gte`, `lt`, `lte`): by `id`, reading only the page.
+- Otherwise in the order rows were added. `me.local` lists by `id`.
+
+| Query key                | Meaning                                         |
+| ------------------------ | ----------------------------------------------- |
+| any declared field       | Equality, as in `{ done: false }`.              |
+| `status`                 | One code, or an array of codes.                 |
+| `gt`, `gte`, `lt`, `lte` | Bounds on `id`.                                 |
+| `limit`                  | At most this many rows.                         |
+| `offset`                 | Skip this many matches before applying `limit`. |
+| `reverse`                | Last first.                                     |
+| `search`                 | Every word must appear in some string field.    |
+| `fields`                 | Restrict `search` to these fields.              |
+| `total`                  | `true` counts every match even past `limit`.    |
+
+- A filter on a field the ref does not declare throws `INVALID`.
+- `limit`, `offset` and status codes take nonnegative safe integers. Omit unused options or pass
+  `undefined`.
+- `search` ignores case and accents. By default it skips `id`, `memberId`, `createdBy` and
+  `updatedBy`.
+- An empty `status` array matches nothing. `{ status: 4 }`, `{ status: [4] }` and
+  `{ status: [4, 4] }` use the same index when there is one, and return the same pages, order and
+  totals. With several codes, Cero filters before `offset` and `limit`, and their order does not
+  change the row order.
 
 ### watch
+
+`cero.watch(ref, query, { signal })` returns a readable stream. Each item is what `get` would
+return at that moment, so `query` may also be an id.
 
 ```js
 // me from cero(); render and patch are your UI's
@@ -269,31 +323,49 @@ for await (const { data, changes, reset } of todos) {
 }
 ```
 
-A slow reader gets the latest snapshot. With `changes: true`, `reset` marks the first
-snapshot. Later `changes` cover all updates since the previous snapshot. Each change
-has `{ prev, next }` with `null` on entry (`prev`) or exit (`next`).
+A slow reader skips to the latest result. With `changes: true`, the first item has `reset`, and
+each later item's `changes` lists every row changed since the item before. Each change is
+`{ prev, next }`: `prev` is `null` for a new row and `next` is `null` for a removed one.
 
-Call `todos.destroy()`, abort the signal or close the context to [stop watching](data.md#follow-changes).
+To [stop watching](data.md#follow-changes), call `todos.destroy()`, abort the signal or close
+the context.
 
 ## Handles
 
-Give `open` exactly one of `{ name }`, `{ invite }` or `{ id }`. An empty ID or invite fails with `INVALID` before creating a handle.
+Open a handle with exactly one of `{ name }`, `{ invite }` or `{ id }`. An empty id or invite
+throws `INVALID` before anything is created.
 
-| Call                                      | Resolves              | Notes                                                                                                                                                                                                                                                                                                                                     |
-| ----------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cero.open(ref, { name })`                | the handle            | Create one. Pass `{ name: null }` for an unnamed handle.                                                                                                                                                                                                                                                                                  |
-| `cero.open(ref, { id })`                  | the handle            | Open one in your list. `UNKNOWN` when it is not there.                                                                                                                                                                                                                                                                                    |
-| `cero.open(ref, { invite })`              | the handle            | Join. [Below](#join).                                                                                                                                                                                                                                                                                                                     |
-| `cero.invite(room, opts)`                 | a string or `null`    | Create an invite. With `{ to, from }` Cero delivers it through a shared handle. Repeating a delivered invite for the same role, including during admission or after joining, returns `null`. [Directed invites](handles.md#invite-someone-you-know) covers retry and permission errors. On `me` this creates a [device invite](#devices). |
-| `cero.revoke(room, invite)`               | `true` if it was live | Takes the string `cero.invite` returned, or the `id` of its `room.invites` row. Its waiting requests are turned away. Needs remove: `DENIED`.                                                                                                                                                                                             |
-| `cero.accept(room, request, { role })`    | `undefined`           | Let in a `room.requests` row. `role` is the invite's by default: above it `INVALID`, above your own `REFUSED`. `EXPIRED` past the invite's `ttl`. On `me`: link it.                                                                                                                                                                       |
-| `cero.decline(room, request, { reason })` | `undefined`           | Turn it away: the joiner's `open` rejects with `DENIED` and your `reason` as `err.reason`.                                                                                                                                                                                                                                                |
-| `cero.rotate(room)`                       | `{ epoch }`           | Rotate the key: a member removed before it reads nothing written after. A removal by an admin or the owner rotates it as it resolves; this is for any other time. Needs remove: `REFUSED`.                                                                                                                                                |
-| `cero.leave(room)`                        | `undefined`           | Remove yourself from its members, drop it from your list on every device and close it here. `INVALID` for the last owner of a handle others are in.                                                                                                                                                                                       |
-| `cero.close(ctx)`                         | `undefined`           | Close a handle, or `me` and everything under it. The data stays.                                                                                                                                                                                                                                                                          |
-| `cero.cancel(me, invite)`                 | `true` if cancelled   | Cancel a pending join across devices using any invite for that room. The waiting `open` rejects with `CANCELLED`.                                                                                                                                                                                                                         |
+| Call                                      | Resolves              | Notes                                                  |
+| ----------------------------------------- | --------------------- | ------------------------------------------------------ |
+| `cero.open(ref, { name })`                | the handle            | Creates one. `{ name: null }` leaves it unnamed.       |
+| `cero.open(ref, { id })`                  | the handle            | Opens one in your list, or throws `UNKNOWN`.           |
+| `cero.open(ref, { invite })`              | the handle            | Joins. [Below](#join).                                 |
+| `cero.invite(room, opts)`                 | a string or `null`    | Creates an [invite](#invite-options).                  |
+| `cero.revoke(room, invite)`               | `true` if it was live | Cancels an invite. Needs remove (`DENIED`).            |
+| `cero.accept(room, request, { role })`    | `undefined`           | Lets in a `room.requests` row.                         |
+| `cero.decline(room, request, { reason })` | `undefined`           | Turns a request away.                                  |
+| `cero.rotate(room)`                       | `{ epoch }`           | Gives the handle a new key. Needs remove (`REFUSED`).  |
+| `cero.leave(room)`                        | `undefined`           | Leaves the handle for good.                            |
+| `cero.close(ctx)`                         | `undefined`           | Closes a handle, or `me` and all under it. Data stays. |
+| `cero.cancel(me, invite)`                 | `true` if cancelled   | Gives up a join that is still waiting.                 |
 
-`accept` and `decline` require invite permission (`REFUSED`). An unknown or settled request gives `UNKNOWN`.
+- **`invite`** on `me` creates a [device invite](#devices). With `{ to, from }`, Cero delivers
+  it through a handle you share. Repeating a delivered invite for the same role returns `null`,
+  even during or after the join. [Directed invites](handles.md#invite-someone-you-know) covers
+  retries and permission errors.
+- **`revoke`** takes the string `cero.invite` returned, or the `id` of its `room.invites` row,
+  and turns away the requests waiting on it.
+- **`accept`** grants the invite's role unless you pass `role`: above it `INVALID`, above your
+  own `REFUSED`. Past the invite's `ttl` it throws `EXPIRED`. On `me`, it links a device.
+- **`decline`** makes the joiner's `open` reject with `DENIED`, with your `reason` as `err.reason`.
+- `accept` and `decline` need the invite permission (`REFUSED`). An unknown or settled request
+  throws `UNKNOWN`.
+- **`rotate`**: a member removed before the rotation reads nothing written after it. A removal by
+  an admin or the owner rotates the key already, so call `rotate` for any other time.
+- **`leave`** removes you from the members, drops the handle from your list on every device and
+  closes it here. It throws `INVALID` for the last owner of a handle others are in.
+- **`cancel`** takes any invite for that handle and stops the join on all your devices. The
+  waiting `open` rejects with `CANCELLED`.
 
 ### Join
 
@@ -301,30 +373,34 @@ Give `open` exactly one of `{ name }`, `{ invite }` or `{ id }`. An empty ID or 
 const room = await cero.open(me.room, { invite })
 ```
 
-An existing room opens immediately. A new join moves through `ASKING`, `JOINING` and `IN`.
+A room you are already in opens right away. A new join moves through `ASKING`, `JOINING` and `IN`.
 
-| Error                        | Next step                                                                                   |
-| ---------------------------- | ------------------------------------------------------------------------------------------- |
-| `TIMEOUT`                    | After 30 seconds, [watch the join](handles.md#join-a-handle). It continues across restarts. |
-| `NETWORK_ERROR`              | Retry with the same invite. A different invite replaces the pending join.                   |
-| `DENIED`                     | Read `err.reason` or the row's `reason`.                                                    |
-| `EXPIRED` / `INVALID_INVITE` | Ask for a new code.                                                                         |
+| Error                        | Next step                                                                                 |
+| ---------------------------- | ----------------------------------------------------------------------------------------- |
+| `TIMEOUT`                    | After 30 seconds. The join goes on across restarts: [watch it](handles.md#join-a-handle). |
+| `NETWORK_ERROR`              | Retry with the same invite. A different invite replaces the waiting join.                 |
+| `DENIED`                     | Read `err.reason` or the row's `reason`.                                                  |
+| `EXPIRED` / `INVALID_INVITE` | Ask for a new invite.                                                                     |
 
 See [join retries and refusals](handles.md#join-a-handle) and [when rows disappear](handles.md#leave-a-handle).
 
 ### Invite options
 
-| Option    | Default           | Meaning                                                                                                         |
-| --------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
-| `role`    | `'member'`        | `'owner'`, `'admin'`, `'member'` or `'reader'`. Above your own role: `DENIED`. Anything else: `INVALID`.        |
-| `ttl`     | never expires     | In ms, or a duration: `'12h'`, `'2d'`.                                                                          |
-| `reuse`   | `false`, one join | `true` lets in any number of joiners, at `'member'` or below (`INVALID` above).                                 |
-| `confirm` | `false`           | `true` holds each join in `room.requests` until a member accepts or denies it.                                  |
-| `data`    | `null`            | A `Uint8Array` the joiner reads before joining, with `Invite.parse(invite).data` from `@cero-base/core/invite`. |
-| `to`      | anyone            | The id of the one member it lets in: a join by anyone else is `DENIED`. With `reuse` or `confirm`: `INVALID`.   |
-| `from`    | none              | A handle you and `to` are both in: the invite reaches them there, with nothing sent.                            |
+| Option    | Default       | Meaning                                                                          |
+| --------- | ------------- | -------------------------------------------------------------------------------- |
+| `role`    | `'member'`    | `'owner'`, `'admin'`, `'member'` or `'reader'`.                                  |
+| `ttl`     | never expires | Milliseconds, or a duration such as `'12h'` or `'2d'`.                           |
+| `reuse`   | `false`       | `true` lets any number of people join.                                           |
+| `confirm` | `false`       | `true` holds each join in `room.requests` until a member accepts or declines it. |
+| `data`    | `null`        | A `Uint8Array` the joiner reads before joining.                                  |
+| `to`      | anyone        | The id of the one member it lets in.                                             |
+| `from`    | none          | A handle you and `to` share. The invite reaches them there.                      |
 
-Options that are not a plain object: `INVALID`.
+- A `role` above your own throws `DENIED`. Any other value throws `INVALID`.
+- With `reuse`, people join as `'member'` or below (`INVALID` above).
+- The joiner reads `data` with `Invite.parse(invite).data` from `@cero-base/core/invite`.
+- With `to`, a join by anyone else is `DENIED`. `to` with `reuse` or `confirm` throws `INVALID`.
+- Options that are not a plain object throw `INVALID`.
 
 ### Roles
 
@@ -335,22 +411,31 @@ Options that are not a plain object: `INVALID`.
 | `member` | write, invite                            |
 | `reader` | read                                     |
 
-Admins and owners can [change a lower-ranked member's role](handles.md#set-roles)
-or [remove a member or device](handles.md#remove-a-member). A reader loses write access
-immediately. The last owner must transfer ownership before leaving others in the room.
+Admins and owners can [change a lower-ranked member's role](handles.md#set-roles) or
+[remove a member or device](handles.md#remove-a-member). A member made reader loses write access
+immediately.
 
 ## App and device
 
-| Call                                      | Resolves    | Notes                                                                                                                                                                                                         |
-| ----------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cero.suspend(me)`                        | `undefined` | The app goes to the background: a write no peer has taken yet is given 2 s to reach a connected one, then network, storage and radio pause, and every `status.suspended` reads `true`. `INVALID` on a handle. |
-| `cero.resume(me)`                         | `undefined` | The app is back. `INVALID` on a handle.                                                                                                                                                                       |
-| `cero.activate(room)`                     | `undefined` | The handle is in use: it ranks first on the swarm, searching and announcing.                                                                                                                                  |
-| `cero.activate(room, false)`              | `undefined` | Rank the handle last: on the swarm only while a slot is spare, until something lands in it.                                                                                                                   |
-| `cero.reveal(me)`                         | the phrase  | The recovery phrase, 12 or 24 words.                                                                                                                                                                          |
-| `cero.discover(me, on = true, { topic })` | `undefined` | Start or stop Bluetooth. Omit `topic` for the startup default. Invalid options throw `INVALID`.                                                                                                               |
+Each of these resolves to `undefined`.
 
-[Watch nearby devices](network.md#watch-nearby-devices) or read the list once.
+| Call                                      | Tells Cero                      |
+| ----------------------------------------- | ------------------------------- |
+| `cero.suspend(me)`                        | The app goes to the background. |
+| `cero.resume(me)`                         | The app is back.                |
+| `cero.activate(room)`                     | The handle is in use.           |
+| `cero.activate(room, false)`              | The handle is idle.             |
+| `cero.discover(me, on = true, { topic })` | Start or stop Bluetooth.        |
+
+- **`suspend`** gives a write no peer has taken yet 2 seconds to reach a connected one. Then
+  network, storage and radio pause, and every `status.suspended` reads `true`.
+- `suspend` and `resume` throw `INVALID` on a handle.
+- **`activate`** ranks the handle first for finding peers and announcing itself. With `false`,
+  it ranks last and gets a slot only when one is spare, until new data lands in it.
+- **`discover`** without `topic` uses the startup default. Invalid options throw `INVALID`. The
+  setting is not saved between starts.
+
+[Watch nearby devices](network.md#watch-nearby-devices) or read the list once:
 
 ```js
 await cero.discover(me, true)
@@ -361,8 +446,9 @@ if (status.nearby === cero.STATUS.ON) console.log(devices.length, 'devices nearb
 
 ## Calls
 
-[Enable calls](calls.md#add-it) for the handle type first. In the UI, pass a microphone
-or camera `MediaStream` when dialing. Media stays in the UI.
+A **line** is this device's place in the call of one room. [Enable calls](calls.md#add-it) for
+the handle type first. In the UI, pass a microphone or camera `MediaStream` when you dial. Media
+stays in the UI.
 
 ```js
 const { data: ongoing } = await cero.get(room.calls, { endedAt: 0 })
@@ -373,18 +459,23 @@ peers.on('error', (err) => console.error(err.code))
 peers.on('data', ({ data }) => renderPeers(data))
 ```
 
-| Call                                         | Result                                                                                                 |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `cero.calls.dial(room, { to, stream })`      | Start or join. Returns the same open line per room. [Who rings and dial errors](calls.md#make-a-call). |
-| `cero.calls.mute(line.audio)`                | Mute the microphone. Pass `false` to unmute. Use `line.video` for the camera.                          |
-| `cero.calls.share(line, stream)`             | Replace camera and microphone, keeping mute settings.                                                  |
-| `cero.calls.share(line.screen, stream)`      | Share a screen. Pass `null` to either [share target](calls.md#mute-and-share) to stop sending.         |
-| `cero.calls.decline(room, ring, { reason })` | Stop ringing across your devices. The reason appears in `denied`.                                      |
-| `cero.calls.leave(line)`                     | Leave locally. The last device ends the call.                                                          |
-| `cero.calls.end(line)`                       | End for everyone. Simultaneous calls end it once.                                                      |
+| Call                                         | Result                                                 |
+| -------------------------------------------- | ------------------------------------------------------ |
+| `cero.calls.dial(room, { to, stream })`      | Starts or joins the call. Resolves to the room's line. |
+| `cero.calls.mute(line.audio)`                | Mutes the microphone. Pass `false` to unmute.          |
+| `cero.calls.share(line, stream)`             | Replaces camera and microphone, keeping mute settings. |
+| `cero.calls.share(line.screen, stream)`      | Shares a screen.                                       |
+| `cero.calls.decline(room, ring, { reason })` | Stops ringing on all your devices.                     |
+| `cero.calls.leave(line)`                     | Leaves on this device. The last device ends the call.  |
+| `cero.calls.end(line)`                       | Ends the call for everyone.                            |
 
-Only `dial` returns a line. Other controls resolve with `undefined`.
-`line.signal` aborts on close. Mute, share and end then fail with `CLOSED`.
+- `dial` returns the same open line each time for a room. See
+  [who rings and dial errors](calls.md#make-a-call).
+- Mute `line.video` for the camera. Pass `null` to either [share target](calls.md#mute-and-share)
+  to stop sending.
+- `decline` puts the reason in the call's `denied`. Several devices calling `end` at once end it once.
+- The other controls resolve to `undefined`. `line.signal` aborts on close, and mute, share and
+  end then throw `CLOSED`.
 
 | Read or watch                             | Result                                                                           |
 | ----------------------------------------- | -------------------------------------------------------------------------------- |
@@ -394,13 +485,15 @@ Only `dial` returns a line. Other controls resolve with `undefined`.
 | `me.local.rings`                          | [Incoming calls](calls.md#ring) on this device.                                  |
 | `me.local.lines`                          | [Rooms to rejoin or leave](calls.md#after-a-crash) after a crash.                |
 
-Direct writes to `room.calls` and `room.participants` fail with `REFUSED`. The extension
-uses `callStart`, `callJoin`, `callLeave`, `callEnd`, `callDeny`, `callBeat` and `callLane`.
+Direct writes to `room.calls` and `room.participants` throw `REFUSED`. The extension changes them
+through its actions `callStart`, `callJoin`, `callLeave`, `callEnd`, `callDeny`, `callBeat` and
+`callLane`.
 
 ## Mail
 
-Send to anyone with an address, even without a shared room. Use `me` or an open room
-for the same mailbox and identity. Register receivers in the worker or in process.
+Mail reaches anyone with an address, even without a shared room. An address comes from a secret,
+and whoever holds the secret receives. `me` and an open room send from the same mailbox and
+identity. Register receivers in the worker or in process.
 
 ```js
 import crypto from 'hypercore-crypto'
@@ -412,18 +505,26 @@ const stop = cero.receive(me, secret, async (data, { id, from, device }) => {
 })
 ```
 
-Share only `address`. On the sender's device, call `await cero.send(me, address, data)`.
-The call resolves when queued. An invalid address gives `INVALID`.
+Share only `address`. On the sender's device, `await cero.send(me, address, data)` resolves once
+the message is queued. An invalid address throws `INVALID`.
 
-- **Receiving.** `saveMessage` is app code. Use the message ID to handle retries safely. Cero verifies the sender and device and drops invalid signatures.
-- **Stopping.** Use `await stop()` or pass `{ signal }` as the fourth argument to `receive`. An interrupted message can return after restart. Handled IDs are remembered for 30 days.
-- **Delivery.** Sending retries across restarts until a device or mirror stores the message. A mirror returns the newest 32 waiting messages per address.
-- **Storage.** Both ends keep copies by default. Pass `{ keep: false }` as the fourth argument to erase the local copy after delivery or handling. Interrupted reads and mirror copies can persist.
+- **Receiving.** `saveMessage` is your code. Use the message id to handle repeats safely. Cero
+  verifies the sender and device, and drops invalid signatures.
+- **Stopping.** Call `await stop()`, or pass `{ signal }` as the fourth argument to `receive`. A
+  message interrupted mid-handling comes back after a restart. Handled ids are remembered for 30 days.
+- **Delivery.** Cero retries across restarts until a device or mirror stores the message. A
+  mirror returns the newest 32 waiting messages per address.
+- **Storage.** Both ends keep copies by default. Pass `{ keep: false }` as the fourth argument
+  to `send` or `receive` to erase the local copy after delivery or handling. Interrupted reads
+  and mirror copies can remain.
 
-Every device with the secret can receive. If the sender deletes its copy after the
-first delivery, late devices can miss the message. Save shared results in a handle.
+If the sender erases its copy after the first delivery, devices with the secret that check later
+can miss the message. Save shared results in a handle.
 
 ## tx
+
+`cero.tx(ctx, fn)` commits the writes `fn` makes through `batch` together, and resolves to what
+`fn` returns.
 
 ```js
 const count = await cero.tx(room, async (batch) => {
@@ -434,12 +535,16 @@ const count = await cero.tx(room, async (batch) => {
 })
 ```
 
-- `cero.tx(ctx, fn)` commits the writes made through `batch` together and returns the result of `fn`. If the callback throws or a write is refused, the batch is discarded.
-- Accept the batch argument and await every write inside the callback. A missing argument, a late write or a call to `rotate` inside the batch raises `INVALID`.
-- Reads see committed rows. Partial edits to the same row combine in submission order. Writes made directly through `room` commit independently, and other writers can commit while the callback runs.
-- Run `tx` in the worker or in process. The IPC client cannot send callbacks.
+- If `fn` throws or a write is refused, none of the writes land.
+- Take the `batch` argument and await every write inside `fn`. A missing argument, a late write
+  or a call to `rotate` inside throws `INVALID`.
+- Reads see committed rows. Partial edits to the same row combine in order. Writes made directly
+  through `room` commit on their own, and other writers can commit while `fn` runs.
+- `tx` runs in the worker or in process, not in a UI client.
 
 ## Hooks
+
+A **hook** is a rule every peer runs inside each write to a ref.
 
 ```js
 // extensions.js, for the room type in Schema types below
@@ -462,36 +567,60 @@ const rules = {
 export const extensions = [...bundled, rules]
 ```
 
-TypeScript extensions can import `HookContext`, `Context`, `Ref`, `Row`, `SingleResult`,
-`ListResult` and `Line` as types from `@cero-base/cero/extensions`.
+`cero.hook(ref, { before, after }, { signal })` registers one rule or both on a shared
+collection, single or action. It returns a function that removes this registration; a second
+call does nothing.
 
-Use `cero.hook(ref, { before, after })` on a shared collection, single or action. Passing a handle itself, a local table or a live ref such as `me.logs` throws `INVALID`. The returned function removes just that registration. Calling it again has no effect. Hooks run on every peer inside the write transaction. Register hooks in an extension's `setup` on a type ref, as above, so every device and worker runs the same rules on every handle of the type before any op applies. A hook added later sees only the ops applied after it.
+- Register hooks in an extension's `setup`, on a type ref as above. Then every device and worker
+  runs the same rules on every handle of the type before any write applies. A hook added later
+  sees only later writes.
+- A handle itself, a `local` ref or a live ref such as `me.logs` throws `INVALID`.
+- Hooks run in the worker or in process, never in a UI client.
+- TypeScript extensions can import `HookContext`, `Context`, `Ref`, `Row`, `SingleResult`,
+  `ListResult` and `Line` as types from `@cero-base/cero/extensions`.
 
-| Call                                         | Returns   | Notes                                                                                                                                     |
-| -------------------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `cero.hook(ref, { before: fn }, { signal })` | a remover | Runs before a write or action lands. Return `false` to refuse it; change `ctx.row` to change what lands.                                  |
-| `cero.hook(ref, { after: fn }, { signal })`  | a remover | Runs after it lands, in the same transaction: derive rows with `ctx.put`, `ctx.set`, `ctx.del`. On an action, it is what the action does. |
+**`before`** runs before a write or action lands: return `false` to refuse it, or change
+`ctx.row`. **`after`** runs after it lands, in the same transaction, and writes related rows with
+`ctx.put`, `ctx.set` and `ctx.del`. On an action, `after` is what it does. Both receive a `ctx`:
 
-| `ctx`                      | Holds                                                                                                                                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `op`                       | `'put'`, `'set'`, `'del'`, or the action's name. `cero.set` on a collection is an upsert and applies as `'put'`, unless `{ upsert: false }`.                                                                 |
-| `name`                     | The ref's name.                                                                                                                                                                                              |
-| `row`                      | The row being written, merged with the stored one on a `'set'`; `null` on a `'del'`; an action's data.                                                                                                       |
-| `existing`                 | The stored row, or `null`.                                                                                                                                                                                   |
-| `id`                       | The row's id, on a collection.                                                                                                                                                                               |
-| `memberId`, `role`         | Who writes. `null` on a builtin until the writer is a member: a join, a claim, a handle's first write.                                                                                                       |
-| `device`                   | The writer's device, its id in `devices`.                                                                                                                                                                    |
-| `ts`                       | The op's time, in ms, the same on every peer.                                                                                                                                                                |
-| `get`, `put`, `set`, `del` | Pass a ref name or ref. Writes use the writer’s rank and `own` permissions. Shared app rows preserve `createdBy` and record the current writer in `updatedBy`. `put` returns `{ data }` with the stored row. |
+| `ctx`                      | Holds                                                     |
+| -------------------------- | --------------------------------------------------------- |
+| `op`                       | `'put'`, `'set'`, `'del'`, or the action's name.          |
+| `name`                     | The ref's name.                                           |
+| `row`                      | The row being written.                                    |
+| `existing`                 | The stored row, or `null`.                                |
+| `id`                       | The row's id, on a collection.                            |
+| `memberId`, `role`         | Who writes.                                               |
+| `device`                   | The writer's device, its id in `devices`.                 |
+| `ts`                       | The write's time in milliseconds, the same on every peer. |
+| `get`, `put`, `set`, `del` | Read and write other rows within this write.              |
 
-- A `false` from `before`, or a throw from either, refuses the op on every peer: the writer's call rejects with `REFUSED` (`err.rule` is `'hook'`, in process) and its whole batch is dropped.
-- A ctx write the writer may not make refuses the whole op, like a throw.
-- A hook on `me.room.files` applies to file metadata in every room of that type. Refusing the write leaves the file list and related rows unchanged.
-- Hooks fire on the builtin refs too: a join is a `'put'` on `members`, `devices` and `requests`, a role change a `'set'` on `members`, a removal a `'del'`. A hook that writes on every join checks `ctx.role` first, or it refuses the joins of readers.
-- A hook is deterministic: it reads `ctx` only, never a clock, random numbers or device state. The imported operators throw `INVALID` inside it: use the ones on `ctx`.
-- Not on a client: hooks take functions, so they run in the worker.
+- **`op`**: `cero.set` on a collection is an upsert and applies as `'put'`, unless `{ upsert: false }`.
+- **`row`** is merged with the stored row on a `'set'`, `null` on a `'del'`, and the action's
+  data on an action.
+- **`memberId`** and **`role`** are `null` on a builtin until the writer is a member: on a join,
+  a claim or a handle's first write.
+- **`get`, `put`, `set`, `del`** take a ref name or a ref. Writes use the writer's rank and `own`
+  permissions. Shared app rows keep `createdBy` and record the current writer in `updatedBy`.
+  `put` resolves to `{ data }` with the stored row.
+
+What refuses a write:
+
+- A `false` from `before`, or a throw from either rule, refuses the write on every peer. The
+  writer's call rejects with `REFUSED` (`err.rule` is `'hook'`, in process), and its whole batch
+  is dropped.
+- A `ctx` write the writer may not make refuses the whole write, like a throw.
+- A hook on `me.room.files` covers file metadata in every room of that type. Refusing the write
+  leaves the file list and related rows unchanged.
+- Hooks fire on the builtin refs too. A join is a `'put'` on `members`, `devices` and `requests`,
+  a role change a `'set'` on `members`, and a removal a `'del'`. A hook that writes on every join
+  must check `ctx.role` first, or it refuses the joins of readers.
+- A hook must give the same result on every peer. It reads `ctx` only, never a clock, random
+  numbers or device state. The verbs you import throw `INVALID` inside it: use the ones on `ctx`.
 
 ## Devices
+
+Link a new device to your identity with a device invite. It needs no recovery phrase.
 
 ```js
 // on a device of yours
@@ -504,20 +633,29 @@ for await (const { data } of cero.watch(me.requests, { status: cero.STATUS.ASKIN
 const phone = await cero('./data', spec, { invite, onpairing: (id) => show(id) })
 ```
 
-| Call                                     | Resolves             | Notes                                                                                                                                                                     |
-| ---------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cero.invite(me)`                        | the invite, a string | For one device, confirmed by hand, two hours by default: `{ ttl }` sets it. It carries your identity's public key, which the new device checks its link against.          |
-| `cero.accept(me, request)`               | `undefined`          | Link the device of a `me.requests` row: this device attests its key, and every device of yours replies with the root's keys. `UNKNOWN` for a request already settled.     |
-| `cero.decline(me, request, { reason })`  | `undefined`          | Turn it away: its `cero()` rejects with `DENIED`.                                                                                                                         |
-| `cero.switch(me, { invite, onpairing })` | the new `me`         | The same link from an app already open: see [Switch to another identity](identity.md#switch-to-another-identity).                                                         |
-| `cero.reveal(me)`                        | the phrase           | On the device that created the identity, or recovered it with the phrase. A linked device has none: `INVALID`.                                                            |
-| `cero.set(me.devices, { id, name })`     | `{ data }`           | Name a device: each of your devices names itself and any other of yours that is not removed. Only `name` changes on another's row; a device of someone else is `REFUSED`. |
-| `cero.erase(me.device)`                  | `undefined`          | Remove this device and erase its local store. The last device is protected.                                                                                               |
-| `cero.del(me.devices, id)`               | `undefined`          | [Remove a lost device](identity.md#remove-a-device) and block its key. The root and affected open handles rotate keys.                                                    |
+| Call                                     | Resolves             | Notes                                                                     |
+| ---------------------------------------- | -------------------- | ------------------------------------------------------------------------- |
+| `cero.invite(me, { ttl })`               | the invite, a string | For one device, confirmed by hand. `ttl` defaults to `'2h'`.              |
+| `cero.accept(me, request)`               | `undefined`          | Links the device of a `me.requests` row.                                  |
+| `cero.decline(me, request, { reason })`  | `undefined`          | Its `cero()` rejects with `DENIED`.                                       |
+| `cero.switch(me, { invite, onpairing })` | the new `me`         | [Links from an app already open](#switch-an-open-app).                    |
+| `cero.reveal(me)`                        | the phrase           | The recovery phrase, 12 or 24 words.                                      |
+| `cero.set(me.devices, { id, name })`     | `{ data }`           | Names a device.                                                           |
+| `cero.erase(me.device)`                  | `undefined`          | Removes this device, but never your last one, and erases its local store. |
+| `cero.del(me.devices, id)`               | `undefined`          | [Removes a lost device](identity.md#remove-a-device).                     |
+
+- **`accept(me, request)`** on a request already settled throws `UNKNOWN`.
+- **`reveal`** works on the device that created the identity, or recovered it with the phrase. A
+  linked device has none: `INVALID`.
+- **`set(me.devices, …)`**: each of your devices can name itself and any other of yours that is
+  not removed. Only `name` changes on another's row. A device of someone else is `REFUSED`.
+- **`del(me.devices, id)`** blocks the lost device's key. The root and affected open handles
+  rotate their keys.
 
 ## Recovery
 
-Check the directory before opening it. Pass the same `storageKey` to both calls for an encrypted store.
+`cero.peek(dir, spec, { storageKey })` checks what the data directory holds without opening it.
+For an encrypted store, pass the same `storageKey` to `peek` and `cero()`.
 
 ```js
 const setup = await cero.peek('./data', spec)
@@ -528,45 +666,58 @@ const me = await cero('./data', spec, { phrase: setup ? null : phrase })
 | ---------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `null`                                         | Create, recover or link. Here `phrase` is user input or `null` for a new identity. |
 | `cero.SETUP.READY`                             | Reopen the existing identity.                                                      |
-| `cero.SETUP.RECOVERING` / `cero.SETUP.LINKING` | Resume without resending credentials.                                              |
+| `cero.SETUP.RECOVERING` / `cero.SETUP.LINKING` | Resume without asking for the phrase or invite again.                              |
 
 ### Switch an open app
 
-Confirm before [switching identities](identity.md#switch-to-another-identity). A successful
-switch to a different identity **deletes the old local data**, including keys and handles.
-Keep the returned `me`. A failed switch preserves the old store.
+`cero.switch` replaces the identity on this device while the app runs, and resolves to the new
+`me`. Ask the user first: a successful
+[switch to a different identity](identity.md#switch-to-another-identity) **deletes the old local
+data**, including keys and handles. A failed switch keeps the old store. Keep the returned `me`
+and use its current device for any later erase. Closing `me` leaves the store intact.
 
-| Call                                     | Behavior                                                                                                                                                   |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cero.switch(me, { phrase })`            | Recover from another device. The same identity returns `me` unchanged. A missing or invalid phrase gives `REQUIRED` or `INVALID`.                          |
-| `cero.switch(me, { invite, onpairing })` | Link without a phrase. `onpairing` receives the request ID. Approval can take until expiry. An invalid or refused link gives `INVALID_INVITE` or `DENIED`. |
+| Call                                     | Behavior                               |
+| ---------------------------------------- | -------------------------------------- |
+| `cero.switch(me, { phrase })`            | Recovers an identity with its phrase.  |
+| `cero.switch(me, { invite, onpairing })` | Links to an identity without a phrase. |
 
-`pairing.timeout` bounds recovery or registration after approval (`TIMEOUT`).
-Closing `me` or starting a replacement switch can interrupt the wait (`CLOSED`).
+- The current identity's phrase returns `me` unchanged. A missing or invalid phrase throws
+  `REQUIRED` or `INVALID`.
+- `onpairing` receives the request id. Approval can take until the invite expires. An invalid or
+  refused link throws `INVALID_INVITE` or `DENIED`.
+- `pairing.timeout` limits recovery, and registration after approval (`TIMEOUT`). Closing `me` or
+  starting another switch interrupts the wait (`CLOSED`).
 
 ## Extensions
 
-An [extension](extensions.md) can provide a name and any of these fields. Passing a
-function alone is shorthand for `{ setup: fn }`.
+An [extension](extensions.md) adds schema and rules that every device runs. It is an object with
+an optional `name` and any of these fields. A function alone is short for `{ setup: fn }`.
 
-- **`schema`** adds refs or extends a built-in with `t.extend`. Use an object or a
-  function that receives the app's handle types. App declarations take precedence.
-- **`setup(me)`** runs once per root. Register hooks here so they see the first write.
-  Operators called during setup wait for the root to open.
-- **`open(handle)`** runs when this device creates, joins or reopens a handle.
-  Concurrent opens of the same handle share one initialization.
+- **`schema`** adds refs, or adds fields to a builtin with `t.extend`. Pass an object, or a
+  function that receives the app's handle types. The app's own declarations win.
+- **`setup(me)`** runs once per root. Register hooks here so they see the first write. Verbs
+  called during setup wait for the root to open.
+- **`open(handle)`** runs when this device creates, joins or reopens a handle. Concurrent opens
+  of one handle share one run.
 
-Both callbacks can be async. Return a cleanup function or an object with `close()`.
-Cero waits for initialization before returning the context and for cleanup when closing it.
+Both can be async. Return a cleanup function or an object with `close()`. Cero waits for them
+before returning the context, and for cleanup when closing it.
 
-| Where the list goes                                      | What runs                                                                                                                                           |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `build(dir, schema, { extensions: '../extensions.js' })` | A module path, relative to `dir`, exporting `extensions`. The schema folds in and the spec imports the module, so every process runs the same list. |
-| `build(dir, schema, { extensions })`                     | Folds the schema and records the list's names. Pass the same list to `cero(dir, spec, { extensions })`: without one, `cero()` throws `INVALID`.     |
-| `build(dir, schema, { extensions: [] })`                 | None, at build and at open.                                                                                                                         |
-| neither                                                  | the bundled sync extensions.                                                                                                                        |
+| In `build`                           | What runs                                  |
+| ------------------------------------ | ------------------------------------------ |
+| `{ extensions: '../extensions.js' }` | The `extensions` that module exports.      |
+| `{ extensions }`, an inline list     | That list. Pass the same list to `cero()`. |
+| `{ extensions: [] }`                 | None, at build and at open.                |
+| neither                              | The bundled sync extensions.               |
+
+A module path is relative to the spec directory. The build folds in its schema and the spec
+imports it, so every process runs the same list. With an inline list, `cero()` without the list
+throws `INVALID`.
 
 ## @cero-base/cero/build
+
+`build(specDir, schema, { ns, extensions, operators })` turns your schema into a **spec**, the
+generated code Cero opens. Run it after changing the schema or operator names.
 
 ```js
 import { build } from '@cero-base/cero/build'
@@ -575,12 +726,11 @@ import { schema } from './schema.js' // your plain object of declarations
 await build('./spec', schema, { extensions: '../extensions.js' })
 ```
 
-Run `build(specDir, schema, { ns, extensions, operators })` after changing the schema or operator names.
-It writes `index.js` with named exports `spec`, `meta` and `operators`. The `ns` prefix for schema IDs defaults
-to `'cero'`.
-
-A build fails with `INVALID` if you reuse a [reserved name](schema.md#reserved-names),
-apply `t.extend` to a custom ref or redeclare a built-in field.
+It writes `index.js` with the named exports `spec`, `meta` and `operators`. `ns` prefixes the
+schema ids and defaults to `'cero'`. Keep `specDir` between builds of the same app, since each
+build reads the history it records. A build throws `INVALID` on a
+[reserved name](schema.md#reserved-names), on `t.extend` of anything but a builtin, and on a
+redeclared builtin field.
 
 ### Generated entry points
 
@@ -590,13 +740,12 @@ apply `t.extend` to a custom ref or redeclare a built-in field.
 | `./spec/worker.js` | Import `serve` and call `serve(ipc, { storage, onlog })`.               |
 | `./spec/client.js` | Import `cero` and call `cero.peek(ipc)` or `cero(ipc, opts)` in the UI. |
 
-Import `operators` from `./spec/client.js` in the UI or `./spec/index.js` in process.
-Register a module with `{ operators: '../operators.js' }` or pass `{ operators }` at
-build and startup. See [Operators](operators.md) for a complete example.
+Import `operators` from `./spec/client.js` in the UI or `./spec/index.js` in process. Register a
+module with `{ operators: '../operators.js' }`, or pass `{ operators }` at build and startup. See
+[Operators](operators.md) for a complete example.
 
-Build both sides together. The worker checks the generated spec signature during startup.
-A mismatch rejects with `INVALID`. For a spec selected at runtime, the following two
-package entry points also accept it explicitly.
+Build both sides from one spec. The worker checks the spec's signature at startup and rejects a
+mismatch with `INVALID`. For a spec chosen at runtime, the next two entry points take it as an argument.
 
 ## @cero-base/cero/server
 
@@ -607,15 +756,14 @@ import { serve } from '@cero-base/cero/server'
 const server = await serve(ipc, spec, { storage: './data', name: 'laptop' })
 ```
 
-`serve(ipc, spec, opts)` returns a ready `Server` connected to the UI by a two-way
-stream. Set `opts.storage` to the data directory. Omitting it throws `REQUIRED`.
-Cero receives the remaining options.
+`serve(ipc, spec, opts)` runs Cero in a worker and resolves to a ready `Server`, connected to the
+UI through `ipc`, a two-way stream. `opts.storage` is the data directory: without it, `serve`
+throws `REQUIRED`. The other options are the [startup options](#cerodir-spec-opts).
 
 - **New store.** The first client chooses how to create or recover the identity.
-- **Existing store or unfinished setup.** The worker opens it immediately. Connecting
-  clients wait. If opening fails, `onerror` receives the error and the next connection retries.
-- **Background errors.** Each connected client receives them. When no clients are
-  connected, they go to the worker's `onerror`.
+- **Existing store or unfinished setup.** The worker opens it at once, and connecting clients
+  wait. If opening fails, `onerror` receives the error and the next connection retries.
+- **Background errors** go to each connected client, or to the worker's `onerror` when none is connected.
 
 ## @cero-base/cero/client
 
@@ -627,8 +775,9 @@ const held = await cero.peek(ipc, spec)
 const me = await cero(ipc, spec, { onerror: (err) => console.error(err.code) })
 ```
 
-`cero.peek(ipc, spec)` checks the store without creating an identity. Reuse that
-connection for `cero(ipc, spec, opts)`. On first launch, choose how to start.
+`cero(ipc, spec, opts)` connects the UI to the worker and resolves to `me`. `cero.peek(ipc, spec)`
+checks the store first without creating an identity. Reuse the connection for both. On first
+launch, choose how to start:
 
 | Goal                | Client options                                |
 | ------------------- | --------------------------------------------- |
@@ -636,23 +785,21 @@ connection for `cero(ipc, spec, opts)`. On first launch, choose how to start.
 | Recover an identity | Pass `{ phrase }`.                            |
 | Link a new device   | Pass `{ invite }` and optionally `onpairing`. |
 
-To change an existing identity, use `cero.switch`. The package also exports `t`,
-`Client` and the supported verbs.
+The client also takes `webrtc`, [`push`](#cero-baseceropush) and `onerror`. To change an
+existing identity, use `cero.switch`. The package also exports `t`, `Client` and the verbs the UI
+supports.
 
 **What runs where?**
 
-- **UI.** A root exposes `id`, `device`, `local` and its refs. A handle exposes `id`,
-  `type`, `name` and its refs. A line exposes `id`, `signal` and its refs. Pass `webrtc`
-  to supply a WebRTC implementation. Media streams stay in the UI, where `share` and
-  `mute` act on the tracks immediately.
-- **Worker.** Keep `hook`, `tx`, `derive` and `receive` here. Other supported verbs use
-  the same operators and return values as in-process calls. The UI can read `status`,
-  `nearby` and `requests` and call `cero.reveal(me)`. Open rooms from the root.
-  Opening a handle from inside another handle returns `UNSUPPORTED`.
-- **Errors.** Failed operations reject in the UI. Background errors reach `onerror`.
-  Both carry a `level` and, when available, `message`, `stack`, `code`, `reason`,
-  `rule` and `fatal`. Keep these private. Use [structured logs](errors.md#structured-logs)
-  for diagnostics.
+- **UI.** `me` has `id`, `device`, `local` and its refs. A handle has `id`, `type` and its refs.
+  A line has `id`, `signal` and its refs. Media streams stay in the UI, where `share` and `mute`
+  act on the tracks immediately.
+- **Worker.** `hook`, `tx`, `derive` and `receive` run only here. The other verbs return the same
+  values as in process. The UI can read `status`, `nearby` and `requests` and call
+  `cero.reveal(me)`.
+- **Errors.** Failed calls reject in the UI, and background errors reach `onerror`. Both carry a
+  `level` and, when available, `message`, `stack`, `code`, `reason`, `rule` and `fatal`. Keep
+  these private. Use [structured logs](errors.md#structured-logs) for diagnostics.
 
 ## @cero-base/cero/extensions
 
@@ -660,36 +807,55 @@ To change an existing identity, use `cero.switch`. The package also exports `t`,
 import { cero, sync, bundled, calls, pulse } from '@cero-base/cero/extensions'
 ```
 
-Use this entry point in an extension bundled with a spec. It exports `cero`, `t`, `bundled` (the two default sync extensions), `extensionsOf(spec, list)`, `operatorsOf(spec)` and the factories below. The named `calls` export creates the extension. Use `cero.calls` for call controls.
+Import from here in an extension bundled with a spec. It exports `cero`, `t`, `bundled` (the two
+default sync extensions), `extensionsOf(spec, list)`, `operatorsOf(spec)` and the factories
+below. The `calls` export creates the extension; the call controls are on `cero.calls`.
 
-| Extension                     | Declares                                                                  | Does                                                                                                                                                                                       |
-| ----------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sync('profile', { fields })` | a root `profile` single, `{ name, ...fields }`, and `fields` on `members` | Mirrors your `profile` onto your member row in every handle you are in, on open and on every change; a change reaches the handles closed on this device in the background.                 |
-| `sync('handles', { fields })` | `fields` on `handles`                                                     | Mirrors a handle's own `profile` onto its row in `me.handles`, and writes a new handle's name into it. The handle type must declare its own `profile` single with `name` and the `fields`. |
-| `calls({ types })`            | `calls`, `participants` and their actions, `me.local.rings`               | Enables [call controls](#calls) in all handle types or only the types listed.                                                                                                              |
-| `pulse(key)`                  | `local.pulses`, `{ heard }` by handle id, with its own fields             | Tells the service at `key` of the device's writes, and wakes a handle closed here so it syncs as another device writes in it. See [Network](network.md#bring-closed-handles-up-to-date).   |
+| Extension                     | Declares                                                                  | Does                                                         |
+| ----------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `sync('profile', { fields })` | A root `profile` single, `{ name, ...fields }`, and `fields` on `members` | Copies your `profile` onto your member row in each handle.   |
+| `sync('handles', { fields })` | `fields` on `handles`                                                     | Copies each handle's `profile` onto its row in `me.handles`. |
+| `calls({ types })`            | `calls`, `participants` and their actions, `me.local.rings`               | Turns on [call controls](#calls) in all or the listed types. |
+| `pulse(key)`                  | `local.pulses`, `{ heard }` by handle id, and its own fields              | Wakes handles closed here when another device writes.        |
 
-`fields` defaults to `{ avatar: t.string }` in both. A `t.file` field is copied with its file into the handle or `handles` row it lands on, and resolves there: `sync('profile', { fields: { avatar: t.file } })`.
+- `sync('profile')` copies on open and on every change. Handles closed on this device get the
+  change in the background.
+- `sync('handles')` also writes a new handle's name into its `profile`. The handle type must
+  declare its own `profile` single with `name` and the `fields`.
+- `pulse(key)` tells the service at `key` about this device's writes. See
+  [Network](network.md#bring-closed-handles-up-to-date).
+- `fields` defaults to `{ avatar: t.string }` in both `sync` extensions. A `t.file` field is
+  copied with its file and resolves where it lands: `sync('profile', { fields: { avatar: t.file } })`.
 
 ## @cero-base/cero/push
 
-For the complete setup, see [Push notifications](network.md#push-notifications).
-It covers the mirror, gateway, schema, UI subscription and notification worker.
+A push tells a device about new data in a handle, even while the app is closed.
+[Push notifications](network.md#push-notifications) walks through the complete setup.
 
-- In the UI, import `firebase` from `@cero-base/cero/push/firebase` and use the generated
-  client with `cero(ipc, { push: firebase(messaging()) })`.
+- In the UI, import `firebase` from `@cero-base/cero/push/firebase` and pass it to the generated
+  client: `cero(ipc, { push: firebase(messaging()) })`.
 - In the notification worker, import `push` from `@cero-base/cero/push` and export the handler
-  returned by `push(spec, show)`.
-- For a custom integration, choose `verify` or `receive` based on whether the store is open.
+  that `push(spec, show)` returns.
 
-| Export                                        | What it is                                                                                                                                                                                                                                                                                   |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `push(spec, show)`                            | Verify background pushes. For new data, `show` returns `{ title, body }` or `{}` to stay silent. A missing handler gives `INVALID`. [Configure the worker](network.md#4-handle-a-notification-while-the-app-is-closed).                                                                      |
-| `verify(me, payload)`                         | Verify a push in a running app. Returns `{ id, type, name, newer, ref, row }` or `null` for an unknown or invalid push.                                                                                                                                                                      |
-| `receive(dir, spec, payload, { storageKey })` | What `verify` does, from the storage of an app that is not running, opened read-only. `storageKey` as `cero()` took it.                                                                                                                                                                      |
-| `firebase(messaging)`                         | `@react-native-firebase/messaging` as the messaging service for the client's `push` option: pass `messaging()`. It hands over the pushes the app receives in front; the push worker answers the rest. A messaging service is any `{ subscribe(topic), unsubscribe(topic), on('push', fn) }`. |
+| Export                                        | What it is                                 |
+| --------------------------------------------- | ------------------------------------------ |
+| `push(spec, show)`                            | The notification worker's handler.         |
+| `verify(me, payload)`                         | Checks a push in a running app.            |
+| `receive(dir, spec, payload, { storageKey })` | Checks a push from a closed app's storage. |
+| `firebase(messaging)`                         | Firebase as the client's `push` option.    |
+
+- **`push`**: for new data, `show` returns `{ title, body }`, or `{}` to stay silent. A missing
+  `show` throws `INVALID`. [Configure the worker](network.md#4-handle-a-notification-while-the-app-is-closed).
+- **`verify`** resolves to `{ id, type, name, newer, ref, row }`, or `null` for an unknown or
+  invalid push.
+- **`receive`** opens the storage read-only. Pass `storageKey` as `cero()` took it.
+- **`firebase`** takes `@react-native-firebase/messaging`: pass `messaging()`. It hands over the
+  pushes that arrive while the app is in front; the push worker answers the rest. Any
+  `{ subscribe(topic), unsubscribe(topic), on('push', fn) }` works as a messaging service.
 
 ## Schema types
+
+Declare your data as a plain object of `t` types and pass it to [`build`](#cero-basecerobuild).
 
 ```js
 import { t } from '@cero-base/cero'
@@ -708,22 +874,33 @@ export const schema = {
 }
 ```
 
-| Declaration                  | Meaning                                                                                                                                                                                           |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t.string`, `t.bool`         | String, boolean.                                                                                                                                                                                  |
-| `t.uint`, `t.int`            | Unsigned and signed integers.                                                                                                                                                                     |
-| `t.bytes`                    | Bytes.                                                                                                                                                                                            |
-| `t.json`                     | Any JSON value.                                                                                                                                                                                   |
-| `t.fixed32`, `t.fixed64`     | Fixed-width bytes, for keys and hashes.                                                                                                                                                           |
-| `t.file`                     | A file id from `cero.put(ctx.files, …)`. Reads resolve to `{ id, type, size, url }`.                                                                                                              |
-| `t.required(type)`           | A required field: a row without it throws `INVALID`. Fields are optional by default.                                                                                                              |
-| `t.later(x)`                 | Holds back a field, a collection, a single or an action until a later release: handles stay at the version before it. See [Schema](schema.md#hold-back-what-a-release-adds).                      |
-| `t.single(fields)`           | One record, written with `set` and read without an id.                                                                                                                                            |
-| `t.collection(fields, opts)` | Rows by `id`. `indexes` names field lists to query by. `own: true`: anyone who writes adds rows, only a row's author changes or deletes it, and admins and owners moderate (`REFUSED` otherwise). |
-| `t.action(fields)`           | A write that stores no row: its `after` hooks are what it does.                                                                                                                                   |
-| `t.extend(fields)`           | Extra fields on a builtin: `members`, `devices`, `invites`, `requests`, `handles`, `files`. Redeclaring a base field throws.                                                                      |
+| Declaration                  | Meaning                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------ |
+| `t.string`, `t.bool`         | String, boolean.                                                               |
+| `t.uint`, `t.int`            | Unsigned and signed integers.                                                  |
+| `t.bytes`                    | Bytes.                                                                         |
+| `t.json`                     | Any JSON value.                                                                |
+| `t.fixed32`, `t.fixed64`     | Fixed-width bytes, for keys and hashes.                                        |
+| `t.file`                     | A file id from `cero.put(ctx.files, …)`. Reads give `{ id, type, size, url }`. |
+| `t.required(type)`           | A required field. Fields are optional by default.                              |
+| `t.later(x)`                 | Holds back a field, collection, single or action until a later release.        |
+| `t.single(fields, opts)`     | One record, written with `set` and read without an id.                         |
+| `t.collection(fields, opts)` | Rows by `id`.                                                                  |
+| `t.action(fields, opts)`     | A write that stores no row. Its `after` hooks are what it does.                |
+| `t.extend(fields)`           | Extra fields on a builtin.                                                     |
 
-A plain object is a handle type: `room` above gives `me.room`. Handle types nest one level. The `local` block is device-only.
+- With `t.later`, handles stay at the version before it. See
+  [Schema](schema.md#hold-back-what-a-release-adds).
+- `t.collection` options: `indexes` names field lists to query by. With `own: true`, anyone who
+  writes adds rows, only a row's author changes or deletes it, and admins and owners moderate
+  (`REFUSED` otherwise).
+- `push: true` on a collection, single or action [sends a notification](schema.md#push-a-notification-on-a-write)
+  on each write.
+- `t.extend` works on `members`, `devices`, `invites`, `requests`, `handles` and `files`.
+  Redeclaring a base field throws.
+
+A plain object is a handle type: `room` above gives `me.room`. Handle types nest one level. The
+`local` block stays on this device.
 
 ## Next
 

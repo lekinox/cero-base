@@ -1,7 +1,7 @@
 # Network
 
-Cero discovers peers and syncs directly by default. Start with `await cero('./data', spec)`.
-Add a service only when you need it.
+By default, your app's devices find each other over the internet and sync directly. Start with
+`await cero('./data', spec)` and add a service only when you need it.
 
 | What you need                                               | How to enable it                                                 |
 | ----------------------------------------------------------- | ---------------------------------------------------------------- |
@@ -16,18 +16,20 @@ The examples below use the [quickstart](quickstart.md) imports and run in one pr
 
 ## Keep apps apart with a channel
 
+Give staging and production different channels so their devices never meet.
+
 ```js
 const me = await cero('./data', spec, { channel: 'my-app-staging' })
 ```
 
-Use the same `channel` on all devices that should discover each other. Give staging and
-production different channels and separate directories. A directory remembers its first
-channel. Changing or omitting it on a later open throws `CHANNEL_MISMATCH`.
+Use the same `channel` on every device that should find the others, and a separate directory per
+channel. A directory remembers its first channel. Changing or omitting it later throws
+`CHANNEL_MISMATCH`.
 
 ## Connect through a relay
 
-A relay forwards encrypted traffic when a direct connection
-fails. Both peers must be online. Copy the relay's public key from its startup log.
+A relay passes encrypted traffic between two online devices that
+cannot connect directly. Copy the relay's public key from its startup log.
 
 ```js
 const me = await cero('./data', spec, { relays: [relayKey] })
@@ -35,20 +37,19 @@ const me = await cero('./data', spec, { relays: [relayKey] })
 
 ## Sync through a mirror
 
-A mirror keeps encrypted blocks for rooms and files.
-Alice can send a message, sync with the mirror and go offline. Bob can then download it
-from the mirror. Give both devices the same list of mirror public keys.
+A mirror keeps an encrypted copy of your rooms and files, so people
+need not be online together. Alice sends a message, syncs with the mirror and goes offline. Bob
+later gets it from the mirror. Give every device the same list of mirror public keys.
 
 ```js
 const me = await cero('./data', spec, { mirrors: [mirrorKey] })
 ```
 
-Without mirrors, a member who has synced the full history can serve it to others.
-With mirrors, a device can keep a partial copy. A room uses the two closest configured
-mirrors for data and push notifications. Mail uses every configured mirror.
+Without mirrors, a member who has the full history serves it to others. With mirrors, a device can
+keep a partial copy. A room uses the two closest mirrors in your list for data and push
+notifications. Mail (`cero.send`) uses every mirror.
 
-To run a mirror in your own Node.js process, install `blind-peer` and `b4a` and run this
-separately from the app.
+To run a mirror yourself in Node.js, separate from the app, install `blind-peer` and `b4a`:
 
 ```js
 import BlindPeer from 'blind-peer'
@@ -59,25 +60,26 @@ await mirror.listen()
 console.log(b4a.toHex(mirror.publicKey)) // your mirrorKey
 ```
 
-Keep `./mirror-store` across restarts so the mirror retains its public key. If you supply a
-custom swarm, give it a persistent key pair too.
+Keep `./mirror-store` across restarts so the mirror keeps its public key. If you supply a custom
+swarm, give it a persistent key pair too.
 
-**Joining while members are offline.** The mirror holds a join request until a member
-comes online. It can also hold the reply until the joiner returns. Invites contain no mirror
-addresses, so both devices need matching mirror settings. The mirror keeps the 32 most
-recent pending joins. Other joiners can still connect when a member and the joiner are online together.
+**Joining while members are offline.** The mirror holds a join request until a member comes
+online, and holds the answer until the joiner returns. Invites carry no mirror addresses, so both
+devices need the same mirror settings. The mirror keeps the 32 most recent pending joins. Older
+ones still go through when a member and the joiner are online together.
 
 ## Background the app
+
+Pause Cero while your app is in the background.
 
 ```js
 await cero.suspend(me) // to the background: network, storage and Bluetooth pause
 await cero.resume(me) // back in front
 ```
 
-They are the app's lifecycle, so they take `me`: on a handle they throw `INVALID`. Between the two,
-`status.suspended` is `true` on `me` and on every handle. `suspend` gives a write no peer has taken
-yet up to 2 s to reach a connected one before it pauses, and a `resume` ends that wait at once. Both
-are safe to repeat.
+Call both on `me`. On a handle they throw `INVALID`. While suspended, `status.suspended` is `true`
+on `me` and every handle. Before pausing, `suspend` gives unsent writes up to 2 seconds to reach a
+connected device, and `resume` ends that wait early. Both are safe to repeat.
 
 ```js
 // React Native; me from cero(ipc)
@@ -102,9 +104,9 @@ window.bridge.onLifecycle((event) => (event === 'suspend' ? cero.suspend(me) : c
 
 ## Push notifications
 
-Use push to notify a phone even when the app is closed. A write reaches the mirror, the
-mirror forwards an encrypted notification to the gateway, and Firebase delivers it to
-subscribed devices. Firebase sees the topic and its subscribers. The message stays encrypted.
+Push notifies a phone even when your app is closed. A write reaches the mirror, the mirror sends an
+encrypted notification to your push gateway, and Firebase delivers it to subscribed devices.
+Firebase sees the topic and its subscribers. The message stays encrypted.
 
 ### 1. Connect the mirror and gateway
 
@@ -116,7 +118,7 @@ subscribed devices. Firebase sees the topic and its subscribers. The message sta
 
 ### 2. Choose which writes notify
 
-Set `push: true` on the relevant [collection](schema.md#push-a-notification-on-a-write)
+Set `push: true` on the [collections](schema.md#push-a-notification-on-a-write) that should notify,
 and rebuild the spec.
 
 ```js
@@ -128,7 +130,7 @@ const schema = {
 }
 ```
 
-A regular write now triggers push delivery. Cero can combine several writes into one notification.
+A normal write now sends a notification. Cero may combine several writes into one.
 
 ```js
 await cero.put(room.messages, { text: 'dinner at 8?' })
@@ -146,14 +148,14 @@ import { firebase } from '@cero-base/cero/push/firebase'
 const me = await cero(ipc, { push: firebase(messaging()) })
 ```
 
-Cero subscribes this device to its rooms, unsubscribes when it leaves a room and
-prioritizes sync for a room when a push arrives.
+Cero subscribes this device to its rooms, unsubscribes when it leaves one, and syncs a room first
+when its push arrives.
 
 ### 4. Handle a notification while the app is closed
 
-The [Expo Bare Kit](https://github.com/holepunchto/expo-bare-kit) notification worker
-runs separately from the UI. Import the full spec in the worker. Cero verifies the payload
-before calling your function.
+The [Expo Bare Kit](https://github.com/holepunchto/expo-bare-kit) notification worker runs apart
+from the UI. Import the full spec in the worker. Cero verifies the notification before calling your
+function.
 
 ```js
 // worklets/push.js
@@ -166,13 +168,13 @@ export default push(spec, ({ name, ref, row }) => {
 })
 ```
 
-The app's notification extension passes the worker the base64 `payload`, the app's
-`storage` directory and, if configured, the base64 `storageKey`. On iOS the app and extension
-need access to the same app group directory.
+Your app's notification extension passes the worker the base64 `payload`, the app's `storage`
+directory and, if you use one, the base64 `storageKey`. On iOS, the app and the extension need the
+same app group directory.
 
-The handler receives `{ id, type, name, newer, ref, row }`. The row can be `null` when
-the message is too large to include. Use a fallback, or always show generic text to keep
-message contents off the lock screen.
+Your function receives `{ id, type, name, newer, ref, row }`. `row` is `null` when the message is
+too large to include. Use a fallback, or always show generic text to keep messages off the lock
+screen.
 
 | It returns        | The worker answers | The device              |
 | ----------------- | ------------------ | ----------------------- |
@@ -180,18 +182,18 @@ message contents off the lock screen.
 | nothing           | `{}`               | shows nothing           |
 | throws            | `{}`               | shows nothing           |
 
-The app's notification extension decides whether to drop a result with no title.
-The plugin's default extension can still show the original notification.
+The app's notification extension decides whether to drop a result with no title. The plugin's
+default extension can still show the original notification.
 
-Cero checks the sender against the last writer list this device synced. A forged notification,
-a sender without write access or a room this device has never opened will not reach the handler.
-Calling `push` without a handler throws `INVALID`.
+Cero checks the sender against the writers this device knew at its last sync. A forged
+notification, one from a sender who cannot write, or one for a room this device has never opened
+never reaches your function. Calling `push` without a function throws `INVALID`.
 
 ### Custom messaging
 
-A messaging adapter supplies `subscribe(topic)`, `unsubscribe(topic)` and `on('push', fn)`.
-Call `fn` with the payload bytes. Use [`verify`](api.md#cero-baseceropush) while the app is
-running and `receive` to read a closed app's store.
+For another push service, pass an adapter with `subscribe(topic)`, `unsubscribe(topic)` and
+`on('push', fn)`. Call `fn` with the payload bytes. Use [`verify`](api.md#cero-baseceropush) while
+the app runs and `receive` to read a closed app's data.
 
 ```js
 const { data: topics } = await cero.get(me.topics)
@@ -201,49 +203,50 @@ console.log(status.topic) // the topic for this room
 
 ## Many handles
 
+A device can be in many [handles](handles.md), such as rooms. Cero ranks them by their last update
+from anyone, and opening one counts. The top 8 look for peers and the rest wait their turn. Put the
+room on screen first:
+
 ```js
 // room: any room you have open
 await cero.activate(room) // the room on screen: ranked first
-await cero.activate(room, false) // ranked last: on the swarm only while a slot is spare
+await cero.activate(room, false) // ranked last: looks for peers only when a slot is free
 ```
 
-Handles are ranked by their last update, from anyone, and opening one counts: the latest 8 search
-and announce, the rest wait their turn. A handle in use does not wait: it searches and announces
-the moment something lands in it or is written to it, and for 30 s after its last use, so handles
-at the edge do not churn the DHT. Your own data, on `me`, always searches.
+A handle in use always looks for peers: the moment something is written to it or arrives, and for
+30 seconds after its last use. Your own data on `me` always looks.
 
-A handle off the swarm still reads, writes and watches. It still syncs over the connections other
-handles bring in and through your mirrors. `cero.activate` has nothing to do with `cero.suspend`: a
-suspended app keeps its ranks.
+A waiting handle still reads, writes and watches. It still syncs over connections other handles
+bring in, and through your mirrors. `cero.activate` is separate from `cero.suspend`: a suspended app
+keeps its ranking.
 
-A handle keeps the network keys of the last 8 devices it synced with over the swarm, on this device
-only, and dials them by those keys when it goes on the swarm, when it is used and when the app
-resumes. A member who opens a handle and writes reaches your device at once, whether the handle is
-on the swarm on your side or not. A mirror is not kept, nor a device met over Bluetooth alone, and
-a device that leaves or is removed keeps none.
+Each handle remembers, on this device only, the last 8 devices it synced with over the internet. It
+reconnects to them when it starts looking, when it is used and when the app resumes. So a member
+who opens a handle and writes reaches you at once, even while it waits its turn on your side.
+Mirrors and devices met only over Bluetooth are not remembered. A device that leaves a handle, or
+is removed from it, forgets its list.
 
 ```js
 const me = await cero('./data', spec, {
-  presence: { active: 8, idle: 30000, known: 8, connections: 40 }
+  presence: { active: 8, idle: 30000, known: 8, connections: 40 } // the defaults
 })
 ```
 
-Those are the defaults: `active` handles search and announce at once besides the ones in use,
-`idle` is the ms a handle stays on after its last use, or keeps its slot, and `known` is how many
-devices a handle keeps, 0 for none.
-
-`connections` is how many connections the device keeps at once. A device that dials in past it is
-told to try later, and the ones connected keep their place. Raise it on a device many others reach
-directly at the same moment, such as one that shares each of its handles with a different device;
-with a mirror, those devices sync through the mirror's one connection.
+- `active`: how many handles look for peers at once, besides the ones in use.
+- `idle`: milliseconds a handle keeps looking, or keeps its slot, after its last use.
+- `known`: how many devices each handle remembers. `0` for none.
+- `connections`: how many devices this device stays connected to at once. Past it, a new device is
+  asked to try later and the connected ones keep their place. Raise it on a device many others reach
+  at once, such as one that shares a separate handle with each of many devices. With a mirror, those
+  devices sync through the mirror's one connection.
 
 ## Bring closed handles up to date
 
-Normally a closed room catches up when you reopen it. With Pulse,
-a running app can sync a closed room as soon as another device writes to it. Pulse carries a
-timestamp. The actual data comes from a peer or mirror.
+A closed room normally catches up when you reopen it. With Pulse, a
+running app syncs a closed room as soon as another device writes to it. Pulse only sends a time.
+The data itself comes from another device or a mirror.
 
-Copy the service's public key into `extensions.js` and rebuild the spec.
+Add the `pulse` [extension](extensions.md) with the service's public key, and rebuild the spec.
 
 ```js
 // extensions.js
@@ -257,9 +260,9 @@ export const extensions = [...bundled, pulse('PASTE_PUBLIC_KEY_HERE')]
 await build('./spec', schema, { extensions: '../extensions.js' })
 ```
 
-`pulse` declares a local collection, so the spec is built with it: `cero()` with a spec built
-without it throws `INVALID`. The build needs no key, so a list in memory works too, naming the same
-extensions at build and at open:
+Pulse adds a collection, so build the spec with it. A spec built without it throws `INVALID` at
+open. The build needs no key, so an inline list works too. Name the same extensions at build and
+at open:
 
 ```js
 await build('./spec', schema, { extensions: [...bundled, pulse()] })
@@ -269,24 +272,24 @@ const me = await cero('./data', spec, {
 })
 ```
 
-On every device that runs it:
+On every device that runs Pulse:
 
-- Cero announces local writes at most once every 100 ms per handle. It retries pending
-  announcements after a disconnect or restart.
-- A newer notice starts a sync, even if the room is closing or idle in the cache. Cero
-  holds the room until a remote write arrives or 10 seconds pass. It can sync four rooms at once.
-- On reconnect, the service sends the latest timestamps. Cero wakes up to 32 rooms with
-  missed notices. The others catch up on the next write or open.
-- Pulse pauses with `cero.suspend(me)` and resumes with `cero.resume(me)`. App operations
-  continue if the service is down.
+- Cero tells Pulse about local writes at most once every 100 ms per handle, and retries after a
+  disconnect or restart.
+- A newer notice starts a sync, even for a room that is closing or idle. Cero keeps the room open
+  until another device's write arrives, or for 10 seconds, and syncs up to four rooms at once.
+- On reconnect, Pulse sends the latest times. Cero wakes up to 32 rooms with missed notices. The
+  others catch up on their next write or open.
+- Pulse pauses with `cero.suspend(me)` and resumes with `cero.resume(me)`. The app keeps working
+  if the service is down.
 
-Notices can arrive late or more than once. A room that times out can catch up on its
-next write or open.
+Notices can arrive late or more than once. A room that times out catches up on its next write or
+open.
 
-`me.local.pulses` keeps a row per handle id, on this device only. Its `heard` is the time a write
-from another device last landed in that handle on this device, 0 before the first; the other
-fields are the extension's own. A UI shows what changed in a handle it keeps closed by reading
-`heard` against its own mark of what was read:
+**Show what changed.** `me.local.pulses` has one row per handle, on this device only. `heard` is
+when a write from another device last arrived there, `0` before the first. The other fields are
+Pulse's own. To badge a closed handle, compare `heard` with your record of when the person last
+read it:
 
 ```js
 for await (const { changes } of cero.watch(me.local.pulses, { changes: true })) {
@@ -294,18 +297,17 @@ for await (const { changes } of cero.watch(me.local.pulses, { changes: true })) 
 }
 ```
 
-The service keeps one time per handle, under a key every member derives from the handle's newest
-key: it sees no data, handle id, topic or member, and a device that is not in a handle cannot tell
-it of a write there. After a rotation the handle has a new key on the service, so a member removed
-before it cannot wake its devices. It sees which keys one connection follows, so it can tell that
-two handles are followed from the same device. It refuses a time more than a minute ahead of its
-own. Check the device clock if notices are missing.
+**What Pulse sees.** It stores one time per handle, under a key only the handle's members can work
+out. It sees no data, handle id, topic or member, and a device outside a handle cannot report a
+write there. After a rotation the handle gets a new key on Pulse, so a member removed before it
+cannot wake your devices. Pulse can tell that two handles are followed from the same connection.
+It ignores times more than a minute ahead of its clock, so check the device clock if notices go
+missing.
 
 ## Sync nearby over Bluetooth
 
-Nearby peers can sync over Bluetooth without an internet connection on macOS 13+,
-iOS and Android. Turn on discovery on both devices and use the same channel, topic
-and Bluetooth transport.
+Nearby devices can sync over Bluetooth without internet on macOS 13+, iOS and Android. Turn on
+discovery on both devices and use the same channel, topic and Bluetooth `pipe`.
 
 ### Watch nearby devices
 
@@ -319,18 +321,18 @@ peers.on('data', ({ data }) => {
 })
 ```
 
-Each update replaces the list, including the first one. An empty list means no linked
-devices. Use `peers.destroy()` when the screen closes. Discovery stays on until
-`await cero.discover(me, false)` or app shutdown.
+Each update, including the first, replaces the list. An empty list means no device is connected
+over Bluetooth. Call `peers.destroy()` when the screen closes. Discovery stays on until
+`await cero.discover(me, false)` or the app shuts down.
 
-| Field      | Use                                                                |
-| ---------- | ------------------------------------------------------------------ |
-| `device`   | Key each row by device. One person can have several.               |
-| `id`       | Group by identity. Your other devices have `id === me.id`.         |
-| `name`     | Profile name, then a name from an open shared handle, then `null`. |
-| `isMobile` | The peer's device setting.                                         |
+| Field      | Use                                                           |
+| ---------- | ------------------------------------------------------------- |
+| `device`   | Key each row by device. One person can have several.          |
+| `id`       | Group by identity. Your other devices have `id === me.id`.    |
+| `name`     | Profile name, else their name in an open handle, else `null`. |
+| `isMobile` | Whether the peer is a mobile device.                          |
 
-The list can include strangers. Seeing a device grants no access to its data.
+The list can include strangers. Seeing a device gives no access to its data.
 [Join with an invite](handles.md#join-a-handle) as usual while a member is in range.
 
 ### Check the radio
@@ -347,14 +349,16 @@ radio.on('data', ({ data }) => {
 Call `radio.destroy()` to stop listening. For a single check, read
 `(await cero.get(me.status)).data.nearby`.
 
-| `cero.STATUS`              | Meaning                                                 |
-| -------------------------- | ------------------------------------------------------- |
-| `OFF`                      | Discovery is off by default.                            |
-| `STARTING` / `ON`          | The radio is starting or running.                       |
-| `WAITING` / `UNAUTHORIZED` | Bluetooth is off in the OS or the app needs permission. |
-| `UNSUPPORTED`              | Bluetooth is unavailable on this platform.              |
+| `cero.STATUS`              | Meaning                                                  |
+| -------------------------- | -------------------------------------------------------- |
+| `OFF`                      | Discovery is off (the default).                          |
+| `STARTING` / `ON`          | The radio is starting or running.                        |
+| `WAITING` / `UNAUTHORIZED` | Bluetooth is off in the OS, or the app needs permission. |
+| `UNSUPPORTED`              | This platform has no Bluetooth support.                  |
 
 ### Set a topic or recover over Bluetooth
+
+A topic splits nearby devices into groups, such as one per hall.
 
 ```js
 const me = await cero('./data', spec, { channel: 'my-app', bluetooth: { on: true, topic: 'expo' } })
@@ -362,13 +366,14 @@ await cero.discover(me, true, { topic: 'hall-1' }) // switch groups
 await cero.discover(me, true) // return to 'expo'
 ```
 
-- Changing topics drops existing links. Without a configured topic, Cero uses the channel.
-- Pass `bluetooth.on` at startup for [phrase recovery](identity.md) over Bluetooth. Cero does not save the radio setting or topic.
-- Both peers must use the same `pipe`, either `'l2cap'` (default) or `'gatt'`. Limit links with `maxInbound` and `maxOutbound`.
+- Changing topics drops existing links. Without a topic, Cero uses the channel.
+- Pass `bluetooth.on` at startup for [phrase recovery](identity.md#recover-from-the-phrase) over Bluetooth. Cero does not save the radio setting or topic.
+- Both peers must use the same `pipe`, `'l2cap'` (the default) or `'gatt'`. Limit links with `maxInbound` and `maxOutbound`.
 
 ## Mixed app versions
 
-Watch both `me.status` and each open handle. A root that falls behind affects every handle.
+Devices can run different releases of your app. Watch `status.behind` on `me` and each open
+handle. A `me` that falls behind affects every handle.
 
 ```js
 const controller = new AbortController()
@@ -383,9 +388,9 @@ for (const ref of [me.status, room.status]) {
 
 Call `controller.abort()` to stop both watches.
 
-- **Current app, older handle.** Writes follow `data.version`. An owner or admin can [upgrade the handle](schema.md#a-handles-version).
-- **Older app, newer handle.** Reads and sync continue. Writes fail with `BEHIND` to protect newer fields. You can leave if the root is current.
-- **After updating**, reopen the handle to apply the skipped changes.
+- **Newer app, older handle.** Writes follow the handle's `data.version`. An owner or admin can [upgrade the handle](schema.md#a-handles-version).
+- **Older app, newer handle.** Reads and sync go on. Writes fail with `BEHIND` to protect newer fields. The person can still leave if `me` is current.
+- **After updating**, reopen the handle to apply the changes it skipped.
 
 ## Next
 

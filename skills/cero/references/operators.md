@@ -1,11 +1,10 @@
 # Operators
 
-An operator is a function your app calls by name. Use one when a button needs several
-steps in the worker. For a single write, call `cero.put` or `cero.set` directly.
-
-The [chat example](../example/chat-backend/operators.js) lets someone change their avatar.
-The UI sends the file once. The worker writes the file record and the profile change
-together, then returns the updated profile.
+An **operator** is a function that runs in the [worker](apps.md) when the UI calls it by name.
+Picture a button that changes your avatar, as in the [chat example](../example/chat-backend/operators.js).
+The UI sends the file once. The worker saves the file and updates your profile together, then
+returns the new profile. It takes one request, and the UI bundle never holds the code. For a
+single write, call `cero.put` or `cero.set` directly.
 
 ## Write the function
 
@@ -27,15 +26,17 @@ export const operators = {
 }
 ```
 
-The first argument is `me` or an open handle such as `room`. Pass ordinary data or bytes
-after it. Return data the UI can read, or a handle you opened for the caller. The caller
-owns that handle and closes it with `cero.close`. Keep the original context in the caller.
+The first argument is `me` or an open handle such as `room`. Pass plain data or bytes after it.
+Return data the UI can read, or a new handle you opened for the caller, who then closes it with
+`cero.close`. Returning `me`, or the handle you were given, rejects with `INVALID`.
 
-Use `cero.tx` to group writes to **one context**. A failed transaction leaves the rows
-unchanged. Read the result after the transaction because reads inside it see committed
-rows. File bytes and external effects such as a network request are outside that guarantee.
+`cero.tx` groups writes within **one** `me` or handle so they land together. If it fails, no rows
+change. Reads inside it see only committed rows, so read the result afterwards. File bytes and
+outside effects, such as a network request, are not undone.
 
 ## Register a module
+
+Name your module in the build, and the generated worker loads it for you.
 
 ```js
 // build.js
@@ -48,9 +49,8 @@ await build('./spec', schema, {
 })
 ```
 
-Paths are relative to `spec/`. Omit `extensions` to use the bundled defaults.
-The build reads the names. The generated worker loads the implementations automatically.
-Only functions listed in `operators` become callable. Other exports stay private.
+Paths are relative to `spec/`. Leave out `extensions` to keep the bundled defaults. Only functions
+in the `operators` map become callable. Other exports stay private.
 
 ```js
 // worker.js
@@ -68,11 +68,10 @@ const { data } = await operators.upload(me, { name: 'avatar.png', type: 'image/p
 console.log(data.avatar.id)
 ```
 
-One UI request runs the whole function. Errors reject the call. The worker sends the
-error message and stack to the UI, so handle them as private information. See
-[Errors](errors.md) for safe ways to display failures.
+If the function throws, the UI call rejects. The worker sends the error's message and stack to
+the UI, so treat them as private. See [Errors](errors.md) for safe ways to show a failure.
 
-A Node.js app can run the same operator in process.
+A Node.js app runs the same operator in process.
 
 ```js
 import { cero } from '@cero-base/cero'
@@ -84,8 +83,8 @@ const { data } = await operators.upload(me, file)
 
 ## Pass functions directly
 
-For tests or a worker that supplies its own dependencies, pass the map itself at build
-time and again at startup. Each store keeps its own functions.
+For tests, or a worker that supplies its own dependencies, pass the map itself at build and
+startup. Each store keeps its own functions.
 
 ```js
 // At build time
@@ -96,29 +95,27 @@ const server = await serve(ipc, { storage, extensions, operators })
 const me = await cero(dir, spec, { extensions, operators })
 ```
 
-The generated UI import is the same either way. Keep app functions out of the UI bundle.
-For a dynamically selected spec, `operatorsOf(spec)` from `@cero-base/cero/extensions`
-creates the same bindings.
+The UI import stays the same. Keep app functions out of its bundle. When the app picks a spec at
+runtime, `operatorsOf(spec)` from `@cero-base/cero/extensions` creates the same bindings.
 
 ## When to rebuild
 
-Use simple names like `upload` or `publish`. Start with a letter and use letters, digits
-or underscores. Reserved names include `then`, `prototype` and methods on `Object.prototype`.
-A name like `get` is safe because `operators.get` and `cero.get` are separate.
+Use simple names like `upload` or `publish`: a letter, then letters, digits or underscores.
+`then`, `prototype` and `Object.prototype` methods are reserved. A name like `get` is fine,
+because `operators.get` and `cero.get` are separate.
 
-Rebuild when the list changes and ship the matching UI and worker together. A missing
-or extra function at startup or a mismatched client signature rejects with `INVALID`.
-Names affect the UI signature only. You still need to coordinate changes to arguments
-and return values between your UI and worker.
+Rebuild when the list changes, and ship the matching UI and worker together. A missing or
+extra function at startup, or a client built from another list, rejects with `INVALID`. Only
+the names are checked. Keep arguments and return values in step yourself.
 
 ## When every device must enforce a rule
 
-An operator runs when your app calls it. A peer can write through other code paths.
-Use [hooks](data.md#react-to-writes) or [actions](extensions.md#give-an-action-its-handler)
-for rules every peer must enforce. A helper that only formats data can stay a plain
-JavaScript function.
+An operator runs only when your app calls it. Other devices, running other code, can write the
+same data without it. For a rule every device must enforce, use a [hook](data.md#react-to-writes)
+or an [action](extensions.md#give-an-action-its-handler). A helper that only formats data can stay
+a plain JavaScript function.
 
 ## Next
 
-- [Extensions](extensions.md) explains how to add fields and behavior to every device.
-- [Apps](apps.md) shows how to connect a UI and a worker.
+- [Extensions](extensions.md) for fields and behavior on every device.
+- [Apps](apps.md) to connect a UI and a worker.

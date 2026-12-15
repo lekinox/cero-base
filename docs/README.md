@@ -1,13 +1,10 @@
 # Cero guides
 
-**Start with the [chat example](../README.md#quick-start)** to save and read your first message.
-The [full quickstart](quickstart.md) walks through an interactive app you can run in two terminals.
+These guides show how to build a peer-to-peer app with Cero.
 
-> [!IMPORTANT]
-> Coming from 3.x? Read the [4.0 migration guide](api.md#upgrading-from-311) and
-> [changelog](../CHANGELOG.md) before you build a spec or open a data directory.
-
-Keep the **[Cero cheat sheet](cheatsheet.md)** handy or [print it](../output/pdf/cero-cheat-sheet.pdf).
+**Start with the [chat example](../README.md#quick-start)**, then build the
+[interactive chat](quickstart.md) in two terminals.
+Keep the **[cheat sheet](cheatsheet.md)** handy, or [print it](../output/pdf/cero-cheat-sheet.pdf).
 
 ## Learn the basics
 
@@ -32,12 +29,12 @@ Keep the **[Cero cheat sheet](cheatsheet.md)** handy or [print it](../output/pdf
 
 ## Choose an optional service
 
-Direct sync works without any of these services. Pick the one that matches your app's needs.
+Devices sync directly without these services. Add one when your app needs it.
 
-- **Peers come online at different times.** A [mirror](../services/mirror/README.md) stores encrypted blocks.
+- **Peers come online at different times.** A [mirror](../services/mirror/README.md) holds your encrypted data while you are offline.
 - **Peers cannot connect directly.** A [relay](../services/relay/README.md) forwards encrypted traffic.
-- **The app is running with a room closed.** [Pulse](../services/pulse/README.md) tells the app to sync that room.
-- **The phone app is closed.** The [push gateway](../services/push/README.md) forwards notifications from a mirror to Firebase. Follow the [app setup](network.md#push-notifications) too.
+- **A room is closed while the app runs.** [Pulse](../services/pulse/README.md) tells the app to sync that room.
+- **The phone app is closed.** The [push gateway](../services/push/README.md) sends notifications from a mirror through Firebase. Follow the [app setup](network.md#push-notifications) too.
 
 ## Look something up
 

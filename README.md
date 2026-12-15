@@ -2,14 +2,14 @@
 
 Cero Base is a decentralized peer-to-peer (P2P) toolkit for building **unstoppable apps**.
 
-Devices store their own data and exchange encrypted updates directly, without a
-central app server. The [Cero SDK](packages/cero/README.md) runs on Node.js and Bare.
+Devices store their own data and exchange encrypted updates directly, without a central app
+server. The [Cero SDK](packages/cero/README.md) runs on Node.js and [Bare](https://github.com/holepunchto/bare).
 
 [Quick start](#quick-start) · [Cheat sheet](docs/cheatsheet.md) · [Printable PDF](output/pdf/cero-cheat-sheet.pdf) · [All guides](docs/README.md)
 
 ## Quick start
 
-Build a small chat with one schema. Run each example independently after setup.
+Build a small chat with one schema. After setup, each example runs on its own.
 
 | Try it                                      | What you'll see                                       |
 | ------------------------------------------- | ----------------------------------------------------- |
@@ -22,8 +22,8 @@ Prefer to try the app first? [Chat in two terminals](#chat-in-two-terminals).
 
 ### 1. Install Cero
 
-You'll need Git, Node.js 22 or newer and npm. This example uses the 4.x API from
-the repository. If you already have a checkout, start at `npm install`.
+You need Git, Node.js 22 or newer, npm and a network connection. If you already have a
+checkout, start at `npm install`.
 
 ```sh
 git clone https://github.com/lekinox/cero-base.git
@@ -38,8 +38,8 @@ Keep `data/` private. It holds your identity and messages.
 
 ### 2. Define a message
 
-Save this as **`build.js`**. A room has its own members and encryption key.
-Each message has text and a flag for pinning it.
+Save this as **`build.js`**. A **room** is a space you share, with its own members and
+encryption key. Each message has text and a pinned flag.
 
 ```js
 // build.js
@@ -58,8 +58,8 @@ Keep the generated `spec/` folder. Run the build again when you change the [sche
 
 ## CRUD
 
-Save **`app.js`** beside `build.js`. Here `me` is your identity, `room` is the
-space you share, and `messages` points to the collection inside it.
+Save **`app.js`** beside `build.js`. Here `me` is your identity, `room` is the space you
+share, and `messages` is a **ref** that points to the messages inside it.
 
 ```js
 // app.js
@@ -94,14 +94,13 @@ await cero.close(me)
 node app.js
 ```
 
-`put` creates a row or replaces the app fields for an existing ID. `set` keeps
-fields you omit. `get` returns `data: null` after deletion.
-Each run creates a new room. [Reopen a room by ID](docs/handles.md#open-a-handle) to reuse it.
+`put` adds a row, or replaces all its fields when the ID exists. `set` keeps the fields
+you omit. Each run creates a new room. To reuse one, [reopen it by ID](docs/handles.md#open-a-handle).
 
 ## Invite a peer
 
-Save **`peers.js`** next to `app.js`. Alice and Bob have separate identities.
-A room invite gives Bob access to this room only. Share it privately.
+Save **`peers.js`** next to `app.js`. It runs Alice and Bob in one process, each with their
+own identity. Alice's invite lets Bob into this room only, so share it privately.
 
 ```js
 // peers.js
@@ -127,16 +126,16 @@ try {
 }
 ```
 
-Run `node peers.js`. Bob prints **`See you on Saturday!`**. The watch sends the
-current result first, then updates as messages arrive. `break` stops the watch.
+Run `node peers.js`. Bob prints **`See you on Saturday!`**. The watch sends the current
+result first, which can be empty, then a new result as messages arrive. `break` stops it.
 
 ## Pair your devices
 
-Use `cero.invite(laptop)` to link **your own device**. A linked device shares
-your identity and private data. Never send this invite to someone else.
+Use `cero.invite(laptop)` to link **your own device**. A linked device shares your identity
+and private data, so never share this invite.
 
-Save **`pair.js`** in the same folder. This demo runs both devices on one computer.
-The phone sends its request ID back to the laptop so it can approve that exact request.
+Save **`pair.js`** in the same folder. Both devices run on one computer. `onpairing` gives the
+phone a request ID, and the laptop approves the request with that ID.
 
 ```js
 // pair.js
@@ -163,14 +162,15 @@ await cero.close(phone)
 await cero.close(laptop)
 ```
 
-Run `node pair.js` with a fresh phone directory. Both checks print `true`.
-On separate devices, [compare the request IDs on both screens](docs/identity.md#link-a-device)
+Run `node pair.js`. Both checks print `true`. Delete `phone/` before running it again,
+because a folder that already holds an identity cannot link.
+On real devices, [compare the request ID on both screens](docs/identity.md#link-a-device)
 before approving. After pairing, reopen the phone with `await cero('./phone/data', spec)`.
 
 ## Options
 
-Pass startup options as the third argument to `cero`. For example, give a new
-device a name, choose a discovery channel and keep the last 100 log events in memory.
+Pass startup options as the third argument to `cero`. This one names a new device, sets a
+channel and keeps the last 100 log events in memory.
 
 ```js
 const me = await cero('./demo/data', spec, {
@@ -180,7 +180,8 @@ const me = await cero('./demo/data', spec, {
 })
 ```
 
-Use the same channel on both peers. Each directory remembers its first channel.
+Only peers on the same channel connect. A directory keeps its first channel. Reopening it
+with another throws `CHANNEL_MISMATCH`.
 
 | Goal                                                          | Example                                                       |
 | ------------------------------------------------------------- | ------------------------------------------------------------- |
@@ -193,8 +194,8 @@ See [all startup options](docs/api.md#cerodir-spec-opts) or keep the [Cero cheat
 
 ## Chat in two terminals
 
-Run the [terminal app](example/chat-terminal/README.md) twice, once for Alice and once
-for Bob. Each terminal runs a peer with its own identity. Start both at the repository root.
+Run the [terminal app](example/chat-terminal/README.md) twice from the repository root, once
+for Alice and once for Bob.
 
 **Alice** creates a room. Keep this terminal open.
 
@@ -203,22 +204,20 @@ npm run build -w chat-backend
 node example/chat-terminal/index.js --name alice
 ```
 
-**Bob** joins with the code Alice sees after `# invite`. Replace `PASTE_INVITE_HERE`
-with that code. Keep the recovery phrase private.
+**Bob** joins with the code Alice sees after `# invite`. Replace `PASTE_INVITE_HERE` with it.
 
 ```sh
 node example/chat-terminal/index.js --name bob --join PASTE_INVITE_HERE
 ```
 
-Type a message in either terminal and press Enter. It should appear in both.
-Type `/quit` to exit.
+Type a message in either terminal and press Enter. It appears in both. Type `/quit` to exit.
+Each terminal also prints a recovery phrase. Keep it private.
 
 ## Next steps
 
 - [Build the interactive chat](docs/quickstart.md) with invites and live updates.
 - [Edit a message or attach a photo](docs/data.md) with the data API.
 - [Run the desktop or mobile app](docs/apps.md#run-the-examples) with Electron or Expo.
-- [Upgrade from 3.x](docs/api.md#upgrading-from-311) before opening an existing store.
 
 ## Development
 
