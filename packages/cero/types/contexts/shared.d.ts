@@ -45,11 +45,13 @@ declare class SharedContexts {
     spec: any;
     _contexts: Map<any, any>;
     _idle: Set<any>;
-    _live: Map<any, any>;
+    _active: Map<any, any>;
     _each: Set<any>;
     constructor(me: any, spec: any);
-    get live(): any[];
-    each(type: any, fn: any): () => void;
+    get live(): SharedContext[];
+    each(type: any, fn: any, { readers }?: {
+        readers?: boolean;
+    }): () => void;
     _began(context: any): () => void;
     get contexts(): SharedContext[];
     /** @param {string} id @returns {SharedContext | null} */
