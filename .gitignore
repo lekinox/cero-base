@@ -28,6 +28,7 @@ services/relay/key
 
 # local notes and tooling
 .claude
+.Codex/
 .superpowers/
 
 # claude-mem stubs, the root file is the only one
