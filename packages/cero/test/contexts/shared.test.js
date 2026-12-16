@@ -5,7 +5,7 @@ import { put, get, del, open, close, suspend, invite, watch } from '../../src/op
 import { Storage, CeroError } from '@cero-base/core'
 import { SharedContext } from '../../src/contexts/shared.js'
 import { WAITS } from '../../src/lib/constants.js'
-import { makeTestnet, spec, waitFor, joined, second } from '../utils.js'
+import { makeTestnet, spec, waitFor, joined, second, ceroOpen } from '../utils.js'
 
 test('a room: made, written in, closed, and opened again from your list', async (t) => {
   const testnet = await makeTestnet(t)
@@ -41,6 +41,37 @@ test('a room: made, written in, closed, and opened again from your list', async 
   await put(after.messages, { text: 'after a relaunch' })
   t.is((await get(after.messages)).data.length, 2, 'after a relaunch you still write in it')
   await close(relaunched)
+})
+
+test('an invite reader replays actions without announcing an open room', async (t) => {
+  const after = ({ row, put }) => put('notes', { id: row.memberId, text: row.role })
+  const extensions = [{ setup: (me) => cero.hook(me.team.promote, { after }) }]
+  const { me: owner, testnet } = await ceroOpen(t, { extensions })
+  const room = await open(owner.team, { name: 'Builders' })
+  await cero.call(room.promote, { memberId: 'bob', role: 'member' })
+  const { data: last } = await put(room.messages, { text: 'welcome' })
+
+  const errors = []
+  const onerror = (err) => errors.push(err.message)
+  const { me } = await ceroOpen(t, { testnet, extensions, onerror })
+  const seen = []
+  const off = me.shared.each('team', (ctx) => {
+    seen.push(ctx.id)
+    return () => {}
+  })
+  const { key, encryptionKey } = room.database
+  const reader = me.shared.read('team', { key, encryptionKey })
+  try {
+    await reader.ready()
+    await waitFor(async () => (await get(reader.messages, last.id)).data)
+    t.alike(errors, [])
+    t.is((await get(reader.notes, 'bob')).data?.text, 'member', 'the action wrote its row')
+    t.alike(seen, [], 'live room listeners stayed quiet')
+    t.is(me.shared.live.length, 0, 'the reader stays out of live rooms')
+  } finally {
+    await reader.close()
+    off()
+  }
 })
 
 test('a room that is not in your list says so', async (t) => {

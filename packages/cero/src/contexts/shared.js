@@ -115,9 +115,9 @@ class Reader extends Context {
   constructor(me, spec, { key, encryptionKey, epochs }) {
     super(hid.encode(key), { identity: me.identity, entry: { me } }, { onerror: me.onerror })
     const writer = Identity.randomKeyPair()
-    const namespace = 'cero/read/' + hid.encode(writer.publicKey)
-    const keys = { key, encryptionKey, epochs }
-    this._hold({ database: this._database(me.device, { spec, writer, namespace, ...keys }) })
+    const opts = { spec, writer, namespace: 'cero/read/' + hid.encode(writer.publicKey) }
+    this._hold({ database: this._database(me.device, { ...opts, key, encryptionKey, epochs }) })
+    this._stopWith(me.shared._began(this))
   }
 }
 
@@ -190,24 +190,24 @@ class SharedContexts {
     this.spec = spec
     this._contexts = new Map()
     this._idle = new Set()
-    this._live = new Map()
+    this._active = new Map()
     this._each = new Set()
   }
 
   get live() {
-    return [...this._live.keys()]
+    return [...this._active.keys()].filter((context) => context instanceof SharedContext)
   }
 
-  each(type, fn) {
+  each(type, fn, { readers = false } = {}) {
     const offs = new Set()
     const on = (context, ends) => {
-      if (context.type !== type) return
+      if (context.database.meta.type !== type || (!readers && context instanceof Reader)) return
       const off = fn(context)
       offs.add(off)
       ends.push(() => offs.delete(off) && off())
     }
     this._each.add(on)
-    for (const [context, ends] of this._live) on(context, ends)
+    for (const [context, ends] of this._active) on(context, ends)
     return () => {
       this._each.delete(on)
       for (const off of offs) off()
@@ -217,10 +217,10 @@ class SharedContexts {
 
   _began(context) {
     const ends = []
-    this._live.set(context, ends)
+    this._active.set(context, ends)
     for (const on of this._each) on(context, ends)
     return () => {
-      this._live.delete(context)
+      this._active.delete(context)
       for (const end of ends) end()
     }
   }
@@ -370,7 +370,7 @@ class SharedContexts {
   }
 
   async close() {
-    for (const context of this._live.keys()) {
+    for (const context of this.live) {
       if (this._contexts.get(context.id) !== context) context.close({ all: true }).catch(() => {})
     }
     const closing = [...this._contexts.values()].map(async (opening) => {
