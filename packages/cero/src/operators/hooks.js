@@ -34,7 +34,8 @@ export function hook(ref, rules, { signal } = {}) {
   }
   const hooks = phases.map((phase) => [phase, rules[phase]])
   const attach = (target) => register(target, name, info.kind, hooks)
-  const stop = type ? ctx.shared.each(type, attach) : attach(ctx)
+  // Checking a directed invite replays the same writes as opening the handle.
+  const stop = type ? ctx.shared.each(type, attach, { readers: true }) : attach(ctx)
   const detach = onAbort(signal, stop)
   return () => {
     detach?.()
