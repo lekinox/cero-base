@@ -57,6 +57,27 @@ test('profile sync: the same profile mirrored again writes nothing, a field it n
   await close(alice)
 })
 
+test('profile sync skips a removed member and resumes on a fresh invite', async (t) => {
+  const errors = []
+  const { alice, bob, room, theirs } = await joined(t, {
+    onerror: (err) => errors.push(err.message)
+  })
+  t.teardown(() => Promise.all([close(bob), close(alice)]))
+  const id = bob.identity.id
+  const his = async (ctx) => (await get(ctx.members, id)).data
+  await set(bob.profile, { name: 'Bob' })
+  await waitFor(async () => (await his(room))?.name === 'Bob')
+  await cero.del(room.members, id)
+  await waitFor(async () => (await his(theirs))?.status === cero.STATUS.REMOVED)
+  await set(bob.profile, { name: 'Robert' })
+  const profile = bob.device.options.extensions.find((ext) => ext.name === 'profile-sync')
+  t.is(await profile.mirror.write(theirs), false)
+  await close(theirs)
+  await open(bob.team, { invite: await invite(room) })
+  await waitFor(async () => (await his(room))?.name === 'Robert')
+  t.alike(errors, [])
+})
+
 test('shared sync: a room is named for everyone in it, and a new name reaches each list', async (t) => {
   const { alice, bob, room, theirs } = await joined(t)
   const listed = async (me, ctx) => (await get(me.handles, ctx.id)).data

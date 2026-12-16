@@ -1,4 +1,5 @@
 import { inTurn } from '@cero-base/core/utils'
+import { STATUS } from '../lib/constants.js'
 import { t } from '../lib/spec.js'
 import { get, put, set, watch } from '../operators/crud.js'
 
@@ -70,13 +71,14 @@ const idOf = (value) => value?.id ?? value ?? null
 
 async function mirror(from, to, id, row, fields) {
   const { data: was } = await get(to, id)
-  if (!was) return false
+  // A member lookup by id also returns a removal record until readmission.
+  if (!was || (to.name === 'members' && was.status !== STATUS.IN)) return false
   const out = { id }
   for (const key of ['name', ...Object.keys(fields)]) {
     out[key] = await carried(from, to, key, row[key], idOf(was[key]))
   }
   const changed = Object.keys(out).some((key) => out[key] !== idOf(was[key]))
-  if (changed) await set(to, out)
+  if (changed) await set(to, out, { upsert: false })
   return changed
 }
 
