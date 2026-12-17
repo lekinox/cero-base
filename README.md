@@ -9,7 +9,7 @@ server. The [Cero SDK](packages/cero/README.md) runs on Node.js and [Bare](https
 
 ## Quick start
 
-Build a small chat with one schema. After setup, each example runs on its own.
+Build a small chat with one schema. After the schema, each example runs on its own.
 
 | Try it                                      | What you'll see                                       |
 | ------------------------------------------- | ----------------------------------------------------- |
@@ -20,25 +20,10 @@ Build a small chat with one schema. After setup, each example runs on its own.
 
 Prefer to try the app first? [Chat in two terminals](#chat-in-two-terminals).
 
-### 1. Install Cero
+### Define your schema
 
-You need Git, Node.js 22 or newer, npm and a network connection. If you already have a
-checkout, start at `npm install`.
-
-```sh
-git clone https://github.com/lekinox/cero-base.git
-cd cero-base
-npm install
-mkdir hello-chat
-cd hello-chat
-printf 'data/\n' >> .gitignore
-```
-
-Keep `data/` private. It holds your identity and messages.
-
-### 2. Define a message
-
-Save this as **`build.js`**. A **room** is a space you share, with its own members and
+Save this as **`build.js`** in a Node.js 22+ project with `"type": "module"` and
+`@cero-base/cero` installed. A **room** is a space you share, with its own members and
 encryption key. Each message has text and a pinned flag.
 
 ```js
@@ -59,7 +44,8 @@ Keep the generated `spec/` folder. Run the build again when you change the [sche
 ## CRUD
 
 Save **`app.js`** beside `build.js`. Here `me` is your identity, `room` is the space you
-share, and `messages` is a **ref** that points to the messages inside it.
+share, and `messages` is a **ref** that points to the messages inside it. Keep `data/` private:
+it holds your identity and messages.
 
 ```js
 // app.js

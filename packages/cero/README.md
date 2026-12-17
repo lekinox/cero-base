@@ -14,10 +14,8 @@ You need Node.js 22 or newer. In an empty project, run:
 ```sh
 npm init -y
 npm pkg set type=module
-npm install @cero-base/cero@4
+npm install @cero-base/cero
 ```
-
-From the source checkout, run `npm install` at the root and add the files in a new folder.
 
 **1. Describe your data.** Notes are yours, on all your devices. Messages belong to a room,
 a space you share with its members.

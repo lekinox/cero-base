@@ -4,8 +4,9 @@
 
 ## Start a chat
 
-With Node.js 22+, run `npm install` at the repository root. Save both files in a new
-folder there. Run `node build.js`, then `node app.js`. You should see `Hello, Cero!`.
+With Node.js 22+, run `npm install @cero-base/cero` in a new folder with `"type": "module"`
+in its package.json. Save both files there. Run `node build.js`, then `node app.js`. You
+should see `Hello, Cero!`.
 
 ```js
 // build.js

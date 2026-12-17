@@ -1,33 +1,12 @@
 # Quickstart
 
 Build a chat in three files. Alice creates a room, Bob joins it with an invite, and their
-messages appear in both terminals. Both users can run on one machine. You need Node.js 22
-or newer, npm and a network connection.
+messages appear in both terminals. Both users can run on one machine.
 
-## 1. Set up the project
+Save the three files below in a Node.js 22+ project with `"type": "module"` and
+`@cero-base/cero` installed. Each user's data goes in `alice/` or `bob/`. Keep both private.
 
-**Working in the source checkout?** Run these commands from the repository root.
-The demo uses the local workspace packages.
-
-```sh
-npm install
-mkdir chat
-cd chat
-```
-
-**Using the published package?** Start in an empty directory instead.
-Skip this block if you are using the checkout.
-
-```sh
-npm init -y
-npm pkg set type=module
-npm install @cero-base/cero@4
-```
-
-Create the three files below in this directory. Each user's data goes in `alice/` or `bob/`.
-Keep both private and add them to `.gitignore`.
-
-## 2. Describe the data
+## 1. Define your schema
 
 Create **`schema.js`**. It declares a **room**, a kind of **handle**: a shared space with its
 own members and encryption key. A message needs only `text`. Cero records the sender in `createdBy`.
@@ -57,7 +36,7 @@ Run it now, and again whenever you change the schema. Keep the `spec/` folder be
 node build.js
 ```
 
-## 3. Write the chat
+## 2. Write the chat
 
 Create **`chat.js`**. It takes a user name and, to join a room, an invite. The name picks the
 data directory, and each directory holds one identity and its rooms.
@@ -117,7 +96,7 @@ With `changes: true`, each watch result lists changed rows as `{ prev, next }` p
 rows in the first result and new messages later both have an empty `prev`, so the loop prints
 those. It strips terminal control characters before printing; the stored text is unchanged.
 
-## 4. Try it in two terminals
+## 3. Try it in two terminals
 
 **Terminal A.** From the demo directory, start Alice and leave her running.
 
@@ -137,7 +116,7 @@ node chat.js bob PASTE_INVITE_HERE
 Bob should see `peer> Hello Bob`, even though Alice sent it before he joined.
 Type `Hi Alice` in Bob's terminal. Alice should see `peer> Hi Alice`.
 
-## 5. Reopen the room
+## 4. Reopen the room
 
 Type `/quit` in each terminal. Run `node chat.js alice` in one and `node chat.js bob`
 in the other. Both should show the saved messages. Bob no longer needs the invite.
