@@ -213,17 +213,25 @@ for (const dir of PACKAGES) {
   if (!dryRun) writeJson(pkgPath, pkg)
 }
 
-// 4. Generate changelog
+// 4. Generate changelog; notes written ahead under `## <next> (Unreleased)` are dated and kept instead
 console.log('\nGenerating changelog...')
-const entry = generateChangelog(next)
-if (entry) {
+const changelogPath = resolve(root, 'CHANGELOG.md')
+const written = existsSync(changelogPath) ? readFileSync(changelogPath, 'utf8') : ''
+const unreleased = `## ${next} (Unreleased)`
+const entry = written.includes(unreleased) ? null : generateChangelog(next)
+if (!entry && written.includes(unreleased)) {
+  const dated = written.replace(
+    unreleased,
+    `## ${next} (${new Date().toISOString().split('T')[0]})`
+  )
+  if (!dryRun) writeFileSync(changelogPath, dated)
+  console.log(`  Dated the written ${next} notes`)
+} else if (entry) {
   if (dryRun) {
     console.log(entry)
   } else {
-    const changelogPath = resolve(root, 'CHANGELOG.md')
-    const existing = existsSync(changelogPath) ? readFileSync(changelogPath, 'utf8') : ''
     const header = '# Changelog\n\n'
-    const body = existing.startsWith(header) ? existing.slice(header.length) : existing
+    const body = written.startsWith(header) ? written.slice(header.length) : written
     writeFileSync(changelogPath, header + entry + body)
     console.log('  Updated CHANGELOG.md')
   }

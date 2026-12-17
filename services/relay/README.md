@@ -1,12 +1,14 @@
 # relay
 
-A [blind relay](https://github.com/holepunchto/blind-relay) forwards encrypted traffic when
-two devices cannot connect directly, for example on some mobile networks. Both devices
-must be online. Use a [mirror](../mirror/README.md) to keep data available while a peer is offline.
+Run a relay when some of your users cannot connect to each other directly, as on some mobile
+networks. Devices use the relay only when a direct connection fails. It passes their encrypted
+traffic along and cannot read it. Both devices must be online. To reach a device that is offline,
+use a [mirror](../mirror/README.md). The relay runs
+[blind-relay](https://github.com/holepunchto/blind-relay).
 
 ## Run locally
 
-From the repository root, run the following commands.
+From the repository root, run these commands.
 
 ```sh
 cd services/relay
@@ -14,15 +16,15 @@ npm install
 KEY_FILE=./key PORT=49738 node relay.js
 ```
 
-Leave the process running. Copy the public key after `Listening at` in the startup log.
+Leave it running and copy the public key after `Listening at` in the log. `./key` holds the relay's
+secret seed. Keep it private.
 
-To test connections and session limits, run `npm install` and
-`node services/relay/test.mjs` from the repository root. The test starts its own
-service on a private network.
+To test connections and session limits, run `npm install` and `node services/relay/test.mjs` from
+the repository root. The test starts its own relay on a private network.
 
 ## Connect an app
 
-Give each device the same relay list. Replace `PASTE_PUBLIC_KEY_HERE` with the key you copied.
+Give every device of your app the same `relays` list.
 
 ```js
 import { cero } from '@cero-base/cero'
@@ -31,41 +33,47 @@ import { spec } from './spec/index.js'
 const me = await cero('./data', spec, { relays: ['PASTE_PUBLIC_KEY_HERE'] })
 ```
 
-For a worker, pass `relays` to `serve`. If you use [Core's Network](../../docs/core.md#network)
-directly, the corresponding option is `relayThrough`.
+With a [worker](../../docs/apps.md), pass `relays` to `serve`. [Core's
+Network](../../docs/core.md#network) calls the same option `relayThrough`.
 
-## Deploy on Coolify
+## Deploy on a server
 
-1. Create a Docker Compose resource from this repository. Set the base directory to
-   `/services/relay`.
-2. Keep the `49738:49738/udp` port mapping and allow UDP port 49738 through the
-   host firewall. The service needs no domain.
-3. Keep the `blind-relay-data` volume across deployments. It holds the relay key.
-4. Deploy and open **Logs**. Copy the public key after `Listening at` into the app's `relays` list.
+Run this from `services/relay` on a server with Docker.
+
+```sh
+docker compose up -d --build
+docker compose logs blind-relay
+```
+
+Copy the key after `Listening at` into your app's `relays`. Keep the `49738:49738/udp` port mapping
+and allow that UDP port through the firewall. The relay needs no domain. Keep the `blind-relay-data`
+volume across deployments. It holds the relay's key, and a new volume means a new key.
+
+On Coolify, create a Docker Compose resource with the base directory `/services/relay`, deploy it
+and read the key in **Logs**.
 
 ## Configuration
 
-Keep the seed in `KEY_FILE` private. The container uses `/data/key` and listens on
-UDP port `49738` by default. Set `PORT` to change it.
+The container keeps its seed in `/data/key` and listens on UDP port 49738. Set `KEY_FILE` or `PORT`
+to change them.
 
-Any device can connect. Set the following environment variables to limit resource use.
-The relay refuses to start if a limit is not a positive integer.
+Any device can use the relay. A session is one connection from a device to the relay. These
+variables limit what the relay serves. It refuses to start if a limit is not a positive integer.
 
-| Variable                | Default  | What it limits                                                           |
-| ----------------------- | -------- | ------------------------------------------------------------------------ |
-| `MAX_SESSIONS`          | 2000     | Concurrent sessions on the relay.                                        |
-| `MAX_PER_KEY`           | 8        | Sessions for one device key.                                             |
-| `MAX_PER_IP`            | 256      | Sessions per IPv4 address or IPv6 /64. Many phones may share an address. |
-| `MAX_UNPAIRED_PER_IP`   | 16       | Sessions from that address still waiting for a peer.                     |
-| `MAX_LINKS_PER_SESSION` | 16       | Peer connections per session.                                            |
-| `PAIR_TIMEOUT`          | 10000 ms | Time to find a peer before the relay closes the session.                 |
-| `IDLE_TIMEOUT`          | 60000 ms | Time a session can go without forwarding traffic.                        |
+| Variable                | Default  | What it limits                                    |
+| ----------------------- | -------- | ------------------------------------------------- |
+| `MAX_SESSIONS`          | 2000     | Sessions on the relay at once                     |
+| `MAX_PER_KEY`           | 8        | Sessions from one device                          |
+| `MAX_PER_IP`            | 256      | Sessions from one IPv4 address or IPv6 /64        |
+| `MAX_UNPAIRED_PER_IP`   | 16       | Sessions from one address still waiting for peers |
+| `MAX_LINKS_PER_SESSION` | 16       | Peers one session can connect to                  |
+| `PAIR_TIMEOUT`          | 10000 ms | Time to find a peer before the session closes     |
+| `IDLE_TIMEOUT`          | 60000 ms | Time a session can go without traffic             |
 
-The relay closes connections that exceed a limit and rejects devices that try to pair
-with themselves. Closing a session frees its slot.
+Many phones can share one address, so keep `MAX_PER_IP` generous. The relay closes a session that
+goes over a limit or that tries to connect a device to itself. A closed session frees its slot.
 
 ## Capacity and redundancy
 
-The relay forwards traffic without storing it. Size the server for the bandwidth your
-peers will use. For redundancy, run a second relay on a separate machine and include
-both public keys in the app's `relays` list.
+The relay stores nothing. Size the server for the bandwidth your users need. For redundancy, run a
+second relay on another machine and put both keys in `relays`.

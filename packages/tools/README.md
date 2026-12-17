@@ -1,10 +1,10 @@
 # @cero-base/tools
 
-Inspect a running Cero app from another process. The tools use a local connection and
-read the app's existing data and network counters. They never join its swarm.
+Inspect a running Cero app from another process: its open rooms, their data, writes and
+network stats. The tools connect over a local port and never reach the app's peers.
 
-Use this in development only. Keep the startup token private and disable the extension
-in production builds.
+Use them in development only. Keep the startup token private and leave the extension out of
+production.
 
 ## 1. Enable the tools in your app
 
@@ -15,8 +15,8 @@ This example uses the [quickstart](https://github.com/lekinox/cero-base/blob/mai
 npm install @cero-base/tools
 ```
 
-Add the extension where you open the data. For an app with a UI, that is the worker.
-Keep the default transport so the startup banner includes the generated token.
+Add the `devtools` extension where you open the data. In an app with a UI, that is the worker.
+With the default transport, the app prints the command to connect.
 
 ```js
 import { cero } from '@cero-base/cero'
@@ -31,27 +31,26 @@ const room = await cero.open(me.room, { name: 'general' })
 await cero.put(room.messages, { text: 'Hello' })
 ```
 
-If you built the schema with an inline extension array, spread that array in place of
-`extensionsOf(spec)`. The tools add no schema fields. Calling `await cero.close(me)`
-also closes the default local listener.
+If you passed the build an inline extension array, spread it in place of `extensionsOf(spec)`.
+The tools add no schema fields. `await cero.close(me)` also closes the local listener.
 
 ## 2. Inspect the running app
 
-In a second terminal, use the command from the banner. For a local npm install, run it
-through `npx`. Replace `TOKEN` with the token for this run.
+In a second terminal, run the command from the banner, through `npx` for a local install.
+Replace `TOKEN` with the token for this run.
 
 ```sh
 npx cero-tools 9111 --token TOKEN
 ```
 
-The CLI lists open handles and displays events and network stats until you press Ctrl+C.
-Append a root ref such as `room` to print its current contents.
+The CLI lists the root and each open room, then shows writes and network stats until you press Ctrl+C.
+Add a root ref such as `room` after the command to print its contents.
 
 ## 3. Read a room from code
 
-For a custom inspector, pass the same token to `connect`. This example reads it from the
-`CERO_TOOLS_TOKEN` environment variable. The third argument to `get` selects an open
-room. Without a handle ID, reads target the root.
+For your own inspector, pass the same token to `connect`. This example reads it from
+the `CERO_TOOLS_TOKEN` environment variable. The third argument to `session.get` picks an
+open room by ID. Without it, reads go to the root.
 
 ```js
 import { connect, dial } from '@cero-base/tools'
@@ -70,25 +69,27 @@ try {
 }
 ```
 
-While the session is open, `session.watch(ref, query, handleId)` streams snapshots,
-`session.events()` streams applied operations and `session.stats()` streams samples.
+`session.watch(ref, query, handleId)` streams snapshots,
+`session.events()` streams each applied write and `session.stats()` streams network samples.
 
 ## Options for `devtools`
 
-| Option           | Default             | Purpose                                                                                                            |
-| ---------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `host`, `port`   | `127.0.0.1`, `9111` | Listen on the local interface.                                                                                     |
-| `token`          | Generated per run   | Authenticate the first frame. `false` disables the check.                                                          |
-| `bufferSize`     | `1000`              | Keep the most recent operations.                                                                                   |
-| `sampleInterval` | `1000`              | Milliseconds between network samples.                                                                              |
-| `redact`         | Default field list  | Mask values in snapshots and events.                                                                               |
-| `transport`      | Loopback            | Supply an object with `accept(handler)`. For a custom transport, manage the token and transport lifetime yourself. |
+| Option           | Default             | Purpose                                            |
+| ---------------- | ------------------- | -------------------------------------------------- |
+| `host`, `port`   | `127.0.0.1`, `9111` | Listen on the local interface.                     |
+| `token`          | Generated per run   | Checked on the first message. `false` disables it. |
+| `bufferSize`     | `1000`              | Keep the most recent operations.                   |
+| `sampleInterval` | `1000`              | Milliseconds between network samples.              |
+| `redact`         | Default field list  | Mask values in snapshots and events.               |
+| `transport`      | Loopback            | An object with `accept(handler)`.                  |
+
+With a custom transport, you manage the token and close the transport yourself.
 
 ## Redaction
 
 The default mask checks field names such as `seed`, `password` and `token`.
-It can miss app-specific names such as `otp`. Add sensitive fields or supply a function
-that returns only fields the inspector should see.
+It can miss app-specific names such as `otp`. Add sensitive fields, or pass a function
+that returns only what the inspector may see.
 
 ```js
 devtools({ redact: { fields: ['profile.apiKey'] } })

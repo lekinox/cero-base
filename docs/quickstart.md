@@ -2,37 +2,16 @@
 
 [Docs](README.md) · Next: [Schema](schema.md)
 
-Build a chat in three files. Alice creates a room, Bob joins with an invite, and messages
-appear in both terminals. You need Node.js 22 or newer, npm and a network connection.
-You can run both users on one machine.
+Build a chat in three files. Alice creates a room, Bob joins it with an invite, and their
+messages appear in both terminals. Both users can run on one machine.
 
-## 1. Set up the project
+Save the three files below in a Node.js 22+ project with `"type": "module"` and
+`@cero-base/cero` installed. Each user's data goes in `alice/` or `bob/`. Keep both private.
 
-**Using the 4.0 source checkout?** Run these commands from the repository root.
-The demo uses the local workspace packages.
+## 1. Define your schema
 
-```sh
-npm install
-mkdir chat
-cd chat
-```
-
-**Using a published 4.x package?** Start in an empty directory instead. Skip this block if
-you are using the checkout. The examples on this branch require the 4.x API.
-
-```sh
-npm init -y
-npm pkg set type=module
-npm install @cero-base/cero@4
-```
-
-Create the following three files in your demo directory. Keep the `alice/` and `bob/` data
-directories private. Add them to your `.gitignore` before committing anything.
-
-## 2. Describe the data
-
-Create **`schema.js`**. A room is a **handle**, a shared space with its own members and
-encryption key. Each message needs one field. Cero records the sender in `createdBy`.
+Create **`schema.js`**. It declares a **room**, a kind of **handle**: a shared space with its
+own members and encryption key. A message needs only `text`. Cero records the sender in `createdBy`.
 
 ```js
 // schema.js
@@ -43,7 +22,7 @@ export const schema = {
 }
 ```
 
-Create **`build.js`**. The build turns your schema into the files that both users will load.
+Create **`build.js`**. It turns your schema into a `spec/` folder that both users load.
 
 ```js
 // build.js
@@ -53,17 +32,16 @@ import { schema } from './schema.js'
 await build('./spec', schema)
 ```
 
-Run this once now and again whenever you change the schema. Keep the generated `spec/` directory
-between builds of the same 4.x app.
+Run it now, and again whenever you change the schema. Keep the `spec/` folder between builds.
 
 ```sh
 node build.js
 ```
 
-## 3. Write the chat
+## 2. Write the chat
 
-Create **`chat.js`**. The first argument selects the data directory. Each directory holds
-one identity and its rooms. The second argument is an optional room invite.
+Create **`chat.js`**. It takes a user name and, to join a room, an invite. The name picks the
+data directory, and each directory holds one identity and its rooms.
 
 ```js
 // chat.js
@@ -112,17 +90,17 @@ try {
 }
 ```
 
-`cero.open` takes one selector. Use `{ name }` to create a room, `{ invite }` to join one,
-or `{ id }` to reopen it. This demo reopens the first room it finds.
+`cero.get(me.room)` lists the rooms on this device. `cero.open` takes one selector: `{ name }`
+creates a room, `{ invite }` joins one and `{ id }` reopens one. This demo reopens the first room it finds.
 
-`room.messages` is a **ref**. It tells `put` where to write and `watch` what to follow.
-The first watch result includes existing rows. Later results include changes. The loop
-prints only new rows, where `prev` is empty and `next` contains the message.
-It strips terminal control characters from the displayed text and keeps the stored message intact.
+`room.messages` is a **ref**: it tells `put` where to write and `watch` what to follow.
+With `changes: true`, each watch result lists changed rows as `{ prev, next }` pairs. Existing
+rows in the first result and new messages later both have an empty `prev`, so the loop prints
+those. It strips terminal control characters before printing; the stored text is unchanged.
 
-## 4. Try it in two terminals
+## 3. Try it in two terminals
 
-**Terminal A.** From the demo directory, start Alice and leave the process running.
+**Terminal A.** From the demo directory, start Alice and leave her running.
 
 ```sh
 node chat.js alice
@@ -140,19 +118,19 @@ node chat.js bob PASTE_INVITE_HERE
 Bob should see `peer> Hello Bob`, even though Alice sent it before he joined.
 Type `Hi Alice` in Bob's terminal. Alice should see `peer> Hi Alice`.
 
-## 5. Reopen the room
+## 4. Reopen the room
 
 Type `/quit` in each terminal. Run `node chat.js alice` in one and `node chat.js bob`
 in the other. Both should show the saved messages. Bob no longer needs the invite.
 
 ## If something goes wrong
 
-| Symptom                           | What to check                                                                                 |
-| --------------------------------- | --------------------------------------------------------------------------------------------- |
-| Cannot find `./spec/index.js`     | Run `node build.js` in the directory containing `chat.js`.                                    |
-| The join returns `TIMEOUT`        | Keep Alice online, check the invite and retry Bob's command in the same directory.            |
-| Both terminals print a new invite | Quit Bob and try `node chat.js bob2 PASTE_INVITE_HERE` with Alice's invite. Reopen as `bob2`. |
-| The store is already open         | Use a different name for each terminal. A directory belongs to one running process.           |
+| Symptom                          | What to do                                                                                |
+| -------------------------------- | ----------------------------------------------------------------------------------------- |
+| Cannot find `./spec/index.js`    | Run `node build.js` in the directory that has `chat.js`.                                  |
+| The join fails with `TIMEOUT`    | Keep Alice running, check the invite and run Bob's command again.                         |
+| Bob prints his own `Room invite` | He started without one. Run `node chat.js bob2 PASTE_INVITE_HERE`, then reopen as `bob2`. |
+| The store is already open        | Give each terminal its own name. Only one process can open a directory.                   |
 
 ## Next
 

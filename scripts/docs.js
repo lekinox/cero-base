@@ -21,6 +21,7 @@ const files = [
     .filter((f) => f.endsWith('.md') && f !== 'CLAUDE.md')
     .map((f) => `docs/${f}`),
   'skills/cero/SKILL.md',
+  'skills/cero/references/testing.md',
   'README.md',
   ...['packages', 'example', 'services'].flatMap((dir) =>
     readdirSync(resolve(root, dir))

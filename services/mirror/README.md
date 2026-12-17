@@ -1,22 +1,22 @@
 # mirror
 
-A [blind-peer](https://github.com/holepunchto/blind-peer) mirror keeps encrypted blocks
-available so room members can sync even when they come online at different times.
-The mirror cannot read the contents.
+Run a mirror when your users are not online at the same time. It keeps an encrypted copy of your
+rooms' data, so a device can sync after the sender has gone offline. The mirror cannot read that
+data. It runs [blind-peer](https://github.com/holepunchto/blind-peer).
 
 ## Run locally
 
-Run this in a directory where the mirror can keep its data.
+Start the mirror in a folder where it can keep its data. `--max-storage` is in megabytes.
 
 ```sh
 npx blind-peer-cli --storage ./data --max-storage 20000
 ```
 
-Leave the process running. Copy the public key after `Listening at` in the startup log.
+Leave it running and copy the public key after `Listening at` in the log.
 
 ## Connect an app
 
-Replace `PASTE_PUBLIC_KEY_HERE` with the key you copied. Use the same list on each device.
+Give every device of your app the same `mirrors` list.
 
 ```js
 import { cero } from '@cero-base/cero'
@@ -25,40 +25,48 @@ import { spec } from './spec/index.js'
 const me = await cero('./data', spec, { mirrors: ['PASTE_PUBLIC_KEY_HERE'] })
 ```
 
-For a worker, pass `mirrors` to `serve`. The [network guide](../../docs/network.md#sync-through-a-mirror)
-explains how peers exchange updates and invitations through a mirror.
+With a [worker](../../docs/apps.md), pass `mirrors` to `serve`. [Sync through a
+mirror](../../docs/network.md#sync-through-a-mirror) explains how devices exchange updates and
+invitations through it.
 
-## Deploy on Coolify
+## Deploy on a server
 
-1. Create a Docker Compose resource from this repository. Set the base directory to
-   `/services/mirror`.
-2. Keep the `49737:49737/udp` port mapping and allow UDP port 49737 through the
-   host firewall. The service needs no domain.
-3. Keep the `blind-peer-data` volume across deployments. It holds the mirror identity and encrypted blocks.
-4. Deploy and open **Logs**. Copy the public key after `Listening at` into the app's `mirrors` list.
+Run this from `services/mirror` on a server with Docker.
+
+```sh
+docker compose up -d --build
+docker compose logs blind-peer
+```
+
+Copy the key after `Listening at` into your app's `mirrors`. Keep the `49737:49737/udp` port mapping
+and allow that UDP port through the firewall. The mirror needs no domain. Keep the `blind-peer-data`
+volume across deployments. It holds the mirror's identity and data, and a new volume means a new
+key.
+
+On Coolify, create a Docker Compose resource with the base directory `/services/mirror`, deploy it
+and read the key in **Logs**.
 
 ## Storage and redundancy
 
-`MAX_STORAGE` in `docker-compose.yml` sets the total space for all apps in megabytes.
-The default is 20,000 MB. When the mirror reaches the limit it removes the least recently
-used blocks first.
+`MAX_STORAGE` in `docker-compose.yml` caps the space for all apps, in megabytes. The default is
+20,000. When the mirror is full, it removes the least recently used data first.
 
-For redundancy, run a second mirror on a separate machine and pass both public keys
-to your apps with `mirrors: [keyA, keyB]`.
+For redundancy, run a second mirror on another machine and pass both keys with `mirrors: [keyA,
+keyB]`.
 
 ## Push notifications
 
-By default only the mirror starts. To use a [standalone push gateway](../push/README.md),
-set `PUSH_GATEWAY_KEY` in the mirror's environment to the public key the gateway logs, then
-redeploy the mirror. Only the gateway needs the Firebase credentials.
+To pass notifications to a [push gateway](../push/README.md), set `PUSH_GATEWAY_KEY` in the mirror's
+environment to the key the gateway logs, then redeploy the mirror. Only the gateway needs the
+Firebase credentials.
 
 ### Run both together
 
-The optional `push` profile builds the gateway from `../push`. Keep both service directories in
-the checkout. Existing deployments keep their files in `./gateway` and their `push-gateway-data`
-volume. Keep the same Compose project name to reuse the volume and the gateway's key.
+The optional `push` profile starts a gateway beside the mirror. It builds from `../push`, so keep
+both folders. The gateway reads its files from `./gateway` and keeps its key in the
+`push-gateway-data` volume. Keep the same Compose project name so the gateway keeps its key.
 
-For a new setup, run these commands from `services/mirror` once.
+For a new setup, run this once from `services/mirror`.
 
 ```sh
 mkdir -p gateway
@@ -66,12 +74,12 @@ cp ../push/config.example.json gateway/config.json
 ```
 
 [Configure the gateway](../push/README.md#configuration) in `gateway/`, including
-`gateway/service-account.json`. Start both services and read the gateway's public key.
+`gateway/service-account.json`. Start both services and read the gateway's key.
 
 ```sh
 docker compose --profile push up -d --build
 docker compose logs push-gateway
 ```
 
-Set `PUSH_GATEWAY_KEY` in the mirror's `.env` and rerun `docker compose --profile push up -d`.
-You can also set `COMPOSE_PROFILES=push` to enable the profile on every run.
+Set `PUSH_GATEWAY_KEY` in the mirror's `.env` and run `docker compose --profile push up -d` again.
+Set `COMPOSE_PROFILES=push` to turn on the profile for every run.

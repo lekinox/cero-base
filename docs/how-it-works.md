@@ -2,12 +2,12 @@
 
 [Docs](README.md) · Previous: [Calls](calls.md) · Next: [API reference](api.md)
 
-Each device is a peer. Peers exchange encrypted updates and check permissions
-independently, without a central app server.
-
-Watch `room.status` to tell whether a room is writable, suspended or waiting for an app update.
+Each device is a **peer**: it keeps its own copy of your data, exchanges encrypted updates with
+other peers and checks every write itself.
 
 [Follow a message](#one-message-from-put-to-a-friends-watch) · [Joining](#joining-a-handle) · [Key rotation](#encryption-and-key-rotation) · [Conflicts](#offline-and-conflicts)
+
+Watch `room.status` to see whether a room is writable, suspended or waiting for an app update.
 
 ```js
 // room from cero.open, as in the quickstart
@@ -18,11 +18,11 @@ for await (const { data } of cero.watch(room.status)) {
 
 ## The model
 
-Your root (`me`) is a database shared by your own devices. Each room is a separate
-database, called a **handle**, with its own members and encryption key.
+Your root, `me`, is a database shared by your own devices. Each room is a separate database,
+called a **handle**, with its own members and encryption key.
 
-Both `me` and `room` are **contexts**. A **ref** selects data in a context.
-For example, `me.room` lists your rooms. Open one to read its `room.messages`.
+Both `me` and `room` are **contexts**. A **ref** selects data in a context. For example,
+`me.room` lists your rooms. Open one to read its `room.messages`.
 
 ```mermaid
 flowchart TD
@@ -57,124 +57,124 @@ flowchart TB
   apply --> watch
 ```
 
-1. **Check permissions.** Cero checks that your role allows you to write messages.
-2. **Save locally.** Your device appends the message to its own log for this room.
-   Each device writes to a separate log, encrypted with the room key.
-3. **Sync.** Ana's phone can copy the log directly from your laptop, from a mirror
-   while your laptop is offline, or over Bluetooth without internet access.
-4. **Apply.** Each device processes the logs in the same order and checks permissions
-   again. Ana's watch receives the new message in `data`.
+1. **Check.** Your device checks that your role lets you write messages.
+2. **Save.** Your device adds the message to its own **log**, the list of writes it made in
+   this room, encrypted with the room's key.
+3. **Sync.** Ana's phone copies your log from your laptop, from a
+   [mirror](network.md#sync-through-a-mirror) while your laptop is offline, or over Bluetooth
+   with no internet.
+4. **Apply.** Every device puts all the logs in the same order and checks permissions again.
+   Ana's watch receives the new message in `data`.
 
 ## Joining a handle
 
 Suppose you send Ana a [room invite](handles.md#invite-someone).
 
-1. **Request.** Ana's device starts a log for the room. Its first entry is an encrypted
-   join request. Two signatures prove that Ana has the invite and controls the keys
-   associated with her log and reply address.
-2. **Delivery.** Peers and mirrors copy the log. A member's device with the room open
-   picks up the request.
-3. **Approval.** Each device checks the signatures and invite record. An invite issued
-   before Ana was removed cannot get her back in. With `confirm: true`, the request
-   waits in `room.requests`. A member with invite permission can approve the requested
-   role, grant a lower role or decline. The first decision applies everywhere.
-4. **Keys.** After approval, devices with invite permission send the room keys directly
-   and through mirrors. A single-use invite is consumed. Key delivery stops when Ana's
-   device finishes joining, the invite expires or the request reaches 30 days.
-5. **Membership.** Ana's device uses the keys to complete the join. Only then do Ana and
-   her device become members. Her log can now accept writes if her role allows them.
+1. **Request.** Ana's device starts its own log for the room. Its first entry, an encrypted
+   join request, proves that Ana holds the invite and controls her device's keys.
+2. **Delivery.** Peers and mirrors pass her log along until a member's device with the room
+   open picks up the request.
+3. **Approval.** Each device checks the request against the invite. An invite issued before Ana
+   was removed cannot bring her back. With `confirm: true`, the request waits in
+   `room.requests`. A member allowed to invite can approve the requested role, grant a lower
+   one or decline. The first decision applies everywhere.
+4. **Keys.** After approval, devices allowed to invite send Ana the room keys, directly and
+   through mirrors. A single-use invite is now spent. They stop when Ana's device finishes
+   joining, the invite expires or the request is 30 days old.
+5. **Membership.** Ana's device uses the keys to finish the join. Only then do Ana and her
+   device become members, and she can write if her role allows.
 
-**If the join fails**, a known invite that was revoked, spent or issued before a removal
-returns `DENIED` with a reason. The room keeps revoked and spent invites until expiry so
-it can explain the rejection. A device with removal permission clears expired invites.
-An unknown invite gets no reply.
+**If the join fails** because the invite was revoked, spent or issued before a removal, Ana gets
+`DENIED` with a reason. The room keeps revoked and spent invites until they expire, so it can
+explain the refusal. A device allowed to remove members clears expired invites. An unknown
+invite gets no reply.
 
-**If you already share a room**, use [a directed invite](handles.md#invite-someone-you-know).
-Cero delivers the invite and keys through the shared room. Only Ana's devices can read
-them. When one opens that room, it can join the new one through a peer or mirror without
-waiting for a separate key delivery. Anyone else using the invite gets denied.
+**If you already share a room with Ana**, use [a directed invite](handles.md#invite-someone-you-know).
+Cero delivers the invite and keys through the room you share, and only Ana's devices can read
+them. When one of her devices opens that room, it can join the new one through any peer or
+mirror. Anyone else who uses the invite is denied.
 
 ## Your devices and recovery
 
-Your recovery phrase proves your identity. Each device gets its own signing key and
-writes to its own log in the root and each room. The key derived from the phrase signs
-the device's proof once. The device then signs writes with its own key.
+Your recovery phrase is your identity. Each device has its own key and its own log in your root
+and in each room. The phrase approves each device once. After that, the device signs its writes
+with its own key.
 
-- **Link a new device.** An existing device creates an invite. The new device requests
-  access with its own key. Approving the request in `me.requests` signs that key and
-  transfers the root keys. The linked device can open your rooms without the phrase.
-- **Recover with a phrase.** The first device records the root address in a log that
-  only the phrase can sign. The new device retrieves it from another device over the
-  internet or Bluetooth, or from a mirror. It copies the root and registers its own
-  log. Each room's row in the root carries the keys needed to open that room.
-- **Remove a device.** The root excludes its log and rotates the key. Remaining devices
-  propagate the removal to every existing room, opening rooms as needed. New rooms
-  include the removal from their first write. The removed device and any device it
-  links afterwards cannot register a new log.
+- **Link a new device.** An existing device creates an invite, and the new device asks to join
+  with its own key. Approving the request in `me.requests` accepts that key and hands over the
+  root's keys. The linked device can open your rooms without the phrase.
+- **Recover with a phrase.** Your first device records where your root lives, in a place only
+  the phrase can write to. A recovering device reads that record from another of your devices,
+  over the internet or Bluetooth, or from a mirror. It copies the root and adds its own log.
+  Each room's row in the root carries that room's keys.
+- **Remove a device.** Your root stops accepting the device's log and rotates its own key. Your
+  other devices carry the removal into every room, opening rooms as needed, and new rooms include
+  it from the start. The removed device, and any device it links later, cannot add itself back.
 
-Keep the whole data directory private. `storageKey` encrypts the seed and the device's
-own key on disk. Database keys remain readable in that directory.
-See [Your devices](identity.md) for the commands.
+Keep the whole data directory private. `storageKey` encrypts the seed and the device's own key on
+disk, but room keys stay readable there. See [Your devices](identity.md) for the commands.
 
 ## Encryption and key rotation
 
-Each room starts with its own key. Your root stores it, and members receive it when
-they join. Mirrors and peers without the key see encrypted blocks.
+Each room has its own key. Your root stores it, and members receive it when they join. Mirrors
+and peers without it cannot read the data they hold.
 
-**Rotation** creates a new key for future rows and files. Cero encrypts a copy for each
-remaining device. Each rotation starts an **epoch**. Read `epoch` from `room.status`
-to see the current number. Every block identifies its epoch, so devices can decrypt
-blocks that arrive out of order.
+**Rotation** gives a room a new key for future rows and files. Cero encrypts a copy of it for each
+remaining device. Each rotation starts a new **epoch**, shown as `epoch` in `room.status`. Each
+write records its epoch, so a device can decrypt writes that arrive out of order.
 
-| Event                                                                            | When the key changes                                                                                                                         |
-| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| An owner or admin removes a member                                               | The removal and rotation are consecutive writes on that device. When `cero.del` resolves, its next write uses the new key.                   |
-| A member leaves or removes their own device without permission to remove members | An owner or admin with the room open rotates the key after about half a second. If none is available, rotation waits for one to come online. |
-| A device completes a join after missing a rotation                               | An owner or admin rotates again to include it.                                                                                               |
-| A join was approved but is then declined, revoked or expires before completion   | Cero schedules a rotation just as it does when a member leaves.                                                                              |
+Cero rotates the key when:
 
-An owner or admin can call `await cero.rotate(room)` to rotate immediately.
+- **An owner or admin removes a member.** The removal and the rotation are back-to-back writes on
+  that device. When `cero.del` resolves, its next write uses the new key.
+- **A member leaves**, or removes their own device without permission to remove members. An
+  owner or admin with the room open rotates about half a second later. If none is online, the
+  rotation waits for one.
+- **A device finishes joining after missing a rotation.** An owner or admin rotates again to
+  include it.
+- **An approved join is declined, revoked or expires before it completes.** Cero rotates as it
+  does when a member leaves.
 
-**What can members read?** A removed member sees the removal and their role becomes
-`null`. They keep the history they already had keys for. They cannot read new epochs.
-New members receive the keys for all epochs, including history before they joined.
+An owner or admin can also rotate right away with `await cero.rotate(room)`.
 
-A fully synced member can serve the history to others. With [mirrors](network.md#sync-through-a-mirror),
-devices can keep partial copies and fetch missing blocks later.
+**What can members read?** A removed member sees the removal, and their role becomes `null`.
+They keep the history they already had keys for, but cannot read new epochs. New members receive
+the keys for every epoch, including history from before they joined.
+
+A member with the full history can serve it to others. With [mirrors](network.md#sync-through-a-mirror),
+devices can keep part of it and fetch the rest later.
 
 ## Offline and conflicts
 
-A write is visible on the device that made it immediately. It syncs when a peer becomes
-reachable. Every device calculates the same order for writes, preserving the order of
-events each writer had already seen. A late write may cause devices to undo and replay
-part of the log.
+You can write offline: the write shows at once and syncs when a peer is reachable. Every device
+works out the same order for all writes, and a write always comes after the writes its author had
+seen. When a write arrives late, devices undo the writes ordered after it and **replay** them.
 
-**Conflicts resolve per row.** Suppose you edit a note's title offline while Ana edits
-its text. Each `set` merges fields with the local copy and writes a complete row.
-The last row in the shared order wins. One edit can overwrite the other. A write ordered
-after its author's removal is rejected everywhere.
+**Conflicts resolve per row.** Suppose you edit a note's title offline while Ana edits its text.
+Each `set` merges fields into the local copy and writes the complete row. The row that comes last
+in the shared order wins, so one edit can overwrite the other. A write ordered after its
+author's removal is rejected everywhere.
 
-[Hooks](data.md#react-to-writes) run on every device and can run again during replay.
-Use the supplied `ctx` for reads. A clock or local app state can give different answers
-on different devices.
+[Hooks](data.md#react-to-writes) run on every device and can run again during a replay. Read
+through the hook's `ctx`, not a clock or local app state, which can differ between devices.
 
 ## App versions
 
-The [schema build](schema.md#change-a-schema-that-shipped) advances the version when
-the stored format changes. The root and each room record their own version. Only an
-owner's or admin's device can advance it.
+Devices in a room can run different releases of your app. The
+[schema build](schema.md#change-a-schema-that-shipped) raises the app's version when the stored
+format changes. Your root and each room record their own version, and only an owner's or
+admin's device can raise it.
 
-- Devices write at the room's current version. Each write is applied using the version
-  that produced it, preserving fields that older versions did not know about.
-- If `behind` in `room.status` is nonzero, the app needs that version. It skips writes
-  it cannot read and rejects local writes with `BEHIND`. After an update, it replays
-  the log.
-- Stored rows keep their original format. Grow the schema with compatible additions.
-  When Cero changes how it applies writes, it replays them on the first open after
-  the update.
+- Devices write at the room's version. Each write is applied with the version that wrote it, so
+  fields an older release does not know are kept.
+- If `behind` in `room.status` is not zero, this device needs that version. It skips writes it
+  cannot read and rejects its own writes with `BEHIND`. After an update, it replays the writes it
+  skipped.
+- Stored rows keep their format, so grow the schema with compatible additions. When a Cero
+  update changes how writes are applied, devices replay them on the first open after it.
 
 ## Next
 
 - [API reference](api.md) for every verb and status field named here.
 - [Errors](errors.md) for the codes a refused write or a join returns.
-- [Sharing](handles.md) for invites, roles and removal as your app uses them.
+- [Sharing](handles.md) for invites, roles and removal in your app.

@@ -4,8 +4,9 @@
 
 ## Start a chat
 
-With Node.js 22+, run `npm install` at the repository root. Save both files in a new folder.
-Run `node build.js`, then `node app.js` in that folder. You should see `Hello, Cero!`.
+With Node.js 22+, run `npm install @cero-base/cero` in a new folder with `"type": "module"`
+in its package.json. Save both files there. Run `node build.js`, then `node app.js`. You
+should see `Hello, Cero!`.
 
 ```js
 // build.js
@@ -29,7 +30,7 @@ console.log(msg.text)
 await cero.close(me)
 ```
 
-Keep `data/` private. Try the snippets before `cero.close(me)`. Here, `ref` points to the messages in this room.
+`ref` points to this room's messages. To try a snippet, paste it before `cero.close(me)`. Keep `data/` private.
 
 ## Read and write
 
@@ -41,8 +42,8 @@ Keep `data/` private. Try the snippets before `cero.close(me)`. Here, `ref` poin
 | Delete a message         | `await cero.del(ref, msg.id)`                         |
 | Attach an uploaded photo | `await cero.set(ref, { id: msg.id, photo: file.id })` |
 
-`set` keeps omitted fields. Pass `{ upsert: false }` as the third argument to edit only existing rows.
-`put` replaces the whole row for an existing ID. To [upload a photo](data.md#files), pass JPEG bytes as `data`.
+`set` keeps omitted fields. With `{ upsert: false }` as a third argument, it skips missing rows.
+`put` replaces all fields of an existing row. To [upload a photo](data.md#files), pass JPEG bytes as `data`.
 
 ```js
 const { data: file } = await cero.put(room.files, { data: bytes, type: 'image/jpeg' })
@@ -60,24 +61,24 @@ for await (const { data } of cero.watch(ref, query)) {
 ```
 
 - **One row** returns `{ data }`. A missing row gives `data: null`.
-- **A page** returns `{ data, size, limit, offset, total }`. Set `total: true` to request a count.
-- **A watch** sends the current result first. Stop with `break` in a loop or `stream.destroy()` on a stream.
+- **A page** returns `{ data, size, limit, offset, total }`. Pass `total: true` to get a count.
+- **A watch** sends the current result, then updates. Stop with `break` in a loop or `stream.destroy()` on a stream.
 
 ## Share a room
 
-| Goal                     | JavaScript                               |
-| ------------------------ | ---------------------------------------- |
-| List my rooms            | `await cero.get(me.room)`                |
-| Reopen a room            | `await cero.open(me.room, { id })`       |
-| List members             | `await cero.get(room.members)`           |
-| Create an invite         | `const invite = await cero.invite(room)` |
-| Join from another device | `await cero.open(me.room, { invite })`   |
-| Close this copy          | `await cero.close(room)`                 |
-| Leave the room           | `await cero.leave(room)`                 |
+| Goal                 | JavaScript                               |
+| -------------------- | ---------------------------------------- |
+| List my rooms        | `await cero.get(me.room)`                |
+| Reopen a room        | `await cero.open(me.room, { id })`       |
+| List members         | `await cero.get(room.members)`           |
+| Create an invite     | `const invite = await cero.invite(room)` |
+| Join with an invite  | `await cero.open(me.room, { invite })`   |
+| Close on this device | `await cero.close(room)`                 |
+| Leave for good       | `await cero.leave(room)`                 |
 
 ## Review join requests
 
-Create an invite that requires approval. Select a pending `request` from `requests`.
+Make an invite that needs approval. Joins wait in `room.requests`.
 
 ```js
 const invite = await cero.invite(room, { confirm: true })
@@ -94,7 +95,7 @@ const { data: requests } = await cero.get(room.requests, { status: cero.STATUS.A
 
 ## Watch nearby devices
 
-Enable Bluetooth discovery on both devices. Use `device` as the list key. One person can have several devices.
+Turn on Bluetooth discovery on both devices. Key the list by `device`, since one person can have several.
 
 ```js
 await cero.discover(me, true)
@@ -110,35 +111,35 @@ Check the radio with `(await cero.get(me.status)).data.nearby`.
 
 | Goal                        | JavaScript                                            |
 | --------------------------- | ----------------------------------------------------- |
-| Check setup before opening  | `await cero.peek(dir, spec)`                          |
+| Check a directory first     | `await cero.peek(dir, spec)`                          |
 | Invite your own device      | `const invite = await cero.invite(me)`                |
 | Prioritize an open room     | `await cero.activate(room)`                           |
 | Pause and resume the app    | `await cero.suspend(me)` then `await cero.resume(me)` |
-| Show the phrase privately   | `await cero.reveal(me)`                               |
+| Show the recovery phrase    | `await cero.reveal(me)`                               |
 | Replace the local identity  | `const next = await cero.switch(me, { phrase })`      |
 | Remove and wipe this device | `await cero.erase(me.device)`                         |
 
-Only [link a device](identity.md#link-a-device) you control. Switching identities replaces the local store.
-Confirm before switching or erasing. Never log a recovery phrase.
+Only [link a device](identity.md#link-a-device) you control. Switching and erasing delete local data, so confirm first.
+Never log a recovery phrase.
 
 ## Make a call
 
-Enable the [calls extension](calls.md#add-it) and get a microphone `stream` in the UI. Find incoming rings in `me.local.rings`.
+Turn on the [calls extension](calls.md#add-it) and get a microphone `stream` in the UI. Incoming calls appear in `me.local.rings`.
 
-| Goal                      | JavaScript                                                  |
-| ------------------------- | ----------------------------------------------------------- |
-| Start or join a call      | `const line = await cero.calls.dial(room, { stream })`      |
-| List ongoing calls        | `await cero.get(room.calls, { endedAt: 0 })`                |
-| Follow connected devices  | `cero.watch(line.peers, { status: cero.STATUS.CONNECTED })` |
-| Mute or unmute            | `await cero.calls.mute(line.audio, muted)`                  |
-| Share or stop with `null` | `await cero.calls.share(line.screen, screen)`               |
-| Decline an incoming ring  | `await cero.calls.decline(room, ring)`                      |
-| Leave on this device      | `await cero.calls.leave(line)`                              |
-| End for everyone          | `await cero.calls.end(line)`                                |
+| Goal                         | JavaScript                                                  |
+| ---------------------------- | ----------------------------------------------------------- |
+| Start or join a call         | `const line = await cero.calls.dial(room, { stream })`      |
+| List ongoing calls           | `await cero.get(room.calls, { endedAt: 0 })`                |
+| Follow connected devices     | `cero.watch(line.peers, { status: cero.STATUS.CONNECTED })` |
+| Mute or unmute               | `await cero.calls.mute(line.audio, muted)`                  |
+| Share a screen, `null` stops | `await cero.calls.share(line.screen, screen)`               |
+| Decline an incoming ring     | `await cero.calls.decline(room, ring)`                      |
+| Leave on this device         | `await cero.calls.leave(line)`                              |
+| End for everyone             | `await cero.calls.end(line)`                                |
 
 ## Worker and app logic
 
-Run callbacks in the worker or in process. In `save(batch)`, write to `batch.messages`.
+`tx`, `hook`, `derive` and `receive` run in the worker or a one-process app. In `save(batch)`, write to `batch.messages`.
 
 | Goal                         | JavaScript                                       |
 | ---------------------------- | ------------------------------------------------ |
