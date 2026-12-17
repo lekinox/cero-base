@@ -155,19 +155,51 @@ before approving. After pairing, reopen the phone with `await cero('./phone/data
 
 ## Options
 
-Pass startup options as the third argument to `cero`. This one names a new device, sets a
-channel and keeps the last 100 log events in memory.
+`cero(dir, spec, opts)` takes an options object as its third argument. Every option is
+optional, and most apps set only a few. This one names the device, sets a channel and keeps
+the last 100 log events in memory.
 
 ```js
-const me = await cero('./demo/data', spec, {
+const me = await cero('./data', spec, {
   name: 'Laptop',
   channel: 'hello-chat',
   logs: 100
 })
 ```
 
-Only peers on the same channel connect. A directory keeps its first channel. Reopening it
-with another throws `CHANNEL_MISMATCH`.
+| Option           | Default        | What it does                                                                     |
+| ---------------- | -------------- | -------------------------------------------------------------------------------- |
+| `name`           | none           | Names this device. Saved on first open.                                          |
+| `channel`        | none           | Only peers on the same channel connect. A directory keeps its first channel.     |
+| `phrase`         | none           | Recovers your identity in a new directory from its recovery phrase.              |
+| `invite`         | none           | Links this device to your identity with an invite from another of your devices.  |
+| `onpairing`      | none           | Gets the request id to compare on both devices while they link.                  |
+| `identity.words` | `12`           | Length of a new recovery phrase: 12 or 24 words.                                 |
+| `mirrors`        | `[]`           | Mirror keys. A mirror keeps your encrypted data so offline devices catch up.     |
+| `relays`         | none           | Relay keys. A relay forwards encrypted traffic between peers that can't connect. |
+| `bootstrap`      | public network | Discovery nodes as `[{ host, port }]`. Use a private network in tests.           |
+| `storageKey`     | none           | A 32-byte key that encrypts local secrets on disk. Keep it in the OS keychain.   |
+| `logs`           | `0`            | How many recent events `me.logs` keeps in memory.                                |
+| `onerror`        | console        | Receives background errors. The default prints them redacted.                    |
+
+Reopening a directory with another `channel` throws `CHANNEL_MISMATCH`.
+[Pair your devices](#pair-your-devices) shows `invite` and `onpairing` at work. A shipped app
+usually adds its own [mirror](docs/network.md#sync-through-a-mirror) and
+[relay](docs/network.md#connect-through-a-relay), and a key from the OS keychain:
+
+```js
+const me = await cero('./data', spec, {
+  channel: 'hello-chat',
+  mirrors: [mirrorKey],
+  relays: [relayKey],
+  storageKey
+})
+```
+
+Fine-tuning options cover pairing timeouts, open handles, connection limits, Bluetooth, a
+firewall, logs, extensions and WebRTC. See [all startup options](docs/api.md#cerodir-spec-opts).
+
+Many verbs take options too:
 
 | Goal                                                          | Example                                                       |
 | ------------------------------------------------------------- | ------------------------------------------------------------- |
@@ -176,7 +208,7 @@ with another throws `CHANNEL_MISMATCH`.
 | Read the latest 20 messages                                   | `await cero.get(room.messages, { reverse: true, limit: 20 })` |
 | [Discover nearby peers](docs/network.md#watch-nearby-devices) | `await cero.discover(me, true)` then `cero.watch(me.nearby)`  |
 
-See [all startup options](docs/api.md#cerodir-spec-opts) or keep the [Cero cheat sheet](docs/cheatsheet.md) handy.
+Keep the [Cero cheat sheet](docs/cheatsheet.md) handy.
 
 ## Chat in two terminals
 
