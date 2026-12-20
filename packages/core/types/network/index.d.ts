@@ -355,7 +355,7 @@ export declare class Network extends ReadyResource {
      */
     replicates(store: import('corestore')): boolean;
     /**
-     * A room and its push notifications must go to the same two mirrors.
+     * The two mirrors for a key: a room and its push notifications, or an address and the mail sent to it, meet on the same pick.
      * @param {Uint8Array} key
      * @returns {Uint8Array[]}
      */
@@ -365,9 +365,12 @@ export declare class Network extends ReadyResource {
      * offline. It rides the connections already, from the store; a mirror drops it once it closes.
      *
      * @param {import('hypercore') | import('autobee')} core
+     * @param {{ priority?: number }} [opts]  `priority`: a full mirror deletes the lowest first. 0 for a core, 1 for a database by default.
      * @returns {void}
      */
-    attach(core: import('hypercore') | import('autobee')): void;
+    attach(core: import('hypercore') | import('autobee'), { priority }?: {
+        priority?: number;
+    }): void;
     /** @private */
     private _leave;
     /** @private */

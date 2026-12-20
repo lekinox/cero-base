@@ -16,7 +16,6 @@ import { guard } from './purge.js'
 
 const SILENT_TIMEOUT = 3000
 const RELOOKUPS = [1000, 5000, 20000, 60000]
-const DIALED = 30
 const REDIAL = 1000
 
 let lastStamp = 0
@@ -299,7 +298,8 @@ export class Network extends ReadyResource {
       slots: this.presence.active,
       minActiveTime: this.presence.idle,
       maxConnections: this.presence.connections,
-      minConnections: Math.min(DIALED, this.presence.connections),
+      // dialing stops short of the cap, so devices dialing in still get a place
+      minConnections: Math.max(1, Math.floor(this.presence.connections * 0.75)),
       gcIdleTime: Infinity,
       jitter: 0
     }
@@ -531,7 +531,7 @@ export class Network extends ReadyResource {
   }
 
   /**
-   * A room and its push notifications must go to the same two mirrors.
+   * The two mirrors for a key: a room and its push notifications, or an address and the mail sent to it, meet on the same pick.
    * @param {Uint8Array} key
    * @returns {Uint8Array[]}
    */
@@ -546,16 +546,17 @@ export class Network extends ReadyResource {
    * offline. It rides the connections already, from the store; a mirror drops it once it closes.
    *
    * @param {import('hypercore') | import('autobee')} core
+   * @param {{ priority?: number }} [opts]  `priority`: a full mirror deletes the lowest first. 0 for a core, 1 for a database by default.
    * @returns {void}
    */
-  attach(core) {
+  attach(core, { priority } = {}) {
     if (!core) throw CeroError.REQUIRED('core')
     const peering = this._blindPeering
     if (!peering || !this.mirrors.length) return
     core.ready().then(() => {
       const mirrors = this.mirrorsFor(core.key)
-      if (Autobee.isAutobee(core)) peering.addAutobeeBackground(core, mirrors)
-      else peering.addCoreBackground(core, mirrors)
+      if (Autobee.isAutobee(core)) peering.addAutobeeBackground(core, mirrors, { priority })
+      else peering.addCoreBackground(core, mirrors, { priority })
     }, this._onerror)
   }
 

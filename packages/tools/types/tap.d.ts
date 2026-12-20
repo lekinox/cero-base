@@ -20,6 +20,7 @@ export type StatsSample = {
         byteLength: number;
         peers: number;
     }>;
+    disk?: import('rocksdb-usage').DiskUsage | null;
     at: number;
 };
 /**
@@ -28,9 +29,10 @@ export type StatsSample = {
  * @typedef {{ op: string, name: string, row: Record<string, unknown>, writerKey: Buffer, seq: number }} OpEvent
  */
 /**
- * A periodic `stats(me)` sample. See `stats()` for the field meanings.
+ * A periodic `stats(me)` sample. See `stats()` for the field meanings. `disk` is what the device's
+ * storage costs on disk, by column family.
  *
- * @typedef {{ handleId: string, network: { connections: number, peers: number, dht: object | null }, bee: { local: number }, cores: Array<{ length: number, byteLength: number, peers: number }>, at: number }} StatsSample
+ * @typedef {{ handleId: string, network: { connections: number, peers: number, dht: object | null }, bee: { local: number }, cores: Array<{ length: number, byteLength: number, peers: number }>, disk?: import('rocksdb-usage').DiskUsage | null, at: number }} StatsSample
  */
 /**
  * The `devtools()` tap extension. Bound to the root handle's lifecycle, it feeds

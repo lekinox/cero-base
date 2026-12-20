@@ -99,6 +99,19 @@ test('mirrors: a joiner joins while every member is offline or suspended, the mi
   t.is(joined.id, room.id, 'admitted once the owner came back')
 })
 
+test('mirrors: a full mirror deletes the identity last, its pointer and root database rank above a room', async (t) => {
+  const testnet = await makeTestnet(t)
+  const mirror = await makeBlindPeer(t, testnet)
+  const ranks = new Map()
+  mirror.on('add-core', (record) => ranks.set(b4a.toHex(record.key), record.priority))
+  const { me } = await ceroOpen(t, { testnet, mirrors: [b4a.toHex(mirror.publicKey)] })
+  const room = await open(me.team, { name: 'clinic' })
+  const rank = (core) => ranks.get(b4a.toHex(core.key))
+  const cores = [me._pointer, me.database.bee.local, room.database.bee.local]
+  await waitUntil(() => cores.every((core) => rank(core) !== undefined))
+  t.alike(cores.map(rank), [2, 2, 1], 'pointer and root database at 2, the room at 1')
+})
+
 // a device coming back: cero() again on the same directory
 async function reopen(t, dir, testnet, opts = {}) {
   const me = await cero(dir, spec, { bootstrap: testnet.bootstrap, ...opts })

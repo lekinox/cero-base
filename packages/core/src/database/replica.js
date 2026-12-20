@@ -193,7 +193,7 @@ export class Replica {
     db.key = bee.key
     db._writerId = keyId(bee.local.key)
     if (this.network) {
-      this.network.attach(bee)
+      this.network.attach(bee, { priority: db.root ? 2 : undefined })
       this._discovery ??= this.network.join(bee.discoveryKey, { pin: db.pinned })
     }
     await bee.update()

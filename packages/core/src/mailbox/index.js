@@ -152,10 +152,10 @@ export class Mailbox extends ReadyResource {
    *
    * @param {Uint8Array} address
    * @param {Uint8Array} message
-   * @param {{ mirrors?: Uint8Array[], keep?: boolean }} [opts]  `mirrors`: where it waits for an owner who is offline, the network's by default. `keep`: false erases it from this device once a device or a mirror stored it.
+   * @param {{ mirrors?: Uint8Array[], keep?: boolean }} [opts]  `mirrors`: where it waits for an owner who is offline, the network's pick for the address by default. `keep`: false erases it from this device once a device or a mirror stored it.
    * @returns {Promise<void>}
    */
-  async send(address, message, { mirrors = this.network.mirrors, keep = true } = {}) {
+  async send(address, message, { mirrors = this.network.mirrorsFor(address), keep = true } = {}) {
     if (this.closing) throw CeroError.CLOSED('Mailbox')
     const mail = {
       id: b4a.toHex(crypto.randomBytes(16)),

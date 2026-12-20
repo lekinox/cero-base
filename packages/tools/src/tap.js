@@ -1,5 +1,6 @@
 import b4a from 'b4a'
 import crypto from 'crypto'
+import { getDiskUsage } from 'rocksdb-usage'
 
 import { stats } from './stats.js'
 import { serve } from './server.js'
@@ -13,9 +14,10 @@ import { loopback } from './transport.js'
  */
 
 /**
- * A periodic `stats(me)` sample. See `stats()` for the field meanings.
+ * A periodic `stats(me)` sample. See `stats()` for the field meanings. `disk` is what the device's
+ * storage costs on disk, by column family.
  *
- * @typedef {{ handleId: string, network: { connections: number, peers: number, dht: object | null }, bee: { local: number }, cores: Array<{ length: number, byteLength: number, peers: number }>, at: number }} StatsSample
+ * @typedef {{ handleId: string, network: { connections: number, peers: number, dht: object | null }, bee: { local: number }, cores: Array<{ length: number, byteLength: number, peers: number }>, disk?: import('rocksdb-usage').DiskUsage | null, at: number }} StatsSample
  */
 
 /**
@@ -119,8 +121,14 @@ class Sampler {
   constructor(me, interval) {
     this._subs = new Set()
     this._latest = stats(me, Date.now())
-    this.timer = setInterval(() => {
-      this._latest = stats(me, Date.now())
+    let reading = false
+    this.timer = setInterval(async () => {
+      // one at a time: a disk read waits out a suspend
+      if (reading) return
+      reading = true
+      const disk = await getDiskUsage(me.device.storage.root?.rocks).catch(() => null)
+      reading = false
+      this._latest = { ...stats(me, Date.now()), disk }
       for (const fn of this._subs) fn(this._latest)
     }, interval)
   }

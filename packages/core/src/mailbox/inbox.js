@@ -163,7 +163,7 @@ export class Inbox extends ReadyResource {
     handled.sort((a, b) => a.handled - b.handled)
     for (const mail of handled) this._handled.set(mail.id, mail.handled)
     await this._prune()
-    const { mirrors } = this.network
+    const mirrors = this.network.mirrorsFor(this.address)
     this._session = this.network.wakeup.session(this.address, {
       discoveryKey: this._dk,
       onannounce: (entries, peer) => this._onannounce(entries, peer),

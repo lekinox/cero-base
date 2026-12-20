@@ -1,7 +1,7 @@
 import test from 'brittle'
 import { Duplex } from 'streamx'
 
-import { put, get } from '@cero-base/cero'
+import { put, get, suspend, resume } from '@cero-base/cero'
 import { devtools } from '../src/tap.js'
 import { connect } from '../src/connect.js'
 import { buildSpec, openCero } from './helpers/index.js'
@@ -75,9 +75,31 @@ test('tap: a consumer sees live events + data + stats end-to-end', async (t) => 
   )
 
   const s = session.stats()
-  const frame = await waitFor(s, () => true)
+  const frame = await waitFor(s, (sample) => sample.disk)
   t.ok(frame.network, 'stats frame has network')
   t.ok(Array.isArray(frame.cores), 'stats frame has cores')
+  t.ok(frame.disk.families.default.sstBytes >= 0, 'stats frame has what the storage takes on disk')
+})
+
+test('tap: a suspended device is sampled once it resumes, not once for every tick it missed', async (t) => {
+  const tp = memoryTransport()
+  const extensions = [devtools({ transport: tp, sampleInterval: 20, token: 't-e2e' })]
+  const me = await openCero(t, (await buildSpec(t, 'tap-suspend')).spec, { extensions })
+  const session = await connect(tp.connect(), { token: 't-e2e' })
+  t.teardown(() => session.close())
+  const s = session.stats()
+  await waitFor(s, (sample) => sample.disk)
+
+  // time passing is the condition here: the ticks the sampler misses
+  const pass = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  await suspend(me)
+  await pass(400)
+  const seen = []
+  s.on('data', (sample) => seen.push(sample.at))
+  await resume(me)
+  await pass(200)
+  t.ok(seen.length, 'sampling goes on')
+  t.ok(seen.filter((at) => at <= seen[0] + 5).length <= 2, 'one sample for the whole suspension')
 })
 
 test('tap: non-disruption — the consumer is NOT a swarm connection', async (t) => {

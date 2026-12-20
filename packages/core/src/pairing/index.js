@@ -669,7 +669,7 @@ export class Pairing extends ReadyResource {
         network,
         address: reply,
         message: answer(row),
-        mirrors: network.mirrors
+        mirrors: network.mirrorsFor(reply)
       })
       post.invite = invite
       posts.set(id, post)
@@ -868,7 +868,7 @@ export function sealJoin(invite, identity, writer, reply) {
 }
 
 function announce(network, address, core) {
-  return new Post({ network, address, core, message: null, mirrors: network.mirrors })
+  return new Post({ network, address, core, message: null, mirrors: network.mirrorsFor(address) })
 }
 
 function joinable(mailbox, invite, { identity, spec, writer }) {

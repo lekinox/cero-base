@@ -71,7 +71,7 @@ class PrivateContext extends Context {
     this._pointer = pointerOf(device, identity)
     await this._pointer.ready()
     device.network.join(identity.topic)
-    device.network.attach(this._pointer)
+    device.network.attach(this._pointer, { priority: 2 })
     const { timeout } = device.options.pairing
     const database = this._database(device, {
       spec: device.spec,
