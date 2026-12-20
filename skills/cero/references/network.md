@@ -236,8 +236,8 @@ const me = await cero('./data', spec, {
 - `idle`: milliseconds a handle keeps looking, or keeps its slot, after its last use.
 - `known`: how many devices each handle remembers. `0` for none.
 - `connections`: how many devices this device stays connected to at once. It dials out up to three
-  quarters of that, leaving room for devices that reach it. Past it, a new device is asked to try
-  later and the connected ones keep their place. Raise it on a device many others reach at once,
+  quarters of that and never more than 30, leaving room for devices that reach it. Past it, a new
+  device is asked to try later and the connected ones keep their place. Raise it on a device many others reach at once,
   such as one that shares a separate handle with each of many devices. With a mirror, those devices
   sync through the mirror's one connection.
 

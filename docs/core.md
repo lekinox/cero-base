@@ -138,10 +138,10 @@ Keys are strings or bytes.
 | `'connection'` event                  | `(stream, info)` for each connection.                                                  |
 
 In rotation, an `'autostarted'` topic holds a slot and a `'discovering'` one runs a single lookup.
-A room and its push notifications share a `mirrorsFor` pick, and so do an address and the mail sent
-to it. A full mirror deletes the lowest `priority` first: 0 for a core and 1 for a database by
-default, and Cero gives the identity's own cores 2. A mirror drops an attached core once that core
-closes. On a raw stream, `isInitiator` picks the side that starts the encryption handshake.
+A room and its push notifications share a `mirrorsFor` pick. A full mirror deletes the lowest
+`priority` first: 0 for a core and 1 for a database by default, and Cero gives the identity's own
+cores 2. A mirror drops an attached core once that core closes. On a raw stream, `isInitiator`
+picks the side that starts the encryption handshake.
 `peering()` throws `CLOSED` after `closePeering()`.
 
 It also has `replicator` (the live Hyperjoin replicator), `dht`, `peers`, `connections`,
@@ -402,7 +402,7 @@ the core each message came in. Make `onmessage` safe to run twice.
 <summary>Storage limits and cleanup</summary>
 
 - The receive timeout also limits how long an announced message can take to arrive.
-- `send` uses the network's `mirrorsFor(address)` unless you pass `{ mirrors }`, and the owner's inbox asks the same pick. Give every device of an app the same mirrors, so both sides pick the same two for offline delivery. A mirror returns only the newest 32 waiting messages per address.
+- `send` uses the network's mirrors unless you pass `{ mirrors }`. Both sides need a common mirror for offline delivery. A mirror returns only the newest 32 waiting messages per address.
 - On startup, the outbox drops undelivered messages older than 30 days and erases their cores. Preserve `createdAt` in a custom store to enforce this limit.
 - Each end keeps a copy by default. `keep: false` erases the sender's copy after delivery or the receiver's after handling. Mirrors keep their copies.
 - If the inbox closes during cleanup, erasure resumes on startup. An interrupted read is retried on startup and the local copy stays regardless of `keep`.

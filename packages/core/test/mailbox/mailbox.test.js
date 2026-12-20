@@ -470,31 +470,23 @@ test('Mailbox: close does not wait on a DHT that went away', async (t) => {
   t.ok(Date.now() - start < 1500, `network closed in ${Date.now() - start} ms`)
 })
 
-test('Mailbox: sends through the two mirrors picked for the address while the owner is offline', async (t) => {
+test('Mailbox: sends through the network mirrors while the owner is offline', async (t) => {
   const testnet = await makeTestnet(t)
-  const mirrors = await Promise.all([1, 2, 3].map(() => makeMirror(t, testnet)))
+  const mirror = await makeMirror(t, testnet)
   const secret = crypto.randomBytes(32)
-  const address = Mailbox.getAddress(secret)
 
-  const sender = new Mailbox({ network: await peer(t, testnet, { mirrors }) })
-  const picked = sender.network.mirrorsFor(address)
-  await sender.send(address, b4a.from('held'))
-  t.alike(
-    (await sender.outbox.list())[0].mirrors,
-    picked,
-    'kept with the two picked for the address'
-  )
+  const sender = new Mailbox({ network: await peer(t, testnet, { mirrors: [mirror] }) })
+  await sender.send(Mailbox.getAddress(secret), b4a.from('held'))
+  t.alike((await sender.outbox.list())[0].mirrors, [mirror], 'kept with its mirrors')
   await waitFor(async () => (await sender.outbox.list()).length === 0, { timeout: 30000 })
   await sender.close()
   await sender.network.close()
 
-  const net = await peer(t, testnet, { mirrors })
+  const net = await peer(t, testnet, { mirrors: [mirror] })
   const owner = new Mailbox({ network: net })
   t.teardown(() => owner.close())
   const got = await new Promise((resolve) => owner.receive(secret, resolve))
   t.alike(b4a.toString(got), 'held')
-  const used = [...net.peering().blindPeers.keys()].sort()
-  t.alike(used, picked.map((key) => b4a.toHex(key)).sort(), 'the inbox asks the same two')
 })
 
 test('Inbox: a message sealed to another address is dropped', async (t) => {

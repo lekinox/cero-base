@@ -355,7 +355,7 @@ export declare class Network extends ReadyResource {
      */
     replicates(store: import('corestore')): boolean;
     /**
-     * The two mirrors for a key: a room and its push notifications, or an address and the mail sent to it, meet on the same pick.
+     * A room and its push notifications must go to the same two mirrors.
      * @param {Uint8Array} key
      * @returns {Uint8Array[]}
      */

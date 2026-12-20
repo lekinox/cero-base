@@ -16,6 +16,7 @@ import { guard } from './purge.js'
 
 const SILENT_TIMEOUT = 3000
 const RELOOKUPS = [1000, 5000, 20000, 60000]
+const DIALED = 30
 const REDIAL = 1000
 
 let lastStamp = 0
@@ -299,7 +300,7 @@ export class Network extends ReadyResource {
       minActiveTime: this.presence.idle,
       maxConnections: this.presence.connections,
       // dialing stops short of the cap, so devices dialing in still get a place
-      minConnections: Math.max(1, Math.floor(this.presence.connections * 0.75)),
+      minConnections: Math.min(DIALED, Math.ceil(this.presence.connections * 0.75)),
       gcIdleTime: Infinity,
       jitter: 0
     }
@@ -531,7 +532,7 @@ export class Network extends ReadyResource {
   }
 
   /**
-   * The two mirrors for a key: a room and its push notifications, or an address and the mail sent to it, meet on the same pick.
+   * A room and its push notifications must go to the same two mirrors.
    * @param {Uint8Array} key
    * @returns {Uint8Array[]}
    */

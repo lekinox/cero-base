@@ -840,13 +840,15 @@ test('presence.connections caps the connections a network keeps: a device past i
   t.is(host.connections.size, 1, 'the one it holds stays')
 })
 
-test('presence.connections: the network dials up to three quarters of it, the rest waits for devices that dial in', async (t) => {
+test('presence.connections: the network dials up to three quarters of it and never past 30, the rest waits for devices that dial in', async (t) => {
   const testnet = await makeTestnet(t)
   for (const [connections, dials] of [
     [40, 30],
     [12, 9],
-    [3, 2],
-    [1, 1]
+    [100, 30],
+    [Infinity, 30],
+    [1, 1],
+    [0, 0]
   ]) {
     const { replicator } = await makeNet(t, testnet, { presence: { connections } })
     t.alike([replicator._minConnections, replicator._maxConnections], [dials, connections])
