@@ -968,6 +968,14 @@ test('resume() and flush() settle when the DHT is gone', async (t) => {
   t.absent(net.suspended, `resumed in ${Date.now() - start} ms`)
 })
 
+function disconnect(testnet) {
+  // Drop packets without releasing the UDP ports to another worker.
+  for (const node of testnet.nodes) node.io.suspended = true
+  return () => {
+    for (const node of testnet.nodes) node.io.suspended = false
+  }
+}
+
 test('resume() with a leave in flight resumes the network', async (t) => {
   const testnet = await makeTestnet(t)
   const net = await makeNet(t, testnet)
@@ -975,11 +983,11 @@ test('resume() with a leave in flight resumes the network', async (t) => {
   const leaving = net.join(randomTopic())
   await Promise.all([keep.flush(), leaving.flush()])
   // offline, so the suspend-time unannounce fails and the leave has one to run at resume
-  await Promise.all(testnet.nodes.map((node) => node.suspend()))
+  const restore = disconnect(testnet)
   await net.suspend()
   leaving.destroy()
   await net.resume()
-  await Promise.all(testnet.nodes.map((node) => node.resume()))
+  restore()
   t.absent(net.suspended, 'resumed')
   t.ok(net.replicator._refreshInterval, 'the rotation runs again')
   await net.flush({ timeout: 5000 })
@@ -1113,13 +1121,6 @@ test('a dropped connection is redialed', async (t) => {
 // a query that fails is tried again 1, 5, 20 and 60 s apart: a slow machine may need the later ones
 const RETRIES = { timeout: 180000 }
 
-// queries of a network that failed, over its topics
-function failed(net) {
-  let n = 0
-  for (const session of net.replicator.sessions.values()) n += session.discovery?.stats.errors ?? 0
-  return n
-}
-
 test('resume(): a query that failed before the network was back runs again', RETRIES, async (t) => {
   const testnet = await makeTestnet(t)
   const a = await makeNet(t, testnet)
@@ -1129,12 +1130,14 @@ test('resume(): a query that failed before the network was back runs again', RET
   a.inject(s1, { isInitiator: true })
   other.inject(s2, { isInitiator: false })
   const topic = randomTopic()
-  await a.join(topic).flush()
+  const query = a.join(topic)
+  await query.flush()
   await a.suspend()
-  await Promise.all(testnet.nodes.map((node) => node.suspend()))
+  const restore = disconnect(testnet)
   await a.resume()
-  await until(() => failed(a) > 0)
-  await Promise.all(testnet.nodes.map((node) => node.resume()))
+  await query.flush()
+  t.is(query.session.discovery.stats.errors, 1, 'the resumed query failed')
+  restore()
   const b = await makeNet(t, testnet)
   b.join(topic)
   // the replicator alone would query again in ten minutes
@@ -1147,14 +1150,15 @@ test('resume(): a query that failed before the network was back runs again', RET
 test('resume(): queries that went through are not run again', async (t) => {
   const testnet = await makeTestnet(t)
   const a = await makeNet(t, testnet)
-  await a.join(randomTopic()).flush()
+  const query = a.join(randomTopic())
+  await query.flush()
   await a.suspend()
   await a.resume()
   await a.flush()
   const { dht } = a.replicator.stats
   const { announce } = dht
   await a.replicator.flush()
-  t.is(failed(a), 0, 'the query succeeded')
+  t.is(query.session.discovery.stats.errors, 0, 'the query succeeded')
   t.is(a._relookup, null, 'no retry is scheduled')
   t.is(dht.announce, announce, 'alone on its topic, it announced once')
 })
@@ -1166,11 +1170,12 @@ test('a topic joined while the network is away is found once it is back', RETRIE
   await healthy.flush()
   const { stats } = healthy.session.discovery
   const announced = stats.announce
-  await Promise.all(testnet.nodes.map((node) => node.suspend()))
+  const restore = disconnect(testnet)
   const topic = randomTopic()
-  a.join(topic)
-  await until(() => failed(a) === 1)
-  await Promise.all(testnet.nodes.map((node) => node.resume()))
+  const query = a.join(topic)
+  await query.flush()
+  t.is(query.session.discovery.stats.errors, 1, 'the new topic failed')
+  restore()
   const b = await makeNet(t, testnet)
   b.join(topic)
   // the replicator alone would query again in ten minutes
@@ -1186,28 +1191,33 @@ test(
     const testnet = await makeTestnet(t)
     const a = await makeNet(t, testnet)
     const topic = randomTopic()
-    await a.join(topic).flush()
+    const query = a.join(topic)
+    await query.flush()
+    const { stats } = query.session.discovery
     await a.suspend()
-    await Promise.all(testnet.nodes.map((node) => node.suspend()))
+    const restore = disconnect(testnet)
     const { dht } = a.replicator.stats
     const { announce } = dht
     await a.resume()
-    await until(() => failed(a) === 2)
+    await until(() => stats.errors >= 2)
+    t.is(stats.errors, 2)
     t.is(dht.announce, announce + 2, 'it failed at resume and again on its next try')
 
     // the try that waits: a try it ran would replace it once it failed
     const waiting = a._relookup
     a.dht.emit('network-update')
-    await until(() => failed(a) === 3)
+    await query.flush()
+    t.is(stats.errors, 3)
     t.is(dht.announce, announce + 3, 'a network event runs it once more')
     t.is(a._relookup, waiting, 'at once, not as the next try, and it started no try of its own')
 
     const before = a._relookup
     await a.suspend()
     await a.resume()
-    await until(() => failed(a) === 4)
+    await query.flush()
+    t.is(stats.errors, 4)
     t.ok(a._relookup && a._relookup !== before, 'suspended while a try waited, it starts over')
-    await Promise.all(testnet.nodes.map((node) => node.resume()))
+    restore()
     const b = await makeNet(t, testnet)
     b.join(topic)
     await until(() => b.connections.size > 0)
@@ -1349,4 +1359,14 @@ test('inject: a database opened after the injected connection still replicates',
   const { data: row } = await a.put('messages', { text: 'late-attach' })
   const onB = await waitFor(async () => (await b.get('messages', row.id)).data)
   t.is(onB.text, 'late-attach', 'the store reached the pre-existing injected link')
+})
+
+test('a parallel testnet cannot answer at an offline bootstrap address', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { port } = testnet.bootstrap[0]
+  const restore = disconnect(testnet)
+  const other = await createTestnet(1, { port, teardown: (fn, opts) => t.teardown(fn, opts) })
+  t.not(other.bootstrap[0].port, port)
+  restore()
+  t.is(testnet.nodes[0].address().port, port)
 })

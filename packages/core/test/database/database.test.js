@@ -1715,8 +1715,8 @@ test('claim: a device that has its row is not held back by the claim that got it
   t.ok(await db._standing(), 'its next claim finds where it stands and returns')
 })
 
-// a room with a reader's promise made for `first`, read by `other`, another device of hers
-async function promisedReader(t) {
+// a room with a promise made for `first`, read by `other`, another device of hers
+async function promised(t, role) {
   const testnet = await makeTestnet(t)
   const topic = randomTopic()
   const a = await makePeer(t, testnet, { topic })
@@ -1732,19 +1732,22 @@ async function promisedReader(t) {
   const { Mailbox } = await import('../../src/mailbox/index.js')
   const secret = Identity.randomBytes(32)
   const invite = Invite.create({ key: a.db.key, address: Mailbox.getAddress(secret), own: true })
-  const row = { id: b4a.toHex(invite.id), role: 'reader', createdAt: 1, secret }
+  const row = { id: b4a.toHex(invite.id), role, createdAt: 1, secret }
   const stamp = await a.db.write([['add-invite', row]])
   await waitFor(async () => (await first.db.get('invites', row.id)).data)
-  const join = sealJoin(invite, first.identity, first.db.writerKey, Identity.randomBytes(32))
-  const op = first.db.spec.dispatch.encode(`@${first.db.ns}/join`, join)
-  await first.db.bee.append(wrap(stamp, op), { optimistic: true })
+  async function join({ db, identity }) {
+    const request = sealJoin(invite, identity, db.writerKey, Identity.randomBytes(32))
+    const op = db.spec.dispatch.encode(`@${db.ns}/join`, request)
+    await db.bee.append(wrap(stamp, op), { optimistic: true })
+  }
+  await join(first)
   const id = hid.encode(first.db.writerKey)
   await waitFor(async () => (await other.db.get('requests', id)).data?.promised)
-  return { a, first, other, tablet }
+  return { a, first, other, tablet, join }
 }
 
 test("claim: refused as the device her promise was made for keeps it first, a reader's other device claims as the room then stands and takes no seat", async (t) => {
-  const { a, first, other, tablet } = await promisedReader(t)
+  const { a, first, other, tablet } = await promised(t, 'reader')
 
   // its claim is made on her promise, and lands after the device it was made for kept it
   const append = other.db.bee.append.bind(other.db.bee)
@@ -1761,7 +1764,7 @@ test("claim: refused as the device her promise was made for keeps it first, a re
 })
 
 test("claim: with own, a promise made for another of her devices is left to it, and this one claims as her member's device", async (t) => {
-  const { first, other, tablet } = await promisedReader(t)
+  const { first, other, tablet } = await promised(t, 'reader')
 
   const claiming = other.db.claim({ timeout: 10000, own: true })
   const early = await waitFor(() => other.db.length > 0, { timeout: 1500 }).catch(() => false)
@@ -5812,4 +5815,26 @@ test('apply: a join written without the room key at a newer version freezes nobo
     (e) => e
   )
   t.is(err?.code, undefined, 'the owner still writes')
+})
+
+test('claim: a spent invite does not undo a writer admitted through the same membership', async (t) => {
+  const { first, other, join } = await promised(t, 'member')
+  await first.db.claim()
+  const { db } = other
+  const id = hid.encode(db.writerKey)
+  await waitFor(async () => (await db.get('members', other.identity.id)).data)
+
+  // Apply the second join after the first device spends the invite, before the second claim.
+  const append = db.bee.append.bind(db.bee)
+  db.bee.append = async (...args) => {
+    db.bee.append = append
+    await join(other)
+    const refusal = await waitFor(() => db._vget('refusals', id))
+    t.is(refusal.reason, 'spent')
+    await t.exception(db._refused(), /DENIED/)
+    return append(...args)
+  }
+  await db.claim()
+  t.is((await db.get('devices', id)).data.memberId, other.identity.id)
+  t.ok(db.writable, 'the admitted writer keeps its seat')
 })

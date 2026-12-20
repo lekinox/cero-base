@@ -1399,6 +1399,7 @@ test('peek: what a folder holds, read without starting the device', async (t) =>
   })
   await storage.ready()
   await storage.set('keypair', { ...Identity.randomKeyPair(), setup: 'recover' })
+  await storage.set('master', { seed: Identity.randomBytes(16) })
   await storage.close()
   t.is(await peek(recovering, spec), 'recovering', 'a phrase still finding your root')
 })

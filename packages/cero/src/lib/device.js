@@ -198,7 +198,7 @@ class Device extends ReadyResource {
       await storage.ready()
       const { data: kept } = await get(local.keypair)
       if ((await get(local.joins, ME)).data || kept?.setup === 'link') return SETUP.LINKING
-      if (kept?.setup === 'recover') return SETUP.RECOVERING
+      if (kept?.setup === 'recover' && (await get(local.master)).data) return SETUP.RECOVERING
       return (await get(local.device)).data ? SETUP.READY : null
     } finally {
       await storage.close()

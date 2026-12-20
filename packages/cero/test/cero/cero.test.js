@@ -596,7 +596,7 @@ test('pairing.timeout: with no device of yours to reach, a phrase says TIMEOUT, 
   await close(phone)
 })
 
-test('a recovery a kill cut never gives you a second root: it goes on as you, or you start anew', async (t) => {
+test('an interrupted recovery resumes only once the seed is stored', async (t) => {
   const testnet = await makeTestnet(t)
   const opts = { bootstrap: testnet.bootstrap, pairing: { timeout: 5000 } }
   const phone = await cero(await t.tmp(), spec, opts)
@@ -604,21 +604,23 @@ test('a recovery a kill cut never gives you a second root: it goes on as you, or
   const set = Storage.prototype.set
   t.teardown(() => (Storage.prototype.set = set))
 
-  for (const cut of [1, 2, 3]) {
+  for (const before of ['keypair', 'master', 'device']) {
     const dir = await t.tmp()
-    let writes = 0
-    Storage.prototype.set = function (...args) {
-      if (++writes === cut) throw new Error('killed')
-      return set.apply(this, args)
+    Storage.prototype.set = function (name, ...args) {
+      if (name === before) throw new Error('killed')
+      return set.call(this, name, ...args)
     }
     await t.exception(cero(dir, spec, { ...opts, phrase: words }), /killed/)
     Storage.prototype.set = set
 
+    const saved = before === 'device'
+    t.is(await peek(dir, spec), saved ? 'recovering' : null, `stopped before writing ${before}`)
     const next = await cero(dir, spec, opts)
-    if (next.identity.id === phone.identity.id) {
-      t.alike(next.database.key, phone.database.key, `cut at write ${cut}: you, on your root`)
+    if (saved) {
+      t.is(next.identity.id, phone.identity.id)
+      t.alike(next.database.key, phone.database.key, 'the original root')
     } else {
-      t.pass(`cut at write ${cut}: a new you`)
+      t.not(next.identity.id, phone.identity.id, 'a fresh profile')
     }
     await close(next)
   }

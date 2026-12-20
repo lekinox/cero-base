@@ -381,9 +381,8 @@ test('join: a room past the budget of the network is joined at once, its invite 
 
 test('a room off the network hears a device that held it before at once: the device dials it by its key', async (t) => {
   const testnet = await makeTestnet(t)
-  const host = await ceroOpen(t, { testnet, presence: { active: 1, idle: 500 } })
+  const host = await ceroOpen(t, { testnet, presence: { active: 0, idle: 500 } })
   const quiet = await open(host.me.team, { name: 'quiet' })
-  const busy = await open(host.me.team, { name: 'busy' })
 
   const guest = await ceroOpen(t, { testnet })
   const theirs = await open(guest.me.team, { invite: await cero.invite(quiet) })
@@ -391,8 +390,11 @@ test('a room off the network hears a device that held it before at once: the dev
   await waitUntil(() => theirs.database.known.length === 1)
   await guest.me.close()
 
-  await put(busy.messages, { text: 'busy' })
-  await waitUntil(() => quiet.database._replica._discovery.state === 'inactive', 20000)
+  const { network } = host.me.device
+  const inactive = () => network.state(quiet.database.discoveryKey) === 'inactive'
+  await waitUntil(() => !network.connections.size && inactive(), 20000)
+  await network.replicator.flush()
+  t.ok(inactive(), 'the room is no longer announced')
 
   const back = await cero(guest.dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => back.close().catch(() => {}), { order: 5 })
