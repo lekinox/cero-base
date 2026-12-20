@@ -1,6 +1,5 @@
-export declare const contract: {
-    version: number;
-};
+import * as schemas from './schemas.js';
+export declare const { contract }: typeof schemas;
 export declare const DEFS: {
     main: {
         members: {

@@ -239,19 +239,19 @@ export declare class Pairing extends ReadyResource {
     /** Whether this device answers the database's joins: it may invite, and invites or joiners owed an answer exist. */
     serving: boolean;
     /** @private */
-    _replies;
+    private _replies;
     /** @private */
-    _denials;
+    private _denials;
     /** @private */
-    _keys;
+    private _keys;
     /** @private */
-    _inbox;
+    private _inbox;
     /** @private */
-    _expiry;
+    private _expiry;
     /** @private */
-    _onupdate;
+    private _onupdate;
     /** @private */
-    _onepoch;
+    private _onepoch;
     /** @param {PairingOpts} [opts] */
     constructor({ mailbox, db }?: PairingOpts);
     /** @private */

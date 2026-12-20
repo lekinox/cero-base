@@ -280,45 +280,45 @@ export declare class Database extends ReadyResource {
     /** @type {Database | null} */
     parent: Database | null;
     /** @private */
-    _behind;
+    private _behind;
     /** @private @type {number | null} */
-    _dbVersion;
+    private _dbVersion;
     /** @private */
-    _writes;
+    private _writes;
     namespace: string;
     encryptionKey: Uint8Array<ArrayBufferLike>;
     keyring: Keyring;
     /** @private */
-    _delivered;
+    private _delivered;
     rotation: Rotation;
     key: Uint8Array<ArrayBufferLike>;
     pinned: boolean;
     root: boolean;
     push: boolean;
     /** @private @type {Map<string, { name: string, kind: string, verb: string, col: string, meta: Record<string, unknown> }>} */
-    _refMap;
+    private _refMap;
     /** @private @type {Map<string, { op: string, name: string, touch: string, push?: string }>} */
-    _opInfo;
+    private _opInfo;
     /** @private @type {Map<string | symbol, { rows: ReturnType<typeof import('./rows.js').liveList>, watchers: number }>} */
-    _lists;
+    private _lists;
     keyPair: import("../index.js").KeyPair;
     /** @private */
-    _onerror;
+    private _onerror;
     /** @private */
-    _room;
+    private _room;
     dispatcher: import("./dispatch.js").Dispatcher;
     /** @private @type {string | null} */
-    _writerId;
+    private _writerId;
     /** @private */
-    _txChain;
+    private _txChain;
     /** @private */
-    _hooks;
+    private _hooks;
     /** @private */
-    _hooking;
+    private _hooking;
     /** @private */
-    _touched;
+    private _touched;
     /** @private */
-    _seq;
+    private _seq;
     /** @type {Array<[string, unknown]> | null} */
     txQueue: Array<[string, unknown]> | null;
     /** @private @type {Replica} */

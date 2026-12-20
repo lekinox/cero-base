@@ -43,11 +43,11 @@ export type Session = {
 declare class Discovery {
     network: Network;
     /** @private */
-    entry;
+    private entry;
     /** @private */
-    _pinned;
+    private _pinned;
     /** @private */
-    _destroyed;
+    private _destroyed;
     /**
      * @param {import('./index.js').Network} network  Owning network.
      * @param {import('./index.js').Entry} entry  The topic's session, shared by every join of it.
@@ -222,7 +222,7 @@ export declare class Network extends ReadyResource {
     relayThrough: Uint8Array<ArrayBufferLike>[];
     channel: string;
     /** @private */
-    _channelBuf;
+    private _channelBuf;
     /** @type {import('corestore')} */
     store: import('corestore');
     /** @type {Uint8Array[]} */
@@ -235,35 +235,35 @@ export declare class Network extends ReadyResource {
         connections: number;
     };
     /** @private */
-    _replicator;
+    private _replicator;
     /** @private */
-    _dht;
+    private _dht;
     /** @type {import('protomux-wakeup')} */
     wakeup: import('protomux-wakeup');
     /** @private @type {Map<string, Entry>} */
-    _sessions;
+    private _sessions;
     /** @private @type {Set<Discovery>} */
-    _discoveries;
+    private _discoveries;
     /** @private */
-    _injected;
+    private _injected;
     /** @private */
-    _blindPeering;
+    private _blindPeering;
     /** @private */
-    _peeringClosed;
+    private _peeringClosed;
     /** @private */
-    _listening;
+    private _listening;
     /** @private */
-    _rotating;
+    private _rotating;
     /** @private */
-    _pending;
+    private _pending;
     /** @private @type {Set<Entry>} */
-    _active;
+    private _active;
     /** @private */
-    _resuming;
+    private _resuming;
     /** @private */
-    _relookup;
+    private _relookup;
     /** @private */
-    _onerror;
+    private _onerror;
     /** @param {NetworkOpts} opts */
     constructor({ bootstrap, firewall, relayThrough, channel, store, mirrors, presence, onerror }?: NetworkOpts);
     /** @returns {import('hyperjoin') | null} The underlying hyperjoin replicator, or null before ready / after close. */

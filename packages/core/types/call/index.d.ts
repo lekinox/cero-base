@@ -27,23 +27,23 @@ export declare class Bridge extends EventEmitter {
     /** @type {number} The port to send media to. */
     port: number;
     /** @private */
-    _key;
+    private _key;
     /** @private */
-    _link;
+    private _link;
     /** @private */
-    _out;
+    private _out;
     /** @private */
-    _in;
+    private _in;
     /** @private */
-    _signals;
+    private _signals;
     /** @private */
-    _closing;
+    private _closing;
     /** @private */
-    _channel;
+    private _channel;
     /** @private */
-    _mux;
+    private _mux;
     /** @private */
-    _onclose;
+    private _onclose;
     /**
      * @param {{ stream: import('@hyperswarm/secret-stream'), id: Uint8Array, udx: import('udx-native') }} opts  `stream` is an open connection; `id` names the call on both ends; `udx` makes the socket, the DHT's.
      */
@@ -114,16 +114,16 @@ export type CallOpts = {
  */
 export declare class Call extends ReadyResource {
     /** @private */
-    _peers;
+    private _peers;
     /** @type {import('hyperdht')} */
     dht: import('hyperdht');
     id: Uint8Array<ArrayBufferLike>;
     /** @type {Map<string, number>} The local port of each device, by key in hex, from its `'peer'` to its `'peer-close'`. */
     peers: Map<string, number>;
     /** @private @type {Map<Bridge, string>} Oldest first. */
-    _bridges;
+    private _bridges;
     /** @private */
-    _level;
+    private _level;
     /** @param {CallOpts} opts */
     constructor({ dht, keyPair, id, relayThrough }?: CallOpts);
     /** @returns {Map<string, import('@hyperswarm/secret-stream')>} The open connection to each device. */

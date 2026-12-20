@@ -12,17 +12,17 @@ export declare class Rotation {
     /** @type {Promise<void> | null} Pending while a removal and its rotation go in. */
     carrying: Promise<void> | null;
     /** @private */
-    _queue;
+    private _queue;
     /** @private */
-    _timer;
+    private _timer;
     /** @private */
-    _healedFor;
+    private _healedFor;
     /** @private */
-    _kept;
+    private _kept;
     /** @private */
-    _aside;
+    private _aside;
     /** @private */
-    _met;
+    private _met;
     /** @param {import('./index.js').Database} db */
     constructor(db: import('./index.js').Database);
     close(): void;

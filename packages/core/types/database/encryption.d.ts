@@ -76,7 +76,7 @@ export declare class Keyring {
     /** @type {((stamp: number) => Uint8Array | null) | null} asked for a key a block needs and it lacks */
     onmiss: ((stamp: number) => Uint8Array | null) | null;
     /** @private */
-    _all;
+    private _all;
     constructor();
     /** @returns {Array<{ epoch: number, stamp: number, entropy: Uint8Array }>} ascending by seq */
     all(): Array<{
@@ -113,11 +113,11 @@ export declare class EpochAutobee extends Autobee {
     /** @type {Set<string>} the writer blocks read in plain, by `plainId` */
     plain: Set<string>;
     /** @private */
-    _epochStalled;
+    private _epochStalled;
     /** @private */
-    _epochParked;
+    private _epochParked;
     /** @private */
-    _epochWake;
+    private _epochWake;
     /**
      * @param {import('corestore')} store
      * @param {Uint8Array | null} key

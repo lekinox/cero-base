@@ -47,4 +47,4 @@ declare function push(spec: import('../lib/spec.js').Spec, show: (push: {
     body: string;
 } | null | undefined>): (ipc: import('streamx').Duplex) => void;
 export { read, receive, push };
-export declare const verify: typeof import("../operators/verify.js").verify;
+export declare const { verify }: typeof import("../operators/worker.js");

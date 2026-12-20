@@ -101,31 +101,31 @@ export declare class Media {
     };
     closed: boolean;
     /** @private */
-    _send;
+    private _send;
     /** @private */
-    _onchange;
+    private _onchange;
     /** @private */
-    _onerror;
+    private _onerror;
     /** @private */
-    _onlevel;
+    private _onlevel;
     /** @private */
-    _self;
+    private _self;
     /** @private @type {Map<string, number>} */
-    _taken;
+    private _taken;
     /** @private @type {Bridge['self']} */
-    _row;
+    private _row;
     /** @private @type {Map<string, Conn>} */
-    _conns;
+    private _conns;
     /** @private */
-    _level;
+    private _level;
     /** @private */
-    _round;
+    private _round;
     /** @private */
-    _loud;
+    private _loud;
     /** @private @type {{ energy: number, duration: number } | null} */
-    _last;
+    private _last;
     /** @private @type {ReturnType<typeof setTimeout> | null} */
-    _sampling;
+    private _sampling;
     /**
      * @param {Bindings} webrtc
      * @param {{ send: (id: string, port: number, data: Signal) => void, onchange: () => void, onerror: (err: Error) => void, onlevel: (level: number) => void }} opts  `send` a signal to the device on `port`; `onlevel` when how loud this device speaks moves, from 0 to 3.
