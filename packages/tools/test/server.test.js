@@ -7,7 +7,7 @@ import { serve } from '../src/server.js'
 import { redact } from '../src/redact.js'
 import { connect } from '../src/connect.js'
 import { Framed } from '../src/protocol.js'
-import { buildSpec, openCero } from './helpers/index.js'
+import { openCero } from './helpers/index.js'
 
 function pair() {
   let a, b
@@ -71,8 +71,7 @@ test('tap protocol: an oversized length prefix drops the connection', async (t) 
 })
 
 test('tap server: get/count/handles round-trip', async (t) => {
-  const { spec } = await buildSpec(t, 'rt')
-  const me = await openCero(t, spec)
+  const me = await openCero(t)
   await put(me.messages, { text: 'hello' })
 
   const [a, b] = pair()
@@ -97,8 +96,7 @@ test('tap server: get/count/handles round-trip', async (t) => {
 })
 
 test('tap server: secret/local refs are refused', async (t) => {
-  const { spec } = await buildSpec(t, 'secret')
-  const me = await openCero(t, spec)
+  const me = await openCero(t)
 
   const [a, b] = pair()
   const server = serve(a, me, {})
@@ -113,8 +111,7 @@ test('tap server: secret/local refs are refused', async (t) => {
 })
 
 test('tap server: a single, a watch by id and its changes are redacted', async (t) => {
-  const { spec } = await buildSpec(t, 'watch-redact')
-  const me = await openCero(t, spec)
+  const me = await openCero(t)
   await set(me.profile, { name: 'jb', avatar: 'a' })
   const { data: row } = await put(me.messages, { text: 'hidden' })
 
@@ -144,8 +141,7 @@ test('tap server: a single, a watch by id and its changes are redacted', async (
 })
 
 test('tap server: events stream delivers buffered + live', async (t) => {
-  const { spec } = await buildSpec(t, 'events')
-  const me = await openCero(t, spec)
+  const me = await openCero(t)
 
   const ring = {
     items: [],

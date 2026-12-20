@@ -1,10 +1,9 @@
-import test from 'brittle'
 import { STATUS } from '../../src/index.js'
 import b4a from 'b4a'
 import { Identity, Invite } from '@cero-base/core'
 import { Pass } from '@cero-base/core/pairing'
 import { get, open, close, invite } from '../../src/operators/index.js'
-import { waitFor, joined } from '../utils.js'
+import { test, waitFor, joined } from '../utils.js'
 
 // an offer left for `bob` in `general`, sealed to his device, under an invite `plans` never holds
 function strayOffer(general, plans, bob, createdAt = Date.now()) {

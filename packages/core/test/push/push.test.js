@@ -1,4 +1,3 @@
-import test from 'brittle'
 import pkg from '../../package.json' with { type: 'json' }
 import b4a from 'b4a'
 import HypercoreStorage from 'hypercore-storage'
@@ -11,6 +10,7 @@ import { wrap } from '../../src/database/envelope.js'
 import { Invite } from '../../src/pairing/invite.js'
 import { sealJoin } from '../../src/pairing/index.js'
 import {
+  test,
   makeTestnet,
   makeGateway,
   makeBlindPeer,

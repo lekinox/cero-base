@@ -4,7 +4,7 @@ import { Duplex } from 'streamx'
 import { put, get, suspend, resume } from '@cero-base/cero'
 import { devtools } from '../src/tap.js'
 import { connect } from '../src/connect.js'
-import { buildSpec, openCero } from './helpers/index.js'
+import { openCero } from './helpers/index.js'
 
 test.configure({ timeout: 60000 })
 
@@ -57,7 +57,7 @@ const waitFor = (stream, pred) =>
 test('tap: a consumer sees live events + data + stats end-to-end', async (t) => {
   const tp = memoryTransport()
   const extensions = [devtools({ transport: tp, sampleInterval: 50, token: 't-e2e' })]
-  const me = await openCero(t, (await buildSpec(t, 'tap-e2e')).spec, { extensions })
+  const me = await openCero(t, { extensions })
   const session = await connect(tp.connect(), { token: 't-e2e' })
   t.teardown(() => session.close())
 
@@ -84,7 +84,7 @@ test('tap: a consumer sees live events + data + stats end-to-end', async (t) => 
 test('tap: a suspended device is sampled once it resumes, not once for every tick it missed', async (t) => {
   const tp = memoryTransport()
   const extensions = [devtools({ transport: tp, sampleInterval: 20, token: 't-e2e' })]
-  const me = await openCero(t, (await buildSpec(t, 'tap-suspend')).spec, { extensions })
+  const me = await openCero(t, { extensions })
   const session = await connect(tp.connect(), { token: 't-e2e' })
   t.teardown(() => session.close())
   const s = session.stats()
@@ -105,7 +105,7 @@ test('tap: a suspended device is sampled once it resumes, not once for every tic
 test('tap: non-disruption — the consumer is NOT a swarm connection', async (t) => {
   const tp = memoryTransport()
   const extensions = [devtools({ transport: tp, token: 't-e2e' })]
-  const me = await openCero(t, (await buildSpec(t, 'tap-nondisrupt')).spec, { extensions })
+  const me = await openCero(t, { extensions })
   const session = await connect(tp.connect(), { token: 't-e2e' })
   t.teardown(() => session.close())
 
@@ -116,7 +116,7 @@ test('tap: non-disruption — the consumer is NOT a swarm connection', async (t)
 })
 
 test('tap: zero footprint when not registered', async (t) => {
-  const me = await openCero(t, (await buildSpec(t, 'tap-zero')).spec)
+  const me = await openCero(t)
 
   const { data } = await put(me.messages, { text: 'plain' })
   t.is(data.text, 'plain', 'put works')

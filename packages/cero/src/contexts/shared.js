@@ -262,8 +262,7 @@ class SharedContexts {
       if (!seated) await this._join(type, invite, timeout)
     } else if (!id) {
       const { secretKey } = Identity.randomKeyPair()
-      const key = Identity.randomBytes(32)
-      id = await create(me, type, opts.name ?? null, secretKey, key)
+      id = await create(me, type, opts.name ?? null, secretKey, Identity.randomBytes(32))
     }
     return this.open(type, { ...opts, id })
   }
@@ -334,6 +333,8 @@ class SharedContexts {
     const context = new SharedContext(this.me, { ...opts, type, spec })
     try {
       await context.ready()
+      // A join cancelled while loading keys may share this open with an admitted device.
+      if (context._joining && opts.signal?.aborted) throw CeroError.CANCELLED()
       if (opts.id) await context._seat(opts.served)
     } catch (err) {
       const turned = again && err.code === 'DENIED'

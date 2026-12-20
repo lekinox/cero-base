@@ -1,11 +1,8 @@
-import test from 'brittle'
-import { join } from 'path'
-import { pathToFileURL } from 'url'
 import { Duplex } from 'streamx'
 import hid from 'hypercore-id-encoding'
 import b4a from 'b4a'
 
-import { STATUS, cero, t } from '../../src/index.js'
+import { STATUS, cero } from '../../src/index.js'
 import { build } from '../../src/build/index.js'
 import { buildDir } from '../build/dir.js'
 import { calls } from '../../src/extensions/index.js'
@@ -14,12 +11,15 @@ import { Line } from '../../src/calls/line.js'
 import { CALL_DURATIONS } from '../../src/lib/constants.js'
 import { serve } from '../../src/rpc/server.js'
 import * as ui from '../../src/rpc/client.js'
-import { makeTestnet, waitFor } from '../utils.js'
+import { test, makeTestnet, waitUntil } from '../utils.js'
+import { extensions, named, wardOnly } from '../fixtures/calls.js'
+import { spec } from '../fixtures/calls-spec/index.js'
+import { spec as plain } from '../fixtures/calls-spec/plain/index.js'
+import { spec as typed } from '../fixtures/calls-spec/typed/index.js'
+import { spec as limited } from '../fixtures/calls-spec/limited/index.js'
 import { webrtc } from '../fixtures/webrtc.js'
 
 test.configure({ timeout: 90000 })
-
-const waitUntil = (fn, timeout = 30000) => waitFor(fn, { timeout })
 
 // the verbs for what is held: the worker's for a context or a line of its own, the UI's for the rest
 const on = (target) => {
@@ -28,28 +28,6 @@ const on = (target) => {
 }
 // the UI's client behind what it holds, to ask the worker what the verbs never would
 const clientOf = (held) => held[Object.getOwnPropertySymbols(held)[0]]
-
-const buildRoot = buildDir()
-
-const app = { room: { messages: t.collection({ text: t.string }) } }
-const extensions = [calls()]
-// an app whose handle types have other names
-const named = {
-  ward: { notes: t.collection({ text: t.string }) },
-  team: { notes: t.collection({ text: t.string }) }
-}
-const wardOnly = [calls({ types: ['ward'] })]
-
-async function built(sub, list, defs = app) {
-  const dir = join(buildRoot, sub)
-  await build(dir, defs, { extensions: list })
-  return (await import(pathToFileURL(join(dir, 'index.js')).href)).spec
-}
-
-const spec = await built('calls', extensions)
-const plain = await built('plain', [])
-const typed = await built('typed', extensions, named)
-const limited = await built('limited', wardOnly, named)
 
 async function device(t, testnet, { built: s = spec, list = extensions, ...opts } = {}) {
   const me = await cero(await t.tmp(), s, {
@@ -106,6 +84,13 @@ async function connected(line) {
 async function going(room) {
   const { data } = await cero.get(room.calls)
   return data.filter((row) => !row.endedAt)
+}
+
+function activeCall(room) {
+  return waitUntil(async () => {
+    const rows = await going(room)
+    return rows.length === 1 && rows[0]
+  })
 }
 
 async function rung(me) {
@@ -342,10 +327,7 @@ test('join: one that names a start folded into another joins the call going, one
   const { people } = await ward(t)
   const [a, b] = people
   const one = await cero.calls.dial(a.room)
-  const [first] = await waitUntil(async () => {
-    const calls = await going(b.room)
-    return calls.length === 1 && calls
-  })
+  const first = await activeCall(b.room)
   // what a device saw start, and joined, before a start made at once took its place
   await cero.call(b.room.callJoin, { call: 'folded' })
   const device = hid.encode(b.room.database.writerKey)
@@ -373,10 +355,7 @@ test('decline: a decline of a ring that folded into a call that never rang its m
   const { people } = await ward(t, 3)
   const [a, b, c] = people
   const one = await cero.calls.dial(a.room, { to: [c.me.id] })
-  const [call] = await waitUntil(async () => {
-    const calls = await going(b.room)
-    return calls.length === 1 && calls
-  })
+  const call = await activeCall(b.room)
   await cero.call(b.room.callDeny, { call: 'folded', reason: 'busy' })
   t.alike((await cero.get(b.room.calls, call.id)).data.denied, {}, 'nothing is turned down')
   await t.exception(
@@ -608,10 +587,7 @@ test('end: only a device on the call ends it', async (t) => {
   const { people } = await ward(t)
   const [a, b] = people
   const one = await cero.calls.dial(a.room, { to: [b.me.id] })
-  const [call] = await waitUntil(async () => {
-    const rows = await going(b.room)
-    return rows.length === 1 && rows
-  })
+  const call = await activeCall(b.room)
   await t.exception(() => cero.call(b.room.callEnd, { call: call.id }), /REFUSED/)
   await cero.call(b.room.callLeave)
   t.is((await going(b.room)).length, 1, 'a leave from off the call changes nothing')
@@ -1315,10 +1291,11 @@ test('transport: a key two seats claim is held for neither, so no device shows u
   const one = await cero.calls.dial(a.room)
   const two = await cero.calls.dial(b.room)
   await connected(one)
-  const { key } = (await cero.get(a.room.participants, two._device)).data
+  const { key, callId } = (await cero.get(a.room.participants, two._device)).data
 
   // c takes a seat under b's key
-  const [{ id: call }] = await going(c.room)
+  const { id: call } = await activeCall(c.room)
+  t.is(call, callId, 'the third device sees the same call')
   await cero.call(c.room.callJoin, { call, key })
   const seen = await waitUntil(async () => {
     const { data } = await cero.get(one.peers)
@@ -1340,10 +1317,7 @@ test('transport: a seat whose key is no key is refused at apply', async (t) => {
   await t.exception(() => cero.call(a.room.callStart, { key: 'nope' }), /REFUSED/, 'on a start')
   t.alike(await going(a.room), [], 'no call was started')
   const one = await cero.calls.dial(a.room)
-  const [{ id: call }] = await waitUntil(async () => {
-    const rows = await going(b.room)
-    return rows.length === 1 && rows
-  })
+  const { id: call } = await activeCall(b.room)
   await t.exception(() => cero.call(b.room.callJoin, { call, key: 'nope' }), /REFUSED/, 'on a join')
   t.is((await cero.get(b.room.participants)).data.length, 1, 'no seat was taken')
   // the others read the call as before
@@ -1478,7 +1452,7 @@ test('calls: every handle type has them, or the types named', async (t) => {
   t.alike(errors, [], 'and one of it is not followed for a call')
 
   await t.exception(
-    () => built('unknown', [calls({ types: ['nope'] })], named),
+    () => build(buildDir(), named, { extensions: [calls({ types: ['nope'] })] }),
     /INVALID: calls: no type nope/
   )
 })

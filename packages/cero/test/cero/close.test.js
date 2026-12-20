@@ -1,9 +1,8 @@
 // Work that races a device's close fails as closing, never as a half-closed storage
-import test from 'brittle'
 import { Identity } from '@cero-base/core/identity'
 import { cero, put, send } from '../../src/index.js'
 import { spec } from '../fixtures/app-spec/index.js'
-import { makeTestnet, waitUntil } from '../utils.js'
+import { test, makeTestnet, waitUntil } from '../utils.js'
 
 test.configure({ timeout: 25000 })
 

@@ -1,11 +1,30 @@
-import test from 'brittle'
+import AbortController from 'bare-abort-controller'
 import hid from 'hypercore-id-encoding'
 import { STATUS, cero } from '../../src/index.js'
 import { put, get, del, open, close, suspend, invite, watch } from '../../src/operators/index.js'
 import { Storage, CeroError } from '@cero-base/core'
 import { SharedContext } from '../../src/contexts/shared.js'
 import { WAITS } from '../../src/lib/constants.js'
-import { makeTestnet, spec, waitFor, joined, second, ceroOpen } from '../utils.js'
+import { test, makeTestnet, spec, waitFor, joined, second, ceroOpen } from '../utils.js'
+
+test('a cancelled background join cannot cancel a concurrent open of an admitted room', async (t) => {
+  const { me } = await ceroOpen(t, { handles: { idle: 0 } })
+  const room = await open(me.team, { name: 'clinic' })
+  const { id } = room
+  await close(room)
+  const stop = new AbortController()
+  const background = me.shared.hold('team', { id, signal: stop.signal })
+  const opening = open(me.team, { id })
+  stop.abort()
+  const [held, current] = await Promise.all([background, opening])
+  t.is(current.id, id, 'the room still opens')
+  t.is(current, held, 'one shared room')
+  await close(held)
+  await put(current.messages, { text: 'kept' })
+  t.is((await get(current.messages)).data[0].text, 'kept')
+  await close(current)
+  t.ok(current.closed, 'both holds were released')
+})
 
 test('a room: made, written in, closed, and opened again from your list', async (t) => {
   const testnet = await makeTestnet(t)

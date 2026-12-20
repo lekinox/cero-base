@@ -1,10 +1,16 @@
-import test from 'brittle'
 import b4a from 'b4a'
 
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
 import { Network } from '../../src/network/index.js'
-import { makeStore, makeTestnet, makeMirror, waitFor, waitForMirrored } from '../helpers/index.js'
+import {
+  test,
+  makeStore,
+  makeTestnet,
+  makeMirror,
+  waitFor,
+  waitForMirrored
+} from '../helpers/index.js'
 import { spec } from '../fixtures/spec/index.js'
 
 test.configure({ timeout: 90000 })

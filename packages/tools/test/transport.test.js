@@ -4,10 +4,10 @@ import { put } from '@cero-base/cero'
 import { serve } from '../src/server.js'
 import { connect } from '../src/connect.js'
 import { loopback, dial } from '../src/transport.js'
-import { buildSpec, openCero } from './helpers/index.js'
+import { openCero } from './helpers/index.js'
 
 test('transport: round-trips a get over a real loopback socket', async (t) => {
-  const me = await openCero(t, (await buildSpec(t, 'tx')).spec)
+  const me = await openCero(t)
 
   const tp = loopback()
   tp.accept((socket) => serve(socket, me))

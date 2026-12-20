@@ -167,7 +167,7 @@ async function claim(ctx, row, signal) {
   signal?.addEventListener('abort', stop)
   let joined = null
   try {
-    joined = await ctx.shared.hold(type, { id })
+    joined = await ctx.shared.hold(type, { id, signal })
     if (joined.database.writable) await joined.database.bootstrap({ recovering: true })
     const listed = (await get(ctx.handles, id)).data?.status
     if (listed === STATUS.JOINING) await set(ctx.handles, { id, status: STATUS.IN })

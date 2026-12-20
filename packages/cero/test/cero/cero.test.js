@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import fs from 'fs'
 import path from 'path'
@@ -23,7 +22,7 @@ import {
   discover
 } from '../../src/operators/index.js'
 import { Storage, Identity, Invite, Mailbox, Pairing } from '@cero-base/core'
-import { makeTestnet, waitFor, spec, second, onDisk } from '../utils.js'
+import { test, makeTestnet, waitFor, spec, second, onDisk } from '../utils.js'
 import { makeMockBluetooth } from 'ble-swarm/mock.js'
 
 test('startup groups keep zero, default missing fields and leave their inputs untouched', async (t) => {

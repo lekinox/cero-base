@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import AbortController from 'bare-abort-controller'
 import { pair } from '../../../core/test/helpers/index.js'
@@ -6,7 +5,7 @@ import * as sdk from '../../src/index.js'
 import * as ui from '../../src/rpc/client.js'
 import { CLIENT } from '../../src/lib/constants.js'
 import { serve } from '../../src/rpc/server.js'
-import { makeTestnet, spec, waitFor } from '../utils.js'
+import { test, makeTestnet, spec, waitFor } from '../utils.js'
 
 const { cero } = sdk
 

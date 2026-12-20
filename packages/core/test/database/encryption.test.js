@@ -1,5 +1,4 @@
 import { STATUS } from '../../src/lib/constants.js'
-import test from 'brittle'
 import b4a from 'b4a'
 import Autobee from 'autobee'
 import autobeeEncryption from 'autobee/lib/encryption.js'
@@ -16,6 +15,7 @@ import { Mailbox } from '../../src/mailbox/index.js'
 import { Pairing } from '../../src/pairing/index.js'
 import hid from 'hypercore-id-encoding'
 import {
+  test,
   makeStore,
   makeTestnet,
   makeMirror,
@@ -54,6 +54,8 @@ function fakeCtx() {
 }
 
 // ─── seam canaries — fail loudly if an autobee upgrade moves our hooks ──────
+
+test.configure({ timeout: 120000 })
 
 test('learn: a pending epoch owns its entropy before and after the storage read', async (t) => {
   const { a } = await makeRoom(t)
@@ -248,8 +250,6 @@ test('keyring validates stamps and entropy, lists by sequence, never picks the w
 
 // ─── rotation end-to-end (two-peer testnet) ────────────────────────────────
 
-test.configure({ timeout: 120000 })
-
 // Owner room + admitted members: A bootstraps as owner, then admits each
 // peer's identity + writer (the same tx handle.accept performs).
 async function makeRoom(t, memberRoles = []) {
@@ -371,10 +371,7 @@ test('rotate: a member without the remove permission cannot rotate', async (t) =
     members: [b]
   } = await makeRoom(t, ['member'])
   await waitFor(async () => b.db.writable)
-  await waitFor(
-    async () => (await b.db.get('members')).data.length === 2,
-    'member sees both member rows'
-  )
+  await waitFor(async () => (await b.db.get('members')).data.length === 2)
 
   await t.exception(b.db.rotate(), /remove permission/, 'plain member is rejected')
   t.is(a.db.keyring.seq, 0, 'no epoch was opened')
@@ -1401,7 +1398,10 @@ test('rotate: a promise made since the last rotation is no reason to rotate, one
   t.ok((await named(host.db)).includes(id), 'the next one names it')
   await host.db.call('del-request', { id })
   await host.db.rotation._audit()
+  // A background check may already be writing the rotation.
+  await host.db.rotation.waitSettled()
   t.is(host.db.keyring.seq, 3, 'dropped with no seat, the room rotates away from it')
+  t.absent((await named(host.db)).includes(id), 'the new rotation leaves out the dropped promise')
 })
 
 test('rotate: a device that claimed its seat and is removed before its promise was settled is not sealed, and reads nothing written since', async (t) => {
@@ -2772,4 +2772,34 @@ test('rotate: a revoke its database closes under while it reads the seats reject
     (e) => e
   )
   t.is(err?.code, 'CLOSED', `rejects CLOSED, got ${err?.message}`)
+})
+
+test('rotate: a join admitted after the recipients were chosen gets the new key in its reply', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { host, join, open } = await promised(t, testnet)
+  const { rotation } = host.db
+  const announce = rotation._announce.bind(rotation)
+  const chosen = Promise.withResolvers()
+  rotation._announce = async (...args) => {
+    rotation._announce = announce
+    chosen.resolve()
+    await waitFor(async () => (await host.db.get('requests')).data.some((row) => row.promised))
+    return announce(...args)
+  }
+
+  const rotating = host.db.rotate()
+  await chosen.promise
+  const joining = join()
+  await rotating
+  const keys = await joining
+  t.is(keys.epochs.length, 1, 'the reply covers the rotation that missed the promise')
+  const db = await open(keys)
+  await db.claim()
+  const id = db.identity.id
+  await waitFor(async () => (await host.db.get('members', id)).data)
+  await host.db.del('members', id)
+  await waitFor(async () => (await db.getMember(id))?.status === 'removed')
+  t.is(host.db.keyring.seq, 2, 'the host rotated after removal')
+  t.is(db.keyring.seq, 1, 'the removed device could read its removal')
+  t.absent(db.keyring.entropy(host.db.keyring.current), 'it never received the next key')
 })

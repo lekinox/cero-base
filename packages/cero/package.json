@@ -103,14 +103,16 @@
     }
   },
   "scripts": {
-    "build:test": "([ -d ../core/test/fixtures/spec ] || npm --prefix ../core run build:test) && rm -rf test/fixtures/spec test/fixtures/pulse-spec test/fixtures/fields-spec test/fixtures/app-spec && node test/fixtures/build.js",
     "build:types": "rm -rf types && tsc -p .",
-    "pretest": "npm run build:test",
     "prepublishOnly": "npm run build:types",
+    "build:test": "([ -d ../core/test/fixtures/spec ] || npm --prefix ../core run build:test) && rm -rf test/fixtures/spec test/fixtures/pulse-spec test/fixtures/fields-spec test/fixtures/app-spec test/fixtures/calls-spec && node test/fixtures/build.js",
     "test": "npm run test:bare",
     "pretest:bare": "npm run build:test",
-    "test:bare": "find test -name '*.test.js' | sort | xargs -P4 -n1 brittle-bare",
-    "test:node": "find test -name '*.test.js' | sort | xargs -P4 -n1 brittle-node"
+    "test:bare": "npm run test:bare:files",
+    "test:bare:files": "node ../../scripts/test.js bare",
+    "pretest:node": "npm run build:test",
+    "test:node": "npm run test:node:files",
+    "test:node:files": "node ../../scripts/test.js node"
   },
   "dependencies": {
     "@cero-base/core": "^4.0.0",

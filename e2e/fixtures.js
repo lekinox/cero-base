@@ -67,8 +67,8 @@ export const test = base.extend({
         await testInfo.attach(`${name}.txt`, { body, contentType: 'text/plain' })
       }
     }
-    for (const electronApp of opened) await electronApp.close().catch(() => {})
-    for (const dir of folders) await rm(dir, { recursive: true, force: true }).catch(() => {})
+    await Promise.allSettled(opened.map((app) => app.close()))
+    await Promise.all([...folders].map((dir) => rm(dir, { recursive: true, force: true })))
   }
 })
 

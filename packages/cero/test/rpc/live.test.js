@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import c from 'compact-encoding'
 import { Duplex } from 'streamx'
@@ -11,7 +10,7 @@ import * as ui from '../../src/rpc/client.js'
 import { CLIENT } from '../../src/lib/constants.js'
 import { changedPart } from '../../src/lib/changes.js'
 import { spec } from '../fixtures/app-spec/index.js'
-import { makeTestnet, waitUntil } from '../utils.js'
+import { test, makeTestnet, waitUntil } from '../utils.js'
 
 test.configure({ timeout: 45000 })
 

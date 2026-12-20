@@ -1,4 +1,3 @@
-import test from 'brittle'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
@@ -16,7 +15,7 @@ import {
   resume,
   watch
 } from '../../src/operators/index.js'
-import { joined, waitFor, makeTestnet, spec } from '../utils.js'
+import { test, joined, waitFor, makeTestnet, spec } from '../utils.js'
 import * as fields from '../fixtures/fields.js'
 import { fetch } from '../../../core/test/helpers/index.js'
 
@@ -80,16 +79,24 @@ test('profile sync skips a removed member and resumes on a fresh invite', async 
 
 test('shared sync: a room is named for everyone in it, and a new name reaches each list', async (t) => {
   const { alice, bob, room, theirs } = await joined(t)
-  const listed = async (me, ctx) => (await get(me.handles, ctx.id)).data
+  t.teardown(() => Promise.all([close(bob), close(alice)]))
 
-  await waitFor(async () => (await listed(bob, theirs))?.name === 'Builders')
+  await listed(bob, theirs, 'Builders')
   t.pass('a member who joined lists it by the name it was made with')
   await set(room.profile, { name: 'Makers', avatar: 'm.png' })
-  await waitFor(async () => (await listed(bob, theirs)).name === 'Makers')
-  t.is((await listed(bob, theirs)).avatar, 'm.png', 'renamed, on his list')
-  t.is((await listed(alice, room)).name, 'Makers', 'and on hers')
-  await close(bob)
-  await close(alice)
+  const [local, remote] = await Promise.all([
+    listed(alice, room, 'Makers'),
+    listed(bob, theirs, 'Makers')
+  ])
+  t.is(remote.avatar, 'm.png', 'the new name and avatar reached his list')
+  t.is(local.avatar, 'm.png', 'and hers')
+
+  function listed(me, ctx, name) {
+    return waitFor(async () => {
+      const { data } = await get(me.handles, ctx.id)
+      return data?.name === name && data
+    })
+  }
 })
 
 test('setup(me): once for you, an object or a bare function; what it gives back runs at your close; a throw fails the start', async (t) => {

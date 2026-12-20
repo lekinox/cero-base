@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
 import { makeMockBluetooth } from 'ble-swarm/mock.js'
@@ -8,7 +7,7 @@ import { EventEmitter } from 'events'
 import { STATUS, cero } from '../../src/index.js'
 import { Nearby } from '../../src/lib/nearby.js'
 import { get, set, open, close, invite, discover, watch } from '../../src/operators/index.js'
-import { makeTestnet, spec, waitFor } from '../utils.js'
+import { test, makeTestnet, spec, waitFor } from '../utils.js'
 
 // alice and bob with their radios on, in range of each other
 async function inRange(t, { testnet, ...bob } = {}) {

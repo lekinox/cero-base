@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import z32 from 'z32'
 import c from 'compact-encoding'
@@ -9,6 +8,7 @@ import { getEncoding } from '../../src/lib/spec/index.js'
 import { Identity } from '../../src/identity/index.js'
 import { Network } from '../../src/network/index.js'
 import {
+  test,
   makeNet,
   makeTestnet,
   makeStore,

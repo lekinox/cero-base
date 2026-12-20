@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import { cero } from '../../src/index.js'
 import {
@@ -12,7 +11,7 @@ import {
   watch,
   rotate
 } from '../../src/operators/index.js'
-import { makeTestnet, spec, waitFor, joined } from '../utils.js'
+import { test, makeTestnet, spec, waitFor, joined } from '../utils.js'
 import { Files } from '../../src/lib/files.js'
 import { fetch } from '../../../core/test/helpers/index.js'
 

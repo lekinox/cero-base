@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 
 import { Database } from '../../src/database/index.js'
@@ -7,7 +6,7 @@ import { STATUS } from '../../src/lib/constants.js'
 import { clone } from '../../src/lib/query.js'
 import { follow } from '../../src/lib/wait.js'
 import { liveList, plan } from '../../src/database/rows.js'
-import { collect, makeStore, once, waitFor } from '../helpers/index.js'
+import { test, collect, makeStore, once, waitFor } from '../helpers/index.js'
 import { spec } from '../fixtures/spec/index.js'
 
 const byBytes = (a, b) => b4a.compare(b4a.from(a), b4a.from(b))

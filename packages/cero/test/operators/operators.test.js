@@ -1,4 +1,3 @@
-import test from 'brittle'
 import fs from 'fs'
 import path from 'path'
 import b4a from 'b4a'
@@ -19,6 +18,7 @@ const { put, set, del, call, get, watch, hook, suspend, resume, close, open } = 
 const { invite, accept, decline, revoke, cancel, leave, receive, send } = operators
 const { reveal, discover } = operators
 import {
+  test,
   device,
   makeTestnet,
   admit,

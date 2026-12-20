@@ -1,4 +1,3 @@
-import test from 'brittle'
 import process from 'process'
 import b4a from 'b4a'
 import z32 from 'z32'
@@ -17,12 +16,14 @@ import { admission, searchHit } from '../../src/lib/utils.js'
 import { wrap, unwrap } from '../../src/database/envelope.js'
 import { encodeId } from '../../src/blobs/codec.js'
 import {
+  test,
   makeTestnet,
   makeStore,
   randomTopic,
   observe,
   waitForConnection,
   waitFor,
+  within,
   collect,
   replay,
   makePeer,
@@ -242,7 +243,7 @@ test('replicate: N databases on one store replicate it once per connection', asy
   await network.join(topic).flush()
   await peer.join(topic).flush()
   await waitForConnection(network)
-  await new Promise((r) => setTimeout(r, 100))
+  await waitForConnection(peer)
 
   t.is(store.streamTracker.records.length, 1, 'one stream record despite two bees')
 })
@@ -2857,10 +2858,6 @@ async function offline({ db, network }) {
   await network.close()
 }
 
-function within(promise, ms) {
-  return Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), ms))])
-}
-
 async function current(db, total) {
   const done = async () => (await within(db.get('messages'), 1000))?.data.length === total
   return waitFor(done, { timeout: 15000, interval: 100 }).then(
@@ -3311,7 +3308,7 @@ test('presence: the last opened or updated database holds the slot', async (t) =
   const network = new Network({
     bootstrap: testnet.bootstrap,
     store,
-    presence: { active: 1, idle: 50 }
+    presence: { active: 1, idle: 0 }
   })
   await network.ready()
   t.teardown(() => network.close().catch(() => {}), { order: 9 })
@@ -3423,7 +3420,7 @@ test('presence: an action that changes no row ranks its database, as any local w
   const network = new Network({
     bootstrap: testnet.bootstrap,
     store,
-    presence: { active: 1, idle: 50 }
+    presence: { active: 1, idle: 0 }
   })
   await network.ready()
   t.teardown(() => network.close().catch(() => {}), { order: 9 })

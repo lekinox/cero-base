@@ -1,4 +1,3 @@
-import test from 'brittle'
 import createTestnet from '@hyperswarm/testnet'
 import b4a from 'b4a'
 import { discoveryKey, hash } from 'hypercore-crypto'
@@ -14,6 +13,7 @@ import { Database } from '../../src/database/index.js'
 import { spec } from '../fixtures/spec/index.js'
 import { Identity } from '../../src/identity/index.js'
 import {
+  test,
   makeStore,
   makeNet,
   makePair,
@@ -101,7 +101,12 @@ test('channel: different channels stay isolated on the same topic', async (t) =>
   await da.activate()
   await db.activate()
   t.teardown(() => Promise.all([da.destroy(), db.destroy()]).catch(() => {}), { order: 2 })
-  await t.exception(waitForConnection(a, 5000))
+  t.unlike(da.session.topic, db.session.topic, 'the channels announce different topics')
+  await Promise.all([da.flush(), db.flush()])
+  await Promise.all([a.replicator.flush(), b.replicator.flush()])
+  t.is(a.peers.size, 0, 'dev discovered no prod peer')
+  t.is(b.peers.size, 0, 'prod discovered no dev peer')
+  t.is(a.connections.size + b.connections.size, 0, 'no connection crossed channels')
 })
 
 // ─── lifecycle ────────────────────────────────────────────────────────────
@@ -1148,8 +1153,10 @@ test('resume(): queries that went through are not run again', async (t) => {
   await a.flush()
   const { dht } = a.replicator.stats
   const { announce } = dht
-  const again = await waitFor(() => dht.announce > announce, { timeout: 3000 }).catch(() => false)
-  t.absent(again, 'alone on its topic, it announced once')
+  await a.replicator.flush()
+  t.is(failed(a), 0, 'the query succeeded')
+  t.is(a._relookup, null, 'no retry is scheduled')
+  t.is(dht.announce, announce, 'alone on its topic, it announced once')
 })
 
 test('a topic joined while the network is away is found once it is back', RETRIES, async (t) => {

@@ -71,9 +71,14 @@
   "scripts": {
     "build:types": "rm -rf types && tsc -p .",
     "prepublishOnly": "npm run build:types",
+    "build:test": "rm -rf test/fixtures/spec && node test/fixtures/build.js",
     "test": "npm run test:bare",
-    "test:bare": "find test -name '*.test.js' | sort | xargs -P1 -n1 brittle-bare",
-    "test:node": "find test -name '*.test.js' | sort | xargs -P1 -n1 brittle-node"
+    "pretest:bare": "npm run build:test",
+    "test:bare": "npm run test:bare:files",
+    "test:bare:files": "node ../../scripts/test.js bare",
+    "pretest:node": "npm run build:test",
+    "test:node": "npm run test:node:files",
+    "test:node:files": "node ../../scripts/test.js node"
   },
   "dependencies": {
     "@cero-base/cero": "^4.0.0",

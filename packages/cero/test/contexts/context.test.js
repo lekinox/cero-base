@@ -1,8 +1,7 @@
-import test from 'brittle'
 import EventEmitter from 'events'
 import { Context } from '../../src/contexts/context.js'
 import { root, room } from '../mocks/context.js'
-import { waitFor } from '../utils.js'
+import { test, waitFor } from '../utils.js'
 import { resource } from '../mocks/resource.js'
 
 function put(ctx, table, row) {

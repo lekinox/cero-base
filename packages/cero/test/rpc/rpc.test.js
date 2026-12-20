@@ -1,10 +1,9 @@
-import test from 'brittle'
 import { Duplex } from 'streamx'
 import { encode, createNotification } from 'blind-push'
 import { serve, Server } from '../../src/rpc/server.js'
 import * as client from '../../src/rpc/client.js'
 import * as verbs from '../../src/operators/index.js'
-import { makeTestnet, spec, waitFor } from '../utils.js'
+import { test, makeTestnet, spec, waitFor } from '../utils.js'
 
 const { put, get, set, del, watch, open, close, invite, reveal } = client
 const { accept, leave, suspend, resume } = client

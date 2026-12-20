@@ -1,7 +1,6 @@
-import test from 'brittle'
 import hid from 'hypercore-id-encoding'
 import { Identity } from '../../src/identity/index.js'
-import { withRole } from '../helpers/index.js'
+import { test, withRole } from '../helpers/index.js'
 
 // Who may remove a member, or change one's rank. By default her rank: a remover or assigner outranks whom she acts on.
 // An app's rule on `members` may grant what rank alone refuses, by answering 'grant' (a bare true grants nothing: every

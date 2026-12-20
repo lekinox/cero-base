@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import { Duplex } from 'streamx'
 import HypercoreStorage from 'hypercore-storage'
@@ -13,7 +12,7 @@ import { verify, receive as cold, push as entry } from '../../src/push/index.js'
 import { spec } from '../fixtures/app-spec/index.js'
 import { Database } from '@cero-base/core/database'
 import { Storage } from '@cero-base/core/storage'
-import { ceroOpen, makeTestnet, makeGateway, makeBlindPeer, waitUntil } from '../utils.js'
+import { test, ceroOpen, makeTestnet, makeGateway, makeBlindPeer, waitUntil } from '../utils.js'
 
 test.configure({ timeout: 45000 })
 

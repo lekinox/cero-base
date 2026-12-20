@@ -1,8 +1,7 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import bip39 from 'bip39-mnemonic'
 import { Identity } from '../../src/identity/index.js'
-import { lifecycle } from '../helpers/index.js'
+import { test, lifecycle } from '../helpers/index.js'
 
 const KNOWN_PHRASE =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'

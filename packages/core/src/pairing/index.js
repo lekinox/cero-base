@@ -483,6 +483,12 @@ export class Pairing extends ReadyResource {
     const owed = inviter
       ? requests.filter((row) => row.status === STATUS.ADMITTED && !over(row))
       : []
+    const { rotation } = this.db
+    // A rotation may have picked its recipients before this join. Recheck admission after it lands.
+    if (owed.length && (rotation.current || rotation.carrying)) {
+      await rotation.waitSettled()
+      return this._sync()
+    }
     const refused = inviter ? refusals : []
     const secrets = new Map(invitesAndSpent.map((row) => [row.id, row.secret]))
     await this._answer(owed, refused, role, secrets)

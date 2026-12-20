@@ -1,10 +1,9 @@
-import test from 'brittle'
 import { Database, Identity } from '@cero-base/core'
 import { cero } from '../../src/index.js'
 import { SharedContexts } from '../../src/contexts/shared.js'
 import { readDevices } from '../../src/lib/sync.js'
 import { put, get, set, del, open, close, invite } from '../../src/operators/index.js'
-import { makeTestnet, spec, waitFor, second } from '../utils.js'
+import { test, makeTestnet, spec, waitFor, second } from '../utils.js'
 
 // you on two devices, both seated in one shared context with something written
 async function seated(t, launch = {}) {

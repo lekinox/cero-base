@@ -1,8 +1,7 @@
 // A write no peer took before the device sleeps is out of every other device's reach until it is
 // back: they know its new length and none holds the block
-import test from 'brittle'
 import { cero, put } from '../../src/index.js'
-import { ceroOpen, makeTestnet, waitUntil } from '../utils.js'
+import { test, ceroOpen, makeTestnet, waitUntil } from '../utils.js'
 
 test.configure({ timeout: 45000 })
 

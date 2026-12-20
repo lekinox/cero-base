@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 
 import hid from 'hypercore-id-encoding'
@@ -8,6 +7,7 @@ import { Identity } from '@cero-base/core/identity'
 import { put, get, del, open } from '../../src/operators/index.js'
 import { STATUS, cero } from '../../src/index.js'
 import {
+  test,
   makeTestnet,
   waitForConnection,
   waitUntil,

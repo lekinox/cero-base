@@ -1,11 +1,18 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import { Duplex } from 'streamx'
 
 import { encodeId, decodeId } from '@cero-base/core/blobs'
 
 import { cero, put, get, del, watch, open } from '../../src/index.js'
-import { makeTestnet, waitForConnection, waitUntil, observe, fetch, ceroOpen } from '../utils.js'
+import {
+  test,
+  makeTestnet,
+  waitForConnection,
+  waitUntil,
+  observe,
+  fetch,
+  ceroOpen
+} from '../utils.js'
 
 test.configure({ timeout: 45000 })
 

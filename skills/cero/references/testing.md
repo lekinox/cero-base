@@ -13,11 +13,19 @@ Full examples: `packages/cero/test/` and `example/chat-backend/test/` in the Cer
 - **brittle** 4 runs the tests. `npm i -D brittle` installs `brittle-node` and `brittle-bare`.
 - An app tests under Node: `"test": "brittle-node test/*.test.js"`. When tests import `.ts`
   sources directly, use `"test": "NODE_OPTIONS='--import tsx' brittle-node test/*.test.js"`.
-- A `pretest` script rebuilds the spec (`node build.js` in an app, `npm run build:test` in a Cero
-  package), so tests run against the current schema.
-- Cero's packages test under **Bare**, one process per file, four files at a time:
-  `"test:bare": "find test -name '*.test.js' | sort | xargs -P4 -n1 brittle-bare"`. The root
-  `npm test` runs the packages one after another.
+- In Cero Base, `npm test` builds each package's test fixtures and runs Bare. Pass
+  `-- --force` to bypass the cache. The packages share a worker pool. Core's network
+  timing tests run alone.
+- Local Bare runs use real databases on a temporary RAM volume when available on
+  macOS or Linux. Use `npm run test:disk` for an uncached run with the system
+  temporary directory, as in CI. A RAM volume cannot verify persistence after power loss.
+- Use `TEST_JOBS=1 npm test -- --force` to run one whole file at a time. New files
+  run automatically in their own process.
+- To share a worker, import `test` from the package's test helpers and list the file
+  in `scripts/suites.js`. Each entry gives the estimated seconds per partition.
+  Workers divide cases by registration order and check the results against the full
+  list. Each case must own its storage, peers and teardown. Set the file timeout
+  before registering the first case.
 - Bare has no Node globals. Tests import `process` (mapped to bare-process), `AbortController` from
   bare-abort-controller, and `fetch` from the test helpers.
 - Run one file with `npx brittle-bare test/database/database.test.js`, or `brittle-node` for Node.
