@@ -6,7 +6,7 @@
   "description": "Blind relay for cero apps",
   "main": "relay.js",
   "dependencies": {
-    "blind-relay": "1.6.1",
+    "blind-relay": "1.6.3",
     "hyperdht": "6.37.0",
     "z32": "1.1.0"
   }

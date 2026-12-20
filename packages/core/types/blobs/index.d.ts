@@ -40,9 +40,9 @@ export declare class Blobs extends ReadyResource {
     encryptionKey: Uint8Array<ArrayBufferLike>;
     name: string;
     /** @private */
-    _coreKey;
+    private _coreKey;
     /** @private */
-    _ns;
+    private _ns;
     /** @type {import('hypercore') | null} */
     core: import('hypercore') | null;
     /** @type {import('hyperblobs') | null} */

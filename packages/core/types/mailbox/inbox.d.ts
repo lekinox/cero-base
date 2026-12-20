@@ -37,40 +37,40 @@ export declare class Inbox extends ReadyResource {
     };
     address: Uint8Array<ArrayBufferLike>;
     /** @private */
-    _dk;
+    private _dk;
     box: import("./index.js").Box;
     onmessage: (message: Uint8Array) => unknown;
     onerror: (err: Error) => void;
     keep: boolean;
     timeout: number;
     /** @private */
-    _mail;
+    private _mail;
     /** @private */
-    _turns;
+    private _turns;
     /** @private */
-    _load;
+    private _load;
     /** @private */
-    _behind;
+    private _behind;
     /** @private */
-    _reading;
+    private _reading;
     /** @private */
-    _kept;
+    private _kept;
     /** @private */
-    _handled;
+    private _handled;
     /** @private */
-    _erasing;
+    private _erasing;
     /** @private */
-    _landing;
+    private _landing;
     /** @private */
-    _waiting;
+    private _waiting;
     /** @private */
-    _siblings;
+    private _siblings;
     /** @private */
-    _session;
+    private _session;
     /** @private */
-    _discovery;
+    private _discovery;
     /** @private */
-    _core;
+    private _core;
     /**
      * @param {{ network: import('../network/index.js').Network, secret: Uint8Array, box: import('./index.js').Box, onmessage: (message: Uint8Array) => unknown, onerror: (err: Error) => void, keep?: boolean, timeout?: number, siblings?: () => Iterable<Inbox> }} opts  `siblings`: the other inboxes on its box at its address, as of the call.
      */

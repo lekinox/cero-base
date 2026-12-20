@@ -95,5 +95,7 @@ export function formatStats(s) {
   const peers = s?.network?.peers ?? 0
   const local = s?.bee?.local ?? 0
   const cores = s?.cores?.length ?? 0
-  return `${COLORS.gray('net')} ${COLORS.cyan(conns + 'c')}/${COLORS.cyan(peers + 'p')}  ${COLORS.gray('bee')} ${COLORS.cyan(local)}  ${COLORS.gray('cores')} ${COLORS.cyan(cores)}`
+  const families = Object.values(s?.disk?.families ?? {})
+  const mb = families.reduce((sum, f) => sum + f.sstBytes + f.blobBytes, 0) / 1e6
+  return `${COLORS.gray('net')} ${COLORS.cyan(conns + 'c')}/${COLORS.cyan(peers + 'p')}  ${COLORS.gray('bee')} ${COLORS.cyan(local)}  ${COLORS.gray('cores')} ${COLORS.cyan(cores)}  ${COLORS.gray('disk')} ${COLORS.cyan(mb.toFixed(1) + 'MB')}`
 }

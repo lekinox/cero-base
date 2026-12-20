@@ -83,22 +83,22 @@ export declare class Peers extends ReadyResource {
         secretKey: Uint8Array;
     };
     /** @private */
-    _selfId;
+    private _selfId;
     /** @type {Uint8Array[] | null} */
     relayThrough: Uint8Array[] | null;
     /** @type {Set<string>} The keys held, in hex. */
     keys: Set<string>;
     suspended: boolean;
     /** @private */
-    _started;
+    private _started;
     /** @private @type {Map<string, Peer>} */
-    _peers;
+    private _peers;
     /** @private */
-    _clock;
+    private _clock;
     /** @private */
-    _onupdate;
+    private _onupdate;
     /** @private */
-    _server;
+    private _server;
     /**
      * @param {{ dht: import('hyperdht'), keyPair: { publicKey: Uint8Array, secretKey: Uint8Array }, relayThrough?: Array<string | Uint8Array> | null }} opts  `relayThrough`: blind relay keys, for a pair that cannot connect directly.
      */

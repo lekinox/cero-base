@@ -128,7 +128,7 @@ Keys are strings or bytes.
 | `net.join(topic, { pin })`            | A `Discovery`. Pinned by default; `{ pin: false }` leaves it to topic rotation.        |
 | `net.state(topic)`                    | `'pinned'`, `'autostarted'`, `'discovering'`, `'inactive'`, or `null` when not joined. |
 | `net.flush({ timeout })`              | Wait for pending announces, lookups and dials, 500 ms at most by default.              |
-| `net.attach(core)`                    | Keep a core or a database on the mirrors while its writers are offline.                |
+| `net.attach(core, { priority })`      | Keep a core or a database on the mirrors while its writers are offline.                |
 | `net.mirrorsFor(key)`                 | The two configured mirrors closest to `key`, or all of them if fewer.                  |
 | `net.replicates(store)`               | Whether `store` is this network's store or a session of it.                            |
 | `net.suspend()`, `net.resume()`       | Drop the connections and keep the state; reconnect.                                    |
@@ -138,8 +138,10 @@ Keys are strings or bytes.
 | `'connection'` event                  | `(stream, info)` for each connection.                                                  |
 
 In rotation, an `'autostarted'` topic holds a slot and a `'discovering'` one runs a single lookup.
-A room and its push notifications share a `mirrorsFor` pick. A mirror drops an attached core once
-that core closes. On a raw stream, `isInitiator` picks the side that starts the encryption handshake.
+A room and its push notifications share a `mirrorsFor` pick. A full mirror deletes the lowest
+`priority` first: 0 for a core and 1 for a database by default, and Cero gives the identity's own
+cores 2. A mirror drops an attached core once that core closes. On a raw stream, `isInitiator`
+picks the side that starts the encryption handshake.
 `peering()` throws `CLOSED` after `closePeering()`.
 
 It also has `replicator` (the live Hyperjoin replicator), `dht`, `peers`, `connections`,

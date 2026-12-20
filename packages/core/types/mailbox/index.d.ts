@@ -106,9 +106,9 @@ export declare class Mailbox extends ReadyResource {
     outbox: Box;
     onerror: (err: Error) => void;
     /** @private */
-    _resources;
+    private _resources;
     /** @private */
-    _erasing;
+    private _erasing;
     /** @param {MailboxOpts} opts */
     constructor({ network, inbox, outbox, onerror }?: MailboxOpts);
     /**

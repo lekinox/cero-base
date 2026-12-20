@@ -53,15 +53,6 @@ declare class Device extends ReadyResource {
         encryptionKey: any;
     };
     follow(me: any, key: any, opts: any): Promise<{
-        once(event: 'ready', listener: () => void): /*elided*/ any;
-        once(event: 'close', listener: () => void): /*elided*/ any;
-        once(event: string | symbol, listener: (...args: any[]) => void): /*elided*/ any;
-        off(event: 'ready', listener: () => void): /*elided*/ any;
-        off(event: 'close', listener: () => void): /*elided*/ any;
-        off(event: string | symbol, listener: (...args: any[]) => void): /*elided*/ any;
-        emit(event: 'ready'): boolean;
-        emit(event: 'close'): boolean;
-        emit(event: string | symbol, ...args: any[]): boolean;
         me: any;
         wait: any;
         _tracks: Map<any, any>;
@@ -113,6 +104,15 @@ declare class Device extends ReadyResource {
         on(event: 'ready', listener: () => void): /*elided*/ any;
         on(event: 'close', listener: () => void): /*elided*/ any;
         on(event: string | symbol, listener: (...args: any[]) => void): /*elided*/ any;
+        once(event: 'ready', listener: () => void): /*elided*/ any;
+        once(event: 'close', listener: () => void): /*elided*/ any;
+        once(event: string | symbol, listener: (...args: any[]) => void): /*elided*/ any;
+        off(event: 'ready', listener: () => void): /*elided*/ any;
+        off(event: 'close', listener: () => void): /*elided*/ any;
+        off(event: string | symbol, listener: (...args: any[]) => void): /*elided*/ any;
+        emit(event: 'ready'): boolean;
+        emit(event: 'close'): boolean;
+        emit(event: string | symbol, ...args: any[]): boolean;
     }>;
     remove(): Promise<void>;
     static lock(dir: any): Promise<any>;

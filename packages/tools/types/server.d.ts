@@ -47,10 +47,10 @@ export declare class TapServer {
     /** @type {Map<number, () => void>} */
     _tracked: Map<number, () => void>;
     /** @private */
-    _authed;
+    private _authed;
     wire: Framed;
     /** @private */
-    _cleanup;
+    private _cleanup;
     /**
      * @param {import('streamx').Duplex} stream
      * @param {import('@cero-base/cero').Context} me

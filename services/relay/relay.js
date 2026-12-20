@@ -56,7 +56,7 @@ export function subnet(ip) {
 // lower per-IP cap while unpaired. A session that never pairs is dropped, so is
 // one whose links carry no traffic for idleTimeout, one asking for more than
 // maxLinks pairings, and one pairing with itself.
-// (Reaches into blind-relay@1.6.1 session internals, hence the pin.)
+// (Reaches into blind-relay@1.6.3 session internals, hence the pin.)
 export async function start({ keyFile, port, bootstrap, ...opts }) {
   const cfg = { ...DEFAULTS, ...opts }
   for (const [name, n] of Object.entries(cfg)) {

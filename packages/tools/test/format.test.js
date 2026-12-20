@@ -49,8 +49,10 @@ test('formatStats: one-line counters with cores', (t) => {
   const out = formatStats({
     network: { connections: 2, peers: 3 },
     bee: { local: 5 },
-    cores: [{}, {}]
+    cores: [{}, {}],
+    disk: { families: { default: { sstBytes: 1_500_000, blobBytes: 1_000_000 } } }
   })
+  t.ok(out.includes('2.5MB'), 'shows the disk the storage takes')
   t.ok(out.includes('2c'), 'shows connections')
   t.ok(out.includes('3p'), 'shows peers')
   t.ok(out.includes('cores'), 'labels cores')

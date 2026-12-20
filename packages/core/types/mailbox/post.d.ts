@@ -16,13 +16,13 @@ export declare class Post extends ReadyResource {
     /** @type {Promise<void>} */
     delivered: Promise<void>;
     /** @private */
-    _ondelivered;
+    private _ondelivered;
     /** @private */
-    _core;
+    private _core;
     /** @private */
-    _session;
+    private _session;
     /** @private */
-    _discovery;
+    private _discovery;
     /**
      * @param {{ network: import('../network/index.js').Network, address: Uint8Array, message: Uint8Array | null, mirrors?: Uint8Array[], core?: import('hypercore'), name?: string, sealed?: boolean }} opts
      */

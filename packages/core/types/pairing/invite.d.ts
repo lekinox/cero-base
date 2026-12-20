@@ -71,11 +71,11 @@ export declare class Invite {
     stamp: number;
     own: boolean;
     /** @private */
-    _str;
+    private _str;
     /** @private */
-    _keyPair;
+    private _keyPair;
     /** @private */
-    _dk;
+    private _dk;
     /** @param {InviteFields & { _str?: string }} fields */
     constructor({ version, expires, key, address, seed, link, data, stamp, own, _str }: InviteFields & {
         _str?: string;

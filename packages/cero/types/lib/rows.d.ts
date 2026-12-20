@@ -16,11 +16,11 @@ export declare function reading({ name, store }: {
         data: any;
         total?: any;
     }) => {
-        total?: undefined;
         data: any;
         size?: undefined;
         limit?: undefined;
         offset?: undefined;
+        total?: undefined;
     } | {
         data: any;
         size: any;

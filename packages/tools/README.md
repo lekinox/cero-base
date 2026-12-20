@@ -70,7 +70,8 @@ try {
 ```
 
 `session.watch(ref, query, handleId)` streams snapshots,
-`session.events()` streams each applied write and `session.stats()` streams network samples.
+`session.events()` streams each applied write and `session.stats()` streams network samples,
+each with the `disk` the device's storage takes.
 
 ## Options for `devtools`
 

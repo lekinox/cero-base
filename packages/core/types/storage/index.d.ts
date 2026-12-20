@@ -75,13 +75,13 @@ export declare class Storage extends ReadyResource {
         kind?: string;
     }>;
     /** @private @type {Map<string, Ref>} */
-    _refMap;
+    private _refMap;
     /** @private */
-    _cf;
+    private _cf;
     /** @private */
-    _ownsRoot;
+    private _ownsRoot;
     /** @private */
-    _ownsStore;
+    private _ownsStore;
     /** @type {import('hypercore-storage') | null} */
     root: import('hypercore-storage') | null;
     /** @type {import('corestore') | null} */
@@ -89,7 +89,7 @@ export declare class Storage extends ReadyResource {
     /** @type {import('hyperdb') | null} */
     db: import('hyperdb') | null;
     /** @private */
-    _writing;
+    private _writing;
     /** @param {StorageOpts} opts */
     constructor({ dir, spec, backend, root, store, storageKey }?: StorageOpts);
     /** @private */
