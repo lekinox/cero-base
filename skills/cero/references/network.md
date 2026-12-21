@@ -368,8 +368,8 @@ const joined = await cero.open(me[shown.type], { invite: shown.invite })
 - The name and type are what the showing device says, unverified until you join. Its `id` comes
   from the invite. Show who offers a handle: another device can show one of its own under the same
   name.
-- A device keeps at most 16 handles from each peer, and drops an invite that has expired or names a
-  handle type the app lacks.
+- A device tells its peers at most 16 of the handles it shows, and keeps at most 16 from each
+  peer. It drops an invite that has expired or names a handle type the app lacks.
 
 ### Check the radio
 

@@ -41,11 +41,12 @@ class Nearby {
     this._retell()
   }
 
-  // A handle shown nearby tells the devices linked as it opens, and as its invites change.
+  // A handle shown nearby tells the devices linked as it opens and closes, and as its invites change.
   track(ctx) {
     const tell = () => this._offers.has(ctx.id) && this._retell()
+    const off = ctx.database.onUpdate('invites', tell)
     tell()
-    return ctx.database.onUpdate('invites', tell)
+    return () => off() && tell()
   }
 
   async get(name, query) {
@@ -79,8 +80,8 @@ class Nearby {
     const shown = []
     for (const [id, invite] of this._offers) {
       const ctx = this.me.shared.byId(id)
-      const live = ctx && (await get(ctx.invites, b4a.toHex(Invite.parse(invite).id))).data
-      if (!live) continue
+      if (!ctx || ctx.closing) continue
+      if (!(await get(ctx.invites, b4a.toHex(Invite.parse(invite).id))).data) continue
       const { data } = await get(this.me.handles, id)
       shown.push({ type: ctx.type, name: data?.name ?? null, invite })
     }
@@ -139,7 +140,7 @@ function offered(list, types = {}) {
   for (const shown of Array.isArray(list) ? list.slice(0, SHOWN) : []) {
     try {
       const { key, expired } = Invite.parse(shown.invite)
-      if (expired || !Object.hasOwn(types, shown.type)) continue
+      if (expired || typeof shown.type !== 'string' || !Object.hasOwn(types, shown.type)) continue
       const name = typeof shown.name === 'string' ? shown.name.slice(0, 128) : null
       out.push({ id: hid.encode(key), type: shown.type, name, invite: shown.invite })
     } catch {}

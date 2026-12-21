@@ -1,6 +1,6 @@
 import { CeroError } from '@cero-base/core/errors'
 import { isOptions } from '@cero-base/core/utils'
-import { RULES, TASKS_TABLE } from './constants.js'
+import { RULES } from './constants.js'
 
 /**
  * Re-export of the schema DSL (`t`) from `@cero-base/core/schema`,
@@ -81,10 +81,13 @@ export function bindOperators(spec, operators = spec?.operators) {
   return Object.freeze({ ...operators })
 }
 
+// the local table added last: a spec without it was built by an older Cero
+const NEWEST = 'offers'
+
 export function checkSpec(spec) {
   if (!spec) throw CeroError.REQUIRED('spec')
   if (!spec.local || !spec.database) throw CeroError.INVALID('spec not built')
-  if ((spec.meta?.rules ?? 0) < RULES || !spec.local.meta?.refs?.[TASKS_TABLE]) {
+  if ((spec.meta?.rules ?? 0) < RULES || !spec.local.meta?.refs?.[NEWEST]) {
     throw CeroError.INVALID('rebuild the spec')
   }
 }

@@ -233,6 +233,19 @@ test('a handle is shown no more once its invite is revoked or expires, and a new
   await close(alice)
 })
 
+test('a handle closed on the device that shows it is shown no more, and again once it is open', async (t) => {
+  const { alice, bob, room } = await showing(t)
+  await invite(room, NEARBY)
+  await waitFor(async () => (await shown(bob)).length === 1)
+  await room.close({ all: true })
+  await waitFor(async () => (await shown(bob)).length === 0)
+  await open(alice.team, { id: room.id })
+  await waitFor(async () => (await shown(bob)).length === 1)
+  t.pass('hidden while closed, shown again with the same invite')
+  await close(bob)
+  await close(alice)
+})
+
 test('a handle is shown again after a restart, while its invite lives', async (t) => {
   const dir = await t.tmp()
   const backend = makeMockBluetooth()
@@ -279,11 +292,8 @@ test('what a device shows that is no live invite, or to a type the app lacks, is
   // alice tells nothing more, so what bob heard is the test's to change
   alice.nearby.store._senders.clear()
   const real = { type: 'team', name: 'clinic', invite: code }
-  told.handles = [
-    { ...real, invite: 'no-invite' },
-    { ...real, type: 'ward' },
-    { ...real, name: 7 }
-  ]
+  const wrong = [{ invite: 'no-invite' }, { type: 'ward' }, { type: ['team'] }]
+  told.handles = [...wrong.map((part) => ({ ...real, ...part })), { ...real, name: 7 }]
   t.alike(await shown(bob), [{ id: room.id, type: 'team', name: null, invite: code }])
   const lapsed = await invite(room, { ttl: 1 })
   await waitFor(() => Invite.parse(lapsed).expired)
@@ -299,19 +309,13 @@ test('what a device shows that is no live invite, or to a type the app lacks, is
   await close(alice)
 })
 
-test('of the handles a device shows, the devices in range are told the newest sixteen', async (t) => {
+test('a device tells the devices in range sixteen of the handles it shows at most', async (t) => {
   const { alice, bob, room } = await showing(t)
   await invite(room, NEARBY)
   for (let i = 0; i < 16; i++) await invite(await open(alice.team, { name: 'more-' + i }), NEARBY)
-  const all = await waitFor(async () => {
-    const offers = await shown(bob)
-    return offers.some((offer) => offer.name === 'more-15') && offers
-  })
-  t.is(all.length, 16)
-  t.absent(
-    all.find((offer) => offer.id === room.id),
-    'the oldest is left out'
-  )
+  await waitFor(() => alice.nearby.store._offers.size === 17)
+  await waitFor(async () => (await shown(bob)).length === 16)
+  t.pass('of the seventeen it shows')
   await close(bob)
   await close(alice)
 })

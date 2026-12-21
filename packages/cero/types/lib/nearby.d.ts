@@ -22,7 +22,7 @@ declare class Nearby {
     constructor(me: any);
     _load(): Promise<void>;
     offer(ctx: any, invite: any): Promise<void>;
-    track(ctx: any): any;
+    track(ctx: any): () => any;
     get(name: any, query: any): Promise<{
         data: any;
         total?: undefined;
