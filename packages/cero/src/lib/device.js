@@ -140,16 +140,12 @@ class Device extends ReadyResource {
     this.keyPair = keyPair
     const base = crypto.hash(b4a.from(this.options.channel || 'cero-ble'))
     this._topic = (topic) => (topic === undefined ? base : crypto.hash([base, b4a.from(topic)]))
-    // the radio hunts while the internet is down, and scans lazily while it is up
-    const { dht } = this.network
     this.bluetooth = new BluetoothSwarm({
       ...options,
       keyPair,
       topic: this._topic(topic),
-      tag: 'cero-ble',
-      online: dht.online
+      tag: 'cero-ble'
     })
-    dht.on('network-update', () => this.bluetooth.setOnline(dht.online))
     this.bluetooth.on('connection', (conn) => {
       const link = this.network.inject(conn)
       this.links.add(link)

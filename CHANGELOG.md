@@ -10,15 +10,10 @@
 - Closing your device while a rename still reaches a room closed here reports nothing to
   `onerror`.
 
-### Network
-
-- The Bluetooth radio scans less often while the internet is up, to save battery, and hunts again
-  once it is down.
-
 ### Tests
 
-- The rooms scale check measures each time from the fastest of its runs: a pause of the machine
-  only adds time.
+- The rooms scale check launches five times at each size instead of three, so two runs slowed by a
+  pause of the machine no longer fail it.
 
 ## 4.1.0 (2026-12-21)
 

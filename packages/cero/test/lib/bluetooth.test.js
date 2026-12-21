@@ -108,18 +108,6 @@ test('discover: defaults to on and rejects invalid modes or topics', async (t) =
   t.is(await radioOf(me), STATUS.ON, 'omitting the mode turns the radio on')
 })
 
-test('discover: the radio scans lazily while the internet is up, and hunts while it is down', async (t) => {
-  const me = await open(t, { bluetooth: { backend: makeMockBluetooth() } })
-  const { dht } = me.device.network
-  t.is(me.device.bluetooth._online, true, 'online at start')
-  dht.online = false
-  dht.emit('network-update')
-  t.is(me.device.bluetooth._online, false, 'offline once the network says so')
-  dht.online = true
-  dht.emit('network-update')
-  t.is(me.device.bluetooth._online, true, 'and online again')
-})
-
 test('start/stop toggles the transport and emits update', async (t) => {
   const me = await open(t, { bluetooth: { backend: makeMockBluetooth() } })
   await cero.discover(me, false)
