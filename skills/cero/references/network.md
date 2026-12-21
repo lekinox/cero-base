@@ -364,8 +364,10 @@ const joined = await cero.open(me[shown.type], { invite: shown.invite })
   or on a device invite, `cero.invite` throws `INVALID`.
 - A device shows one invite per handle, the newest, while the handle is open there and the invite
   lives. `cero.revoke`, its `ttl` or its single use ends the showing. It comes back after a restart.
-- Every device linked over Bluetooth sees the handle's name and type, strangers too. Show who
-  offers a handle: another device can show one of its own under the same name.
+- Every device linked over Bluetooth sees the handle's name and type, strangers too.
+- The name and type are what the showing device says, unverified until you join. Its `id` comes
+  from the invite. Show who offers a handle: another device can show one of its own under the same
+  name.
 - A device keeps at most 16 handles from each peer, and drops an invite that has expired or names a
   handle type the app lacks.
 
