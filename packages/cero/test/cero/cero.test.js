@@ -1117,7 +1117,7 @@ test('mail: sent from a handle it goes as you, the same as from you, and a handl
 test('a spec an older Cero built cannot start, and says to rebuild it', async (t) => {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
-  const { 'pending-tasks': added, ...refs } = spec.local.meta.refs
+  const { offers, ...refs } = spec.local.meta.refs
   const local = { ...spec.local, meta: { ...spec.local.meta, refs } }
   const older = { ...spec, local }
   const meta = { ...spec.meta, rules: spec.meta.rules - 1 }

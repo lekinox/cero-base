@@ -2,11 +2,21 @@ import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
 import { makeMockBluetooth } from 'ble-swarm/mock.js'
 import { Duplex } from 'streamx'
-import { Identity } from '@cero-base/core'
+import { Identity, Invite } from '@cero-base/core'
 import { EventEmitter } from 'events'
 import { STATUS, cero } from '../../src/index.js'
 import { Nearby } from '../../src/lib/nearby.js'
-import { get, set, open, close, invite, discover, watch } from '../../src/operators/index.js'
+import {
+  get,
+  set,
+  open,
+  close,
+  invite,
+  accept,
+  revoke,
+  discover,
+  watch
+} from '../../src/operators/index.js'
 import { test, makeTestnet, spec, waitFor } from '../utils.js'
 
 // alice and bob with their radios on, in range of each other
@@ -28,7 +38,11 @@ test('a device in range shows whose it is: the person, the device, the name on t
   await set(bob.profile, { name: 'Bob' })
   const peer = await waitFor(async () => (await seen(alice)).find((row) => row.name))
   const device = hid.encode(bob.device.keyPair.publicKey)
-  t.alike(peer, { id: bob.id, device, name: 'Bob', isMobile: true }, 'with no network between them')
+  t.alike(
+    peer,
+    { id: bob.id, device, name: 'Bob', isMobile: true, handles: [] },
+    'with no network between them'
+  )
 
   t.alike(await get(alice.nearby, bob.id), { data: peer })
   t.alike(await get(alice.nearby, { isMobile: true, limit: 1 }), {
@@ -160,6 +174,7 @@ test('a link that comes up while you open is told who you are once you are open,
   const near = new Nearby(me)
   let told = 0
   near._tell = async () => told++
+  near._load = async () => {}
   near._attach = () => {}
   device.emit('link', {})
   await new Promise((resolve) => setImmediate(resolve))
@@ -167,4 +182,140 @@ test('a link that comes up while you open is told who you are once you are open,
   opening.resolve()
   await new Promise((resolve) => setImmediate(resolve))
   t.is(told, 1, 'once you are open')
+})
+
+const shown = async (me) => (await seen(me)).flatMap((peer) => peer.handles)
+const asked = (room) =>
+  waitFor(async () => (await get(room.requests, { status: STATUS.ASKING })).data[0])
+const NEARBY = { nearby: true, confirm: true, reuse: true }
+
+// alice and bob in range, alice in a handle of hers
+async function showing(t, launch = inRange) {
+  const [alice, bob] = await launch(t, { testnet: await makeTestnet(t) })
+  return { alice, bob, room: await open(alice.team, { name: 'clinic' }) }
+}
+
+test('a handle invited with nearby shows on the devices in range, and one of them is in once a member accepts', async (t) => {
+  const { alice, bob, room } = await showing(t)
+  await invite(room, { reuse: true })
+  await waitFor(async () => (await seen(bob)).length === 1)
+  t.alike(await shown(bob), [], 'an invite without nearby is shown to nobody')
+
+  const code = await invite(room, NEARBY)
+  const [offer] = await waitFor(async () => (await shown(bob)).length && shown(bob))
+  t.alike(offer, { id: room.id, type: 'team', name: 'clinic', invite: code })
+  t.alike(await shown(alice), [], 'the other device shows none')
+  const joining = open(bob.team, { invite: offer.invite })
+  await accept(room, await asked(room))
+  t.is((await joining).id, room.id, 'in with the invite it was shown')
+  await close(bob)
+  await close(alice)
+})
+
+test('a handle is shown no more once its invite is revoked or expires, and a newer invite takes the place of the one shown', async (t) => {
+  const { alice, bob, room } = await showing(t)
+  const first = await invite(room, NEARBY)
+  await waitFor(async () => (await shown(bob)).length === 1)
+  const newer = await invite(room, NEARBY)
+  await waitFor(async () => (await shown(bob))[0]?.invite === newer)
+  t.is((await shown(bob)).length, 1, 'one invite shown for a handle')
+  await revoke(room, first)
+  t.is((await shown(bob))[0].invite, newer, 'the older one revoked changes nothing')
+  await revoke(room, newer)
+  await waitFor(async () => (await shown(bob)).length === 0)
+  t.pass('gone once revoked')
+
+  await invite(room, { ...NEARBY, ttl: 400 })
+  await waitFor(async () => (await shown(bob)).length === 1)
+  await waitFor(async () => (await shown(bob)).length === 0)
+  t.pass('gone at its expiry')
+  await close(bob)
+  await close(alice)
+})
+
+test('a handle closed on the device that shows it is shown no more, and again once it is open', async (t) => {
+  const { alice, bob, room } = await showing(t)
+  await invite(room, NEARBY)
+  await waitFor(async () => (await shown(bob)).length === 1)
+  await room.close({ all: true })
+  await waitFor(async () => (await shown(bob)).length === 0)
+  await open(alice.team, { id: room.id })
+  await waitFor(async () => (await shown(bob)).length === 1)
+  t.pass('hidden while closed, shown again with the same invite')
+  await close(bob)
+  await close(alice)
+})
+
+test('a handle is shown again after a restart, while its invite lives', async (t) => {
+  const dir = await t.tmp()
+  const backend = makeMockBluetooth()
+  const { bootstrap } = await makeTestnet(t)
+  const launch = async (at) => {
+    const me = await cero(at, spec, { bootstrap, bluetooth: { backend } })
+    await discover(me, true)
+    return me
+  }
+  const { alice, bob, room } = await showing(t, async () => [
+    await launch(dir),
+    await launch(await t.tmp())
+  ])
+  const code = await invite(room, NEARBY)
+  await waitFor(async () => (await shown(bob)).length === 1)
+  await close(alice)
+  await waitFor(async () => (await seen(bob)).length === 0)
+
+  const again = await launch(dir)
+  const [offer] = await waitFor(async () => (await shown(bob)).length && shown(bob))
+  t.alike(offer, { id: room.id, type: 'team', name: 'clinic', invite: code })
+  await close(bob)
+  await close(again)
+})
+
+test('nearby on a device invite, without confirm, or as no boolean is refused', async (t) => {
+  const { alice, bob, room } = await showing(t)
+  await t.exception(invite(alice, { nearby: true, confirm: true }), /INVALID/, 'a device invite')
+  await t.exception(invite(room, { nearby: 'yes', confirm: true }), /INVALID/, 'not a boolean')
+  for (const open of [{}, { confirm: false }, { reuse: true }, { to: bob.id }]) {
+    await t.exception(invite(room, { nearby: true, ...open }), /INVALID/, 'lets in unasked')
+  }
+  await waitFor(async () => (await seen(bob)).length === 1)
+  t.alike(await shown(bob), [], 'none of them is shown')
+  await close(bob)
+  await close(alice)
+})
+
+test('what a device shows that is no live invite, or to a type the app lacks, is dropped; a name is cut and sixteen are kept', async (t) => {
+  const { alice, bob, room } = await showing(t)
+  const code = await invite(room, NEARBY)
+  await waitFor(async () => (await shown(bob)).length === 1)
+  const [told] = [...bob.nearby.store._heard.values()]
+  // alice tells nothing more, so what bob heard is the test's to change
+  alice.nearby.store._senders.clear()
+  const real = { type: 'team', name: 'clinic', invite: code }
+  const wrong = [{ invite: 'no-invite' }, { type: 'ward' }, { type: ['team'] }]
+  told.handles = [...wrong.map((part) => ({ ...real, ...part })), { ...real, name: 7 }]
+  t.alike(await shown(bob), [{ id: room.id, type: 'team', name: null, invite: code }])
+  const lapsed = await invite(room, { ttl: 1 })
+  await waitFor(() => Invite.parse(lapsed).expired)
+  told.handles = [{ ...real, invite: lapsed }]
+  t.alike(await shown(bob), [], 'an invite past its time is dropped')
+  told.handles = [{ ...real, name: 'x'.repeat(500) }]
+  t.is((await shown(bob))[0].name.length, 128, 'a name is cut at 128 characters')
+  told.handles = Array(40).fill(real)
+  t.is((await shown(bob)).length, 16, 'sixteen from one device at most')
+  told.handles = 'clinic'
+  t.alike(await shown(bob), [], 'no list, none')
+  await close(bob)
+  await close(alice)
+})
+
+test('a device tells the devices in range sixteen of the handles it shows at most', async (t) => {
+  const { alice, bob, room } = await showing(t)
+  await invite(room, NEARBY)
+  for (let i = 0; i < 16; i++) await invite(await open(alice.team, { name: 'more-' + i }), NEARBY)
+  await waitFor(() => alice.nearby.store._offers.size === 17)
+  await waitFor(async () => (await shown(bob)).length === 16)
+  t.pass('of the seventeen it shows')
+  await close(bob)
+  await close(alice)
 })

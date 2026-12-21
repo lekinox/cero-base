@@ -43,15 +43,16 @@ An invite is a string that lets whoever holds it join one handle.
 const invite = await cero.invite(room, { role: 'reader', ttl: '1d' })
 ```
 
-| Option    | Default    | Meaning                                                             |
-| --------- | ---------- | ------------------------------------------------------------------- |
-| `role`    | `'member'` | The role the joiner gets, at most your own.                         |
-| `ttl`     | never ends | How long it works: ms, or `'12h'`, `'2d'`.                          |
-| `reuse`   | single use | `true` lets more than one person join, at most as `member`.         |
-| `confirm` | `false`    | `true` makes each join wait for a member to accept it.              |
-| `data`    | `null`     | Bytes the joiner reads before joining. Unsigned: a hint, not proof. |
-| `to`      | anyone     | The id of the one member it lets in. Single use, never `confirm`.   |
-| `from`    | none       | A handle you share with `to`, where the invite reaches them.        |
+| Option    | Default    | Meaning                                                                                                |
+| --------- | ---------- | ------------------------------------------------------------------------------------------------------ |
+| `role`    | `'member'` | The role the joiner gets, at most your own.                                                            |
+| `ttl`     | never ends | How long it works: ms, or `'12h'`, `'2d'`.                                                             |
+| `reuse`   | single use | `true` lets more than one person join, at most as `member`.                                            |
+| `confirm` | `false`    | `true` makes each join wait for a member to accept it.                                                 |
+| `data`    | `null`     | Bytes the joiner reads before joining. Unsigned: a hint, not proof.                                    |
+| `to`      | anyone     | The id of the one member it lets in. Single use, never `confirm`.                                      |
+| `from`    | none       | A handle you share with `to`, where the invite reaches them.                                           |
+| `nearby`  | `false`    | `true` also [shows it to devices nearby](network.md#show-a-handle-to-nearby-devices). Needs `confirm`. |
 
 Options that are not a plain object, an unknown role, a `ttl` that is not a duration, or `reuse`
 above `member` throw `INVALID`. A role above your own throws `DENIED`. `cero.invite(me)` makes a

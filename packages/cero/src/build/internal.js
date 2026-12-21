@@ -29,7 +29,8 @@ export const DEFS = {
     topics: { type: 'subscription' },
     told: { type: 'told', kind: 'single' },
     asks: { type: 'ask' },
-    'pending-tasks': { type: 'pending-task' }
+    'pending-tasks': { type: 'pending-task' },
+    offers: { type: 'offer' }
   }
 }
 

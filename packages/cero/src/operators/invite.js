@@ -9,7 +9,7 @@ import { isOptions } from '@cero-base/core/utils'
 /**
  * @overload
  * @param {Context} ctx
- * @param {InviteOpts & { from?: never }} [opts]
+ * @param {InviteOpts & { from?: never, nearby?: boolean }} [opts]
  * @returns {Promise<string>}
  */
 
@@ -28,15 +28,25 @@ import { isOptions } from '@cero-base/core/utils'
  * `from`. Repeating a delivered invite for the same role returns null, including while the
  * member is joining or already in. A different role or unconfirmed delivery rejects with `INVALID`.
  *
+ * With `nearby`, the devices linked over Bluetooth are shown the code too, with the handle's name
+ * and type, while the invite lives: one per handle, the newest. It takes `confirm`, so nobody it
+ * reaches is in before a member accepts. A device invite is never shown.
+ *
  * @param {Context} ctx
- * @param {InviteOpts & { from?: Context | string }} [opts]
+ * @param {InviteOpts & { from?: Context | string, nearby?: boolean }} [opts]
  * @returns {Promise<string | null>}
  */
 export async function invite(ctx, opts) {
   if (opts !== undefined && !isOptions(opts)) throw CeroError.INVALID('invite options')
-  const seating = opts?.from != null
-  if (seating && ctx === ctx.entry.me) throw CeroError.INVALID('a device invite has no from')
-  return ctx.pair.invite(opts)
+  const { nearby, ...rest } = opts ?? {}
+  const { me } = ctx.entry
+  if (rest.from != null && ctx === me) throw CeroError.INVALID('a device invite has no from')
+  if (nearby && (nearby !== true || ctx === me || rest.confirm !== true)) {
+    throw CeroError.INVALID('nearby: a handle, with confirm')
+  }
+  const code = await ctx.pair.invite(rest)
+  if (nearby) await me.nearby.store.offer(ctx, code)
+  return code
 }
 
 /**

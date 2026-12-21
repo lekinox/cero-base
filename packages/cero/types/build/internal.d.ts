@@ -70,6 +70,9 @@ export declare const DEFS: {
         'pending-tasks': {
             type: string;
         };
+        offers: {
+            type: string;
+        };
     };
 };
 export declare const BASE: Column[];

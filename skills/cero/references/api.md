@@ -177,7 +177,7 @@ the first six. The last four are read-only.
 | `handles`  | every | `{ id, type, key, encryptionKey, name, createdAt, updatedAt, index, status, reason, removedBy, invite, writer }` |
 | `files`    | every | `{ id, name, memberId, type, size, url, index, createdAt, updatedAt }`                                           |
 | `status`   | every | One row, [below](#status).                                                                                       |
-| `nearby`   | root  | `{ id, device, name, isMobile }`                                                                                 |
+| `nearby`   | root  | `{ id, device, name, isMobile, handles }`                                                                        |
 | `topics`   | root  | `{ id, handle, type, name }`                                                                                     |
 | `logs`     | root  | `{ id, createdAt, level, event, code }`                                                                          |
 
@@ -193,7 +193,9 @@ the first six. The last four are read-only.
   too. `url` is served by this device. A copy records its source in `from`.
 - **`nearby`**: one row per device linked over Bluetooth. `id` is the person's identity, so your
   other devices carry yours. `device` stays the same for that device. `name` comes
-  from their `profile`, else from a handle you share and have open here, else `null`.
+  from their `profile`, else from a handle you share and have open here, else `null`. `handles` lists
+  the handles that device [shows nearby](network.md#show-a-handle-to-nearby-devices), each
+  `{ id, type, name, invite }`.
 - **`topics`**: one row per handle. `id` is the push topic a device subscribes to.
 - **`logs`**: [recent events](errors.md#structured-logs), `code` optional. Saving them elsewhere
   is up to your app.
@@ -395,11 +397,14 @@ See [join retries and refusals](handles.md#join-a-handle) and [when rows disappe
 | `data`    | `null`        | A `Uint8Array` the joiner reads before joining.                                  |
 | `to`      | anyone        | The id of the one member it lets in.                                             |
 | `from`    | none          | A handle you and `to` share. The invite reaches them there.                      |
+| `nearby`  | `false`       | `true` also shows it to the devices linked over Bluetooth. Needs `confirm`.      |
 
 - A `role` above your own throws `DENIED`. Any other value throws `INVALID`.
 - With `reuse`, people join as `'member'` or below (`INVALID` above).
 - The joiner reads `data` with `Invite.parse(invite).data` from `@cero-base/core/invite`.
 - With `to`, a join by anyone else is `DENIED`. `to` with `reuse` or `confirm` throws `INVALID`.
+- `nearby` without `confirm`, or on a device invite, throws `INVALID`. See
+  [Show a handle to nearby devices](network.md#show-a-handle-to-nearby-devices).
 - Options that are not a plain object throw `INVALID`.
 
 ### Roles

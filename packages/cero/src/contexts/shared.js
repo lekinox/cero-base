@@ -75,6 +75,7 @@ class SharedContext extends Context {
     const { me } = this.entry
     if (!this._arrived) {
       this._stopWith(me.topics.store.track(this))
+      this._stopWith(me.nearby.store.track(this))
       this._arrived = this._extend(me.device.options.extensions)
     }
     return this._arrived

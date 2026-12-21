@@ -1726,7 +1726,7 @@ test('rpc: the UI watches nearby devices arrive, change names and leave', async 
   )
   t.alike(
     { ...peer, device: typeof peer.device },
-    { id: other.id, device: 'string', name: 'bee', isMobile: true }
+    { id: other.id, device: 'string', name: 'bee', isMobile: true, handles: [] }
   )
   await set(other.profile, { name: 'Bee' })
   await waitUntil(() => devices[0]?.name === 'Bee')
