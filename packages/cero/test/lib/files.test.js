@@ -9,10 +9,13 @@ import {
   close,
   invite,
   watch,
-  rotate
+  rotate,
+  download
 } from '../../src/operators/index.js'
+import { decodeId } from '@cero-base/core/blobs/codec'
 import { test, makeTestnet, spec, waitFor, joined } from '../utils.js'
 import { Files } from '../../src/lib/files.js'
+import { WAITS } from '../../src/lib/constants.js'
 import { fetch } from '../../../core/test/helpers/index.js'
 
 // what its url on this device gives
@@ -79,6 +82,55 @@ test('files: someone else in a shared context reads a file put there, by its url
   t.pass('and gives him the bytes')
   await close(bob)
   await close(alice)
+})
+
+test('files: a download brings every part of a file to this device, then gives the file; with nobody to give a part, TIMEOUT', async (t) => {
+  const { alice, bob, room, theirs } = await joined(t)
+  const data = b4a.alloc(300 * 1024, 'x')
+  const { data: file } = await put(room.files, { data, type: 'video/mp4' })
+  const his = await waitFor(async () => (await get(theirs.files, file.id)).data)
+  t.is((await download(theirs.files, his)).data.url, his.url, 'the file, once all of it is here')
+  await t.exception(download(theirs.messages, his), /INVALID/, 'only from files')
+  const { data: mine } = await put(alice.files, { data, type: 'video/mp4' })
+  await t.exception(download(room.files, mine), /UNKNOWN/, 'and only a file in those files')
+
+  await close(alice)
+  const limit = WAITS.file
+  WAITS.file = 50
+  t.teardown(() => (WAITS.file = limit))
+  t.alike(await theirs.files.store.bytes(file.id), data, 'kept here, its uploader gone')
+  t.is((await download(theirs.files, file.id)).data.id, file.id, 'already here, at once')
+
+  const { coreKey, blobId } = decodeId(file.id)
+  const core = bob.device.storage.store.get({ key: coreKey })
+  await core.ready()
+  await core.clear(blobId.blockOffset + 1, blobId.blockOffset + 2)
+  await core.close()
+  await t.exception(download(theirs.files, file), /TIMEOUT/, 'one part gone, nobody to give it')
+
+  WAITS.file = limit
+  const owned = theirs._owned.size
+  const waiting = download(theirs.files, file)
+  await waitFor(() => theirs._owned.size > owned)
+  const ended = t.exception(waiting, /CLOSED/, 'and closing the room ends a download that waits')
+  await close(theirs)
+  await ended
+  await close(bob)
+})
+
+test('files: closing the device ends a download that waits, as CLOSED', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const me = await cero(await t.tmp(), spec, { bootstrap })
+  const { data: file } = await put(me.files, { data: b4a.from('gone'), type: 'text/plain' })
+  const { blobId } = decodeId(file.id)
+  const blobs = await me.files.store._writing()
+  await blobs.core.clear(blobId.blockOffset, blobId.blockOffset + blobId.blockLength)
+  const owned = me._owned.size
+  const waiting = download(me.files, file)
+  await waitFor(() => me._owned.size > owned)
+  const ended = t.exception(waiting, /CLOSED/)
+  await close(me)
+  await ended
 })
 
 test('files: a type that is no printable text is INVALID, and a reader adds none', async (t) => {

@@ -6,7 +6,7 @@ import * as verbs from '../../src/operators/index.js'
 import { test, makeTestnet, spec, waitFor } from '../utils.js'
 
 const { put, get, set, del, watch, open, close, invite, reveal } = client
-const { accept, leave, suspend, resume } = client
+const { accept, leave, suspend, resume, download } = client
 const { send } = client.cero
 import { STATUS, cero, peek, derive } from '../../src/index.js'
 
@@ -389,7 +389,7 @@ test('from the UI: someone asks to join and is let in, and what you read is what
   const joining = real.open(bob.team, { invite: await invite(room, { confirm: true }) })
   const asked = async () => (await get(room.requests, { status: STATUS.ASKING })).data[0]
   await accept(room, await waitFor(asked))
-  await joining
+  const bobs = await joining
   await waitFor(async () => (await get(room.members)).data.length === 2)
   t.pass('their request read here, let in from here, a member')
 
@@ -406,6 +406,10 @@ test('from the UI: someone asks to join and is let in, and what you read is what
   const read = (await get(room.notes, note.id)).data.cover
   t.alike(read, (await real.get(inWorker.notes, note.id)).data.cover, 'a file field, with its url')
   t.ok(read.url && read.size === 5, 'served by the worker')
+  t.is((await download(room.files, file)).data.url, file.url, 'and brought here by a download')
+  const { data: his } = await real.put(bobs.files, { data: Buffer.from('his'), type: 'text/plain' })
+  await waitFor(async () => (await get(room.files, his.id)).data)
+  t.is((await download(room.files, his)).data.id, his.id, 'one from another member too')
 
   const got = []
   const secret = Buffer.alloc(32, 7)

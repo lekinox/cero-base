@@ -107,6 +107,22 @@ async function del(ref, id) {
  */
 const call = (ref, data, opts) => write('call', ref, data, opts)
 
+/**
+ * Bring every part of a file to this device, from the members who hold it. Gives the file once
+ * all of it is here, at once if it already is; TIMEOUT when no device reachable gives the next part.
+ *
+ * @param {Ref} ref                       The `files` the file is in.
+ * @param {string | { id: string }} file  The file, or its id.
+ * @returns {Promise<SingleResult>}
+ */
+async function download(ref, file) {
+  if (!ref.store?.download) throw CeroError.INVALID('download takes files')
+  if (ref.ctx.opened === false) await ref.ctx.opening
+  const id = file?.id ?? file
+  await ref.store.download(id)
+  return get(ref, id)
+}
+
 async function write(op, ref, ...args) {
   const { ctx, name, store } = ref
   try {
@@ -129,4 +145,4 @@ async function write(op, ref, ...args) {
   }
 }
 
-export { get, watch, put, set, del, call }
+export { get, watch, put, set, del, call, download }

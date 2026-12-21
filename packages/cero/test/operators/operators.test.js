@@ -16,7 +16,7 @@ import { create } from '../../src/operators/create.js'
 const operators = { ...verbs, peek, derive }
 const { put, set, del, call, get, watch, hook, suspend, resume, close, open } = operators
 const { invite, accept, decline, revoke, cancel, leave, receive, send } = operators
-const { reveal, discover } = operators
+const { reveal, discover, download } = operators
 import {
   test,
   device,
@@ -622,8 +622,11 @@ test('cancel: a join nobody has answered is given up, and your list says cancell
 })
 
 test('a context still opening is waited for: a read says the error of an open that fails, a watch of it ends', async (t) => {
-  const database = { refs: { notes: {} }, ready: () => Promise.reject(new Error('no disk')) }
-  const ctx = new Context('team', { database })
+  const database = {
+    refs: { notes: {}, files: {} },
+    ready: () => Promise.reject(new Error('no disk'))
+  }
+  const ctx = new Context('team', { database, entry: {} })
   const opening = ctx.ready()
   const stream = watch(ctx.notes)
   stream.on('error', (err) => t.fail(err.message))
@@ -631,6 +634,7 @@ test('a context still opening is waited for: a read says the error of an open th
 
   await t.exception(get(ctx.notes), /no disk/)
   await t.exception(put(ctx.notes, { text: 'never' }), /no disk/)
+  await t.exception(download(ctx.files, 'never'), /no disk/)
   await t.exception(opening, /no disk/)
   await ended
   t.pass('the watch ended with no error of its own')

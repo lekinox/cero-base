@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.2.0 (Unreleased)
+
+### Public API
+
+- Download a file: `cero.download(room.files, file)` brings every part of a file to this device
+  and resolves with the file once all of it is here, at once if it already is. Use it to keep a
+  file for offline or to know when a large one has arrived. It throws `TIMEOUT` when no reachable
+  device gives the next part within 30 seconds, and the parts already fetched stay. Closing the
+  handle ends a download that waits, with `CLOSED`. It works the same from a UI connected to the
+  worker.
+
 ## 4.1.1 (Unreleased)
 
 ### Fixes

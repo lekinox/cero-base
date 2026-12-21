@@ -313,6 +313,10 @@ to `{ id, type, size, url }`.
 
 - A `url` works on this device until the app restarts. Store the id, and read the row again for
   a fresh one.
+- A `url` fetches the bytes from the other members as it is read. To keep a file for offline, or
+  to know when a large one has arrived, `await cero.download(room.files, file)`: it resolves with
+  the file once all of it is on this device, and throws `TIMEOUT` when no reachable device has the
+  rest.
 - A `t.file` field resolves only a file from the same handle's `files`, or from the root's for a
   row in the root. To use a file in another handle, put its bytes there too. The bundled sync
   extensions do that for a `t.file` avatar. A string that is not a file id makes the write fail

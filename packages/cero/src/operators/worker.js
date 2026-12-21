@@ -1,4 +1,4 @@
-export { get, watch, put, set, del, call } from './crud.js'
+export { get, watch, put, set, del, call, download } from './crud.js'
 export { dial, decline as declineCall } from './calls.js'
 export { tx } from './tx.js'
 export { supports } from './supports.js'

@@ -304,6 +304,6 @@ const cero = Object.assign(launch, shared, { t, peek })
 
 export const { put, set, get, del, watch, call, supports, open, close, suspend, resume } = shared
 export const { invite, accept, decline, revoke, cancel, leave, rotate, reveal, activate } = shared
-export const { discover, calls, send, erase, STATUS, LOGS, SETUP } = shared
+export const { discover, download, calls, send, erase, STATUS, LOGS, SETUP } = shared
 const change = shared.switch
 export { change as switch, cero, Client, t, peek }

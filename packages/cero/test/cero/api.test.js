@@ -11,7 +11,7 @@ const { cero } = sdk
 
 test('the public verbs are the same on both sides except for local operations', (t) => {
   const common = [
-    ...['get', 'set', 'put', 'del', 'watch', 'call', 'supports'],
+    ...['get', 'set', 'put', 'del', 'watch', 'call', 'download', 'supports'],
     ...['open', 'close', 'invite', 'accept', 'decline', 'revoke', 'cancel', 'leave', 'rotate'],
     ...['reveal', 'switch', 'erase', 'activate', 'discover', 'suspend', 'resume', 'send']
   ]

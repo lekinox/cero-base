@@ -61,7 +61,7 @@ export const CALL_DURATIONS = {
 export const CLIENT = Symbol('cero.client')
 
 export const RPC_VERBS = [
-  ...['get', 'put', 'set', 'del', 'call', 'supports'],
+  ...['get', 'put', 'set', 'del', 'call', 'download', 'supports'],
   ...['open', 'close', 'suspend', 'resume', 'activate', 'discover'],
   ...['invite', 'accept', 'decline', 'revoke', 'cancel', 'leave', 'erase', 'rotate'],
   ...['reveal', 'send', 'verify'],
