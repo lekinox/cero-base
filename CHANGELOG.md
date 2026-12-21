@@ -1,5 +1,55 @@
 # Changelog
 
+## 4.1.0 (Unreleased)
+
+### Upgrade
+
+- Rebuild the app's spec with this release. A spec built by 4.0 stops at start with
+  `INVALID: rebuild the spec`: the device's local store gained a table. Stored data and the app's
+  contract are unchanged.
+
+### Public API
+
+- Show a handle to the devices nearby: `cero.invite(room, { nearby: true, confirm: true })` also
+  shows the invite to the devices linked over Bluetooth, and each row of `me.nearby` lists the
+  `handles` that device shows, as `{ id, type, name, invite }`. A person in range asks to join with
+  no code passed by hand, and a member accepts. See
+  [Show a handle to nearby devices](docs/network.md#show-a-handle-to-nearby-devices).
+- `nearby` needs `confirm: true` and is refused on a device invite. Revoking the invite, its `ttl`
+  or its single use ends the showing; it comes back after a restart.
+- Core: `net.attach(core, { priority })` sets how late a full mirror deletes a core.
+
+### Network
+
+- The identity's pointer core and root database are mirrored at priority 2, so a full mirror
+  deletes them last.
+- A device dials up to three quarters of `presence.connections`, never past 30, and leaves the rest
+  for devices that dial in. The default stays 30 of 40.
+
+### Fixes
+
+- A cancelled join stops before it claims a seat.
+- A device that joins again after an overlapping key rotation reads its own removal.
+- A linked join and a recovery interrupted by a network outage go on once the network is back.
+
+### Tools
+
+- Each devtools stats sample carries `disk`, what the device's storage takes on disk by column
+  family. The CLI line shows the total.
+
+### Dependencies
+
+- autobee 2.17.3, hyperjoin 1.5.3, hrpc 5 (bare-rpc 2), blind-peering 3.3, blind-peer 3.22,
+  hypercore 11.43, hypercore-storage 3.6, hyperdb 7.0.1, hyperbee2 2.22.3, bare-bluetooth 0.6.11,
+  Bare 1.40.2 and TypeScript 7.1.
+- The relay service runs blind-relay 1.6.3. The desktop example runs pear-runtime 1.5.0 and
+  Electron 45.8.2.
+
+### Tests
+
+- `npm test` runs the packages in one shared pool, on temporary RAM storage when available.
+  `npm run test:disk` keeps a run on disk.
+
 ## 4.0.0 (2026-12-17)
 
 ### Public API
