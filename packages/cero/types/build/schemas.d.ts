@@ -223,6 +223,10 @@ export declare const local: {
         id: import("@cero-base/core").Prim;
         type: import("@cero-base/core").Prim;
     };
+    offer: {
+        id: import("@cero-base/core").Prim;
+        invite: import("@cero-base/core").Prim;
+    };
     join: {
         id: import("@cero-base/core").Prim;
         type: import("@cero-base/core").Prim;

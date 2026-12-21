@@ -308,7 +308,7 @@ test('discover: a stranger shows the name and device type it sends over the link
   const peer = await waitUntil(async () => (await get(a.nearby)).data.find((p) => p.name) ?? null)
   t.alike(
     { ...peer, device: typeof peer.device },
-    { id: b.id, device: 'string', name: 'bee', isMobile: true }
+    { id: b.id, device: 'string', name: 'bee', isMobile: true, handles: [] }
   )
 })
 
@@ -349,7 +349,7 @@ test("discover: a room member's device shows the member, named by the room witho
   })
   t.alike(
     { ...peer, device: typeof peer.device },
-    { id: b.id, device: 'string', name: 'member-bee', isMobile: true }
+    { id: b.id, device: 'string', name: 'member-bee', isMobile: true, handles: [] }
   )
 })
 
@@ -506,7 +506,7 @@ test('discover: an app without a profile still tells whose device it is', async 
   const peer = await waitUntil(async () => (await get(a.nearby)).data[0] ?? null)
   t.alike(
     { ...peer, device: typeof peer.device },
-    { id: b.id, device: 'string', name: null, isMobile: false }
+    { id: b.id, device: 'string', name: null, isMobile: false, handles: [] }
   )
 })
 

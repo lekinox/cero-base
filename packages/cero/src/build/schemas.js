@@ -284,6 +284,11 @@ export const local = {
     id: required(string),
     type: required(string)
   },
+  // the invite this device shows to the devices nearby for a handle, `id`
+  offer: {
+    id: required(string),
+    invite: required(string)
+  },
   // a join not answered yet: the writer is fixed before the join is written, so a resumed one
   // hears the reply to it
   join: {

@@ -334,9 +334,42 @@ over Bluetooth. Call `peers.destroy()` when the screen closes. Discovery stays o
 | `id`       | Group by identity. Your other devices have `id === me.id`.    |
 | `name`     | Profile name, else their name in an open handle, else `null`. |
 | `isMobile` | Whether the peer is a mobile device.                          |
+| `handles`  | The handles that device shows nearby. Empty for most.         |
 
 The list can include strangers. Seeing a device gives no access to its data.
 [Join with an invite](handles.md#join-a-handle) as usual while a member is in range.
+
+### Show a handle to nearby devices
+
+An invite works over Bluetooth like any other: hand the code over and the join runs on the link.
+Add `nearby: true` to skip the hand-over. The devices linked over Bluetooth then see the handle and
+ask to join, and a member accepts.
+
+```js
+// the device that shows it
+const invite = await cero.invite(room, { nearby: true, confirm: true, reuse: true })
+const asks = cero.watch(room.requests, { status: cero.STATUS.ASKING })
+asks.on('data', async ({ data }) => {
+  for (const request of data) if (await approve(request)) await cero.accept(room, request)
+})
+
+// a device nearby
+const { data: peers } = await cero.get(me.nearby)
+for (const { name, handles } of peers) {
+  for (const shown of handles) console.log(shown.name, 'shown by', name ?? 'a nearby device')
+}
+const [shown] = peers[0].handles // { id, type, name, invite }
+const joined = await cero.open(me[shown.type], { invite: shown.invite })
+```
+
+- `nearby` needs `confirm: true`, so nobody it reaches is in before a member accepts. Without it,
+  or on a device invite, `cero.invite` throws `INVALID`.
+- A device shows one invite per handle, the newest, while the handle is open there and the invite
+  lives. `cero.revoke`, its `ttl` or its single use ends the showing. It comes back after a restart.
+- Every device linked over Bluetooth sees the handle's name and type, strangers too. Show who
+  offers a handle: another device can show one of its own under the same name.
+- A device keeps at most 16 handles from each peer, and drops an invite that has expired or names a
+  handle type the app lacks.
 
 ### Check the radio
 
