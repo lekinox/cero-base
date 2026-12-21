@@ -309,7 +309,7 @@ export class Pairing extends ReadyResource {
   }
 
   /** @private */
-  _list(name) {
+  async _list(name) {
     this.db.guard()
     return this.db.view.find(`@${this.db.ns}/${name}`, {}).toArray()
   }

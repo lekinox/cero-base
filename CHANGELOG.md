@@ -1,5 +1,25 @@
 # Changelog
 
+## 4.1.1 (Unreleased)
+
+### Fixes
+
+- A pairing whose database closed under it no longer leaves reads unheld: under Node the process
+  exited, and under Bare it reported an uncaught `CLOSED`. It came from the admission recheck
+  after a key rotation.
+- Closing your device while a rename still reaches a room closed here reports nothing to
+  `onerror`.
+
+### Network
+
+- The Bluetooth radio scans less often while the internet is up, to save battery, and hunts again
+  once it is down.
+
+### Tests
+
+- The rooms scale check measures each time from the fastest of its runs: a pause of the machine
+  only adds time.
+
 ## 4.1.0 (2026-12-21)
 
 ### Upgrade

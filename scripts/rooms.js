@@ -2,7 +2,8 @@
 
 // One device as the rooms it is in grow, outside the suite: built up to 100, 1,000 and 5,000 rooms through the SDK,
 // a message in each, launched three times at each size with every room closed: one room opened to its first read
-// and written in, then 16 more opened and closed again; the median of each. Fails when a launch, that open or that
+// and written in, then 16 more opened and closed again; the fastest of each time, the median of the rest. A pause of
+// the machine only adds time, so the fastest run is what the code costs. Fails when a launch, that open or that
 // write takes over three times what it does at 100 (and a millisecond more), a room takes over three times the time
 // or twice the disk to build, the launch, the 16 rooms open or closed again add over 64 MB more resident memory than
 // they do there, or the launch or the close leaves more cores or rooms open; and when a size takes over ten minutes
@@ -91,13 +92,14 @@ try {
       row['disk KB/room'] = round(used(dir) / 1024 / rooms)
       const runs = Array.from({ length: RUNS }, () => run(timeout, 'launch', dir))
       const mid = (name) => median(runs.map((r) => r[name]))
+      const fastest = (name) => Math.min(...runs.map((r) => r[name]))
       Object.assign(row, {
-        'launch ms': round(mid('launch')),
+        'launch ms': round(fastest('launch')),
         'launch MB': mb(mid('rss')),
         cores: mid('cores'),
         'rooms open': mid('rooms'),
-        'open ms': round(mid('open')),
-        'write ms': round(mid('write')),
+        'open ms': round(fastest('open')),
+        'write ms': round(fastest('write')),
         '16 open MB': mb(mid('opened')),
         'closed MB': mb(mid('closed')),
         'cores after': median(runs.map((r) => r.after.cores))

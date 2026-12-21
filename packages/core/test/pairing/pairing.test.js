@@ -196,6 +196,17 @@ test(`lifecycle: new Pairing({ … }), ready opens it and close closes it, each 
   await lifecycle(t, new Pairing({ mailbox, db }))
 })
 
+test('sync: one that starts once its database closed ends as closed, with none of its reads left unheld', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { pairing, db } = await makeHost(t, testnet)
+  await pairing.close()
+  await db.close()
+  t.is(await code(pairing._sync()), 'CLOSED')
+  // a read left unheld rejects as uncaught once this turn ends
+  await new Promise((resolve) => setImmediate(resolve))
+  t.pass('nothing rejected unheld')
+})
+
 test('sync: one still reading as its database closes ends as closed', async (t) => {
   const testnet = await makeTestnet(t)
   const { pairing, db } = await makeHost(t, testnet)

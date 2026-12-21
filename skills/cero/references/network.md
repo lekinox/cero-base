@@ -308,7 +308,8 @@ missing.
 ## Sync nearby over Bluetooth
 
 Nearby devices can sync over Bluetooth without internet on macOS 13+, iOS and Android. Turn on
-discovery on both devices and use the same channel, topic and Bluetooth `pipe`.
+discovery on both devices and use the same channel, topic and Bluetooth `pipe`. While the internet
+is up, the radio looks for devices less often to save battery, and hunts again once it is down.
 
 ### Watch nearby devices
 
