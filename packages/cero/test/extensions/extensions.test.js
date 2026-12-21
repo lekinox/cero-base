@@ -77,6 +77,32 @@ test('profile sync skips a removed member and resumes on a fresh invite', async 
   t.alike(errors, [])
 })
 
+test('profile sync: a rename still reaching a room closed here when you close reports nothing', async (t) => {
+  const { bootstrap } = await makeTestnet(t)
+  const errors = []
+  const onerror = (err) => errors.push(err.code)
+  const me = await cero(await t.tmp(), spec, { bootstrap, handles: { idle: 0 }, onerror })
+  const room = await open(me.team, { name: 'r' })
+  await put(room.messages, { text: 'x' })
+  await close(room)
+  // the rename's write to the closed room waits until your close began
+  const profile = me.device.options.extensions.find((ext) => ext.name === 'profile-sync')
+  const { write } = profile.mirror
+  const reached = Promise.withResolvers()
+  const closing = Promise.withResolvers()
+  profile.mirror.write = async (ctx) => {
+    reached.resolve()
+    await closing.promise
+    return write(ctx)
+  }
+  await set(me.profile, { name: 'ann' })
+  await reached.promise
+  const closed = close(me)
+  closing.resolve()
+  await closed
+  t.alike(errors, [])
+})
+
 test('shared sync: a room is named for everyone in it, and a new name reaches each list', async (t) => {
   const { alice, bob, room, theirs } = await joined(t)
   t.teardown(() => Promise.all([close(bob), close(alice)]))

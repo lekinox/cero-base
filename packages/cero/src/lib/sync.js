@@ -128,7 +128,7 @@ class Sync {
   }
 
   _report(id, err) {
-    if (err.code === 'TIMEOUT' && this._unserved.has(id)) return
+    if (this.me.closing || (err.code === 'TIMEOUT' && this._unserved.has(id))) return
     this._unserved.add(id)
     this.me.onerror(err)
   }
