@@ -1,4 +1,3 @@
-import test from 'brittle'
 import HyperDHT from 'hyperdht'
 import Protomux from 'protomux'
 import c from 'compact-encoding'
@@ -9,6 +8,7 @@ import { spawn } from 'child_process'
 import { Call, Peers, Bridge } from '../../src/call/index.js'
 import { getEncoding } from '../../src/lib/spec/index.js'
 import {
+  test,
   makeTestnet,
   makeNet,
   makeDHT,
@@ -714,19 +714,23 @@ test('peers: two live instances of one key pair: the others stay on one of them'
   a.on('disconnection', () => events.push('disconnection'))
   a.add(shared.publicKey)
   for (const twin of twins) twin.add(a.keyPair.publicKey)
-  const held = await waitFor(() => {
-    const stream = a.connections.get(hex(shared.publicKey))
-    const ends = twins.map((twin) => twin.connections.get(hex(a.keyPair.publicKey)))
-    const live = ends.filter((end) => end && b4a.equals(end.handshakeHash, stream?.handshakeHash))
-    return live.length === 1 && ends.filter(Boolean).length === 1 && stream
+  // The first matching handshake can still lose to an outstanding dial.
+  const { held, loser } = await waitFor(() => {
+    if (a._peers.get(hex(shared.publicKey)).conns.size !== 1) return
+    const loser = twins.findIndex((twin) => !twin.connecting(a.keyPair.publicKey))
+    if (loser === -1) return
+    const pair = joined(a, twins[1 - loser])
+    return pair && { held: pair[0], loser }
   })
-  const loser = twins.findIndex((twin) => twin.connections.size === 0)
   const seen = events.length
   const tried = logs[loser].length
-  // the other instance keeps dialing and is turned away, again and again
   await waitFor(
-    () => logs[loser].length >= tried + 3 && logs[loser].slice(tried).every((d) => d.closed),
+    () => logs[loser].length >= tried + 3 && !twins[loser].connecting(a.keyPair.publicKey),
     { timeout: 20000 }
+  )
+  t.ok(
+    logs[loser].slice(tried).every((dial) => dial.closed),
+    'each competing dial was closed'
   )
   t.is(events.length, seen, 'no connection came or went meanwhile')
   t.is(a.connections.get(hex(shared.publicKey)), held, 'the same one held')

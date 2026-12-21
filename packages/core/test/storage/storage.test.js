@@ -1,4 +1,3 @@
-import test from 'brittle'
 import process from 'process'
 import fs from 'fs'
 import path from 'path'
@@ -10,7 +9,7 @@ import HypercoreStorage from 'hypercore-storage'
 import { Storage } from '../../src/storage/index.js'
 import { WRITE_BUFFER } from '../../src/lib/constants.js'
 import { readList, windowed } from '../../src/lib/query.js'
-import { observe, waitFor, lifecycle } from '../helpers/index.js'
+import { test, observe, waitFor, lifecycle } from '../helpers/index.js'
 import database from '../fixtures/spec/local/db/index.js'
 
 const spec = {

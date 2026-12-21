@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import { encode, createNotification } from 'blind-push'
 import { Duplex } from 'streamx'
@@ -8,6 +7,7 @@ import { Topics } from '../../src/push/topics.js'
 import { firebase } from '../../src/push/firebase.js'
 import * as operators from '../../src/operators/index.js'
 import {
+  test,
   makeGateway,
   makeBlindPeer,
   makeTestnet,

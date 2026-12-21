@@ -1,40 +1,22 @@
-import test from 'brittle'
 import process from 'process'
-import { join } from 'path'
-import { pathToFileURL } from 'url'
 import { Duplex } from 'streamx'
 import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
 import { parse } from 'sdp-transform'
 
-import { STATUS, cero, t } from '../../src/index.js'
-import { build } from '../../src/build/index.js'
-import { buildDir } from '../build/dir.js'
-import { calls } from '../../src/extensions/index.js'
+import { STATUS, cero } from '../../src/index.js'
+import { extensions } from '../fixtures/calls.js'
+import { spec } from '../fixtures/calls-spec/index.js'
 import { serve } from '../../src/rpc/server.js'
 import * as ui from '../../src/rpc/client.js'
 import { Media, DURATIONS } from '../../src/calls/media.js'
-import { makeTestnet, waitFor } from '../utils.js'
+import { test, makeTestnet, waitUntil } from '../utils.js'
 import { webrtc } from '../fixtures/webrtc.js'
 
 test.configure({ timeout: 90000 })
 
-const waitUntil = (fn, timeout = 30000) => waitFor(fn, { timeout })
-
 // the UI's client behind what it holds, to ask the worker what the verbs never would
 const clientOf = (held) => held[Object.getOwnPropertySymbols(held)[0]]
-
-const buildRoot = buildDir()
-
-const extensions = [calls()]
-await build(
-  buildRoot,
-  { room: { messages: t.collection({ text: t.string }) } },
-  {
-    extensions
-  }
-)
-const { spec } = await import(pathToFileURL(join(buildRoot, 'index.js')).href)
 
 function pipe() {
   let a, b

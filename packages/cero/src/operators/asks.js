@@ -47,10 +47,9 @@ export async function settle(me) {
 
 async function check(me, ask) {
   const { data: listed } = await get(me.handles, ask.handle)
-  const status = listed?.status
-  if (UNSETTLED.includes(status) && listed.writer === ask.id) return
-  const own = listed && status !== STATUS.CANCELLED && (!listed.writer || listed.writer === ask.id)
-  if (own && listed.invite === ask.invite) return del(me.local.asks, ask.id)
+  const same = listed?.invite === ask.invite && (!listed.writer || listed.writer === ask.id)
+  if (same && UNSETTLED.includes(listed.status)) return
+  if (same && listed.status !== STATUS.CANCELLED) return del(me.local.asks, ask.id)
   const { tasks } = me.device
   const { data: joining } = await get(me.local.joins, ask.handle)
   const mine = joining && hid.encode(joining.publicKey) === ask.id

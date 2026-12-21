@@ -1,3 +1,4 @@
+import { availableParallelism } from 'os'
 import { defineConfig } from '@playwright/test'
 
 export default defineConfig({
@@ -6,7 +7,8 @@ export default defineConfig({
   // a test opens up to four apps that pair over a local network
   timeout: 180_000,
   expect: { timeout: 45_000 },
-  workers: 2,
+  fullyParallel: true,
+  workers: Math.min(4, Math.max(2, Math.floor(availableParallelism() / 3))),
   reporter: [['list']],
   use: { trace: 'retain-on-failure' }
 })

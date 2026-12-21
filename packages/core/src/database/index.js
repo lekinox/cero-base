@@ -1016,6 +1016,11 @@ export class Database extends ReadyResource {
   async _refused() {
     const refusal = await this._vget(REFUSALS, this._writerId)
     if (!refusal) return
+    // A sibling can spend the invite while this writer is admitted through their membership.
+    if (refusal.reason === 'spent') {
+      const device = await this._vget('devices', this._writerId)
+      if (device?.memberId === this.identity.id) return
+    }
     const joined = refusal.invite && (await this.bee.local.getUserData('cero/join'))
     if (joined && b4a.toHex(joined) !== refusal.invite) return
     throw CeroError.DENIED(refusal.reason || null)

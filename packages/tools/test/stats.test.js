@@ -1,10 +1,10 @@
 import test from 'brittle'
 import { put } from '@cero-base/cero'
 import { stats } from '../src/stats.js'
-import { buildSpec, openCero } from './helpers/index.js'
+import { openCero } from './helpers/index.js'
 
 test('stats(handle): read-only snapshot of a live cero instance', async (t) => {
-  const me = await openCero(t, (await buildSpec(t, 'stats-live')).spec)
+  const me = await openCero(t)
   const s = stats(me, 123)
   t.is(s.handleId, me.id, 'tags the handle')
   t.is(typeof s.network.connections, 'number', 'reads network.connections.size')
@@ -15,7 +15,7 @@ test('stats(handle): read-only snapshot of a live cero instance', async (t) => {
 })
 
 test("stats(handle): counts the store's open cores", async (t) => {
-  const me = await openCero(t, (await buildSpec(t, 'stats-cores')).spec)
+  const me = await openCero(t)
   await put(me.messages, { text: 'x' })
   const { cores } = stats(me)
   t.ok(cores.length > 0, 'lists the open cores')

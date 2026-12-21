@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import z32 from 'z32'
 import crypto from 'hypercore-crypto'
@@ -11,6 +10,7 @@ import { wrap } from '../../src/database/envelope.js'
 import { chainOf, leftId, linkOf, toldId } from '../../src/database/membership.js'
 import { plainId, wraps } from '../../src/database/encryption.js'
 import {
+  test,
   makeStore,
   makeTestnet,
   randomTopic,
@@ -1475,11 +1475,9 @@ test('apply: one refused op discards its whole batch, on every peer', async (t) 
     ['set-records', { id: owned.id, text: 'tampered' }]
   ])
 
-  // let the batch replicate and apply on A
-  await waitFor(
-    async () => ((await a.db.get('records', 'sibling')).data ? true : null),
-    3000
-  ).catch(() => null)
+  // Seeing a later write from B proves A processed the refused batch.
+  const { data: marker } = await b.db.put('messages', { text: 'after' })
+  await waitFor(async () => (await a.db.get('messages', marker.id)).data)
 
   t.is(
     (await a.db.get('records', owned.id)).data.text,

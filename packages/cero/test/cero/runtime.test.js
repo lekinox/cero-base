@@ -1,4 +1,3 @@
-import test from 'brittle'
 import process from 'process'
 import AbortController from 'bare-abort-controller'
 import fs from 'fs'
@@ -37,6 +36,7 @@ import {
 import { spec } from '../fixtures/app-spec/index.js'
 import { spec as next } from '../fixtures/app-spec/next/index.js'
 import {
+  test,
   makeTestnet,
   onDisk,
   makeBlindPeer,

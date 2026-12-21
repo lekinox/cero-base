@@ -1,3 +1,4 @@
+import brittle from 'brittle'
 import createTestnet from '@hyperswarm/testnet'
 import ReadyResource from 'ready-resource'
 import Hyperswarm from 'hyperswarm'
@@ -20,7 +21,36 @@ import { Invite } from '../../src/pairing/invite.js'
 import { sealJoin } from '../../src/pairing/index.js'
 import { spec } from '../fixtures/spec/index.js'
 
-// ─── generic ──────────────────────────────────────────────────────────────
+export let test = brittle
+
+export function partition(part, count) {
+  const selected = select(brittle, part, count)
+  test = selected.test
+  return selected.names
+}
+
+// Brittle configures timeouts per process. A shared worker needs one default per file.
+export function select(define, part, count) {
+  const names = []
+  let timeout
+  return { names, test: Object.assign(register, define, { configure }) }
+
+  function configure(options) {
+    if (Object.keys(options).some((key) => key !== 'timeout')) {
+      throw new Error('Only timeout can be configured in a shared worker')
+    }
+    if (names.length) throw new Error('Configure the timeout before registering tests')
+    timeout = options.timeout
+  }
+
+  function register(name, options, run) {
+    const index = names.length
+    names.push(name)
+    if (index % count !== part) return
+    if (typeof options === 'function') return define(name, { timeout }, options)
+    return define(name, { timeout, ...options }, run)
+  }
+}
 
 export function once(emitter, event, timeout = 5000) {
   return new Promise((resolve, reject) => {
@@ -156,8 +186,7 @@ export async function makeNet(t, testnet, opts = {}) {
 }
 
 export async function makePair(t, testnet) {
-  const a = await makeNet(t, testnet)
-  const b = await makeNet(t, testnet)
+  const [a, b] = await Promise.all([makeNet(t, testnet), makeNet(t, testnet)])
   return { a, b }
 }
 
@@ -189,36 +218,38 @@ export async function connectPair(t, a, b, topic = randomTopic()) {
   return { da, db, topic }
 }
 
-export async function waitForConnection(net, timeout = 30000) {
-  const deadline = Date.now() + timeout
-  while (Date.now() < deadline) {
-    if (net.connections.size > 0) {
-      await new Promise((r) => setTimeout(r, 200))
-      if (net.connections.size > 0) return
-    }
-    await new Promise((resolve) => {
-      const onConn = () => {
-        net.off('connection', onConn)
-        resolve()
+export function waitForConnection(net, timeout = 30000) {
+  return waitFor(
+    async () => {
+      for (const stream of net.connections) {
+        if (stream.destroying || !(await stream.flush())) continue
+        if (!stream.destroying && net.connections.has(stream)) return stream
       }
-      net.on('connection', onConn)
-      setTimeout(() => {
-        net.off('connection', onConn)
-        resolve()
-      }, 200)
-    })
-  }
-  throw new Error('timeout waiting for stable connection')
+    },
+    { timeout }
+  )
 }
 
-export async function waitFor(fn, { timeout = 15000, interval = 50 } = {}) {
+export function within(promise, ms) {
+  const { promise: late, resolve } = Promise.withResolvers()
+  const timer = setTimeout(resolve, ms, null)
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
+}
+
+export async function waitFor(fn, options = {}) {
+  if (!options || typeof options !== 'object') throw new Error('Expected waitFor options')
+  const { timeout = 15000, interval } = options
   const deadline = Date.now() + timeout
+  let delay = 5
   while (Date.now() < deadline) {
-    const v = await fn()
-    if (v) return v
-    await new Promise((resolve) => setTimeout(resolve, interval))
+    const value = await fn()
+    if (value) return value
+    await new Promise((resolve) => setTimeout(resolve, interval ?? delay))
+    delay = Math.min(delay * 2, 50)
   }
-  throw new Error('waitFor: condition not met before timeout')
+  throw new Error(
+    `timeout (${timeout}ms) waiting for: ${String(fn).replace(/\s+/g, ' ').trim().slice(0, 120)}`
+  )
 }
 
 export function collect(stream, n, { timeout = 15000 } = {}) {

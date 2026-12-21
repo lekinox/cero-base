@@ -1,4 +1,3 @@
-import test from 'brittle'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import process from 'process'
@@ -24,7 +23,7 @@ import {
   set,
   del
 } from '../../src/operators/index.js'
-import { makeTestnet, makePulse, makeBlindPeer, waitFor, spec as plain } from '../utils.js'
+import { test, makeTestnet, makePulse, makeBlindPeer, waitFor, spec as plain } from '../utils.js'
 import { spec } from '../fixtures/pulse-spec/index.js'
 
 test.configure({ timeout: 90000 })
@@ -434,8 +433,10 @@ test('a room followed for the first time wakes nothing and tells nothing', async
   probe.on('announce', () => (back = true))
   probe.subscribe(signer(ctx).publicKey, { since: 0 })
   await until(() => back)
+  const first = await until(() => row(b, ctx))
   t.alike(b.loads, [], 'no wake for what the service kept')
-  t.is((await row(b, ctx)).told, 0, 'nothing told')
+  t.is(first.heard, 0, 'no old notice recorded')
+  t.is(first.told, 0, 'nothing told')
   const after = Date.now()
   await put(ctx.messages, { text: 'next' })
   await pulsed(b, ctx.id, after)
@@ -782,8 +783,10 @@ test('a write owed, told below a time the service holds ahead of this clock, is 
   await until(async () => (await row(a, ctx)).owed)
   await a.me.device.network.resume()
   a.following.resume()
-  await until(async () => (await kept()) > ahead)
-  const { told } = await row(a, ctx)
+  const told = await until(async () => {
+    const bumped = await kept()
+    return bumped > ahead && (await row(a, ctx)).told === bumped && bumped
+  })
   t.ok(told > ahead, 'told past it')
   // a later time is another device's: this one tells nothing for it
   const before = a.loads.length
@@ -831,28 +834,41 @@ test('a room left leaves nothing of its track behind, so nothing writes its row 
   t.absent(pulse._unsure.has(ctx.id), 'nor among the unsure')
 })
 
-test('a time the service sends twice as a subscription opens wakes once', async (t) => {
+async function duplicate(t) {
   const { testnet, service, a, b, ctx } = await scene(t)
+  // A pending write from setup can send a newer time during the first wake.
+  await until(() => !a.following._tracks.get(ctx.id).pace && !b.following._tracks.get(ctx.id).pace)
   await b.me.close()
-  // the lookup of a new subscription waits for the announce the service takes meanwhile
+
+  // Hold the subscription lookup until the live notice arrives, then replay that same time.
   const { server } = service
   const lookup = server.lookup.bind(server)
-  const announce = server.announce.bind(server)
-  let release = null
-  const taken = new Promise((resolve) => (release = resolve))
-  server.lookup = async (key) => (await taken, lookup(key))
-  server.announce = async (m, channel) => {
-    const kept = await announce(m, channel)
-    release()
-    return kept
+  const subscribed = Promise.withResolvers()
+  const received = Promise.withResolvers()
+  server.lookup = async (key) => {
+    subscribed.resolve()
+    await received.promise
+    return lookup(key)
   }
   const again = await device(t, testnet, service, { dir: b.dir })
-  await followed(service, 2)
+  const times = []
+  again.following.client.on('announce', ({ bumped }) => {
+    times.push(bumped)
+    received.resolve()
+  })
+  await subscribed.promise
+  return { testnet, service, a, again, ctx, times }
+}
+
+test('a time the service sends twice as a subscription opens wakes once', async (t) => {
+  const { a, again, ctx, times } = await duplicate(t)
   const after = Date.now()
   await put(ctx.messages, { text: 'twice' })
   await pulsed(again, ctx.id, after)
   await quiet(a, ctx)
-  // A write that reaches the first open room needs no second wake.
+  const { told } = await row(a, ctx)
+  await until(() => times.length >= 2)
+  t.alike(times, [told, told], 'the live notice and the replay carry the same time')
   await until(() => !again.me.shared.byId(ctx.id))
   t.is(
     again.loads.filter((id) => id === ctx.id).length,
@@ -913,33 +929,17 @@ test('a write from another device a reorder applies again does not move heard', 
 })
 
 test('a time the service sends twice wakes once, and a wake nobody serves gives its notice up', async (t) => {
-  const { testnet, service, b, ctx } = await scene(t)
-  await b.me.close()
-  // the lookup of a new subscription waits for the announce the service takes meanwhile
-  const { server } = service
-  const lookup = server.lookup.bind(server)
-  const announce = server.announce.bind(server)
-  // a time with no write behind it
+  const { testnet, service, again, ctx, times } = await duplicate(t)
   const bump = Date.now() + 1000
-  let release = null
-  const taken = new Promise((resolve) => (release = resolve))
-  server.lookup = async (key) => (await taken, lookup(key))
-  server.announce = async (m, channel) => {
-    const kept = await announce(m, channel)
-    if (m.announce.bump === bump) release()
-    return kept
-  }
-  const again = await device(t, testnet, service, { dir: b.dir })
   let closed = 0
   again.opens.on('open', (opened) => opened.once('close', () => closed++))
-  await followed(service, 2)
   const { heard } = await row(again, ctx)
   const member = await client(t, testnet, service)
   member.announce(signer(ctx), { bump })
-  await until(() => closed === 1)
-  await until(() => again.loads.length >= 1)
-  t.is(again.loads.length, 1, 'one wake for it on this connection')
+  await until(() => closed === 1 && times.length >= 2)
   await until(async () => (await row(again, ctx)).since >= bump)
+  t.alike(times, [bump, bump], 'the live notice and the replay carry the same time')
+  t.is(again.loads.length, 1, 'one wake for it on this connection')
   t.is((await row(again, ctx)).heard, heard, 'no connection brings it again, heard as it was')
 })
 

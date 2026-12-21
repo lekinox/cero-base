@@ -1,4 +1,3 @@
-import test from 'brittle'
 import AbortController from 'bare-abort-controller'
 import b4a from 'b4a'
 import { promises as fs } from 'fs'
@@ -11,7 +10,7 @@ import { buildDir } from '../build/dir.js'
 import { decodeId } from '@cero-base/core/blobs/codec'
 import { WAITS } from '../../src/lib/constants.js'
 import { sync, bundled } from '../../src/extensions/index.js'
-import { makeTestnet, waitUntil, waitForConnection, fetch } from '../utils.js'
+import { test, makeTestnet, waitUntil, waitForConnection, fetch } from '../utils.js'
 
 test.configure({ timeout: 45000 })
 

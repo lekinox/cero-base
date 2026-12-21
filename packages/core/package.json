@@ -151,18 +151,18 @@
   },
   "scripts": {
     "build": "node schema/build.js",
-    "build:test": "rm -rf test/fixtures/spec && node test/fixtures/build.js",
     "build:types": "rm -rf types && tsc -p .",
-    "pretest": "npm run build:test",
     "prepublishOnly": "npm run build:types",
+    "build:test": "rm -rf test/fixtures/spec && node test/fixtures/build.js",
     "test": "npm run test:bare",
-    "test:bare": "npm run test:bare:files && npm run test:bare:network",
-    "test:bare:files": "find test -name '*.test.js' ! -name network.test.js | sort | xargs -P4 -n1 brittle-bare",
-    "test:bare:network": "brittle-bare test/network/network.test.js",
     "pretest:bare": "npm run build:test",
+    "test:bare": "npm run test:bare:files && npm run test:bare:network",
+    "test:bare:files": "node ../../scripts/test.js bare",
+    "test:bare:network": "node ../../scripts/test.js bare network",
+    "pretest:node": "npm run build:test",
     "test:node": "npm run test:node:files && npm run test:node:network",
-    "test:node:files": "find test -name '*.test.js' ! -name network.test.js | sort | xargs -P4 -n1 brittle-node",
-    "test:node:network": "brittle-node test/network/network.test.js"
+    "test:node:files": "node ../../scripts/test.js node",
+    "test:node:network": "node ../../scripts/test.js node network"
   },
   "dependencies": {
     "@hyperswarm/secret-stream": "^6.9.2",

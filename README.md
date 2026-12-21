@@ -239,8 +239,29 @@ Each terminal also prints a recovery phrase. Keep it private.
 
 ## Development
 
-From the repository root, run `npm test` for Bare, `npm run test:node` for Node.js
-or `npm run lint` to check the code and docs.
+Run these from the repository root.
+
+```sh
+npm test                 # All packages on Bare
+npm test -- --force      # Rerun without cached results
+npm run test:disk        # Rerun with the system temporary directory
+npm run test:node        # All packages on Node.js
+npm run test:core        # Core only
+npm run test:cero        # Cero only
+npm run lint             # Code and docs
+```
+
+The packages share workers. Each test keeps its own fixtures and timeout.
+Core's network timing tests run separately. To isolate a failure, run one file
+at a time with `TEST_JOBS=1 npm test -- --force`.
+
+For local runs, `npm test` puts temporary databases in RAM when possible. On macOS
+it creates and detaches a fresh 512 MiB RAM volume. On Linux it uses a private
+directory in `/dev/shm`. If setup fails, the runner uses the system temporary
+directory. The first line of the runner output shows which storage it chose.
+
+Both modes use real databases. Use `npm run test:disk` to investigate file locking,
+filesystem behavior or disk latency. CI uses the system temporary directory.
 
 [API reference](docs/api.md) · [Troubleshooting](docs/errors.md) · [Developer tools](packages/tools/README.md) · [Changelog](CHANGELOG.md)
 

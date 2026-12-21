@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import { Duplex } from 'streamx'
 import { join } from 'path'
@@ -9,7 +8,7 @@ import { STATUS, cero, put, set, get, watch, open as openRef } from '../../src/i
 import { build } from '../../src/build/index.js'
 import { buildDir } from '../build/dir.js'
 import { spec } from '../fixtures/app-spec/index.js'
-import { makeTestnet, waitUntil, nextRequest } from '../utils.js'
+import { test, makeTestnet, waitUntil, nextRequest } from '../utils.js'
 import { makeMockBluetooth, makeStateBackend } from 'ble-swarm/mock.js'
 
 test.configure({ timeout: 45000 })

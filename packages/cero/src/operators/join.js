@@ -46,7 +46,7 @@ async function entering(ctx, asked, signal) {
   const keyed = !row && (await get(ctx.handles, asked.id)).data?.status === STATUS.JOINING
   if (!row && !keyed) row = await prepare(ctx, asked)
   if (row && !row.key) {
-    await listAsk(ctx, row)
+    await listAsk(ctx, row, asked.pass)
     row = asked.pass ? await take(ctx, row, asked.pass) : await ask(ctx, row, signal)
   }
   if (row) await listKeys(ctx, row)
@@ -91,12 +91,14 @@ async function prepare(ctx, row) {
   return (await put(ctx.local.joins, { ...Identity.randomKeyPair(), ...row })).data
 }
 
-async function listAsk(ctx, row) {
+async function listAsk(ctx, row, pass) {
   const { id, type, invite } = row
-  const writer = hid.encode(row.publicKey)
+  // A pass carries the keys for every linked device. Only a mailbox reply targets one writer.
+  const writer = pass ? null : hid.encode(row.publicKey)
   const { data: listed } = await get(ctx.handles, id)
   const { key } = Invite.parse(invite)
-  const stands = listed?.status === STATUS.ASKING && listed.writer === writer
+  const stands =
+    listed?.status === STATUS.ASKING && listed.invite === invite && listed.writer === writer
   if (!stands) await put(ctx.handles, { id, type, invite, key, status: STATUS.ASKING, writer })
   await keepAsk(ctx, row)
 }
@@ -167,7 +169,7 @@ async function claim(ctx, row, signal) {
   signal?.addEventListener('abort', stop)
   let joined = null
   try {
-    joined = await ctx.shared.hold(type, { id })
+    joined = await ctx.shared.hold(type, { id, signal })
     if (joined.database.writable) await joined.database.bootstrap({ recovering: true })
     const listed = (await get(ctx.handles, id)).data?.status
     if (listed === STATUS.JOINING) await set(ctx.handles, { id, status: STATUS.IN })

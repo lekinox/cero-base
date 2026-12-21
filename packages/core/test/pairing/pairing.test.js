@@ -1,5 +1,4 @@
 import { STATUS } from '../../src/lib/constants.js'
-import test from 'brittle'
 import AbortController from 'bare-abort-controller'
 import b4a from 'b4a'
 import z32 from 'z32'
@@ -28,7 +27,14 @@ import { getEncoding, decode as decodeAt } from '../../src/lib/spec/index.js'
 import { CeroError } from '../../src/lib/errors.js'
 import { spec as built } from '../fixtures/spec/index.js'
 
-import { makeStore, makeTestnet, makeBlindPeer, waitFor, lifecycle } from '../helpers/index.js'
+import {
+  test,
+  makeStore,
+  makeTestnet,
+  makeBlindPeer,
+  waitFor,
+  lifecycle
+} from '../helpers/index.js'
 
 test.configure({ timeout: 60000 })
 
@@ -2867,4 +2873,32 @@ test('write: the join goes into the writer core once, waiting for nothing, and a
   t.is(core.length, 1, 'writing nothing more')
   t.ok(await member(host.db, joiner.identity))
   await core.close()
+})
+
+test('key delivery: a request withdrawn during a removal gets no reply', async (t) => {
+  const rows = { members: { role: 'owner' }, invites: [], requests: [] }
+  const rotation = {
+    carrying: Promise.resolve(),
+    async waitSettled() {
+      this.carrying = null
+      rows.requests = []
+    }
+  }
+  const db = {
+    identity: { id: 'host' },
+    behind: null,
+    rotation,
+    get: async (name) => ({ data: rows[name] })
+  }
+  const pairing = new Pairing({ db, mailbox: {} })
+  pairing._list = async () => []
+  const replies = []
+  pairing._answer = async (owed) => replies.push(...owed)
+  await pairing._sync()
+  t.ok(rotation.carrying, 'no pending reply, no wait')
+
+  rows.requests = [{ id: 'seat', status: STATUS.ADMITTED }]
+  await pairing._sync()
+  t.absent(rotation.carrying, 'the removal finished before sending')
+  t.alike(replies, [], 'the previous admission was rechecked')
 })

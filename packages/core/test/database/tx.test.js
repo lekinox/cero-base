@@ -1,8 +1,7 @@
-import test from 'brittle'
 import b4a from 'b4a'
 
 import { Identity } from '../../src/identity/index.js'
-import { withRole } from '../helpers/index.js'
+import { test, withRole } from '../helpers/index.js'
 
 test.configure({ timeout: 60000 })
 

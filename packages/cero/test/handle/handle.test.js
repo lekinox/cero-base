@@ -1,5 +1,4 @@
 import { verify } from '../../src/push/index.js'
-import test from 'brittle'
 import b4a from 'b4a'
 import c from 'compact-encoding'
 import z32 from 'z32'
@@ -16,7 +15,8 @@ import { epochEntries } from '@cero-base/core/database/encryption'
 import { CeroError } from '@cero-base/core/errors'
 
 import { SharedContext } from '../../src/contexts/shared.js'
-import { WAITS } from '../../src/lib/constants.js'
+import { SYNCS_AT_ONCE, SYNC_WAIT, WAITS } from '../../src/lib/constants.js'
+import { within } from '../../src/lib/wait.js'
 import { resume } from '../../src/operators/join.js'
 import { sweep } from '../../src/operators/asks.js'
 import { STATUS, cero } from '../../src/index.js'
@@ -35,6 +35,7 @@ import {
 import { Response, STATUS_ACCEPTED } from '../../../core/src/pairing/response.js'
 import { spec } from '../fixtures/app-spec/index.js'
 import {
+  test,
   makeTestnet,
   waitForConnection,
   waitUntil,
@@ -380,9 +381,8 @@ test('join: a room past the budget of the network is joined at once, its invite 
 
 test('a room off the network hears a device that held it before at once: the device dials it by its key', async (t) => {
   const testnet = await makeTestnet(t)
-  const host = await ceroOpen(t, { testnet, presence: { active: 1, idle: 500 } })
+  const host = await ceroOpen(t, { testnet, presence: { active: 0, idle: 500 } })
   const quiet = await open(host.me.team, { name: 'quiet' })
-  const busy = await open(host.me.team, { name: 'busy' })
 
   const guest = await ceroOpen(t, { testnet })
   const theirs = await open(guest.me.team, { invite: await cero.invite(quiet) })
@@ -390,8 +390,11 @@ test('a room off the network hears a device that held it before at once: the dev
   await waitUntil(() => theirs.database.known.length === 1)
   await guest.me.close()
 
-  await put(busy.messages, { text: 'busy' })
-  await waitUntil(() => quiet.database._replica._discovery.state === 'inactive', 20000)
+  const { network } = host.me.device
+  const inactive = () => network.state(quiet.database.discoveryKey) === 'inactive'
+  await waitUntil(() => !network.connections.size && inactive(), 20000)
+  await network.replicator.flush()
+  t.ok(inactive(), 'the room is no longer announced')
 
   const back = await cero(guest.dir, spec, { bootstrap: testnet.bootstrap })
   t.teardown(() => back.close().catch(() => {}), { order: 5 })
@@ -460,9 +463,17 @@ test('join: a cancel from a second device while the asking one is offline takes 
   t.is((await joining).code, 'CANCELLED')
   await waitUntil(async () => (await get(room.requests)).data.length === 0)
   t.is((await accept(room, request).catch((e) => e))?.code, 'UNKNOWN', 'nothing left to approve')
+
+  const writer = async () => (await a.me.device.storage.get('handle-keypairs', room.id)).data
+  await waitUntil(async () => (await writer())?.invite === invite)
+  t.is(
+    (await row(a.me))?.status,
+    STATUS.CANCELLED,
+    'the asking device keeps the cancel until launch'
+  )
   await sweep(a.me)
   await waitUntil(async () => !(await row(b.me)))
-  t.absent((await a.me.device.storage.get('handle-keypairs', room.id)).data, 'and its writer goes')
+  t.absent(await writer(), 'and its writer goes')
 })
 
 test('join: a cancel from a second device that then asks under another invite, while the asking one is offline, takes the first request back once it is online', async (t) => {
@@ -478,7 +489,7 @@ test('join: a cancel from a second device that then asks under another invite, w
   await nextRequest(room, request)
   await cero.resume(a.me)
   await waitUntil(async () => (await get(a.me.team, room.id)).data?.invite === second)
-  const ended = await Promise.race([joining, new Promise((r) => setTimeout(r, 10000, null))])
+  const ended = await within(joining, 10000, 'join cancellation')
   t.is(ended?.code, 'CANCELLED', 'the join under the first invite ends')
   const left = async () => !(await get(room.requests)).data.some((r) => r.id === request.id)
   t.ok(await waitUntil(left, 5000).catch(() => false), 'its request leaves the room')
@@ -501,7 +512,7 @@ test('join: a cancelled row the app deletes on a second device, while the asking
   await del(b.me.team, room.id)
   await cero.resume(a.me)
   await waitUntil(async () => !(await get(a.me.team, room.id)).data)
-  const ended = await Promise.race([joining, new Promise((r) => setTimeout(r, 10000, null))])
+  const ended = await within(joining, 10000, 'join cancellation')
   t.is(ended?.code, 'CANCELLED', 'the join ends')
   const left = async () => !(await get(room.requests)).data.some((r) => r.id === request.id)
   t.ok(await waitUntil(left, 5000).catch(() => false), 'its request leaves the room')
@@ -519,7 +530,7 @@ test('join: a cancelled row a second device deletes and asks again under the sam
   open(b.me.team, { invite }).catch(() => {})
   const latest = await nextRequest(room, request)
   await cero.resume(a.me)
-  const ended = await Promise.race([joining, new Promise((r) => setTimeout(r, 10000, null))])
+  const ended = await within(joining, 10000, 'join cancellation')
   t.is(ended?.code, 'CANCELLED', 'the join under the first request ends')
   const left = async () => !(await get(room.requests)).data.some((r) => r.id === request.id)
   t.ok(await waitUntil(left, 5000).catch(() => false), 'its request leaves the room')
@@ -1876,10 +1887,7 @@ test('Handle: open by id while its create is still in flight shares the child', 
 
   const creating = open(me.team, { name: 'race' })
   const id = await seen
-  const reopened = await Promise.race([
-    open(me.team, { id }),
-    new Promise((_, reject) => setTimeout(() => reject(new Error('open-by-id hung')), 15000))
-  ])
+  const reopened = await within(open(me.team, { id }), 15000, 'open by id')
   const created = await creating
   t.teardown(() => created.close().catch(() => {}))
 
@@ -3741,83 +3749,74 @@ test('devices: a device linked after a removal was told takes no seat in a room 
   t.absent(await sits(room, desk), 'and holds no seat there')
 })
 
-test('devices: rooms no peer serves hold no other room of the pass while they wait, are reported once each, and stay untold', async (t) => {
+async function unserved(t, count) {
   const errors = []
   const laptop = await ceroOpen(t, { onerror: (err) => errors.push(err) })
+  const { me } = laptop
   const phone = await linkTo(t, laptop)
   const lab = await open(phone.me.team, { name: 'lab' })
-  await waitUntil(async () => (await laptop.me.database.get('handles', lab.id)).data?.encryptionKey)
-  // opened only to be told before: each holds a writer here, used more recently than the lab
-  const lost = await addHandles(laptop.me, 5)
+  await waitUntil(async () => (await me.database.get('handles', lab.id)).data?.encryptionKey)
+  const lost = await addHandles(me, count)
   for (const id of lost) {
-    await laptop.me.device.storage.put('handle-keypairs', { id, ...Identity.randomKeyPair() })
+    await me.device.storage.put('handle-keypairs', { id, ...Identity.randomKeyPair() })
   }
-  const { claim } = Database.prototype
-  let release = () => {}
-  const gate = new Promise((resolve) => (release = resolve))
-  Database.prototype.claim = async function (opts) {
-    if (!lost.includes(hid.encode(this.key))) return claim.call(this, opts)
-    await gate
-    throw Object.assign(new Error('nobody serves it'), { code: 'TIMEOUT' })
-  }
-  t.teardown(() => {
-    release()
-    Database.prototype.claim = claim
-  })
-  const timeouts = () => errors.filter((err) => err.code === 'TIMEOUT').length
 
-  await del(laptop.me.devices, phone.me.device.id)
-  const told = await toldOf(lab, phone)
-  t.ok(names(told.standing, deviceKey(laptop)), 'a room a peer serves is told while they wait')
-  release()
-  await waitUntil(() => timeouts() === lost.length)
-  await laptop.me.device.tasks.flush()
-  t.pass('each reported')
-
-  await laptop.me.sync()
-  await laptop.me.device.tasks.flush()
-  t.is(timeouts(), lost.length, 'the next pass retries them quietly')
-  for (const id of lost) {
-    const { data } = await laptop.me.device.storage.get('handle-keypairs', id)
-    t.absent(data.told, 'and none is marked told')
-  }
-})
-
-test('devices: rooms no peer serves wait for a peer a few at a time, and a room a peer serves is told meanwhile', async (t) => {
-  const laptop = await ceroOpen(t, { onerror: () => {} })
-  const phone = await linkTo(t, laptop)
-  const lab = await open(phone.me.team, { name: 'lab' })
-  await waitUntil(async () => (await laptop.me.database.get('handles', lab.id)).data?.encryptionKey)
-  const lost = await addHandles(laptop.me, 20)
-  for (const id of lost) {
-    await laptop.me.device.storage.put('handle-keypairs', { id, ...Identity.randomKeyPair() })
-  }
-  const { claim } = Database.prototype
-  let release = () => {}
-  const gate = new Promise((resolve) => (release = resolve))
+  const { hold } = me.shared
+  const gate = Promise.withResolvers()
+  const tried = new Set()
   let waiting = 0
   let peak = 0
-  Database.prototype.claim = async function (opts) {
-    if (!lost.includes(hid.encode(this.key))) return claim.call(this, opts)
+  me.shared.hold = async function (type, opts) {
+    if (!lost.includes(opts.id)) return hold.call(this, type, opts)
     peak = Math.max(peak, ++waiting)
     try {
-      await gate
-      throw Object.assign(new Error('nobody serves it'), { code: 'TIMEOUT' })
+      // Hold one slot until the live room is told. The other empty rooms can expire immediately.
+      const first = !tried.size
+      tried.add(opts.id)
+      if (first) {
+        t.is(opts.served, SYNC_WAIT, 'the pass bounds its wait for a peer')
+        await gate.promise
+      }
+      return await hold.call(this, type, { ...opts, served: 1 })
     } finally {
       waiting--
     }
   }
   t.teardown(() => {
-    release()
-    Database.prototype.claim = claim
+    gate.resolve()
+    me.shared.hold = hold
   })
 
-  await del(laptop.me.devices, phone.me.device.id)
-  await toldOf(lab, phone)
-  t.pass('the room a peer serves is told')
-  t.ok(peak <= 8, `at most a few rooms wait at once, not ${peak}`)
-  release()
-  await laptop.me.device.tasks.flush()
+  await del(me.devices, phone.me.device.id)
+  await waitUntil(() => waiting > 0)
+  const told = await toldOf(lab, phone)
+  t.ok(names(told.standing, deviceKey(laptop)), 'a room a peer serves is told while they wait')
+  gate.resolve()
+  await me.device.tasks.flush()
+  t.is(tried.size, count, 'every unserved room was tried')
+  return { me, lost, errors, peak, tried }
+}
+
+test('devices: rooms no peer serves hold no other room of the pass while they wait, are reported once each, and stay untold', async (t) => {
+  const { me, lost, errors, tried } = await unserved(t, 5)
+  const timeouts = () => errors.filter((err) => err.code === 'TIMEOUT').length
+  t.is(timeouts(), lost.length, 'each reported')
+
+  tried.clear()
+  await me.sync()
+  await me.device.tasks.flush()
+  t.is(tried.size, lost.length, 'the next pass retries every room')
+  t.is(timeouts(), lost.length, 'the next pass retries them quietly')
+  for (const id of lost) {
+    const { data } = await me.device.storage.get('handle-keypairs', id)
+    t.absent(data.told, 'and none is marked told')
+  }
+})
+
+test('devices: rooms no peer serves wait for a peer a few at a time, and a room a peer serves is told meanwhile', async (t) => {
+  const { peak } = await unserved(t, 20)
+  t.ok(peak > 0, 'an unserved room actually waited')
+  t.ok(peak <= SYNCS_AT_ONCE && peak <= 8, `at most a few rooms wait at once, not ${peak}`)
 })
 
 test('devices: a room whose telling throws is told at the next pass, and only it', async (t) => {
@@ -3978,4 +3977,49 @@ test('join: asked again under another invite before the room holds a cancel, a l
   t.pass('and the join under it lands')
   await waitUntil(async () => (await again.device.storage.get('asks')).data.length === 0)
   t.pass('and no request of this device is left to take back')
+})
+
+test('join: cancelling while the second device loads the keys prevents a late claim', async (t) => {
+  const { room, invite, a, b } = await twins(t)
+  a.me.shared.hold = async () => {
+    throw new Error('stopped')
+  }
+
+  const loaded = Promise.withResolvers()
+  const proceed = Promise.withResolvers()
+  const { _make } = SharedContext.prototype
+  let claimed = false
+  SharedContext.prototype._make = async function () {
+    await _make.call(this)
+    if (this.entry.me !== b.me || this.id !== room.id) return
+    this.database.claim = async () => {
+      claimed = true
+      throw new Error('claim after cancel')
+    }
+    loaded.resolve()
+    await proceed.promise
+  }
+  t.teardown(() => {
+    proceed.resolve()
+    SharedContext.prototype._make = _make
+  })
+
+  const joining = open(a.me.team, { invite }).catch((err) => err)
+  await accept(room, await nextRequest(room))
+  t.is((await joining).message, 'stopped')
+  await loaded.promise
+
+  // Let the keys finish loading only once cancellation has tried to close the room.
+  const shut = b.me.shared.shut.bind(b.me.shared)
+  b.me.shared.shut = (id) => {
+    const closing = shut(id)
+    proceed.resolve()
+    return closing
+  }
+  t.ok(await cero.cancel(b.me, invite))
+  t.absent(claimed, 'the cancelled task never asks for a seat')
+  t.absent(b.me.shared.byId(room.id))
+  const { data } = await get(b.me.team, room.id)
+  t.is(data.status, STATUS.CANCELLED)
+  t.absent(data.encryptionKey)
 })

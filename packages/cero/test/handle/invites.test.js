@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
 import { Identity } from '@cero-base/core/identity'
@@ -12,6 +11,7 @@ import { STATUS, cero } from '../../src/index.js'
 import { Members } from '../../src/lib/members.js'
 import { spec } from '../fixtures/app-spec/index.js'
 import {
+  test,
   makeTestnet,
   makeBlindPeer,
   waitForConnection,

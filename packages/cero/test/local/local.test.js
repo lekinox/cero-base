@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 
 import { Storage } from '@cero-base/core'
@@ -6,7 +5,7 @@ import { refs, box } from '../../src/lib/device.js'
 import { cero, open as openHandle } from '../../src/index.js'
 import { put, set, get, del, watch } from '../../src/operators/index.js'
 import { spec } from '../fixtures/app-spec/index.js'
-import { makeTestnet, observe } from '../utils.js'
+import { test, makeTestnet, observe } from '../utils.js'
 
 // Cero's Local as the new inside has it: Core's storage on the spec's local tables, each by its ref
 class Local {

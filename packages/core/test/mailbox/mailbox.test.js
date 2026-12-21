@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import crypto from 'hypercore-crypto'
 import Hypercore from 'hypercore'
@@ -9,6 +8,7 @@ import { Mailbox } from '../../src/mailbox/index.js'
 import { Inbox, erase } from '../../src/mailbox/inbox.js'
 import { Post } from '../../src/mailbox/post.js'
 import {
+  test,
   makeStore,
   makeTestnet,
   makeNet,
@@ -1429,10 +1429,14 @@ test('Inbox: a peer reconnecting in a loop holds no more cores open than once', 
   const keys = Array.from({ length: 200 }, () => crypto.randomBytes(32))
   announce(t, flood, Mailbox.getAddress(secret), keys)
   await waitFor(() => inbox._reading > 0, { timeout: 30000 })
-  // three times: a peer that keeps dropping is redialed after 2, 6, 15, then 37 s
   for (let i = 0; i < 3; i++) {
     const before = [...inbox._turns.keys()]
     for (const conn of flood.connections) conn.destroy()
+    await waitFor(() => !flood.connections.size && !b.network.connections.size)
+    // Run the dialers at their next retry. Each reconnect still uses real sockets.
+    for (const net of [flood, b.network]) {
+      for (const peer of net.peers.values()) net.replicator.dialer.refresh(peer.retryAt)
+    }
     const back = () => [...inbox._turns.keys()].some((peer) => !before.includes(peer))
     await waitFor(() => back() && before.every((peer) => !inbox._turns.has(peer)), {
       timeout: 20000
@@ -2549,6 +2553,7 @@ test('Inbox: closed as the block of a message is being stored, the next start ha
   const inbox = new Inbox({ network: b, secret, box, onmessage: () => {}, onerror: () => {} })
   t.teardown(() => inbox.close())
   const get = b.store.get.bind(b.store)
+  const stored = Promise.withResolvers()
   let key = null
   b.store.get = (opts) => {
     const core = get(opts)
@@ -2561,14 +2566,17 @@ test('Inbox: closed as the block of a message is being stored, the next start ha
         if (!args[0].block) return verify(...args)
         inner.verify = verify
         inbox.close()
-        return verify(...args)
+        const writing = verify(...args)
+        stored.resolve(writing)
+        return writing
       }
     })
     return core
   }
   await inbox.ready()
   await a.send(Mailbox.getAddress(secret), b4a.from('stored'))
-  await waitFor(() => inbox.closed, { timeout: 30000 })
+  await stored.promise
+  await inbox.close()
   b.store.get = get
   t.ok(await readable(b, key), 'its block is on the disk')
   await waitFor(async () => (await a.outbox.list()).length === 0)

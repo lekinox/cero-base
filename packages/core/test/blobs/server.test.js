@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import c from 'compact-encoding'
 import z32 from 'z32'
@@ -6,7 +5,7 @@ import z32 from 'z32'
 import { Blobs, encodeId } from '../../src/blobs/index.js'
 import { FileServer } from '../../src/blobs/server.js'
 import { Identity } from '../../src/identity/index.js'
-import { makeStore, fetch, lifecycle } from '../helpers/index.js'
+import { test, makeStore, fetch, lifecycle } from '../helpers/index.js'
 import { getEncoding } from '../../src/lib/spec/index.js'
 
 async function putBytes(t, bytes) {

@@ -1,4 +1,4 @@
-import test from 'brittle'
+import { test } from '../utils.js'
 import b4a from 'b4a'
 import { Duplex } from 'streamx'
 import { promises as fs } from 'fs'

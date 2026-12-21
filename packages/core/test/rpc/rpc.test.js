@@ -1,9 +1,8 @@
-import test from 'brittle'
 import b4a from 'b4a'
 
 import { RPCServer, RPCClient, bindCodec } from '../../src/rpc/index.js'
 import { spec as echoSpec, types as T } from '../fixtures/echo-spec.js'
-import { pair, lifecycle } from '../helpers/index.js'
+import { test, pair, lifecycle } from '../helpers/index.js'
 
 // ─── helpers ──────────────────────────────────────────────────────────────
 

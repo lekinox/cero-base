@@ -1,4 +1,3 @@
-import test from 'brittle'
 import b4a from 'b4a'
 import hid from 'hypercore-id-encoding'
 import { existsSync, readFileSync } from 'fs'
@@ -11,6 +10,7 @@ import { decodeId } from '@cero-base/core/blobs'
 import { Invite } from '@cero-base/core/invite'
 import { Identity } from '@cero-base/core/identity'
 
+import { within } from '../../src/lib/wait.js'
 import {
   STATUS,
   cero,
@@ -37,6 +37,7 @@ import { makeMockBluetooth } from 'ble-swarm/mock.js'
 import { spec } from '../fixtures/app-spec/index.js'
 import { spec as next } from '../fixtures/app-spec/next/index.js'
 import {
+  test,
   makeTestnet,
   observe,
   waitUntil,
@@ -872,7 +873,7 @@ test("rpc: the worker's background errors reach the client's onerror", async (t)
 })
 
 test("rpc: deactivate releases a room's slot, activate takes it back; suspend is the app's", async (t) => {
-  const { me, client } = await openPair(t, { presence: { active: 1, idle: 50 } })
+  const { me, client } = await openPair(t, { presence: { active: 1, idle: 0 } })
   await open(client.team, { name: 'design' })
   const team = await open(client.team, { name: 'engineering' })
   const [design, engineering] = me.shared.contexts
@@ -1054,7 +1055,7 @@ test('rpc: leaving a handle ends its watch streams (no dangling)', async (t) => 
   })
   await waitUntil(() => started) // stream is live before we leave
   await cero.leave(team)
-  const how = await Promise.race([ended, new Promise((r) => setTimeout(() => r(false), 2000))])
+  const how = await within(ended, 2000, 'watch stream end')
   t.ok(how, 'watch stream ended when the handle left')
 })
 

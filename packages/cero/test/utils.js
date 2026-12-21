@@ -75,7 +75,7 @@ async function first(stream) {
   return data
 }
 
-export { fetch, makeGateway, makeBlindPeer, observe } from '../../core/test/helpers/index.js'
+export { test, fetch, makeGateway, makeBlindPeer, observe } from '../../core/test/helpers/index.js'
 export { first, makeTestnet, admit, randomTopic, waitFor, spec, device, joined, member, second }
 
 export async function onDisk(dir, bytes) {
@@ -127,7 +127,7 @@ export async function holds(mirror, referrer) {
 }
 
 export function waitForConnection(net, timeout) {
-  return waitUntil(() => net.connections.size > 0, timeout, 100)
+  return waitUntil(() => net.connections.size > 0, timeout)
 }
 
 // the invites of the joins not settled yet, as the rows of `me.team` list them
@@ -172,16 +172,8 @@ export async function keysOf(database, id) {
   return (await database.getMember(id))?.keys ?? { removed: [], standing: [] }
 }
 
-export async function waitUntil(fn, timeout = 30000, step = 50) {
-  const deadline = Date.now() + timeout
-  while (Date.now() < deadline) {
-    const v = await fn()
-    if (v) return v
-    await new Promise((r) => setTimeout(r, step))
-  }
-  throw new Error(
-    `timeout (${timeout}ms) waiting for: ${String(fn).replace(/\s+/g, ' ').trim().slice(0, 120)}`
-  )
+export function waitUntil(fn, timeout = 30000, interval) {
+  return waitFor(fn, { timeout, interval })
 }
 
 // a cero instance in its own directory

@@ -5,7 +5,6 @@
 // the non-owning wakeup facade, epoch encryption, and the swap-reopen shape.
 // A boot head is a trusted hint: a head close by is applied, a far one moved
 // onto, so a probe passes once the booter holds the origin's last write.
-import test from 'brittle'
 import b4a from 'b4a'
 import Corestore from 'corestore'
 import Autobee from 'autobee'
@@ -15,7 +14,7 @@ import { EpochAutobee, Keyring } from '../../src/database/encryption.js'
 import { Database } from '../../src/database/index.js'
 import { Identity } from '../../src/identity/index.js'
 import { Network } from '../../src/network/index.js'
-import { admit, makePeer, makeStore, makeTestnet, waitFor } from '../helpers/index.js'
+import { test, admit, makePeer, makeStore, makeTestnet, waitFor, within } from '../helpers/index.js'
 import { spec } from '../fixtures/spec/index.js'
 
 const encode = (v) => b4a.from(JSON.stringify(v))
@@ -394,12 +393,10 @@ test('open: a failed open closes its bee, and a retry opens', async (t) => {
 
   const retry = new Database({ ...opts, key })
   t.teardown(() => retry.close().catch(() => {}), { order: 4 })
-  let timer = null
-  const bound = new Promise((resolve) => {
-    timer = setTimeout(() => resolve('timeout'), 15000)
-  })
-  const opened = await Promise.race([retry.ready().then(() => 'opened'), bound])
-  clearTimeout(timer)
+  const opened = await within(
+    retry.ready().then(() => 'opened'),
+    15000
+  )
   t.is(opened, 'opened', 'a retry in the same process opens')
   if (opened === 'opened') t.is((await retry.get('messages')).data.length, 1, 'with its rows')
 })
@@ -467,12 +464,7 @@ test('landing: what the update hook reads of a view a peer hands over is on the 
   await until(() => landed, 20000)
   t.ok(warmed, 'the version was read off the view as it was handed over, before it landed')
 
-  let timer = null
-  const bound = new Promise((resolve) => {
-    timer = setTimeout(() => resolve('wedged'), 10000)
-  })
-  const how = await Promise.race([landed, bound])
-  clearTimeout(timer)
+  const how = await within(landed, 10000)
   t.is(how, 'landed', 'the landing reads nothing the peer still had to send')
 })
 
