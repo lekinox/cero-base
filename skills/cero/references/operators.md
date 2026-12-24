@@ -1,14 +1,14 @@
 # Operators
 
 An **operator** is a function that runs in the [worker](apps.md) when the UI calls it by name.
-Picture a button that changes your avatar, as in the [chat example](../example/chat-backend/operators.js).
+Picture a button that changes your avatar, as in the chat example (`example/chat-backend/operators.js`).
 The UI sends the file once. The worker saves the file and updates your profile together, then
 returns the new profile. It takes one request, and the UI bundle never holds the code. For a
 single write, call `cero.put` or `cero.set` directly.
 
 ## Write the function
 
-The chat [schema](../example/chat-backend/schema.js) declares `profile.avatar` as `t.file`.
+The chat schema (`example/chat-backend/schema.js`) declares `profile.avatar` as `t.file`.
 Create a module next to the build script and export a map named `operators`.
 
 ```js
