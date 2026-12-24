@@ -12,6 +12,7 @@ import { TOPICS_TABLE, STATUS } from '../lib/constants.js'
 const heardBy = (me) => (err) => void (me.closing || me.onerror(err))
 const topical = (row) => !!row?.encryptionKey && [STATUS.IN, STATUS.JOINING].includes(row.status)
 const topicOf = ({ key }) => b4a.toHex(crypto.discoveryKey(key))
+const reseats = ({ prev, next }) => prev?.memberId !== next?.memberId || prev?.role !== next?.role
 const shown = (row) => row && { id: row.id, handle: row.handle, type: row.type, name: row.name }
 
 export class Topics extends Live {
@@ -92,7 +93,7 @@ export class Topics extends Live {
     const { id: handle, type, key, name = null, encryptionKey } = listed
     const epochs =
       listed.epochs && c.decode(epochEntries, listed.epochs).length ? listed.epochs : null
-    const writers = open && !open.closing ? await writersOf(open) : (have?.writers ?? null)
+    const writers = have?.writers ?? (open && !open.closing ? await writersOf(open) : null)
     const row = { id, handle, type, key, name, encryptionKey, epochs, writers }
     if (!same(have, row)) await this._write('put', row)
   }
@@ -112,8 +113,13 @@ export class Topics extends Live {
       have = (await storage.get(TOPICS_TABLE, id)).data
       if (!have) return
     }
-    const writers = await writersOf(ctx)
+    const since = ({ name }) => ctx.database.since(name, 'writers-' + name)
+    const moved = await Promise.all([ctx.devices, ctx.members].map(since)).catch(() => null)
+    // every seat is read only once one of them or a rank changed
+    const same = have.writers && moved?.every(({ changes }) => !changes.some(reseats))
+    const writers = same ? have.writers : await writersOf(ctx)
     if (!sameBytes(have.writers, writers)) await storage.put(TOPICS_TABLE, { ...have, writers })
+    if (writers) for (const { settle } of moved ?? []) await settle()
   }
 }
 

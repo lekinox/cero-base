@@ -2379,6 +2379,29 @@ test('rotate: a leave owes a rotation on every device and after a view is applie
   t.alike(await sealedTo(a.db), seats(a, { db: again }), 'sealed to the devices that stayed')
 })
 
+test('rotate: once the key names every seat, the key check reads the seats again only when one changed', async (t) => {
+  const { a } = await makeRoom(t, ['member'])
+  await a.db.rotate()
+  await a.db.rotation._audit()
+  const { get } = a.db
+  const lists = []
+  a.db.get = (name, query) => {
+    if (query === undefined) lists.push(name)
+    return get.call(a.db, name, query)
+  }
+  await a.db.put('messages', { text: 'hi' })
+  await a.db.set('members', { id: a.identity.id, name: 'renamed' })
+  await a.db.rotation._audit()
+  t.alike(lists, [], 'a message and a new name read no list')
+  await a.db.set('devices', { id: hid.encode(a.db.writerKey), name: 'laptop' })
+  await a.db.rotation._audit()
+  t.alike(lists.sort(), ['devices', 'members'], 'a device that changed does, once')
+  await a.db.rotate()
+  lists.length = 0
+  await a.db.rotation._audit()
+  t.alike(lists.sort(), ['devices', 'members'], 'and so does a new key')
+})
+
 test('rotate: two removals at once, each rotation naming the device the other removed, end on a rotation that names only seated devices, with nothing owed', async (t) => {
   const {
     a,

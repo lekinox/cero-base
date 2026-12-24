@@ -234,6 +234,29 @@ test('topics: a launch and a new handle read no list of every handle', async (t)
   t.is((await get(me.topics)).data.length, 3, 'and every handle has its row')
 })
 
+test('topics: a handle opened again reads its seats only once one of them changed', async (t) => {
+  const { me } = await ceroOpen(t)
+  const room = await open(me.team, { name: 'clinic' })
+  await me.topics.store.follow()
+  const { database } = room
+  const read = database.get
+  const lists = []
+  database.get = (name, query) => {
+    if (query === undefined && ['members', 'devices'].includes(name)) lists.push(name)
+    return read.call(database, name, query)
+  }
+  await put(room.messages, { text: 'hi' })
+  await set(room.members, { id: me.identity.id, name: 'renamed' })
+  await me.topics.store.follow(room)
+  t.alike(lists, [], 'a message and a new name read none')
+
+  const { data: row } = await me.device.storage.get('topics', topicOf(room))
+  await me.device.storage.put('topics', { ...row, writers: null })
+  await me.topics.store.follow(room)
+  t.alike(lists, ['members', 'devices'], 'a row with no writers has them read again')
+  t.alike((await me.device.storage.get('topics', row.id)).data.writers, row.writers)
+})
+
 test('topics: a row that failed to write is written at the next launch', async (t) => {
   const testnet = await makeTestnet(t)
   const dir = await t.tmp()
@@ -490,9 +513,13 @@ test('topics: a pass that fails leaves the next one to run, and an unreadable ha
     if (query === undefined) throw new Error('unreadable')
     return read(name, query)
   }
+  const { since } = first.database
+  first.database.since = async () => {
+    throw new Error('unreadable')
+  }
   await set(first.members, { id: me.identity.id, name: 'renamed' })
   await waitUntil(async () => (await verify(me, own)) === null)
-  first.database.get = read
+  Object.assign(first.database, { get: read, since })
   t.pass('the handle it could not read accepts nobody')
   t.ok(await verify(me, await pushOf(second, second)), 'the others are written as ever')
 })
@@ -547,10 +574,10 @@ test('topics: a burst of updates on one handle is a few passes that read only th
     return topic(...args)
   }
   room.database.on('update', (touched) => touched.has('members') && counts.updates++)
-  const slow = room.database.get.bind(room.database)
-  room.database.get = async (name, query) => {
-    const read = await slow(name, query)
-    if (query === undefined) await new Promise((resolve) => setTimeout(resolve, 100))
+  const slow = room.database.since.bind(room.database)
+  room.database.since = async (...args) => {
+    const read = await slow(...args)
+    await new Promise((resolve) => setTimeout(resolve, 100))
     return read
   }
   const plain = other.database.get.bind(other.database)

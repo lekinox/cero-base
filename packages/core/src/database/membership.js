@@ -158,9 +158,12 @@ export function register(db, { add, load, save, pick, hooked, bump, version }) {
 
   const requestStands = (view, row) => stands(view, [row.identity, ...chainOf(row)])
 
-  async function sat(view, { identity, key: deviceKey }) {
-    const devices = await memberDevices(view, keyId(identity))
-    return devices.some((d) => d.key && b4a.equals(d.key, deviceKey))
+  // the seat a request asked for is under its own id: the others are read only when it is not there
+  async function sat(view, { id, identity, key: deviceKey }) {
+    const memberId = keyId(identity)
+    const holds = (d) => d.memberId === memberId && d.key && b4a.equals(d.key, deviceKey)
+    const own = await getDevice(view, id)
+    return (!!own && holds(own)) || (await list(view, devicesCol)).some(holds)
   }
 
   async function promised(view, identity) {

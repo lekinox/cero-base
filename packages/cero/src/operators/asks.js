@@ -23,14 +23,9 @@ export async function cancelAsk(me, invite) {
 async function giveUp(me, id) {
   const { data: listed } = await get(me.handles, id)
   if (!UNSETTLED.includes(listed?.status)) return false
+  const over = { id, status: STATUS.CANCELLED, reason: null, encryptionKey: null, epochs: null }
   try {
-    await set(me.handles, {
-      id,
-      status: STATUS.CANCELLED,
-      reason: null,
-      encryptionKey: null,
-      epochs: null
-    })
+    await set(me.handles, over)
   } catch (err) {
     if (err.code === 'REFUSED') return false
     throw err

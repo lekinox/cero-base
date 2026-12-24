@@ -150,6 +150,13 @@ export declare class Rotation {
     private _due;
     /** @private */
     private _drift;
+    /**
+     * Whether the newest key is sealed to every seat. A yes is kept on this device, and the seats are read again
+     * only once one of them, the members or the key changed.
+     *
+     * @private
+     */
+    private _names;
 }
 /**
  * @param {Array<[string, unknown]>} ops

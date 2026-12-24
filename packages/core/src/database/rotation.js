@@ -4,7 +4,7 @@ import sodium from 'sodium-universal'
 import b4a from 'b4a'
 
 import { REMOVE, COUNTERS, OWED, ASKS } from '../lib/constants.js'
-import { isStamp, keyId, keysOf, hasKey } from '../lib/keys.js'
+import { isStamp, keyId, keysOf, hasKey, sameBytes } from '../lib/keys.js'
 import { can, inTurn } from '../lib/utils.js'
 import { wraps, epochEntries, seal, opened } from './encryption.js'
 import { chainOf, seatChain } from './membership.js'
@@ -17,6 +17,7 @@ const STAMPS = 16
 const SENDERS = 64
 const MET = 64
 const ASIDE = 64
+const NAMED = 'cero/named'
 const stampBytes = b4a.allocUnsafe(4)
 
 function remember(recent, value, max) {
@@ -495,22 +496,7 @@ export class Rotation {
 
     const sealedOut = top !== null && !this.getSecret(top)
     const owed = await db.view.get(`@${db.ns}/${COUNTERS}`, { name: OWED })
-    let unnamed = false
-    if (!sealedOut && !owed?.value && top) {
-      const named = new Set(c.decode(wraps, top.wrapped).map((wrap) => wrap.id))
-      const [{ data: members }, { data: devices }] = await Promise.all([
-        db.get('members'),
-        db.get('devices')
-      ])
-      const standing = new Set(members.map((m) => m.id))
-      unnamed = devices.some(
-        (seated) =>
-          seated.key &&
-          standing.has(seated.memberId) &&
-          !named.has(seated.id) &&
-          !named.has(keyId(seated.key))
-      )
-    }
+    const unnamed = !sealedOut && !owed?.value && top !== null && !(await this._names(top))
     if (!sealedOut && !owed?.value && !unnamed) {
       this._healedFor = null
       return null
@@ -521,6 +507,37 @@ export class Rotation {
       .sort()
       .join(',')
     return `${top?.stamp ?? 0}:${ids}`
+  }
+
+  /**
+   * Whether the newest key is sealed to every seat. A yes is kept on this device, and the seats are read again
+   * only once one of them, the members or the key changed.
+   *
+   * @private
+   */
+  async _names(top) {
+    const { db } = this
+    const { local } = db.bee
+    const stamp = c.encode(c.uint, top.stamp)
+    const seats = await db.since('devices', 'named-devices')
+    const people = await db.since('members', 'named-members')
+    const moved =
+      seats.changes.length > 0 || people.changes.some(({ prev, next }) => !prev || !next)
+    if (moved || !sameBytes(await local.getUserData(NAMED), stamp)) {
+      const named = new Set(c.decode(wraps, top.wrapped).map((wrap) => wrap.id))
+      const [{ data: members }, { data: devices }] = await Promise.all([
+        db.get('members'),
+        db.get('devices')
+      ])
+      const standing = new Set(members.map((m) => m.id))
+      const left = ({ id, key, memberId }) =>
+        key && standing.has(memberId) && !named.has(id) && !named.has(keyId(key))
+      if (devices.some(left)) return false
+      await local.setUserData(NAMED, stamp)
+    }
+    await seats.settle()
+    await people.settle()
+    return true
   }
 }
 

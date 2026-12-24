@@ -90,7 +90,8 @@ class SharedContext extends Context {
 
   async _claim(served) {
     const { database } = this
-    const peopled = async () => (await get(this.members, { limit: 1 })).data.length > 0
+    // the bound lets the limit reach storage: without one every member is read to sort them
+    const peopled = async () => (await get(this.members, { gte: '', limit: 1 })).data.length > 0
     if (served) await within(until([database], peopled, this.signal), served, 'nobody serves it')
     await database.claim({ own: true })
   }
