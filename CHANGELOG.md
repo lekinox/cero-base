@@ -18,8 +18,6 @@
   again only when one changed. The first page of members after an open can take longer, since the
   open no longer reads them all first.
 
-## 4.1.1 (Unreleased)
-
 ### Fixes
 
 - A pairing whose database closed under it no longer leaves reads unheld: under Node the process
