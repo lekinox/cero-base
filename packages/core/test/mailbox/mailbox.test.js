@@ -1943,6 +1943,29 @@ test('Inbox: one that closes once a message landed, before its handler ran, leav
   t.alike(calls, { first: 0, second: 1 }, 'handed to the next at its address')
 })
 
+test('Inbox: one that closes as a message it handled is being marked is not handed it again by the next', async (t) => {
+  const testnet = await makeTestnet(t)
+  const a = await mailbox(t, testnet)
+  const box = kept()
+  // the row that says it was handled takes a while to write, as on a slow disk
+  const put = box.put
+  box.put = async (m) => {
+    if (m.handled) await new Promise((resolve) => setTimeout(resolve, 300))
+    return put(m)
+  }
+  const b = await mailbox(t, testnet, { inbox: box })
+  const secret = crypto.randomBytes(32)
+  const got = []
+  const first = b.receive(secret, (message) => got.push('first ' + b4a.toString(message)))
+  await a.send(Mailbox.getAddress(secret), b4a.from('one'))
+  await waitFor(() => got.length > 0, { timeout: 30000 })
+  await first.close()
+  b.receive(secret, (message) => got.push('second ' + b4a.toString(message)))
+  await a.send(Mailbox.getAddress(secret), b4a.from('two'))
+  await waitFor(() => got.includes('second two'), { timeout: 30000 })
+  t.alike(got, ['first one', 'second two'])
+})
+
 test('Inbox: a close that comes while a read checks its storage lets go of that read', async (t) => {
   const testnet = await makeTestnet(t)
   const b = await mailbox(t, testnet)

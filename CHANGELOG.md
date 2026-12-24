@@ -20,6 +20,8 @@
 
 ### Fixes
 
+- A message handled just as its listener stops is no longer handed to the next listener at the
+  same address: the stop waits until the message is marked as handled.
 - A pairing whose database closed under it no longer leaves reads unheld: under Node the process
   exited, and under Bare it reported an uncaught `CLOSED`. It came from the admission recheck
   after a key rotation.

@@ -118,6 +118,8 @@ export class Inbox extends ReadyResource {
     /** @private */
     this._erasing = new Set()
     /** @private */
+    this._marking = new Set()
+    /** @private */
     this._landing = new Map()
     /** @private */
     this._waiting = new Set()
@@ -191,7 +193,12 @@ export class Inbox extends ReadyResource {
     this._session?.destroy()
     this._discovery?.destroy().catch(safetyCatch)
     for (const core of this._waiting) core.close().catch(safetyCatch)
-    await Promise.allSettled([...this._landing.keys(), ...this._erasing, this._core?.close()])
+    await Promise.allSettled([
+      ...this._landing.keys(),
+      ...this._marking,
+      ...this._erasing,
+      this._core?.close()
+    ])
   }
 
   /**
@@ -365,6 +372,12 @@ export class Inbox extends ReadyResource {
     } catch (err) {
       return this.onerror(err)
     }
+    // held by close(), or the next inbox at the address finds the row unhandled
+    await track(this._marking, this._mark(id, taken, fetched))
+  }
+
+  /** @private */
+  async _mark(id, taken, fetched) {
     try {
       if (!taken && !(this.closing && fetched)) {
         await this.box.del(id)
