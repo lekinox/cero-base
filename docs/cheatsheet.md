@@ -41,6 +41,7 @@ await cero.close(me)
 | Add a message            | `await cero.put(ref, { text: 'Hi, Alice!' })`         |
 | Delete a message         | `await cero.del(ref, msg.id)`                         |
 | Attach an uploaded photo | `await cero.set(ref, { id: msg.id, photo: file.id })` |
+| Keep a photo for offline | `await cero.download(room.files, msg.photo)`          |
 
 `set` keeps omitted fields. With `{ upsert: false }` as a third argument, it skips missing rows.
 `put` replaces all fields of an existing row. To [upload a photo](data.md#files), pass JPEG bytes as `data`.

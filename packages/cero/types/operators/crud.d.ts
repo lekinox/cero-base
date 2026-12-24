@@ -72,4 +72,15 @@ declare function del(ref: Ref, id?: string): Promise<void>;
  * @returns {Promise<void>}
  */
 declare const call: (ref: Ref, data?: Row, opts?: object) => Promise<void>;
-export { get, watch, put, set, del, call };
+/**
+ * Bring every part of a file to this device, from the members who hold it. Gives the file once
+ * all of it is here, at once if it already is; TIMEOUT when no device reachable gives the next part.
+ *
+ * @param {Ref} ref                       The `files` the file is in.
+ * @param {string | { id: string }} file  The file, or its id.
+ * @returns {Promise<SingleResult>}
+ */
+declare function download(ref: Ref, file: string | {
+    id: string;
+}): Promise<SingleResult>;
+export { get, watch, put, set, del, call, download };

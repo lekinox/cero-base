@@ -1,4 +1,5 @@
 import b4a from 'b4a'
+import { pipelinePromise, Writable } from 'streamx'
 import { CeroError } from '@cero-base/core'
 import { checkFields, checkRequired } from '@cero-base/core/utils'
 import { Blobs } from '@cero-base/core/blobs'
@@ -144,7 +145,20 @@ class Files {
     this._served.add(entry)
   }
 
-  async bytes(id) {
+  bytes(id) {
+    return this._blob(id, (blobs, blobId) => blobs.get(blobId, { timeout: WAITS.file }))
+  }
+
+  download(id) {
+    return this._blob(id, async (blobs, blobId) => {
+      const { blockOffset: start, blockLength } = blobId
+      if (await blobs.core.has(start, start + blockLength)) return
+      const parts = this.ctx.own(blobs.createReadStream(blobId, { timeout: WAITS.file }))
+      await pipelinePromise(parts, new Writable())
+    })
+  }
+
+  async _blob(id, fn) {
     const { ctx } = this
     const { coreKey, blobId } = decodeId(id)
     const { data: row } = await ctx.database.get(ctx.files.name, id)
@@ -154,8 +168,9 @@ class Files {
     const blobs = new Blobs({ store, key: coreKey, encryptionKey })
     try {
       await blobs.ready()
-      return await blobs.get(blobId, { timeout: WAITS.file })
+      return await fn(blobs, blobId)
     } catch (err) {
+      if (err.code === 'PREMATURE_CLOSE') throw CeroError.CLOSED('context')
       if (err.code === 'REQUEST_TIMEOUT') throw CeroError.TIMEOUT('file ' + id)
       throw err
     } finally {

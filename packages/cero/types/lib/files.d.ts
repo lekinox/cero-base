@@ -39,7 +39,9 @@ declare class Files {
     _writing(): Promise<any>;
     _key(stamp: any): any;
     _serve(entry: any, key: any): void;
-    bytes(id: any): Promise<Uint8Array<ArrayBufferLike>>;
+    bytes(id: any): Promise<any>;
+    download(id: any): Promise<any>;
+    _blob(id: any, fn: any): Promise<any>;
     file(id: any, { blobId, type }?: {
         coreKey: Uint8Array;
         blobId: import("@cero-base/core/blobs/codec").RawBlobId;

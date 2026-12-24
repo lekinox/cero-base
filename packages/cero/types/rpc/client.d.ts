@@ -87,6 +87,7 @@ declare const cero: typeof launch & {
     set: typeof rows.set;
     del: typeof rows.del;
     call: typeof rows.call;
+    download: typeof rows.download;
     supports: typeof import("../operators/supports.js").supports;
     open: typeof import("../operators/context.js").open;
     close: typeof import("../operators/context.js").close;
@@ -189,6 +190,7 @@ export declare const { put, set, get, del, watch, call, supports, open, close, s
     set: typeof rows.set;
     del: typeof rows.del;
     call: typeof rows.call;
+    download: typeof rows.download;
     supports: typeof import("../operators/supports.js").supports;
     open: typeof import("../operators/context.js").open;
     close: typeof import("../operators/context.js").close;
@@ -261,6 +263,7 @@ export declare const { invite, accept, decline, revoke, cancel, leave, rotate, r
     set: typeof rows.set;
     del: typeof rows.del;
     call: typeof rows.call;
+    download: typeof rows.download;
     supports: typeof import("../operators/supports.js").supports;
     open: typeof import("../operators/context.js").open;
     close: typeof import("../operators/context.js").close;
@@ -326,13 +329,14 @@ export declare const { invite, accept, decline, revoke, cancel, leave, rotate, r
     switch: typeof import("../operators/switch.js").change;
     erase(device: import('../lib/types.js').Root['device']): Promise<void>;
 };
-export declare const { discover, calls, send, erase, STATUS, LOGS, SETUP }: {
+export declare const { discover, download, calls, send, erase, STATUS, LOGS, SETUP }: {
     get: typeof rows.get;
     watch: typeof rows.watch;
     put: typeof rows.put;
     set: typeof rows.set;
     del: typeof rows.del;
     call: typeof rows.call;
+    download: typeof rows.download;
     supports: typeof import("../operators/supports.js").supports;
     open: typeof import("../operators/context.js").open;
     close: typeof import("../operators/context.js").close;

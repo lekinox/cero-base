@@ -70,6 +70,7 @@ declare const cero: {
     }) => Promise<import("../operators/crud.js").SingleResult>;
     del: typeof import("../operators/crud.js").del;
     call: (ref: import("../operators/crud.js").Ref, data?: import("../operators/crud.js").Row, opts?: object) => Promise<void>;
+    download: typeof import("../operators/crud.js").download;
     tx: typeof import("../operators/tx.js").tx;
     supports: typeof import("../operators/supports.js").supports;
     hook: typeof import("../operators/hooks.js").hook;

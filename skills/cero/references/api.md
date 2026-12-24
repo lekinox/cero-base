@@ -33,7 +33,7 @@ the worker and UI:
 
 | Task                                            | Verbs on `cero`                                                                       |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [Data](#data)                                   | `get`, `set`, `put`, `del`, `watch`                                                   |
+| [Data](#data)                                   | `get`, `set`, `put`, `del`, `watch`, `download`                                       |
 | [Sharing](#handles)                             | `open`, `close`, `invite`, `accept`, `decline`, `revoke`, `cancel`, `leave`, `rotate` |
 | [Identity](#devices)                            | `peek`, `reveal`, `switch`, `erase`                                                   |
 | Actions and [hooks](#hooks)                     | `call`, `hook`, [`tx`](#tx), `supports`                                               |
@@ -258,6 +258,7 @@ This read-only row describes this device in a context. Read it with `cero.get(ro
 | `cero.put(ctx.files, { data, type, name })` | `{ data }` with the full file row      | Uploads bytes.                                     |
 | `cero.set(ref, row, { upsert })`            | `{ data }`                             | Merges the fields you pass into the row.           |
 | `cero.set(ctx.files, { id, ...fields })`    | `{ data }`                             | Edits a file's name or declared fields.            |
+| `cero.download(ctx.files, file)`            | `{ data }` with the full file row      | Brings all of a file's bytes to this device.       |
 | `cero.get(ref)` on a single                 | `{ data }`, the row or `null`          |                                                    |
 | `cero.get(ref, id)`                         | `{ data }`, the row or `null`          |                                                    |
 | `cero.get(ref, query)`                      | `{ data, size, limit, offset, total }` | Lists rows.                                        |
@@ -272,6 +273,10 @@ This read-only row describes this device in a context. Read it with `cero.get(ro
 - **`set`** inserts a row for a new id. With `upsert: false`, a missing row gives
   `{ data: null }`. A `t.file` field takes a file id, the file object you read, or `null` to clear it.
 - **`set` on `files`** keeps the bytes and the uploader. A missing file gives `{ data: null }`.
+- **`download`** takes the file or its id. It resolves once every part of the file is on this
+  device, at once if it already is. When no reachable device gives the next part within 30 seconds
+  it throws `TIMEOUT`; call it again to carry on. Closing the handle ends one that waits, with
+  `CLOSED`. A file not in that `files` throws `UNKNOWN`.
 - **On a handle ref**, `get(me.room, id)` reads that handle's entry in your list, and
   `del(me.room, id)` dismisses an ended one.
 - **A list**: `size` counts the rows returned. `limit` defaults to `null` and `offset` to `0`.

@@ -75,6 +75,7 @@ for await (const { data } of cero.watch(room.messages)) console.log(data)
 | Change some fields                 | `cero.set(ref, { id, ...fields })`; on a single, `cero.set(me.profile, fields)`        |
 | Delete a row                       | `cero.del(ref, id)`                                                                    |
 | Read one row, query, follow        | `cero.get(ref, id)`, `cero.get(ref, query)`, `cero.watch(ref, query)`                  |
+| Keep a file here for offline       | `cero.download(room.files, file)`                                                      |
 | Commit writes together             | `cero.tx(room, async (batch) => …)`, writing through `batch.messages`                  |
 | Run an action                      | `cero.call(room.promote, data)`                                                        |
 | Enforce a rule on every device     | `cero.hook(ref, { before, after })`                                                    |
