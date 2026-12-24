@@ -60,6 +60,8 @@ export declare class Inbox extends ReadyResource {
     /** @private */
     private _erasing;
     /** @private */
+    private _marking;
+    /** @private */
     private _landing;
     /** @private */
     private _waiting;
@@ -127,6 +129,8 @@ export declare class Inbox extends ReadyResource {
     private _drop;
     /** @private */
     private _handle;
+    /** @private */
+    private _mark;
     /** @private */
     private _prune;
 }
