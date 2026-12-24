@@ -11,6 +11,13 @@
   handle ends a download that waits, with `CLOSED`. It works the same from a UI connected to the
   worker.
 
+### Performance
+
+- Large rooms: after an update, a device allowed to rotate the key reads every member and device
+  again only when a seat, the membership or the key changed, and opening a room reads its writers
+  again only when one changed. The first page of members after an open can take longer, since the
+  open no longer reads them all first.
+
 ## 4.1.1 (Unreleased)
 
 ### Fixes
