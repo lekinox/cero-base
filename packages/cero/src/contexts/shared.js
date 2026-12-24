@@ -169,9 +169,8 @@ function carry(ctx) {
   const save = async () => {
     const epochs = c.encode(epochEntries, ctx.database.keyring.all())
     const { data: row } = await get(me.handles, ctx.id)
-    if (!row || b4a.equals(row.epochs || b4a.alloc(0), epochs)) return
-    if (!(await me.database.hasRotated())) return
-    await set(me.handles, { id: row.id, epochs })
+    if (!row || b4a.equals(row.epochs || c.encode(epochEntries, []), epochs)) return
+    if (await me.database.hasRotated()) await set(me.handles, { id: row.id, epochs })
   }
   const learn = async () => {
     await ctx.database.ready()
@@ -183,6 +182,8 @@ function carry(ctx) {
   const databases = [ctx.database, me.database]
   databases.forEach((database) => database.on('epoch', onEpoch))
   const unlearn = me.database.onUpdate('handles', () => learn().catch(quiet))
+  // a key the last run closed on before it was saved fires no event again
+  learn().then(save).catch(quiet)
   return () => databases.forEach((database) => database.off('epoch', onEpoch)) || unlearn()
 }
 
