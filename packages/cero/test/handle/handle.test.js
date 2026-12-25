@@ -549,6 +549,8 @@ test('join: a cancel under the invite a device asked with, once a second device 
   open(b.me.team, { invite: second }).catch(() => {})
   const latest = await nextRequest(room, request)
   t.is((await first).code, 'CANCELLED', 'the first ask is taken back')
+  // the first ends on the cancel of the second device, which reaches it before the new ask
+  await waitUntil(async () => (await get(a.me.team, room.id)).data?.invite === second)
   t.ok(await cero.cancel(a.me, invite), 'a join was asking')
   const row = async () => (await get(b.me.team, room.id)).data
   const ended = await waitUntil(async () => (await row())?.status === STATUS.CANCELLED, 5000).catch(

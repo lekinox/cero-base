@@ -1,4 +1,5 @@
 import createTestnet from '@hyperswarm/testnet'
+import HyperDHT from 'hyperdht'
 import b4a from 'b4a'
 import { discoveryKey, hash } from 'hypercore-crypto'
 import process from 'process'
@@ -1359,6 +1360,28 @@ test('inject: a database opened after the injected connection still replicates',
   const { data: row } = await a.put('messages', { text: 'late-attach' })
   const onB = await waitFor(async () => (await b.get('messages', row.id)).data)
   t.is(onB.text, 'late-attach', 'the store reached the pre-existing injected link')
+})
+
+test('an announce to nodes that reply with no token fails, and the next one lands', async (t) => {
+  const testnet = await makeTestnet(t)
+  const { dht } = await makeNet(t, testnet)
+  const topic = randomTopic()
+  const keyPair = HyperDHT.keyPair()
+  for (const node of testnet.nodes) {
+    const { onrequest } = node
+    node.onrequest = function (req) {
+      const { reply } = req
+      req.reply = (value, opts) => reply.call(req, value, { ...opts, token: false })
+      return onrequest.call(this, req)
+    }
+  }
+  await t.exception(dht.announce(topic, keyPair).finished(), /No token/)
+  await t.execution(dht.createServer().listen(HyperDHT.keyPair()), 'a server listens all the same')
+  for (const node of testnet.nodes) delete node.onrequest
+  await dht.announce(topic, keyPair).finished()
+  const found = []
+  for await (const { peers } of dht.lookup(topic)) found.push(...peers)
+  t.ok(found.some((peer) => b4a.equals(peer.publicKey, keyPair.publicKey)))
 })
 
 test('a parallel testnet cannot answer at an offline bootstrap address', async (t) => {
