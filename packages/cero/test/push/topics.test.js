@@ -757,6 +757,7 @@ test('receive: a member seated after the topics row was written is accepted, ref
   const payload = await pushOf(theirs, room)
   await waitUntil(async () => (await verify(b.me, payload))?.row?.text === 'from c')
   t.pass('her seat reached b and her push reads as verified')
+  await waitUntil(async () => (await get(room.members, c.me.identity.id)).data)
   const role = (r) => set(room.members, { id: c.me.identity.id, role: r })
   await role('reader')
   await waitUntil(async () => (await verify(b.me, payload)) === null)
