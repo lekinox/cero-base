@@ -20,6 +20,8 @@
 
 ### Fixes
 
+- An announce answered by a node that sends no token fails and is tried again. Before, it ended the
+  process with no error, most often as a device came back online.
 - An app closed just after a room's key rotated carries the new key to its root when the room is
   next opened. Before, the root went without that key until the room rotated again.
 - A message handled just as its listener stops is no longer handed to the next listener at the

@@ -6,6 +6,7 @@ import ReadyResource from 'ready-resource'
 import safetyCatch from 'safety-catch'
 import { hash } from 'hypercore-crypto'
 import HyperDHT from 'hyperdht'
+import Persistent from 'hyperdht/lib/persistent.js'
 import Replicator from 'hyperjoin'
 import b4a from 'b4a'
 
@@ -18,6 +19,13 @@ const SILENT_TIMEOUT = 3000
 const RELOOKUPS = [1000, 5000, 20000, 60000]
 const DIALED = 30
 const REDIAL = 1000
+
+const { signAnnounce } = Persistent
+// a node may reply with no token, and hashing the missing one ends the process
+Persistent.signAnnounce = (target, token, ...rest) => {
+  if (!token) throw new Error('No token received for closest node')
+  return signAnnounce(target, token, ...rest)
+}
 
 let lastStamp = 0
 function stamp() {
