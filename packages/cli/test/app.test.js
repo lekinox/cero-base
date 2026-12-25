@@ -226,3 +226,22 @@ test('setup: one person goes straight on', async (t) => {
   await press(app, 'enter')()
   t.alike(calls, [[['ka'], 1]])
 })
+
+test('view: every signer shows its code, whatever the name', (t) => {
+  for (const step of ['setup', 'sign']) {
+    for (const width of [30, 80]) {
+      const app = makeApp({ step, keys: ['abcdefghijkl', 'mnopqrstuvwx'] })
+      app.session.room.keys[1].name = '\u202e' + 'Ana '.repeat(30)
+      app.update({ type: 'resize', width })
+      const rows = app
+        .view()
+        .replace(/\x1b\[[0-9;]*m/g, '')
+        .split('\n')
+      for (const key of app.session.room.config.publicKeys) {
+        const row = rows.find((line) => line.includes(key))
+        t.ok(row && row.length <= Math.max(30, width - 4), `${step} at ${width}`)
+      }
+      t.absent(app.view().includes('\u202e'))
+    }
+  }
+})

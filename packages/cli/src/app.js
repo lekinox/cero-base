@@ -252,11 +252,11 @@ export class App {
 
   people() {
     const people = this.choices || this.session.room.keys
-    const width = Math.max(...people.map(({ name }) => clean(name).length))
+    const width = Math.max(...people.map(({ name }) => this.short(name).length))
     return people
       .map((person, i) => {
         const mark = this.left?.has(person.key) ? dim.render('○') : green.render('✔')
-        return `  ${this.left ? `${i + 1} ` : ''}${mark} ${label(person, width)}`
+        return `  ${this.left ? `${i + 1} ` : ''}${mark} ${this.label(person, width)}`
       })
       .join('\n')
   }
@@ -299,15 +299,23 @@ export class App {
     const now = room.config.publicKeys.map((key) => {
       const person = find(key)
       const mark = signed.has(person.id) ? green.render('✔') : dim.render('○')
-      return `      ${mark} ${person.id ? clean(person.name) : label(person)}`
+      return `      ${mark} ${this.label(person)}`
     })
     const { next } = room.config
     if (!next) return now
     return [
       ...now,
       `  ${dim.render('Next time')} ${Number(next.quorum)}/${next.publicKeys.length}`,
-      ...next.publicKeys.map((key) => `      ${dim.render('·')} ${label(find(key))}`)
+      ...next.publicKeys.map((key) => `      ${dim.render('·')} ${this.label(find(key))}`)
     ]
+  }
+
+  short(name) {
+    return clean(name).slice(0, Math.max(6, Math.floor(this.width / 2) - 12))
+  }
+
+  label({ name, key }, width = 0) {
+    return `${this.short(name).padEnd(width)}  ${dim.render(clean(key).slice(0, 12))}`
   }
 
   footer() {
@@ -354,12 +362,8 @@ function command(invite) {
   return `npx @cero-base/cli join ${invite}`
 }
 
-function label({ name, key }, width = 0) {
-  return `${clean(name).padEnd(width)}  ${dim.render(clean(key).slice(0, 12))}`
-}
-
 function clean(text) {
-  return String(text).replace(/\p{Cc}/gu, '')
+  return String(text).replace(/\p{C}/gu, '')
 }
 
 function noop() {}

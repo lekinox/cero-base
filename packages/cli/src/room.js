@@ -5,7 +5,7 @@ import { cero } from '@cero-base/cero'
 import { spec } from '../spec/index.js'
 
 const REFS = ['profile', 'config', 'keys', 'releases', 'signatures', 'members']
-const PLAIN = /\p{Cc}/gu
+const PLAIN = /\p{C}/gu
 const KEY = /^[a-z0-9]+$/
 
 export class Room {
