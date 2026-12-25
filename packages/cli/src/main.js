@@ -29,7 +29,6 @@ const commands = {
   '--help': help,
   '-h': help,
   '--version': version,
-  '-version': version,
   '-v': version
 }
 const START = (name) => `  Release ${name} with cero?`
