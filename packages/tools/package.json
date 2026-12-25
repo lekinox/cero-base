@@ -1,6 +1,6 @@
 {
   "name": "@cero-base/tools",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "Passive devtools for cero — observe data, events, and p2p/replication stats over a local out-of-band pipe.",
   "type": "module",
   "sideEffects": false,
@@ -81,7 +81,7 @@
     "test:node:files": "node ../../scripts/test.js node"
   },
   "dependencies": {
-    "@cero-base/cero": "^4.1.0",
+    "@cero-base/cero": "^4.2.0",
     "b4a": "^1.9.1",
     "bare-crypto": "^1.18.0",
     "bare-net": "^2.3.3",

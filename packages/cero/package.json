@@ -1,6 +1,6 @@
 {
   "name": "@cero-base/cero",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "The ideal p2p API — everything is a handle, handles contain refs, refs contain rows.",
   "type": "module",
   "sideEffects": false,
@@ -115,7 +115,7 @@
     "test:node:files": "node ../../scripts/test.js node"
   },
   "dependencies": {
-    "@cero-base/core": "^4.1.0",
+    "@cero-base/core": "^4.2.0",
     "b4a": "^1.9.1",
     "bare-abort-controller": "^1.1.3",
     "bare-fs": "^4.10.0",
