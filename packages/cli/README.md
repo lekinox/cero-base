@@ -12,6 +12,8 @@ curl https://install.pears.com/pear.sh | sh
 npm install -g @cero-base/cli
 ```
 
+A new Pear can take a minute to update itself to that version.
+
 To run it once without installing, use `npx @cero-base/cli`. Never use `npx cero`: that npm name
 belongs to someone else.
 
@@ -28,6 +30,9 @@ belongs to someone else.
 Two other computers must stay on with `cero` open. Pear needs them to hold a copy of each release,
 and they need no key. `cero` keeps every app you joined online. A service without a terminal works
 too: run `cero join <code>` there once for each app, then `cero`.
+
+Every signer's computer must reach two others. If a strict network stops that, open `cero` on one more
+computer.
 
 After joining, signers run `cero` from a folder that has no `package.json`. With several apps, it asks
 which one. Signing works on macOS and Linux.

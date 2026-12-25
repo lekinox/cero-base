@@ -3,6 +3,8 @@ import { spawn } from 'bare-subprocess'
 const INSTALL = 'curl https://install.pears.com/pear.sh | sh'
 const MISSING = `Pear is not installed. Run: ${INSTALL}`
 const MINIMUM = '3.8.1'
+const FEW_COPIES =
+  'This computer cannot reach 2 others that have the release. Open cero on one more, then try again'
 
 export function follow(command, args = [], { cwd, onevent = noop } = {}) {
   const child = start([...command.split(' '), '--json', ...args], {
@@ -55,7 +57,10 @@ export async function checkVersion() {
     child.on('close', () => resolve(out.match(/SemVer=(\d+\.\d+\.\d+)/)?.[1]))
   })
   if (!version || compare(version, MINIMUM) < 0) {
-    throw new Error(`Pear ${MINIMUM} or newer is needed. Run: ${INSTALL}`)
+    throw new Error(
+      `Pear ${MINIMUM} or newer is needed. It updates itself, so try again in a minute.\n` +
+        `  If that does not help, delete the file "pear" that runs now, then run: ${INSTALL}`
+    )
   }
 }
 
@@ -94,9 +99,9 @@ function parse(line) {
 }
 
 function reason({ message, code }) {
-  return String(message || code)
-    .split('\n')[0]
-    .replace(/^Error: /, '')
+  const text = String(message || code)
+  if (text.includes('INSUFFICIENT_PEERS')) return FEW_COPIES
+  return text.split('\n')[0].replace(/^Error: /, '')
 }
 
 function noop() {}

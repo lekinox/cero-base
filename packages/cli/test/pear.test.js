@@ -31,6 +31,13 @@ test('pear: fails with the reason pear gave', { skip }, async (t) => {
   await t.exception(pear('info', []), /^Error: No peers$/)
 })
 
+test('pear: says what to do when too few computers have the release', { skip }, async (t) => {
+  await makeTools(t, {
+    pear: `echo '{"tag":"error","data":{"message":"SOURCE_CORE_INSUFFICIENT_PEERS: Source core is not well seeded (1/2 peers)"}}'`
+  })
+  await t.exception(pear('multisig verify', []), /one more/)
+})
+
 test('pear: fails with what pear printed when it stops', { skip }, async (t) => {
   await makeTools(t, { pear: 'echo broken >&2\nexit 3' })
   await t.exception(pear('info', []), /broken/)
