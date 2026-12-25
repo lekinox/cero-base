@@ -55,7 +55,9 @@ async function member(t, room, opts) {
     room,
     await waitFor(async () => (await get(room.requests, { status: STATUS.ASKING })).data[0])
   )
-  return { me, ctx: await joining }
+  const ctx = await joining
+  await waitFor(async () => (await get(room.members, me.identity.id)).data)
+  return { me, ctx }
 }
 
 // a device of `me` linked in `dir`: invited, asked, let in
