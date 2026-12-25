@@ -11,6 +11,11 @@
   handle ends a download that waits, with `CLOSED`. It works the same from a UI connected to the
   worker.
 
+### Command line
+
+- `@cero-base/cli`: the `cero` command releases a Pear app with several signers, who meet in a private
+  room. See `packages/cli/README.md`.
+
 ### Performance
 
 - Large rooms: after an update, a device allowed to rotate the key reads every member and device

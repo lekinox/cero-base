@@ -1,0 +1,206 @@
+{
+  "version": 1,
+  "offset": 0,
+  "schema": [
+    {
+      "name": "master",
+      "namespace": "cero",
+      "id": 0,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/master",
+      "derived": false,
+      "key": [],
+      "trigger": null
+    },
+    {
+      "name": "device",
+      "namespace": "cero",
+      "id": 1,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/device",
+      "derived": false,
+      "key": [],
+      "trigger": null
+    },
+    {
+      "name": "keypair",
+      "namespace": "cero",
+      "id": 2,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/keypair",
+      "derived": false,
+      "key": [],
+      "trigger": null
+    },
+    {
+      "name": "handle-keypairs",
+      "namespace": "cero",
+      "id": 3,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/handle-keypair",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "joins",
+      "namespace": "cero",
+      "id": 4,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/join",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "inbox",
+      "namespace": "cero",
+      "id": 5,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/mail",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "outbox",
+      "namespace": "cero",
+      "id": 6,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/mail",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "environment",
+      "namespace": "cero",
+      "id": 7,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/environment",
+      "derived": false,
+      "key": [],
+      "trigger": null
+    },
+    {
+      "name": "serving",
+      "namespace": "cero",
+      "id": 8,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/serving",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "topics",
+      "namespace": "cero",
+      "id": 9,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/subscription",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "told",
+      "namespace": "cero",
+      "id": 10,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/told",
+      "derived": false,
+      "key": [],
+      "trigger": null
+    },
+    {
+      "name": "asks",
+      "namespace": "cero",
+      "id": 11,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/ask",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "pending-tasks",
+      "namespace": "cero",
+      "id": 12,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/pending-task",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "offers",
+      "namespace": "cero",
+      "id": 13,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/offer",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    }
+  ]
+}

@@ -1,0 +1,194 @@
+import test from 'brittle'
+import fs from 'bare-fs'
+import os from 'bare-os'
+import path from 'bare-path'
+import tui from 'bare-tui'
+
+import { App } from '../src/app.js'
+import { makeTools } from './helpers/index.js'
+
+const release = { version: '1.0.0', source: 'src', request: 'req' }
+
+function makeApp({ keys = ['ka', 'kb'], rows = [], ...session } = {}, opts) {
+  const room = {
+    keys: keys.map((key, i) => ({ id: `m${i}`, key, name: `member ${i}` })),
+    config: { publicKeys: keys },
+    signatures: () => rows,
+    invite: async () => 'code'
+  }
+  const stub = {
+    room,
+    step: 'key',
+    owner: true,
+    signer: true,
+    signed: false,
+    quorum: 2,
+    peers: 3,
+    signatures: [],
+    live: { version: '1.0.0' },
+    release,
+    project: { pkg: { version: '1.0.0' }, next: () => '1.0.1' },
+    ...session
+  }
+  return new App({ session: { title: 'Chat', ...stub }, retry: 1, ...opts })
+}
+
+function press(app, key) {
+  return app.update({ type: 'key', is: (...names) => names.includes(key) })[1]
+}
+
+const HINTS = [
+  ['key', {}, 'enter yes'],
+  ['setup', {}, 'enter finish with 2'],
+  ['build', {}, 'enter build and upload'],
+  ['sign', {}, 'enter sign'],
+  ['publish', {}, 'enter publish to everyone'],
+  ['live', {}, 'enter release 1.0.1'],
+  ['live', {}, 's signers'],
+  ['live', { owner: false, project: null, joinable: true }, 'k become a signer']
+]
+
+for (const [step, session, hint] of HINTS) {
+  test(`view: ${step} offers "${hint}"`, (t) => {
+    t.ok(
+      makeApp({ step, ...session })
+        .view()
+        .includes(hint)
+    )
+  })
+}
+
+test('view: the owner has nothing to press while it is copied', (t) => {
+  const view = makeApp({ step: 'request' }).view()
+  t.ok(view.includes('i invite · esc quit'))
+  t.absent(view.includes('enter'))
+})
+
+test('view: a guest who cannot act is only offered to quit', (t) => {
+  for (const step of ['setup', 'request', 'publish', 'live']) {
+    const view = makeApp({ step, owner: false, project: null }).view()
+    t.ok(view.includes('esc quit'), step)
+    t.absent(/enter|invite/.test(view), step)
+  }
+})
+
+test('view: someone who signed is not asked again', (t) => {
+  t.absent(makeApp({ step: 'sign', signed: true }).view().includes('enter sign'))
+})
+
+test('press: esc does nothing while publishing', (t) => {
+  const app = makeApp({ step: 'publish' })
+  t.is(typeof press(app, 'esc'), 'function')
+  press(app, 'enter')
+  t.is(app.busy, 'Publishing')
+  t.is(press(app, 'esc'), null)
+  t.ok(app.view().includes('Do not close this'))
+})
+
+test('view: draws every step at width 30', (t) => {
+  for (const step of ['key', 'setup', 'build', 'request', 'sign', 'publish', 'live']) {
+    for (const owner of [true, false]) {
+      const app = makeApp({ step, owner, rows: [{ id: 'src/m0', signature: 'sig' }] })
+      app.update({ type: 'resize', width: 30 })
+      t.execution(() => app.view(), `${step} ${owner ? 'owner' : 'guest'}`)
+    }
+  }
+})
+
+test(
+  'share: copies the invite only when c is pressed',
+  { skip: os.platform() === 'win32' },
+  async (t) => {
+    const out = path.join(await t.tmp(), 'out')
+    const tool = `cat > ${out}`
+    await makeTools(t, { pbcopy: tool, 'wl-copy': tool }, '/bin')
+    const seen = []
+    const answers = ['c', '\r']
+    const prompt = async (text) => {
+      seen.push([text, fs.existsSync(out)])
+      return answers.shift()
+    }
+    const app = makeApp({ step: 'setup' }, { prompt })
+    t.is(press(app, 'i'), tui.quit)
+    t.is((await app.leave()).error, undefined)
+    t.ok(seen[0][0].includes('npx @cero-base/cli join code'))
+    t.is(seen[0][1], false)
+    t.ok(seen[1][0].includes('Copied'))
+    t.is(fs.readFileSync(out, 'utf8'), 'npx @cero-base/cli join code')
+  }
+)
+
+test(
+  'share: copies nothing when the person goes back',
+  { skip: os.platform() === 'win32' },
+  async (t) => {
+    const out = path.join(await t.tmp(), 'out')
+    await makeTools(t, { pbcopy: `cat > ${out}`, 'wl-copy': `cat > ${out}` }, '/bin')
+    const app = makeApp({ step: 'setup' }, { prompt: async () => '\r' })
+    press(app, 'i')
+    await app.leave()
+    t.absent(fs.existsSync(out))
+  }
+)
+
+test('press: a guest cannot invite', (t) => {
+  t.is(press(makeApp({ step: 'live', owner: false, project: null }), 'i'), null)
+})
+
+test('synced: looks again while a signature could not be checked', async (t) => {
+  const app = makeApp({ step: 'sign', unchecked: true })
+  const again = app.update({ type: 'synced' })[1]
+  t.alike(await again(), { type: 'changed' })
+})
+
+test('synced: rests once every signature is checked', (t) => {
+  t.is(makeApp({ step: 'sign', unchecked: false }).update({ type: 'synced' })[1], null)
+})
+
+test('finish: asks for signatures again until the release is copied', async (t) => {
+  let tries = 0
+  const request = async () => {
+    if (++tries === 1) throw new Error('Not copied yet')
+  }
+  const app = makeApp({ step: 'request', request })
+  const failed = await app.next()()
+  t.ok(failed.error)
+  const again = app.update(failed)[1]
+  t.is((await again()).error, undefined)
+  t.is(tries, 2)
+})
+
+test('signers: a person can be left out, and esc goes back', async (t) => {
+  const chosen = []
+  const setup = async (...args) => chosen.push(args)
+  const app = makeApp({ step: 'live', keys: ['ka', 'kb', 'kc'], setup })
+  press(app, 's')
+  t.ok(app.view().includes('names can be faked'))
+  t.ok(app.view().includes('kb'), 'shows the key')
+  t.is(press(app, 'esc'), null)
+  t.absent(app.left)
+  press(app, 's')
+  press(app, '2')
+  press(app, 'enter')
+  t.ok(app.view().includes('How many of the 2'))
+  await press(app, 'enter')()
+  t.alike(chosen, [[['ka', 'kc'], 2]])
+})
+
+test('signers: cannot change while a release is being signed', (t) => {
+  const app = makeApp({ step: 'sign' })
+  press(app, 's')
+  t.absent(app.left)
+})
+
+test('view: signers see who signs after a move', (t) => {
+  const app = makeApp({ step: 'sign', next: 'link' })
+  app.session.room.config = {
+    publicKeys: ['ka'],
+    quorum: 1,
+    next: { publicKeys: ['ka', 'stranger'], quorum: 2 }
+  }
+  const view = app.view()
+  t.ok(view.includes('then 2 of 2'))
+  t.ok(view.includes('stranger'))
+})

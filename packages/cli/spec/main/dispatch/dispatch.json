@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "offset": 0,
+  "schema": [
+    {
+      "id": 0,
+      "name": "@cero/add-writer",
+      "requestType": "@cero/writer",
+      "version": 1
+    },
+    {
+      "id": 1,
+      "name": "@cero/del-writer",
+      "requestType": "@cero/writer",
+      "version": 1
+    },
+    {
+      "id": 2,
+      "name": "@cero/add-member",
+      "requestType": "@cero/member",
+      "version": 1
+    },
+    {
+      "id": 3,
+      "name": "@cero/set-member",
+      "requestType": "@cero/member",
+      "version": 1
+    },
+    {
+      "id": 4,
+      "name": "@cero/del-member",
+      "requestType": "@cero/del-by-id",
+      "version": 1
+    },
+    {
+      "id": 5,
+      "name": "@cero/add-device",
+      "requestType": "@cero/device",
+      "version": 1
+    },
+    {
+      "id": 6,
+      "name": "@cero/set-device",
+      "requestType": "@cero/device",
+      "version": 1
+    },
+    {
+      "id": 7,
+      "name": "@cero/del-device",
+      "requestType": "@cero/del-by-id",
+      "version": 1
+    },
+    {
+      "id": 8,
+      "name": "@cero/add-invite",
+      "requestType": "@cero/invite",
+      "version": 1
+    },
+    {
+      "id": 9,
+      "name": "@cero/set-invite",
+      "requestType": "@cero/invite",
+      "version": 1
+    },
+    {
+      "id": 10,
+      "name": "@cero/del-invite",
+      "requestType": "@cero/del-by-id",
+      "version": 1
+    },
+    {
+      "id": 11,
+      "name": "@cero/add-handle",
+      "requestType": "@cero/handle",
+      "version": 1
+    },
+    {
+      "id": 12,
+      "name": "@cero/set-handle",
+      "requestType": "@cero/handle",
+      "version": 1
+    },
+    {
+      "id": 13,
+      "name": "@cero/del-handle",
+      "requestType": "@cero/del-by-id",
+      "version": 1
+    },
+    {
+      "id": 14,
+      "name": "@cero/add-file",
+      "requestType": "@cero/file",
+      "version": 1
+    },
+    {
+      "id": 15,
+      "name": "@cero/set-file",
+      "requestType": "@cero/file",
+      "version": 1
+    },
+    {
+      "id": 16,
+      "name": "@cero/del-file",
+      "requestType": "@cero/del-by-id",
+      "version": 1
+    },
+    {
+      "id": 17,
+      "name": "@cero/add-request",
+      "requestType": "@cero/request",
+      "version": 1
+    },
+    {
+      "id": 18,
+      "name": "@cero/set-request",
+      "requestType": "@cero/request",
+      "version": 1
+    },
+    {
+      "id": 19,
+      "name": "@cero/del-request",
+      "requestType": "@cero/del-by-id",
+      "version": 1
+    },
+    {
+      "id": 20,
+      "name": "@cero/join",
+      "requestType": "@cero/join",
+      "version": 1
+    },
+    {
+      "id": 21,
+      "name": "@cero/accept",
+      "requestType": "@cero/accept",
+      "version": 1
+    },
+    {
+      "id": 22,
+      "name": "@cero/deny",
+      "requestType": "@cero/deny",
+      "version": 1
+    },
+    {
+      "id": 23,
+      "name": "@cero/rotate-key",
+      "requestType": "@cero/epoch",
+      "version": 1
+    },
+    {
+      "id": 24,
+      "name": "@cero/del-refusal",
+      "requestType": "@cero/del-by-id",
+      "version": 1
+    },
+    {
+      "id": 25,
+      "name": "@cero/upgrade",
+      "requestType": "@cero/upgrade",
+      "version": 1
+    },
+    {
+      "id": 26,
+      "name": "@cero/revoke",
+      "requestType": "@cero/revoke",
+      "version": 1
+    },
+    {
+      "id": 27,
+      "name": "@cero/ask-key",
+      "requestType": "@cero/owed",
+      "version": 1
+    },
+    {
+      "id": 28,
+      "name": "@cero/del-owed",
+      "requestType": "@cero/del-by-id",
+      "version": 1
+    },
+    {
+      "id": 29,
+      "name": "@cero/cancel-join",
+      "requestType": "@cero/del-by-id",
+      "version": 1
+    },
+    {
+      "id": 30,
+      "name": "@cero/add-pass",
+      "requestType": "@cero/pass",
+      "version": 1
+    },
+    {
+      "id": 31,
+      "name": "@cero/del-pass",
+      "requestType": "@cero/del-by-id",
+      "version": 1
+    },
+    {
+      "id": 32,
+      "name": "@cero/set-profile",
+      "requestType": "@cero/profile",
+      "version": 1
+    },
+    {
+      "id": 33,
+      "name": "@cero/del-profile",
+      "requestType": "@cero/del-by-id",
+      "version": 1
+    }
+  ]
+}

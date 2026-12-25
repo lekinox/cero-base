@@ -42,4 +42,5 @@ Devices sync directly without these services. Add one when your app needs it.
 - [Errors and logs](errors.md) explains how to handle failures and collect diagnostics.
 - [Core primitives](core.md) covers the lower-level building blocks.
 - [Developer tools](../packages/tools/README.md) shows how to inspect a running app.
+- [Release CLI](../packages/cli/README.md) shows how to release an app with several signers.
 - [Cero skill](../skills/cero/SKILL.md) gives coding agents a short version of the guides.

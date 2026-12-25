@@ -1,0 +1,91 @@
+# @cero-base/cli
+
+Release a Pear app with several signers. The app's people meet in a private room, where `cero`
+shares each release and collects the signatures. Pear does the signing and publishing.
+
+## Install
+
+You need Node.js 22+ and Pear 3.8.1 or newer.
+
+```sh
+curl https://install.pears.com/pear.sh | sh
+npm install -g @cero-base/cli
+```
+
+To run it once without installing, use `npx @cero-base/cli`. Never use `npx cero`: that npm name
+belongs to someone else.
+
+## Set up once
+
+1. In your app's folder, run `cero` and press Enter to make your signing key. You choose its password.
+2. Back up `~/.pear/default` and `~/.pear/default.public`. Without them nobody can replace your key.
+3. Press `i` to see the invite, then `c` to copy it. Nothing is copied before you press `c`.
+4. Each person runs it, or `cero join <code>`. Those who sign make their own key.
+5. Press Enter, check each person's code with them, and choose how many must sign. One is fine to
+   start.
+6. Commit `pear.json` and `package.json`. The setup wrote the app's link in them.
+
+Two other computers must stay on with `cero` open. Pear needs them to hold a copy of each release,
+and they need no key. `cero` keeps every app you joined online. A service without a terminal works
+too: run `cero join <code>` there once for each app, then `cero`.
+
+After joining, signers run `cero` from a folder that has no `package.json`. With several apps, it asks
+which one. Signing works on macOS and Linux.
+
+## Each release
+
+1. Run `cero` in the app's folder and press Enter. It raises the version, builds and uploads. For
+   another version, change `package.json` first.
+2. Enough signers open `cero`, press Enter and type their password.
+3. Press Enter to publish. Keep `cero` open until it finishes.
+
+## Change who signs
+
+New people join with an invite and press `k` to make a key. Then press `s`, choose who signs and how
+many must. The next release is still signed by the people before, and moves every app that installs it
+to a new link. After that, the new people sign.
+
+The old link stays online for those who update late. To cancel, press `s` and choose the same people
+again before you publish. An app that carries its link elsewhere, such as a phone build, needs the
+new one too: it is `upgrade` in `package.json`.
+
+## What your project needs
+
+- A `make` script. `npm run make` leaves `<productName>.app`, `.AppImage` or `.msix` under `out/`,
+  in a folder with `arm64` or `x64` in its name. Without a `productName`, `name` is used.
+- The app reads its update link from `upgrade` in `package.json`.
+- A `name` in `package.json` that none of your other apps has.
+- Every platform the live release has. Copy the ones built elsewhere into `out/` after you raise
+  the version.
+
+## If something goes wrong
+
+- **Your computer is gone.** On another one, bring back the two key files and the app's folder, then run
+  `cero` there and say yes. It releases on the same link. Everyone joins again with a new invite.
+- **A key is lost.** Press `s` and leave that person out, while enough of the others can still sign.
+- **`cero` does not work.** Run `cero manual` in the app's folder. It prints the steps to release with
+  Pear alone, and does not use Cero.
+- **It stopped halfway.** Open it again. It goes on from where it was.
+
+## Security
+
+- Private keys and passwords stay in Pear on each computer. The room carries public keys, signing
+  requests and signatures, with the app's name, computer names, versions and release links.
+- The link itself fixes who signs and how many must. Taking over on another computer, or being in the
+  room, does not let anyone publish without those signatures.
+- Names can be faked. Compare the code beside each name with its person before you choose who signs.
+- Before you sign, `cero` checks the version, and refuses a release that would move the app to a link
+  the room does not show.
+- Send invites in private. Whoever has one can join the room and ask to be a signer.
+- Keep the backups of your key private, and never keep enough keys to publish on one computer.
+- A forgotten password is a lost key. If too few keys are left to sign, that link can never be
+  updated again.
+
+## Updates
+
+A global install updates itself in the background while `cero` is open in a terminal. The new
+version opens next time. Update a service with `npm install -g @cero-base/cli`.
+
+## License
+
+Apache-2.0

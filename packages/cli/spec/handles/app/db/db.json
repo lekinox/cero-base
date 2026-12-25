@@ -1,0 +1,348 @@
+{
+  "version": 1,
+  "offset": 0,
+  "schema": [
+    {
+      "name": "members",
+      "namespace": "cero",
+      "id": 0,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/member",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "devices",
+      "namespace": "cero",
+      "id": 1,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/device",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "invites",
+      "namespace": "cero",
+      "id": 2,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/invite",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "handles",
+      "namespace": "cero",
+      "id": 3,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [
+        "@cero/handles-status",
+        "@cero/handles-type"
+      ],
+      "schema": "@cero/handle",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "files",
+      "namespace": "cero",
+      "id": 4,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/file",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "requests",
+      "namespace": "cero",
+      "id": 5,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/request",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "counters",
+      "namespace": "cero",
+      "id": 6,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/counter",
+      "derived": false,
+      "key": [
+        "name"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "epochs",
+      "namespace": "cero",
+      "id": 7,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/epoch",
+      "derived": false,
+      "key": [
+        "epoch"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "removals",
+      "namespace": "cero",
+      "id": 8,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/removal",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "refusals",
+      "namespace": "cero",
+      "id": 9,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/refusal",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "spent",
+      "namespace": "cero",
+      "id": 10,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/spent",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "owed",
+      "namespace": "cero",
+      "id": 11,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/owed",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "seats",
+      "namespace": "cero",
+      "id": 12,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/pass",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "profile",
+      "namespace": "cero",
+      "id": 13,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/profile",
+      "derived": false,
+      "key": [],
+      "trigger": null
+    },
+    {
+      "name": "config",
+      "namespace": "cero",
+      "id": 14,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [],
+      "schema": "@cero/config",
+      "derived": false,
+      "key": [],
+      "trigger": null
+    },
+    {
+      "name": "keys",
+      "namespace": "cero",
+      "id": 15,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [
+        "@cero/keys-index"
+      ],
+      "schema": "@cero/keys",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "releases",
+      "namespace": "cero",
+      "id": 16,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [
+        "@cero/releases-index"
+      ],
+      "schema": "@cero/releases",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "signatures",
+      "namespace": "cero",
+      "id": 17,
+      "type": 1,
+      "version": 1,
+      "versionField": null,
+      "indexes": [
+        "@cero/signatures-index"
+      ],
+      "schema": "@cero/signatures",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "keys-index",
+      "namespace": "cero",
+      "id": 18,
+      "type": 2,
+      "version": 1,
+      "collection": "@cero/keys",
+      "unique": false,
+      "deprecated": false,
+      "key": [
+        "index"
+      ]
+    },
+    {
+      "name": "releases-index",
+      "namespace": "cero",
+      "id": 19,
+      "type": 2,
+      "version": 1,
+      "collection": "@cero/releases",
+      "unique": false,
+      "deprecated": false,
+      "key": [
+        "index"
+      ]
+    },
+    {
+      "name": "signatures-index",
+      "namespace": "cero",
+      "id": 20,
+      "type": 2,
+      "version": 1,
+      "collection": "@cero/signatures",
+      "unique": false,
+      "deprecated": false,
+      "key": [
+        "index"
+      ]
+    },
+    {
+      "name": "handles-status",
+      "namespace": "cero",
+      "id": 21,
+      "type": 2,
+      "version": 1,
+      "collection": "@cero/handles",
+      "unique": false,
+      "deprecated": false,
+      "key": [
+        "status"
+      ]
+    },
+    {
+      "name": "handles-type",
+      "namespace": "cero",
+      "id": 22,
+      "type": 2,
+      "version": 1,
+      "collection": "@cero/handles",
+      "unique": false,
+      "deprecated": false,
+      "key": [
+        "type",
+        "status",
+        "index"
+      ]
+    }
+  ]
+}
