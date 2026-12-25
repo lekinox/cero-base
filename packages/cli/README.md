@@ -19,7 +19,8 @@ belongs to someone else.
 
 ## Set up once
 
-1. In your app's folder, run `cero` and press Enter to make your signing key. You choose its password.
+1. In your app's folder, run `cero`, type your name, and press Enter to make your signing key. You
+   choose its password. `cero name` changes the name later.
 2. Back up `~/.pear/default` and `~/.pear/default.public`. Without them nobody can replace your key.
 3. Press `i` to see the invite, then `c` to copy it. Nothing is copied before you press `c`.
 4. Each person runs it, or `cero join <code>`. Those who sign make their own key.
@@ -75,7 +76,7 @@ new one too: it is `upgrade` in `package.json`.
 ## Security
 
 - Private keys and passwords stay in Pear on each computer. The room carries public keys, signing
-  requests and signatures, with the app's name, computer names, versions and release links.
+  requests and signatures, with the app's name, people's names, versions and release links.
 - The link itself fixes who signs and how many must. Taking over on another computer, or being in the
   room, does not let anyone publish without those signatures.
 - Names can be faked. Compare the code beside each name with its person before you choose who signs.

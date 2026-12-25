@@ -15,13 +15,15 @@ import { linkOf } from './signing.js'
 const HELP = `
   cero               release your app, or sign and keep one online
   cero join <code>   join the people who release an app
+  cero name          change the name others see
   cero manual        finish a release with Pear alone
 `
-const commands = { join, manual: byHand, help: async () => console.log(HELP) }
+const commands = { join, name: rename, manual: byHand, help: async () => console.log(HELP) }
 const START = (name) => `  Release ${name} with cero?`
 const TAKE_OVER = (name) => `  Release ${name} from this computer from now on?
   Do this if the other computer is gone. The same people still have to sign,
   and they join again with a new invite.`
+const COMPUTER = os.hostname().replace(/\.local$/, '')
 const SIGNALS = ['SIGHUP', 'SIGTERM']
 const cwd = process.cwd()
 const dir = process.env.CERO_HOME || path.join(os.homedir(), '.cero')
@@ -49,6 +51,19 @@ async function join(code) {
   await start({ code })
 }
 
+async function rename() {
+  if (!tty.isTTY(0)) throw new Error('Run this in a terminal')
+  const { Room } = await import('./room.js')
+  const home = new Room({ dir })
+  try {
+    await home.ready()
+    await home.setName(await askName(home.name))
+    console.log(`\n  Others see you as ${home.name}\n`)
+  } finally {
+    await home.close()
+  }
+}
+
 async function start({ code } = {}) {
   const checked = checkVersion()
   const { Room } = await import('./room.js')
@@ -70,6 +85,9 @@ async function start({ code } = {}) {
     await Promise.all([checked, home.ready()])
     const list = await home.list()
     const project = code ? null : open()
+    if (!home.name && (code || project)) {
+      await home.setName(tty.isTTY(0) ? await askName() : COMPUTER)
+    }
     const room = await choose({ code, project, list, enter })
     const session = watch(room, project)
     const keep = (other) => {
@@ -143,6 +161,17 @@ async function choose({ code, project, list, enter }) {
 
 async function confirm(text) {
   return tty.isTTY(0) && (await prompt(`\n${text}\n\n  enter yes · esc no\n`)) === '\r'
+}
+
+async function askName(current = COMPUTER) {
+  console.log(`\n  What is your name? The others see it.\n  Press Enter to use ${current}\n`)
+  const input = new tty.ReadStream(fs.openSync('/dev/tty', 'r'))
+  try {
+    const line = await new Promise((resolve) => input.once('data', resolve))
+    return String(line).trim() || current
+  } finally {
+    input.destroy()
+  }
 }
 
 async function pick(rooms) {
