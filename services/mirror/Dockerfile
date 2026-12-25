@@ -1,13 +1,13 @@
-FROM node:22-slim
+FROM node:26-slim
 
 # libatomic1: the rocksdb-native prebuild links libatomic.so.1, which
-# node:22-slim omits (Node doesn't need it) — without it the addon won't load.
+# slim images can omit (Node doesn't need it) — without it the addon won't load.
 # iproute2: gives `ss` for the health check.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends libatomic1 iproute2 \
   && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g blind-peer-cli@^1.16
+RUN npm install -g blind-peer-cli@1.18.0
 
 # storage dir lives on a persistent volume mounted at /data
 RUN useradd -m app && mkdir -p /data && chown app:app /data

@@ -7,7 +7,7 @@
   "main": "pulse.js",
   "dependencies": {
     "hyperdht": "6.37.0",
-    "hypertracker": "2.4.4",
+    "hypertracker": "2.5.0",
     "z32": "1.1.0"
   }
 }

@@ -1,6 +1,6 @@
-FROM node:22-slim
+FROM node:26-slim
 
-# libatomic1: the rocksdb-native prebuild links libatomic.so.1, which node:22-slim omits.
+# libatomic1: the rocksdb-native prebuild links libatomic.so.1, which slim images can omit.
 # iproute2: gives `ss` for the health check.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends libatomic1 iproute2 \
