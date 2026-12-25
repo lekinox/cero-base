@@ -127,7 +127,7 @@ export class App {
   makeKey() {
     return this.outside('Making your key', async () => {
       await this.keypair()
-      this.notice = 'Back up ~/.pear/default now. It is your key, and nobody can replace it.'
+      this.notice = 'Back up ~/.pear/default and ~/.pear/default.public. Nobody can replace them.'
     })
   }
 
@@ -161,12 +161,16 @@ export class App {
     const keys = this.picked
     const total = keys.length
     if (!total) return null
-    if (!this.choosing) {
+    if (!this.choosing && total > 1) {
       this.choosing = true
       this.input.setValue(String(Math.floor(total / 2) + 1))
       return null
     }
-    const quorum = Number(this.input.value)
+    const quorum = total > 1 ? Number(this.input.value) : 1
+    if (!(Number.isInteger(quorum) && quorum > 0 && quorum <= total)) {
+      this.error = `Type a number from 1 to ${total}`
+      return null
+    }
     this.stop()
     return this.run('Setting up', () => this.session.setup(keys, quorum))
   }
@@ -332,15 +336,11 @@ export class App {
       ]
     }
     if (step === 'key') {
-      return [
-        '  Sign releases with this computer? You choose a password.',
-        '  Nobody can recover it for you.',
-        keys(`enter yes${end}`)
-      ]
+      return ['  Sign releases with this computer? You choose a password.', keys(`enter yes${end}`)]
     }
     if (step === 'setup') {
       return owner
-        ? [`  Invite the others, then finish.`, keys(`enter finish with ${total}${end}`)]
+        ? ['  Invite the others, or start alone.', keys(`enter choose who signs${end}`)]
         : ['  Waiting for the set-up to finish.', keys('esc quit')]
     }
     if (step === 'build') return [keys(`enter build and upload${end}`)]

@@ -17,8 +17,21 @@ const HELP = `
   cero join <code>   join the people who release an app
   cero name          change the name others see
   cero manual        finish a release with Pear alone
+  cero -v            show the version
 `
-const commands = { join, name: rename, manual: byHand, help: async () => console.log(HELP) }
+const help = async () => console.log(HELP)
+const version = async () => console.log(installed())
+const commands = {
+  join,
+  name: rename,
+  manual: byHand,
+  help,
+  '--help': help,
+  '-h': help,
+  '--version': version,
+  '-version': version,
+  '-v': version
+}
 const START = (name) => `  Release ${name} with cero?`
 const TAKE_OVER = (name) => `  Release ${name} from this computer from now on?
   Do this if the other computer is gone. The same people still have to sign,
@@ -51,13 +64,13 @@ async function join(code) {
   await start({ code })
 }
 
-async function rename() {
-  if (!tty.isTTY(0)) throw new Error('Run this in a terminal')
+async function rename(name) {
+  if (!name && !tty.isTTY(0)) throw new Error('Run this in a terminal')
   const { Room } = await import('./room.js')
   const home = new Room({ dir })
   try {
     await home.ready()
-    await home.setName(await askName(home.name))
+    await home.setName(name || (await askName(home.name || COMPUTER)))
     console.log(`\n  Others see you as ${home.name}\n`)
   } finally {
     await home.close()
@@ -84,11 +97,11 @@ async function start({ code } = {}) {
     console.log('\n  Opening…')
     await Promise.all([checked, home.ready()])
     const list = await home.list()
-    const project = code ? null : open()
-    if (!home.name && (code || project)) {
-      await home.setName(tty.isTTY(0) ? await askName() : COMPUTER)
+    const here = code ? null : open()
+    if (!home.name && (code || here)) {
+      await home.setName(tty.isTTY(0) ? await askName(COMPUTER) : COMPUTER)
     }
-    const room = await choose({ code, project, list, enter })
+    const { room, project } = await choose({ code, project: here, list, enter })
     const session = watch(room, project)
     const keep = (other) => {
       const kept = watch(other)
@@ -143,19 +156,22 @@ async function start({ code } = {}) {
 }
 
 async function choose({ code, project, list, enter }) {
-  if (code) return enter({ invite: code })
+  if (code) return { room: await enter({ invite: code }) }
   if (!project) {
     const picked = await pick(list)
-    if (picked) return enter({ id: picked.id })
+    if (picked) return { room: await enter({ id: picked.id }) }
     throw new Error('Run this in the folder of your app')
   }
   const found = []
   for (const { id, name } of list) if (name === project.name) found.push(await enter({ id }))
   const mine = found.find((room) => room.owner)
-  if (mine) return mine
+  if (mine) return { room: mine, project }
   const question = project.multisig ? TAKE_OVER : START
-  if (await confirm(question(project.name))) return enter({ name: project.name })
-  if (found.length) return found[0]
+  if (await confirm(question(project.name))) {
+    return { room: await enter({ name: project.name }), project }
+  }
+  if (found.length) return { room: found[0] }
+  if (list.length) return choose({ list, enter })
   throw new Error('Nothing changed')
 }
 
@@ -163,7 +179,7 @@ async function confirm(text) {
   return tty.isTTY(0) && (await prompt(`\n${text}\n\n  enter yes · esc no\n`)) === '\r'
 }
 
-async function askName(current = COMPUTER) {
+async function askName(current) {
   console.log(`\n  What is your name? The others see it.\n  Press Enter to use ${current}\n`)
   const input = new tty.ReadStream(fs.openSync('/dev/tty', 'r'))
   try {
@@ -212,9 +228,12 @@ async function serve(room, session, others) {
 
 async function refresh(send) {
   const { update } = await import('./update.js')
-  const { version } = read(fileURLToPath(new URL('../package.json', import.meta.url)))
-  const latest = await update(version).catch(() => null)
+  const latest = await update(installed()).catch(() => null)
   if (latest) send({ type: 'notice', text: `Updated to ${latest}. It opens next time.` })
+}
+
+function installed() {
+  return read(fileURLToPath(new URL('../package.json', import.meta.url))).version
 }
 
 function open() {

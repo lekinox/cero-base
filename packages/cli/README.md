@@ -35,8 +35,8 @@ too: run `cero join <code>` there once for each app, then `cero`.
 Every signer's computer must reach two others. If a strict network stops that, open `cero` on one more
 computer.
 
-After joining, signers run `cero` from a folder that has no `package.json`. With several apps, it asks
-which one. Signing works on macOS and Linux.
+After joining, signers run `cero` from any folder. In the folder of another project, press Esc when it
+asks to release that one. With several apps, it asks which one. Signing works on macOS and Linux.
 
 ## Each release
 

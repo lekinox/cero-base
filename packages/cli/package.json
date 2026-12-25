@@ -8,11 +8,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/lekinox/cero-base.git",
+    "url": "git+https://github.com/lekinox/cero-base.git",
     "directory": "packages/cli"
   },
   "bin": {
-    "cero": "./bin/cero.js"
+    "cero": "bin/cero.js"
   },
   "files": [
     "bin",

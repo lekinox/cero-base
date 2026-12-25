@@ -39,7 +39,7 @@ function press(app, key) {
 
 const HINTS = [
   ['key', {}, 'enter yes'],
-  ['setup', {}, 'enter finish with 2'],
+  ['setup', {}, 'enter choose who signs'],
   ['build', {}, 'enter build and upload'],
   ['sign', {}, 'enter sign'],
   ['publish', {}, 'enter publish to everyone'],
@@ -208,4 +208,23 @@ test('view: a key or a name cannot write to the terminal', (t) => {
   const app = makeApp({ step: 'setup' })
   app.session.room.keys = [{ id: 'm0', key: '\x1b[2Jevil', name: 'Ana\x1b[1A' }]
   t.absent(app.view().includes('\x1b[2J') || app.view().includes('\x1b[1A'))
+})
+
+test('signers: one person is not asked how many must sign', async (t) => {
+  const calls = []
+  const app = makeApp({ step: 'live', setup: async (...args) => calls.push(args) })
+  press(app, 's')
+  press(app, '2')
+  await press(app, 'enter')()
+  t.alike(calls, [[['ka'], 1]])
+})
+
+test('signers: a wrong number is asked again', (t) => {
+  const app = makeApp({ step: 'live', setup: async () => t.fail() })
+  press(app, 's')
+  press(app, 'enter')
+  app.input.setValue('5')
+  t.absent(press(app, 'enter'))
+  t.ok(app.view().includes('Type a number from 1 to 2'))
+  t.ok(app.view().includes('How many of the 2'))
 })
