@@ -50,6 +50,11 @@ export class Session {
     return !!this.key && !!this.room.config?.publicKeys.includes(this.key)
   }
 
+  get shown() {
+    const { publicKeys, namespace, quorum, next } = this.room.config
+    return JSON.stringify([publicKeys, namespace, quorum, next])
+  }
+
   get joinable() {
     return !!this.signing && !(this.key && this.room.has(this.key))
   }
@@ -118,8 +123,9 @@ export class Session {
 
   async open() {
     const { publicKeys, namespace, quorum, next } = this.room.config
-    const opened = JSON.stringify([publicKeys, namespace, quorum, next])
+    const opened = this.shown
     if (opened === this.opened) return
+    this.opened = ''
     const config = path.join(this.dir, `${this.room.room.id}.json`)
     write(config, { multisig: { publicKeys, namespace, quorum } })
     const signing = new Signing({ config, pear: this.pear })
@@ -171,10 +177,13 @@ export class Session {
     await this.room.release({ version, source, request })
   }
 
-  async check(release = this.release) {
+  async check(release = this.release, shown = this.shown) {
     const [app] = await Promise.all([this.signing.info(release.source), this.signing.fresh()])
     if (!app) throw new Error('Nobody online has this release')
     if (app.version !== release.version) throw new Error('This is not the version it says')
+    if (shown !== this.opened || shown !== this.shown) {
+      throw new Error('Who signs just changed. Look again before you sign')
+    }
     if (![this.signing.link, this.next].includes(app.upgrade)) {
       throw new Error('Do not sign. This release would move the app to an unknown link')
     }

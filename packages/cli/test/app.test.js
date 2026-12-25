@@ -192,3 +192,20 @@ test('view: signers see who signs after a move', (t) => {
   t.ok(view.includes('then 2 of 2'))
   t.ok(view.includes('stranger'))
 })
+
+test('signers: someone who joins while choosing is not included', async (t) => {
+  const chosen = []
+  const app = makeApp({ step: 'live', setup: async (keys) => chosen.push(...keys) })
+  press(app, 's')
+  app.session.room.keys = [{ id: 'm9', key: 'stranger', name: 'Ana' }, ...app.session.room.keys]
+  t.absent(app.view().includes('stranger'))
+  press(app, 'enter')
+  await press(app, 'enter')()
+  t.alike(chosen, ['ka', 'kb'])
+})
+
+test('view: a key or a name cannot write to the terminal', (t) => {
+  const app = makeApp({ step: 'setup' })
+  app.session.room.keys = [{ id: 'm0', key: '\x1b[2Jevil', name: 'Ana\x1b[1A' }]
+  t.absent(app.view().includes('\x1b[2J') || app.view().includes('\x1b[1A'))
+})

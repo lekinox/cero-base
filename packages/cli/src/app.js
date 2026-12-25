@@ -24,6 +24,7 @@ export class App {
     this.width = WIDTH
     this.spinner = spinner.create({ frames: spinner.dots })
     this.input = textinput.create({ prompt: '› ' }).focus()
+    this.choices = null
     this.left = null
     this.choosing = false
     this.pending = null
@@ -105,9 +106,9 @@ export class App {
     }
     if (session.step === 'sign' && session.signer && !session.signed) {
       this.busy = 'Checking the release'
-      const { release } = session
+      const { release, shown } = session
       return async () => {
-        const result = await this.attempt(() => session.check(release))
+        const result = await this.attempt(() => session.check(release, shown))
         return result.error ? result : { type: 'checked', release }
       }
     }
@@ -135,24 +136,25 @@ export class App {
   }
 
   pick() {
+    this.choices = this.session.room.keys
     this.left = new Set()
     return null
   }
 
   stop() {
-    this.left = null
+    this.choices = this.left = null
     this.choosing = false
     return null
   }
 
   toggle(msg) {
-    this.session.room.keys.forEach(({ key }, i) => {
+    this.choices.forEach(({ key }, i) => {
       if (msg.is(String(i + 1)) && !this.left.delete(key)) this.left.add(key)
     })
   }
 
   get picked() {
-    return this.session.room.keys.map(({ key }) => key).filter((key) => !this.left.has(key))
+    return this.choices.map(({ key }) => key).filter((key) => !this.left.has(key))
   }
 
   choose() {
@@ -237,7 +239,7 @@ export class App {
   }
 
   people() {
-    const { keys } = this.session.room
+    const keys = this.choices || this.session.room.keys
     return keys
       .map((person, i) => {
         const mark = this.left?.has(person.key) ? dim.render('○') : green.render('✔')
@@ -314,7 +316,7 @@ export class App {
     const change = this.changeable ? ' · s signers' : ''
     const become = joinable ? ' · k become a signer' : ''
     const end = `${change}${become}${invite} · esc quit`
-    const total = room.keys.length
+    const total = (this.choices || room.keys).length
     if (this.busy) return [keys(end.slice(3))]
     if (this.choosing) {
       return [
@@ -350,7 +352,7 @@ export class App {
 }
 
 function label({ name, key }) {
-  return `${name}  ${dim.render(key.slice(0, 12))}`
+  return `${clean(name)}  ${dim.render(clean(key).slice(0, 12))}`
 }
 
 function count({ quorum, publicKeys }) {

@@ -329,3 +329,27 @@ test('live: a computer with an older version offers the next one', async (t) => 
   t.is(alice.step, 'live')
   t.is(alice.project.next(alice.live.version), '1.2.1')
 })
+
+test('check: refuses when who signs changed after it was shown', async (t) => {
+  const { alice, bob } = await makeLive(t)
+  alice.project.raise('1.0.1')
+  await alice.sync()
+  await upload(alice)
+  await waitFor(() => bob.release.version === '1.0.1' && bob.release.request)
+  const { release, shown } = bob
+  const next = { publicKeys: ['mallory'], namespace: 'chat', quorum: 1 }
+  await alice.room.setConfig({ next })
+  await waitFor(() => bob.room.config.next)
+  await t.exception(bob.check(release, shown), /just changed/)
+  bob.opened = ''
+  await t.exception(bob.check(), /just changed/)
+})
+
+test('config: signers that are not keys are ignored', async (t) => {
+  const { sessions } = await makeSessions(t)
+  const [alice] = sessions
+  for (const publicKeys of [['\x1b[2J'], 'abc', [{}], []]) {
+    await alice.room.setConfig({ publicKeys, namespace: 'chat', quorum: 1 })
+    t.is(alice.room.config, null)
+  }
+})

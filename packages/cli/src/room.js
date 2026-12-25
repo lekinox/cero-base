@@ -7,6 +7,7 @@ import { spec } from '../spec/index.js'
 
 const REFS = ['profile', 'config', 'keys', 'releases', 'signatures', 'members']
 const PLAIN = /\p{Cc}/gu
+const KEY = /^[a-z0-9]+$/
 
 export class Room {
   constructor({
@@ -87,7 +88,9 @@ export class Room {
   }
 
   get config() {
-    return this.data?.config?.publicKeys ? this.data.config : null
+    const config = this.data?.config
+    const valid = isSigners(config) && (!config.next || isSigners(config.next))
+    return valid ? config : null
   }
 
   get title() {
@@ -112,10 +115,10 @@ export class Room {
 
   get keys() {
     const names = new Map(this.data.members.map(({ id, name }) => [id, plain(name)]))
-    const keys = new Map(this.data.keys.map((row) => [row.key, row]))
+    const keys = new Map(this.data.keys.filter(isKey).map((row) => [row.key, row]))
     return [...keys.values()].map(({ id, key }) => ({
       id,
-      key: plain(key),
+      key,
       name: names.get(id) || 'Someone'
     }))
   }
@@ -132,6 +135,16 @@ export class Room {
     for (const stream of this.streams) stream.destroy()
     if (this.me && !this.shared) await cero.close(this.me)
   }
+}
+
+function isSigners(config) {
+  const { publicKeys, quorum } = config || {}
+  if (!Array.isArray(publicKeys) || !publicKeys.every((key) => isKey({ key }))) return false
+  return Number.isInteger(quorum) && quorum > 0 && quorum <= publicKeys.length
+}
+
+function isKey({ key }) {
+  return typeof key === 'string' && KEY.test(key)
 }
 
 function plain(text) {
