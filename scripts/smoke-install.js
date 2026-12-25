@@ -7,8 +7,9 @@
 //      "imports" map do NOT count: Node ignores them, so a module importable
 //      only under Bare would slip through.
 //   2. Install: pack each package, install the tarballs into an empty project
-//      (default hoisting, like a real `npm install`), and import each under
-//      plain Node — catches dead import maps, bad exports, and ESM breakage.
+//      (default hoisting, like a real `npm install`), import each under plain
+//      Node and run `cero help`: the CLI is Bare only and exports nothing.
+//      Catches dead import maps, bad exports, and ESM breakage.
 //
 // Together these catch phantom deps and Bare-only imports, which the
 // monorepo's own node_modules hoisting hides.
@@ -21,8 +22,8 @@ import { join, resolve, dirname } from 'path'
 import { fileURLToPath } from 'url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const PACKAGES = ['packages/core', 'packages/cero', 'packages/tools']
-const NAMES = ['@cero-base/core', '@cero-base/cero', '@cero-base/tools']
+const PACKAGES = ['packages/core', 'packages/cero', 'packages/tools', 'packages/cli']
+const NAMES = ['@cero-base/core', '@cero-base/cero', '@cero-base/tools', '@cero-base/cli']
 
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)])
 
@@ -73,7 +74,7 @@ function staticCheck() {
     const pkg = readJson(join(root, dir, 'package.json'))
     // self-references resolve through the package's own exports map (valid in Node)
     const declared = new Set([...Object.keys(pkg.dependencies || {}), pkg.name])
-    const undeclared = [...imports(join(root, dir), ['src', 'bin'])].filter(
+    const undeclared = [...imports(join(root, dir), ['src', 'bin', 'spec'])].filter(
       (s) => !declared.has(s) && !BUILTINS.has(s)
     )
     if (undeclared.length) {
@@ -146,7 +147,14 @@ function installCheck() {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
     })
-    console.log('  ✓ all three install and import in a clean room')
+    console.log('  running cero help...')
+    const help = execFileSync('node', ['node_modules/@cero-base/cli/bin/cero.js', 'help'], {
+      cwd: proj,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    if (!help.includes('cero join <code>')) throw new Error('cero help printed no help')
+    console.log('  ✓ all four install and run in a clean room')
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

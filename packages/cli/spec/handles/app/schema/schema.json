@@ -1,0 +1,1245 @@
+{
+  "version": 1,
+  "schema": [
+    {
+      "name": "del-by-id",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "writer",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 3,
+      "fields": [
+        {
+          "name": "master",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "writer",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "proof",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "isIndexer",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "ts",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "memberId",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "role",
+          "required": false,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "counter",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "name",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "value",
+          "required": true,
+          "type": "uint",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "member",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 3,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "key",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "role",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "name",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "updatedAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "index",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "avatar",
+          "required": false,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "device",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "memberId",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "name",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "isMobile",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "updatedAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "index",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "key",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "proof",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "chain",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "invite",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 2,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "role",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "expiresAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "reuse",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "index",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "confirm",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "secret",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "to",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "keys",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "handle",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 3,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "type",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "key",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "encryptionKey",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "name",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "updatedAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "index",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "epochs",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "status",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "reason",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "removedBy",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "invite",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "writer",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "avatar",
+          "required": false,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "file",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "memberId",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "name",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "updatedAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "index",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "stamp",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "from",
+          "required": false,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "epoch",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 2,
+      "fields": [
+        {
+          "name": "epoch",
+          "required": true,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "wrapped",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "commit",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "stamp",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "aside",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "join",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 1,
+      "fields": [
+        {
+          "name": "box",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "invite",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "accept",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "role",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "proof",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "request",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 4,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "identity",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "invite",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "reply",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "index",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "status",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "expiresAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "role",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "key",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "promised",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "proof",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "accepted",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "removal",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 2,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "index",
+          "required": true,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "by",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "removed",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "standing",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "spent",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 0,
+      "fields": [
+        {
+          "name": "role",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "writable",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "epoch",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "suspended",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "behind",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "version",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "nearby",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "owed",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "peer",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "name",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "isMobile",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "device",
+          "required": false,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "refusal",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 3,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "reply",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "expiresAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "invite",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "spent",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "identity",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "spent",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 2,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "expiresAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "secret",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "confirm",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "owed",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "reply",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "deny",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "reason",
+          "required": false,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "topic",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 3,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "handle",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "type",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "name",
+          "required": false,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "upgrade",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "version",
+          "required": true,
+          "type": "uint",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "revoke",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 0,
+      "fields": [
+        {
+          "name": "removed",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "standing",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "proof",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "pass",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 2,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "to",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "by",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "pass",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "log",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 4,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": true,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "level",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "event",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "code",
+          "required": false,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "profile",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 0,
+      "fields": [
+        {
+          "name": "name",
+          "required": false,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "config",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 0,
+      "fields": [
+        {
+          "name": "publicKeys",
+          "required": false,
+          "type": "json",
+          "version": 1
+        },
+        {
+          "name": "namespace",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "quorum",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "next",
+          "required": false,
+          "type": "json",
+          "version": 1
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "type": "json",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "keys",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "index",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "updatedAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "createdBy",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "updatedBy",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "key",
+          "required": true,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "releases",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "index",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "updatedAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "createdBy",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "updatedBy",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "version",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "source",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "request",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "live",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "signatures",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "index",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "updatedAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "createdBy",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "updatedBy",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "release",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "signature",
+          "required": true,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    }
+  ]
+}

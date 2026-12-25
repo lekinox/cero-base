@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci -w packages/core -w packages/cero -w packages/tools --include-workspace-root --ignore-scripts
+      - run: npm ci -w packages/core -w packages/cero -w packages/tools -w packages/cli --include-workspace-root --ignore-scripts
       - run: npm run lint
       - run: node services/push/test.mjs
       # the skill's references are docs/, regenerated
@@ -60,11 +60,25 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci -w packages/core -w packages/cero -w packages/tools --include-workspace-root --ignore-scripts
+      - run: npm ci -w packages/core -w packages/cero -w packages/tools -w packages/cli --include-workspace-root --ignore-scripts
       - run: npm rebuild bare
         if: matrix.runtime == 'bare'
       - run: npm run build:test -w @cero-base/${{ matrix.suite.package }}
       - run: npm run test:${{ matrix.runtime }}:${{ matrix.suite.target }} -w @cero-base/${{ matrix.suite.package }} -- ${{ matrix.suite.shard }}
+
+  # the CLI runs on Bare only
+  cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci -w packages/core -w packages/cero -w packages/tools -w packages/cli --include-workspace-root --ignore-scripts
+      - run: npm rebuild bare
+      - run: npm test -w @cero-base/cli
 
   scale:
     strategy:
@@ -79,7 +93,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci -w packages/core -w packages/cero -w packages/tools --include-workspace-root --ignore-scripts
+      - run: npm ci -w packages/core -w packages/cero -w packages/tools -w packages/cli --include-workspace-root --ignore-scripts
       - run: npm rebuild bare
       # the runs start the runtime's own binary, which an install without scripts leaves not executable
       - run: chmod +x node_modules/bare-runtime-*/bin/bare
@@ -94,7 +108,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # packs the packages, installs the tarballs into an empty project and imports each one
+      - run: npm ci -w packages/core -w packages/cero -w packages/tools -w packages/cli --include-workspace-root --ignore-scripts
+      - run: npm run build -w @cero-base/cli
+      # packs the packages, installs the tarballs into an empty project, imports each one and runs the CLI
       - run: npm run smoke
 
   types:
@@ -106,7 +122,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci -w packages/core -w packages/cero -w packages/tools --include-workspace-root --ignore-scripts
+      - run: npm ci -w packages/core -w packages/cero -w packages/tools -w packages/cli --include-workspace-root --ignore-scripts
       - run: npm run build:types --workspaces --if-present
       - run: git diff --exit-code -- packages/*/types
 

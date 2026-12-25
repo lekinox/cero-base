@@ -263,7 +263,7 @@ directory. The first line of the runner output shows which storage it chose.
 Both modes use real databases. Use `npm run test:disk` to investigate file locking,
 filesystem behavior or disk latency. CI uses the system temporary directory.
 
-[API reference](docs/api.md) · [Troubleshooting](docs/errors.md) · [Developer tools](packages/tools/README.md) · [Changelog](CHANGELOG.md)
+[API reference](docs/api.md) · [Troubleshooting](docs/errors.md) · [Developer tools](packages/tools/README.md) · [Release CLI](packages/cli/README.md) · [Changelog](CHANGELOG.md)
 
 ## License
 

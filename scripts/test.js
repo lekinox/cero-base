@@ -24,7 +24,10 @@ try {
     : Math.min(10, cpus)
   const jobs = Number(process.env.TEST_JOBS || limit)
   const queues = all
-    ? batches({ core: files('core'), cero: files('cero'), tools: files('tools') }, jobs)
+    ? batches(
+        { core: files('core'), cero: files('cero'), tools: files('tools'), cli: files('cli') },
+        jobs
+      )
     : [schedule(basename(process.cwd()), files(), jobs, group)]
   console.log(
     `# ${jobs} worker${jobs === 1 ? '' : 's'}, ${ram ? 'RAM' : 'system temporary directory'}`

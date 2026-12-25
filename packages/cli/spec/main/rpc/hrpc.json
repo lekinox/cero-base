@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "schema": [
+    {
+      "id": 0,
+      "name": "@cero/init",
+      "request": {
+        "name": "@cero/req-empty"
+      },
+      "response": {
+        "name": "@cero/res-identity"
+      },
+      "version": 1
+    },
+    {
+      "id": 1,
+      "name": "@cero/restore",
+      "request": {
+        "name": "@cero/req-restore"
+      },
+      "response": {
+        "name": "@cero/res-identity"
+      },
+      "version": 1
+    },
+    {
+      "id": 2,
+      "name": "@cero/errors",
+      "request": {
+        "name": "@cero/req-empty"
+      },
+      "response": {
+        "name": "@cero/res-error",
+        "stream": true
+      },
+      "version": 1
+    },
+    {
+      "id": 3,
+      "name": "@cero/watch",
+      "request": {
+        "name": "@cero/req-query"
+      },
+      "response": {
+        "name": "@cero/res-rows",
+        "stream": true
+      },
+      "version": 1
+    },
+    {
+      "id": 4,
+      "name": "@cero/verb",
+      "request": {
+        "name": "@cero/req-verb"
+      },
+      "response": {
+        "name": "@cero/res-data"
+      },
+      "version": 1
+    },
+    {
+      "id": 5,
+      "name": "@cero/link",
+      "request": {
+        "name": "@cero/req-link"
+      },
+      "response": {
+        "name": "@cero/res-identity",
+        "stream": true
+      },
+      "version": 1
+    },
+    {
+      "id": 6,
+      "name": "@cero/peek",
+      "request": {
+        "name": "@cero/req-empty"
+      },
+      "response": {
+        "name": "@cero/res-peek"
+      },
+      "version": 1
+    }
+  ]
+}

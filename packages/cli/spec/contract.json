@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "shape": "98828ea62d3705b4f3a868dcf25379be844ffc8ac7b854a779ce96329f56f0a1",
+  "own": {
+    "main": {},
+    "handles/app": {
+      "keys": true,
+      "releases": false,
+      "signatures": true
+    }
+  },
+  "rules": 11,
+  "start": 1,
+  "floor": 1,
+  "target": 1,
+  "history": {
+    "1": {
+      "main": [
+        1,
+        1
+      ],
+      "handles/app": [
+        1,
+        1
+      ]
+    }
+  }
+}

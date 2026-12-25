@@ -1,0 +1,154 @@
+import fs from 'bare-fs'
+import os from 'bare-os'
+import path from 'bare-path'
+import { cero } from '@cero-base/cero'
+
+import { spec } from '../spec/index.js'
+
+const REFS = ['profile', 'config', 'keys', 'releases', 'signatures', 'members']
+const PLAIN = /\p{Cc}/gu
+const KEY = /^[a-z0-9]+$/
+
+export class Room {
+  constructor({
+    dir,
+    name = os.hostname().replace(/\.local$/, ''),
+    onchange = noop,
+    me = null,
+    ...opts
+  }) {
+    this.dir = dir
+    this.name = name
+    this.onchange = onchange
+    this.opts = opts
+    this.me = me
+    this.shared = !!me
+    this.room = null
+    this.data = null
+    this.streams = []
+  }
+
+  async ready() {
+    if (this.shared) return
+    fs.mkdirSync(this.dir, { recursive: true })
+    this.me = await cero(path.join(this.dir, 'data'), spec, { name: this.name, ...this.opts })
+    await cero.set(this.me.profile, { name: this.name })
+  }
+
+  async list() {
+    const { data } = await cero.get(this.me.app)
+    return data.map(({ id, name }) => ({ id, name: plain(name) }))
+  }
+
+  create(name) {
+    return this.enter({ name })
+  }
+
+  join(invite) {
+    return this.enter({ invite })
+  }
+
+  async enter(target) {
+    const room = await cero.open(this.me.app, target)
+    this.room = room
+    await this.read()
+    this.streams = REFS.map((ref) => cero.watch(room[ref]))
+    for (const stream of this.streams) stream.on('data', () => this.read().catch(noop))
+  }
+
+  async read() {
+    const rows = await Promise.all(REFS.map((ref) => cero.get(this.room[ref])))
+    this.data = Object.fromEntries(REFS.map((ref, i) => [ref, rows[i].data]))
+    this.onchange()
+  }
+
+  invite() {
+    return cero.invite(this.room, { reuse: true })
+  }
+
+  async setConfig(config) {
+    await cero.set(this.room.config, config)
+    await this.read()
+  }
+
+  async addKey(key) {
+    await cero.put(this.room.keys, { id: this.me.id, key })
+    await this.read()
+  }
+
+  async release(row) {
+    await cero.put(this.room.releases, { id: row.version, ...row })
+    await this.read()
+  }
+
+  async sign(release, signature) {
+    const id = `${release.source}/${this.me.id}`
+    await cero.put(this.room.signatures, { id, release: release.source, signature })
+    await this.read()
+  }
+
+  get config() {
+    const config = this.data?.config
+    const valid = isSigners(config) && (!config.next || isSigners(config.next))
+    return valid ? config : null
+  }
+
+  get title() {
+    return plain(this.data?.profile?.name)
+  }
+
+  get owner() {
+    return this.data.members.find(({ id }) => id === this.me.id)?.role === 'owner'
+  }
+
+  get releases() {
+    return this.data?.releases.toSorted((a, b) => b.updatedAt - a.updatedAt) || []
+  }
+
+  get latest() {
+    return this.releases[0] || null
+  }
+
+  get live() {
+    return this.releases.find((release) => release.live) || null
+  }
+
+  get keys() {
+    const names = new Map(this.data.members.map(({ id, name }) => [id, plain(name)]))
+    const keys = new Map(this.data.keys.filter(isKey).map((row) => [row.key, row]))
+    return [...keys.values()].map(({ id, key }) => ({
+      id,
+      key,
+      name: names.get(id) || 'Someone'
+    }))
+  }
+
+  has(key) {
+    return this.data.keys.some((row) => row.id === this.me.id && row.key === key)
+  }
+
+  signatures({ source }) {
+    return this.data.signatures.filter((row) => row.release === source)
+  }
+
+  async close() {
+    for (const stream of this.streams) stream.destroy()
+    if (this.me && !this.shared) await cero.close(this.me)
+  }
+}
+
+function isSigners(config) {
+  const { publicKeys, quorum } = config || {}
+  if (!Array.isArray(publicKeys) || !publicKeys.every((key) => isKey({ key }))) return false
+  return Number.isInteger(quorum) && quorum > 0 && quorum <= publicKeys.length
+}
+
+function isKey({ key }) {
+  return typeof key === 'string' && KEY.test(key)
+}
+
+function plain(text) {
+  return String(text || '').replace(PLAIN, '')
+}
+
+function noop() {}

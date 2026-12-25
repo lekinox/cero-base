@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = resolve(__dirname, '..')
 
-const PACKAGES = ['packages/core', 'packages/cero', 'packages/tools']
+const PACKAGES = ['packages/core', 'packages/cero', 'packages/tools', 'packages/cli']
 const SCOPE = '@cero-base/'
 
 const args = process.argv.slice(2)
@@ -138,7 +138,9 @@ if (!dryRun) {
     process.exit(1)
   }
   const tagged = exec(`git tag --list v${current}`) === `v${current}`
-  if (tagged && !resume && PACKAGES.some((dir) => !published(dir, current))) {
+  // a package added after the tag was never part of that release
+  const shipped = tagged ? PACKAGES.filter((dir) => exec(`git ls-tree v${current} ${dir}`)) : []
+  if (!resume && shipped.some((dir) => !published(dir, current))) {
     console.error(
       `\n✗ v${current} is tagged but only partly on npm — rerun with HEAD at v${current} to finish it\n`
     )
@@ -255,9 +257,9 @@ run('node scripts/smoke-install.js', { force: true })
 
 // 7. Git commit + tag
 console.log('\nCommitting...')
-run(
-  `git add package.json package-lock.json CHANGELOG.md ${PACKAGES.map((dir) => `${dir}/package.json ${dir}/types`).join(' ')}`
-)
+const files = PACKAGES.flatMap((dir) => [`${dir}/package.json`, `${dir}/types`])
+const changed = files.filter((file) => existsSync(resolve(root, file)))
+run(`git add package.json package-lock.json CHANGELOG.md ${changed.join(' ')}`)
 run(`git commit -m "release: v${next}"`)
 // what the run changed and the commit left out would be published without being committed
 const left = dryRun ? '' : exec('git status --porcelain --untracked-files=no')

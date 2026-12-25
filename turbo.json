@@ -34,7 +34,8 @@
       "dependsOn": [
         "@cero-base/core#build:test",
         "@cero-base/cero#build:test",
-        "@cero-base/tools#build:test"
+        "@cero-base/tools#build:test",
+        "@cero-base/cli#build:test"
       ],
       "env": ["TEST_JOBS", "TEST_DISK", "CI"]
     }

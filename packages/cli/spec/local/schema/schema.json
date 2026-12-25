@@ -1,0 +1,517 @@
+{
+  "version": 1,
+  "schema": [
+    {
+      "name": "pending-task",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 3,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "op",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "scope",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "args",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "updatedAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "index",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "master",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "seed",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "device",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "publicKey",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "secretKey",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "proof",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "identity",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "encryptionKey",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "keypair",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 2,
+      "fields": [
+        {
+          "name": "publicKey",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "secretKey",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "setup",
+          "required": false,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "handle-keypair",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 3,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "publicKey",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "secretKey",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "encryptionKey",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "invite",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "used",
+          "required": false,
+          "type": "int",
+          "version": 1
+        },
+        {
+          "name": "told",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "stamp",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "waited",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "serving",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "type",
+          "required": true,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "offer",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "invite",
+          "required": true,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "join",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 5,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "type",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "invite",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "publicKey",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "secretKey",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "key",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "encryptionKey",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "epochs",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "device",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "proof",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "mail",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 3,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "address",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "message",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "mirrors",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "name",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "erase",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "fetched",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "handled",
+          "required": false,
+          "type": "uint",
+          "version": 1
+        },
+        {
+          "name": "sealed",
+          "required": false,
+          "type": "bool",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "environment",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "channel",
+          "required": true,
+          "type": "string",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "subscription",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 4,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "handle",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "type",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "key",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "name",
+          "required": false,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "encryptionKey",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "epochs",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "writers",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "told",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 0,
+      "fields": [
+        {
+          "name": "removed",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "standing",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "stamp",
+          "required": false,
+          "type": "buffer",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "name": "ask",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 6,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "handle",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "type",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "invite",
+          "required": true,
+          "type": "string",
+          "version": 1
+        },
+        {
+          "name": "publicKey",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "secretKey",
+          "required": true,
+          "type": "buffer",
+          "version": 1
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 1
+        }
+      ]
+    }
+  ]
+}
