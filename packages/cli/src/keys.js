@@ -17,7 +17,7 @@ export async function publicKey() {
 export async function createKey() {
   const key = await publicKey()
   if (key) return key
-  console.log('\n  Choose a password for your signing key. Nobody can recover it.\n')
+  console.log('\n  Choose a password. It cannot be recovered.\n')
   await terminal('pear', ['multisig', 'keys', 'get', NAME])
   const created = await publicKey()
   if (!created) throw new Error('No key was made')
@@ -30,13 +30,13 @@ export async function createSignature(request) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cero-'))
   const log = path.join(dir, 'signature')
   try {
-    console.log('\n  The password of your signing key\n')
+    console.log()
     const record =
       os.platform() === 'darwin'
         ? ['-q', log, 'pear', ...args]
         : ['-qec', ['pear', ...args].join(' '), log]
     await terminal('script', record)
-    console.log(`${CLEAR}\n  Saving your signature…`)
+    console.log(`${CLEAR}\n  Signing…`)
     const text = fs.readFileSync(log, 'utf8')
     const signature = text.match(/"response":"([a-z0-9]+)"/)?.[1]
     if (signature) return signature

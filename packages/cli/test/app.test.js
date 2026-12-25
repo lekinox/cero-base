@@ -39,13 +39,13 @@ function press(app, key) {
 
 const HINTS = [
   ['key', {}, 'enter yes'],
-  ['setup', {}, 'enter choose who signs'],
-  ['build', {}, 'enter build and upload'],
+  ['setup', {}, 'enter next'],
+  ['build', {}, 'enter build'],
   ['sign', {}, 'enter sign'],
-  ['publish', {}, 'enter publish to everyone'],
+  ['publish', {}, 'enter publish'],
   ['live', {}, 'enter release 1.0.1'],
   ['live', {}, 's signers'],
-  ['live', { owner: false, project: null, joinable: true }, 'k become a signer']
+  ['live', { owner: false, project: null, joinable: true }, 'k sign too']
 ]
 
 for (const [step, session, hint] of HINTS) {
@@ -82,7 +82,7 @@ test('press: esc does nothing while publishing', (t) => {
   press(app, 'enter')
   t.is(app.busy, 'Publishing')
   t.is(press(app, 'esc'), null)
-  t.ok(app.view().includes('Do not close this'))
+  t.ok(app.view().includes('do not close'))
 })
 
 test('view: draws every step at width 30', (t) => {
@@ -102,34 +102,25 @@ test(
     const out = path.join(await t.tmp(), 'out')
     const tool = `cat > ${out}`
     await makeTools(t, { pbcopy: tool, 'wl-copy': tool }, '/bin')
-    const seen = []
-    const answers = ['c', '\r']
-    const prompt = async (text) => {
-      seen.push([text, fs.existsSync(out)])
-      return answers.shift()
-    }
-    const app = makeApp({ step: 'setup' }, { prompt })
-    t.is(press(app, 'i'), tui.quit)
-    t.is((await app.leave()).error, undefined)
-    t.ok(seen[0][0].includes('npx @cero-base/cli join code'))
-    t.is(seen[0][1], false)
-    t.ok(seen[1][0].includes('Copied'))
+    const app = makeApp({ step: 'setup' })
+    app.update(await press(app, 'i')())
+    t.ok(app.view().includes('npx @cero-base/cli join code'))
+    t.absent(fs.existsSync(out))
+    app.update(await press(app, 'c')())
+    t.ok(app.view().includes('Copied'))
     t.is(fs.readFileSync(out, 'utf8'), 'npx @cero-base/cli join code')
+    press(app, 'esc')
+    t.ok(app.view().includes('enter next'))
   }
 )
 
-test(
-  'share: copies nothing when the person goes back',
-  { skip: os.platform() === 'win32' },
-  async (t) => {
-    const out = path.join(await t.tmp(), 'out')
-    await makeTools(t, { pbcopy: `cat > ${out}`, 'wl-copy': `cat > ${out}` }, '/bin')
-    const app = makeApp({ step: 'setup' }, { prompt: async () => '\r' })
-    press(app, 'i')
-    await app.leave()
-    t.absent(fs.existsSync(out))
-  }
-)
+test('share: prints the whole invite when it cannot be copied', async (t) => {
+  const app = makeApp({ step: 'setup' })
+  app.update(await press(app, 'i')())
+  const [, cmd] = app.update({ type: 'copied', ok: false })
+  t.is(cmd, tui.quit)
+  t.is((await app.leave()).type, 'finished')
+})
 
 test('press: a guest cannot invite', (t) => {
   t.is(press(makeApp({ step: 'live', owner: false, project: null }), 'i'), null)
@@ -163,14 +154,14 @@ test('signers: a person can be left out, and esc goes back', async (t) => {
   const setup = async (...args) => chosen.push(args)
   const app = makeApp({ step: 'live', keys: ['ka', 'kb', 'kc'], setup })
   press(app, 's')
-  t.ok(app.view().includes('names can be faked'))
+  t.ok(app.view().includes('Check each code'))
   t.ok(app.view().includes('kb'), 'shows the key')
   t.is(press(app, 'esc'), null)
   t.absent(app.left)
   press(app, 's')
   press(app, '2')
   press(app, 'enter')
-  t.ok(app.view().includes('How many of the 2'))
+  t.ok(app.view().includes('How many must sign'))
   await press(app, 'enter')()
   t.alike(chosen, [[['ka', 'kc'], 2]])
 })
@@ -189,7 +180,7 @@ test('view: signers see who signs after a move', (t) => {
     next: { publicKeys: ['ka', 'stranger'], quorum: 2 }
   }
   const view = app.view()
-  t.ok(view.includes('then 2 of 2'))
+  t.ok(view.includes('Next time'))
   t.ok(view.includes('stranger'))
 })
 
@@ -225,6 +216,13 @@ test('signers: a wrong number is asked again', (t) => {
   press(app, 'enter')
   app.input.setValue('5')
   t.absent(press(app, 'enter'))
-  t.ok(app.view().includes('Type a number from 1 to 2'))
-  t.ok(app.view().includes('How many of the 2'))
+  t.ok(app.view().includes('From 1 to 2'))
+  t.ok(app.view().includes('How many must sign'))
+})
+
+test('setup: one person goes straight on', async (t) => {
+  const calls = []
+  const app = makeApp({ step: 'setup', keys: ['ka'], setup: async (...args) => calls.push(args) })
+  await press(app, 'enter')()
+  t.alike(calls, [[['ka'], 1]])
 })

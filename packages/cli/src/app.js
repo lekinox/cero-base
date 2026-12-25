@@ -1,29 +1,24 @@
 import tui from 'bare-tui'
 
 import { copy } from './clipboard.js'
+import { bold, dim, field, fit, green, header, keys, page, red } from './screen.js'
 
-const { style, spinner, textinput, batch, quit, tick } = tui
-const WIDTH = 60
+const { spinner, textinput, batch, quit, tick } = tui
 const RETRY = 5000
 const LOCKED = ['Publishing']
 
-const bold = style().bold(true)
-const dim = style().foreground(244)
-const green = style().foreground('green')
-const red = style().foreground('red')
-const box = style().border(style.borders.rounded).borderForeground(240).padding(0, 1)
-
 export class App {
-  constructor({ session, keypair, signature, prompt, retry = RETRY, notice = '' }) {
+  constructor({ session, keypair, signature, retry = RETRY, notice = '' }) {
     this.session = session
-    this.prompt = prompt
     this.keypair = keypair
     this.signature = signature
     this.retry = retry
     this.notice = notice
-    this.width = WIDTH
+    this.width = 60
     this.spinner = spinner.create({ frames: spinner.dots })
-    this.input = textinput.create({ prompt: '› ' }).focus()
+    this.input = null
+    this.invite = null
+    this.copied = false
     this.choices = null
     this.left = null
     this.choosing = false
@@ -39,11 +34,14 @@ export class App {
 
   update(msg) {
     if (msg.type === 'spinner.tick') return [this, this.spinner.update(msg)[1]]
-    if (msg.type === 'resize') this.width = Math.max(30, Math.min(WIDTH, msg.width - 4))
+    if (msg.type === 'resize') this.width = fit(msg.width)
     if (msg.type === 'notice') this.notice = msg.text
     if (msg.type === 'changed') return [this, this.sync()]
     if (msg.type === 'synced') return [this, this.synced()]
     if (msg.type === 'checked') return [this, this.sign(msg.release)]
+    if (msg.type === 'invite') this.invite = msg.text
+    if (msg.type === 'copied') return [this, this.shared(msg.ok)]
+    if (msg.type === 'uncopied') this.copied = false
     if (msg.type === 'finished') return [this, this.finish(msg.error)]
     if (msg.type === 'key') return [this, this.press(msg)]
     return [this, null]
@@ -64,7 +62,7 @@ export class App {
   next() {
     const { owner, step } = this.session
     if (owner && step === 'request') {
-      return this.run('Waiting for 2 other computers to copy it', () => this.session.request())
+      return this.run('Waiting for 2 other computers', () => this.session.request())
     }
     return null
   }
@@ -78,6 +76,7 @@ export class App {
   }
 
   press(msg) {
+    if (this.invite) return this.sharing(msg)
     if (this.left && msg.is('esc', 'alt+escape')) return this.stop()
     if (msg.is('ctrl+c', 'esc', 'alt+escape', 'q')) return LOCKED.includes(this.busy) ? null : quit
     if (msg.is('i') && !this.left && this.session.owner) return this.share()
@@ -92,6 +91,7 @@ export class App {
 
   enter() {
     this.error = ''
+    this.notice = ''
     const { session } = this
     if (this.left) return this.choose()
     if (session.step === 'key') return this.makeKey()
@@ -127,7 +127,7 @@ export class App {
   makeKey() {
     return this.outside('Making your key', async () => {
       await this.keypair()
-      this.notice = 'Back up ~/.pear/default and ~/.pear/default.public. Nobody can replace them.'
+      this.notice = 'Back up ~/.pear, your key cannot be replaced'
     })
   }
 
@@ -138,7 +138,8 @@ export class App {
   pick() {
     this.choices = this.session.room.keys
     this.left = new Set()
-    return null
+    const alone = this.session.step === 'setup' && this.choices.length === 1
+    return alone ? this.choose() : null
   }
 
   stop() {
@@ -163,12 +164,12 @@ export class App {
     if (!total) return null
     if (!this.choosing && total > 1) {
       this.choosing = true
-      this.input.setValue(String(Math.floor(total / 2) + 1))
+      this.input = numberInput(Math.floor(total / 2) + 1)
       return null
     }
-    const quorum = total > 1 ? Number(this.input.value) : 1
+    const quorum = total > 1 ? Number(this.input.value || this.input.placeholder) : 1
     if (!(Number.isInteger(quorum) && quorum > 0 && quorum <= total)) {
-      this.error = `Type a number from 1 to ${total}`
+      this.error = `From 1 to ${total}`
       return null
     }
     this.stop()
@@ -176,13 +177,27 @@ export class App {
   }
 
   share() {
-    return this.outside('Making an invite', async () => {
-      const invite = `npx @cero-base/cli join ${await this.session.room.invite()}`
-      let text = `\n  Send this to each person:\n\n${invite}\n\n  c copy · enter go back\n`
-      while ((await this.prompt(text)) === 'c') {
-        text = (await copy(invite)) ? '\n  Copied\n' : '\n  Could not copy. Select it instead.\n'
+    return async () => {
+      try {
+        return { type: 'invite', text: await this.session.room.invite() }
+      } catch (error) {
+        return { type: 'finished', error }
       }
-    })
+    }
+  }
+
+  sharing(msg) {
+    if (msg.is('ctrl+c')) return quit
+    if (msg.is('esc', 'alt+escape', 'enter')) this.invite = null
+    if (!msg.is('c')) return null
+    return async () => ({ type: 'copied', ok: await copy(command(this.invite)) })
+  }
+
+  shared(ok) {
+    this.copied = ok
+    if (ok) return tick(this.retry, () => ({ type: 'uncopied' }))
+    const text = command(this.invite)
+    return this.outside('Printing the invite', async () => console.log(`\n${text}\n`))
   }
 
   outside(busy, work) {
@@ -220,21 +235,14 @@ export class App {
   }
 
   view() {
-    const parts = [this.header(), this.body(), this.footer()].filter(Boolean)
-    return '\n' + parts.join('\n\n') + '\n'
-  }
-
-  header() {
-    const { room, release, quorum, owner, project, next } = this.session
+    if (this.pending) return ''
+    const { title, owner, project, release } = this.session
     const version = owner ? project.pkg.version : release?.version || ''
-    const about = quorum
-      ? `${count(room.config)} must sign${next ? `, then ${count(room.config.next)}` : ''}`
-      : 'Choose who signs your releases'
-    return box
-      .width(this.width)
-      .render(
-        `${green.render('◆')} ${bold.render('cero')}  ${this.session.title} ${clean(version)}\n  ${dim.render(about)}`
-      )
+    const top = header(this.width, `${title} ${clean(version)}`)
+    if (!this.invite) return page(top, this.body(), this.footer())
+    const start = command(this.invite).slice(0, this.width - 6)
+    const hint = this.copied ? green.render('✔ Copied') : dim.render('c copy')
+    return page(top, `  ${start}…`, `  ${hint}${dim.render(' · esc back')}`)
   }
 
   body() {
@@ -243,11 +251,12 @@ export class App {
   }
 
   people() {
-    const keys = this.choices || this.session.room.keys
-    return keys
+    const people = this.choices || this.session.room.keys
+    const width = Math.max(...people.map(({ name }) => clean(name).length))
+    return people
       .map((person, i) => {
         const mark = this.left?.has(person.key) ? dim.render('○') : green.render('✔')
-        return `  ${this.left ? `${i + 1} ` : ''}${mark} ${label(person)}`
+        return `  ${this.left ? `${i + 1} ` : ''}${mark} ${label(person, width)}`
       })
       .join('\n')
   }
@@ -260,10 +269,9 @@ export class App {
     const order = ['build', 'request', 'sign', 'publish']
     const at = order.indexOf(step)
     const labels = {
-      build: owner ? 'Build and upload' : 'Built and uploaded',
-      request:
-        step === 'request' ? `Copied to 2 computers  ${peers} connected` : 'Copied to 2 computers',
-      sign: at >= 2 ? `Signatures  ${signatures.length} of ${quorum}` : 'Signatures',
+      build: owner && step === 'build' ? 'Build' : 'Built',
+      request: step === 'request' ? `Copied ${Math.min(peers, 2)}/2` : 'Copied',
+      sign: at >= 2 ? `Signatures ${signatures.length}/${quorum}` : 'Signatures',
       publish: 'Published'
     }
     return order
@@ -287,20 +295,18 @@ export class App {
       })
     )
     const people = new Map(room.keys.map((person) => [person.key, person]))
-    const list = (keys, mark) =>
-      keys.map((key) => {
-        const person = people.get(key) || { key, name: 'Not here' }
-        return `      ${mark(person)} ${label(person)}`
-      })
-    const now = list(room.config.publicKeys, ({ id }) =>
-      signed.has(id) ? green.render('✔') : dim.render('○')
-    )
+    const find = (key) => people.get(key) || { key, name: 'Not here' }
+    const now = room.config.publicKeys.map((key) => {
+      const person = find(key)
+      const mark = signed.has(person.id) ? green.render('✔') : dim.render('○')
+      return `      ${mark} ${person.id ? clean(person.name) : label(person)}`
+    })
     const { next } = room.config
     if (!next) return now
     return [
       ...now,
-      `  ${dim.render('After this, updates need')} ${count(next)}`,
-      ...list(next.publicKeys, () => dim.render('·'))
+      `  ${dim.render('Next time')} ${Number(next.quorum)}/${next.publicKeys.length}`,
+      ...next.publicKeys.map((key) => `      ${dim.render('·')} ${label(find(key))}`)
     ]
   }
 
@@ -308,63 +314,52 @@ export class App {
     const lines = []
     if (this.busy) lines.push(`  ${this.spinner.view()} ${dim.render(`${this.busy}…`)}`)
     if (this.error) lines.push(`  ${red.render(this.error)}`)
-    if (LOCKED.includes(this.busy)) lines.push(`  ${dim.render('Do not close this')}`)
-    else lines.push(...this.ask())
     if (this.notice) lines.push(`  ${dim.render(this.notice)}`)
+    lines.push(...(LOCKED.includes(this.busy) ? [keys('do not close')] : this.ask()))
     return lines.join('\n')
   }
 
   ask() {
-    const { step, owner, signer, signed, room, joinable } = this.session
+    const { step, owner, signer, signed, joinable } = this.session
     const invite = owner ? ' · i invite' : ''
     const change = this.changeable ? ' · s signers' : ''
-    const become = joinable ? ' · k become a signer' : ''
+    const become = joinable ? ' · k sign too' : ''
     const end = `${change}${become}${invite} · esc quit`
-    const total = (this.choices || room.keys).length
     if (this.busy) return [keys(end.slice(3))]
     if (this.choosing) {
-      return [
-        `  How many of the ${this.picked.length} must sign?`,
-        box.width(this.width).render(this.input.view()),
-        keys('enter save · esc back')
-      ]
+      return ['  How many must sign?', field(this.width, this.input), keys('enter ok · esc back')]
     }
     if (this.left) {
+      const total = this.choices.length
       return [
-        '  Who signs? Check each code with its person, names can be faked.',
+        '  Who signs? Check each code with its person',
         keys(`enter next${total > 1 ? ` · 1-${total} leave out` : ''} · esc back`)
       ]
     }
-    if (step === 'key') {
-      return ['  Sign releases with this computer? You choose a password.', keys(`enter yes${end}`)]
-    }
-    if (step === 'setup') {
-      return owner
-        ? ['  Invite the others, or start alone.', keys(`enter choose who signs${end}`)]
-        : ['  Waiting for the set-up to finish.', keys('esc quit')]
-    }
-    if (step === 'build') return [keys(`enter build and upload${end}`)]
+    if (step === 'key') return ['  Sign on this computer?', keys(`enter yes${end}`)]
+    if (step === 'setup' && owner) return [keys(`enter next${end}`)]
+    if (step === 'build') return [keys(`enter build${end}`)]
     if (step === 'sign' && signer && !signed) return [keys(`enter sign${end}`)]
-    if (step === 'publish' && owner) return [keys(`enter publish to everyone${end}`)]
+    if (step === 'publish' && owner) return [keys(`enter publish${end}`)]
     if (step === 'live' && owner) return [keys(`enter release ${this.version}${end}`)]
-    return [`  ${dim.render('Leave this open to keep the app online.')}`, keys(end.slice(3))]
+    return [keys(`keep open${end}`)]
   }
 }
 
-function label({ name, key }) {
-  return `${clean(name)}  ${dim.render(clean(key).slice(0, 12))}`
+function numberInput(value) {
+  return textinput.create({ prompt: '› ', placeholder: String(value) }).focus()
 }
 
-function count({ quorum, publicKeys }) {
-  return `${Number(quorum)} of ${publicKeys.length}`
+function command(invite) {
+  return `npx @cero-base/cli join ${invite}`
+}
+
+function label({ name, key }, width = 0) {
+  return `${clean(name).padEnd(width)}  ${dim.render(clean(key).slice(0, 12))}`
 }
 
 function clean(text) {
   return String(text).replace(/\p{Cc}/gu, '')
-}
-
-function keys(text) {
-  return `  ${dim.render(text)}`
 }
 
 function noop() {}

@@ -3,13 +3,13 @@ import os from 'bare-os'
 import path from 'bare-path'
 import process from 'bare-process'
 import tty from 'bare-tty'
-import tui from 'bare-tui'
 import { fileURLToPath } from 'bare-url'
 
 import { read } from './files.js'
 import { manual } from './manual.js'
 import { checkVersion, follow, pear } from './pear.js'
 import { Project } from './project.js'
+import { ask, show, wait } from './screen.js'
 import { linkOf } from './signing.js'
 
 const HELP = `
@@ -31,10 +31,9 @@ const commands = {
   '--version': version,
   '-v': version
 }
-const START = (name) => `  Release ${name} with cero?`
-const TAKE_OVER = (name) => `  Release ${name} from this computer from now on?
-  Do this if the other computer is gone. The same people still have to sign,
-  and they join again with a new invite.`
+const START = { text: 'Set up releases?' }
+const TAKE_OVER = { text: 'Take over releases here?', note: 'Only if the other computer is gone' }
+const QUIT = new Error('Closed')
 const COMPUTER = os.hostname().replace(/\.local$/, '')
 const SIGNALS = ['SIGHUP', 'SIGTERM']
 const cwd = process.cwd()
@@ -46,12 +45,14 @@ try {
   if (!run) throw new Error(`Unknown command: ${command}\n${HELP}`)
   await run(...args)
 } catch (err) {
-  console.error(`\n  ${explain(err)}\n`)
-  process.exitCode = 1
+  if (err !== QUIT) {
+    console.error(`\n  ${explain(err)}\n`)
+    process.exitCode = 1
+  }
 }
 
 async function byHand() {
-  const project = open()
+  const project = findProject()
   if (!project) throw new Error('Run this in the folder of your app')
   if (!project.multisig) throw new Error('Run this where the app has its pear.json')
   const link = await linkOf(pear, project.multisig)
@@ -68,9 +69,9 @@ async function rename(name) {
   const { Room } = await import('./room.js')
   const home = new Room({ dir })
   try {
-    await home.ready()
+    await wait(home.ready())
     await home.setName(name || (await askName(home.name || COMPUTER)))
-    console.log(`\n  Others see you as ${home.name}\n`)
+    console.log(`\n  You are ${home.name}\n`)
   } finally {
     await home.close()
   }
@@ -91,16 +92,18 @@ async function start({ code } = {}) {
     await room.enter(target)
     return room
   }
+  const open = (target) => wait(enter(target))
+  const screen = tty.isTTY(0) && tty.isTTY(1)
   const watch = (room, project) => new Session({ room, project, pear, seeds, dir })
   try {
-    console.log('\n  Opening…')
-    await Promise.all([checked, home.ready()])
+    if (!screen) console.log('\n  Opening…')
+    await wait(Promise.all([checked, home.ready()]))
     const list = await home.list()
-    const here = code ? null : open()
+    const here = code ? null : findProject()
     if (!home.name && (code || here)) {
-      await home.setName(tty.isTTY(0) ? await askName(COMPUTER) : COMPUTER)
+      await home.setName(screen ? await askName(COMPUTER) : COMPUTER)
     }
-    const { room, project } = await choose({ code, project: here, list, enter })
+    const { room, project } = await choose({ code, project: here, list, enter: open })
     const session = watch(room, project)
     const keep = (other) => {
       const kept = watch(other)
@@ -113,20 +116,23 @@ async function start({ code } = {}) {
         await enter({ id }).then(keep).catch(noop)
       }
     }
-    if (!tty.isTTY(0) || !tty.isTTY(1)) return await serve(room, session, others)
+    if (!screen) return await serve(room, session, others)
 
     room.onchange = () => program?.send({ type: 'changed' })
     const { App } = await import('./app.js')
     const { createKey, createSignature, publicKey } = await import('./keys.js')
-    session.key = await publicKey()
-    await session.ready()
+    const prepare = async () => {
+      session.key = await publicKey()
+      await session.ready()
+    }
+    await wait(prepare())
     if (session.signer && !room.has(session.key)) await room.addKey(session.key)
     others().catch(noop)
     const keypair = async () => {
       session.key = await createKey()
       await room.addKey(session.key)
     }
-    const app = new App({ session, keypair, signature: createSignature, prompt })
+    const app = new App({ session, keypair, signature: createSignature })
     const send = (msg) => program?.send(msg)
     let closed = false
     const close = () => {
@@ -137,11 +143,11 @@ async function start({ code } = {}) {
     refresh(send)
     let result = null
     do {
-      program = new tui.Program(app, { altScreen: false, ...terminal() })
-      if (result) program.send(result)
-      await program.run()
-      program.input?.destroy()
-      program.output?.destroy()
+      const last = result
+      await show(app, (opened) => {
+        program = opened
+        if (last) program.send(last)
+      })
       program = null
       await app.running
       result = closed ? null : await app.leave()
@@ -166,53 +172,31 @@ async function choose({ code, project, list, enter }) {
   const mine = found.find((room) => room.owner)
   if (mine) return { room: mine, project }
   const question = project.multisig ? TAKE_OVER : START
-  if (await confirm(question(project.name))) {
+  const first = !project.multisig && !list.length && tty.isTTY(0)
+  if (first || (await confirm({ title: project.name, ...question }))) {
     return { room: await enter({ name: project.name }), project }
   }
   if (found.length) return { room: found[0] }
   if (list.length) return choose({ list, enter })
-  throw new Error('Nothing changed')
+  throw QUIT
 }
 
-async function confirm(text) {
-  return tty.isTTY(0) && (await prompt(`\n${text}\n\n  enter yes · esc no\n`)) === '\r'
-}
-
-async function askName(current) {
-  console.log(`\n  What is your name? The others see it.\n  Press Enter to use ${current}\n`)
-  const input = new tty.ReadStream(fs.openSync('/dev/tty', 'r'))
-  try {
-    const line = await new Promise((resolve) => input.once('data', resolve))
-    return String(line).trim() || current
-  } finally {
-    input.destroy()
-  }
+async function confirm(question) {
+  return tty.isTTY(0) && ask({ ...question, hint: 'enter yes · esc no' })
 }
 
 async function pick(rooms) {
   if (rooms.length < 2 || !tty.isTTY(0)) return rooms.at(-1)
-  const names = rooms.map(({ name }, i) => `  ${i + 1}  ${name}`).join('\n')
-  const room = rooms[Number(await prompt(`\n  Which app?\n\n${names}\n`)) - 1]
-  if (!room) throw new Error('No app was chosen')
-  return room
+  const items = rooms.map(({ name }) => name)
+  const at = await ask({ text: 'Which app?', items, hint: '↑↓ choose · enter open · esc quit' })
+  if (at === null) throw QUIT
+  return rooms[at]
 }
 
-async function prompt(text) {
-  const input = new tty.ReadStream(fs.openSync('/dev/tty', 'r'))
-  input.setRawMode(true)
-  console.log(text)
-  try {
-    return String(await new Promise((resolve) => input.once('data', resolve)))
-  } finally {
-    input.setRawMode(false)
-    input.destroy()
-  }
-}
-
-function terminal() {
-  if (os.platform() === 'win32') return {}
-  const open = () => fs.openSync('/dev/tty', 'r+')
-  return { input: new tty.ReadStream(open()), output: new tty.WriteStream(open()) }
+async function askName(value) {
+  const name = await ask({ text: 'Your name', value, hint: 'enter ok · esc quit' })
+  if (!name) throw QUIT
+  return name
 }
 
 async function serve(room, session, others) {
@@ -235,7 +219,7 @@ function installed() {
   return read(fileURLToPath(new URL('../package.json', import.meta.url))).version
 }
 
-function open() {
+function findProject() {
   return fs.existsSync(path.join(cwd, 'package.json'))
     ? new Project({ dir: cwd, home: dir, pear })
     : null
