@@ -7,22 +7,32 @@ import tui from 'bare-tui'
 const { style, spinner, textinput, quit } = tui
 const WIDTH = 60
 
+const ICE = 81
+const STEEL = 31
+const SLATE = 67
+
 export const bold = style().bold(true)
-export const dim = style().foreground(244)
-export const green = style().foreground('green')
-export const red = style().foreground('red')
-const box = style().border(style.borders.rounded).borderForeground(240).padding(0, 1)
+export const dim = style().foreground(SLATE)
+export const ice = style().foreground(ICE)
+export const red = style().foreground(203)
+const name = style().bold(true).foreground(ICE)
+const box = style().border(style.borders.rounded).borderForeground(STEEL).padding(0, 1)
+const lit = style().border(style.borders.rounded).borderForeground(ICE).padding(0, 1)
 
 export function header(width, title = '') {
-  return box.width(width).render(`${green.render('◆')} ${bold.render('cero')}  ${title}`.trimEnd())
+  return box
+    .width(width)
+    .render(`${ice.render('◆')} ${name.render('cero')}  ${title && bold.render(title)}`)
 }
 
 export function field(width, input) {
-  return box.width(width).render(input.view())
+  return lit.width(width).render(input.view())
 }
 
 export function keys(text) {
-  return `  ${dim.render(text)}`
+  const [first, ...rest] = text.split(' · ')
+  if (!first.startsWith('enter')) return `  ${dim.render(text)}`
+  return `  ${ice.render(first)}${dim.render(rest.map((key) => ` · ${key}`).join(''))}`
 }
 
 export function fit(width) {
@@ -80,7 +90,7 @@ export class Ask {
   }
 
   item(item, i) {
-    return i === this.at ? `  ${green.render('›')} ${bold.render(item)}` : `    ${item}`
+    return i === this.at ? `  ${ice.render('›')} ${bold.render(item)}` : `    ${item}`
   }
 }
 
@@ -106,7 +116,10 @@ class Wait {
 
   view() {
     if (this.closed || this.stopped) return ''
-    return page(header(this.width), `  ${this.spinner.view()} ${dim.render('Opening…')}`)
+    return page(
+      header(this.width),
+      `  ${ice.render(this.spinner.view())} ${dim.render('Opening…')}`
+    )
   }
 }
 

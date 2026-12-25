@@ -1,7 +1,7 @@
 import tui from 'bare-tui'
 
 import { copy } from './clipboard.js'
-import { bold, dim, field, fit, green, header, keys, page, red } from './screen.js'
+import { bold, dim, field, fit, header, ice, keys, page, red } from './screen.js'
 
 const { spinner, textinput, batch, quit, tick } = tui
 const RETRY = 5000
@@ -241,7 +241,7 @@ export class App {
     const top = header(this.width, `${title} ${clean(version)}`)
     if (!this.invite) return page(top, this.body(), this.footer())
     const start = command(this.invite).slice(0, this.width - 6)
-    const hint = this.copied ? green.render('✔ Copied') : dim.render('c copy')
+    const hint = this.copied ? ice.render('✔ Copied') : dim.render('c copy')
     return page(top, `  ${start}…`, `  ${hint}${dim.render(' · esc back')}`)
   }
 
@@ -252,10 +252,10 @@ export class App {
 
   people() {
     const people = this.choices || this.session.room.keys
-    const width = Math.max(...people.map(({ name }) => this.short(name).length))
+    const width = this.column(people)
     return people
       .map((person, i) => {
-        const mark = this.left?.has(person.key) ? dim.render('○') : green.render('✔')
+        const mark = this.left?.has(person.key) ? dim.render('○') : ice.render('✔')
         return `  ${this.left ? `${i + 1} ` : ''}${mark} ${this.label(person, width)}`
       })
       .join('\n')
@@ -264,7 +264,7 @@ export class App {
   steps() {
     const { step, peers, signatures, quorum, owner, live } = this.session
     if (step === 'live') {
-      return live ? `  ${green.render('✔')} ${clean(live.version)} is live` : '  No release yet'
+      return live ? `  ${ice.render('✔')} ${clean(live.version)} is live` : '  No release yet'
     }
     const order = ['build', 'request', 'sign', 'publish']
     const at = order.indexOf(step)
@@ -277,11 +277,9 @@ export class App {
     return order
       .flatMap((name, i) => {
         if (i > at) return `  ${dim.render(`○ ${labels[name]}`)}`
-        const mark = this.busy ? this.spinner.view() : '●'
+        const mark = ice.render(this.busy ? this.spinner.view() : '●')
         const row =
-          i < at
-            ? `  ${green.render('✔')} ${labels[name]}`
-            : `  ${mark} ${bold.render(labels[name])}`
+          i < at ? `  ${ice.render('✔')} ${labels[name]}` : `  ${mark} ${bold.render(labels[name])}`
         return name === 'sign' ? [row, ...this.signers()] : row
       })
       .join('\n')
@@ -296,18 +294,23 @@ export class App {
     )
     const people = new Map(room.keys.map((person) => [person.key, person]))
     const find = (key) => people.get(key) || { key, name: 'Not here' }
-    const now = room.config.publicKeys.map((key) => {
+    const { publicKeys, next } = room.config
+    const width = this.column([...publicKeys, ...(next?.publicKeys || [])].map(find))
+    const now = publicKeys.map((key) => {
       const person = find(key)
-      const mark = signed.has(person.id) ? green.render('✔') : dim.render('○')
-      return `      ${mark} ${this.label(person)}`
+      const mark = signed.has(person.id) ? ice.render('✔') : dim.render('○')
+      return `      ${mark} ${this.label(person, width)}`
     })
-    const { next } = room.config
     if (!next) return now
     return [
       ...now,
       `  ${dim.render('Next time')} ${Number(next.quorum)}/${next.publicKeys.length}`,
-      ...next.publicKeys.map((key) => `      ${dim.render('·')} ${this.label(find(key))}`)
+      ...next.publicKeys.map((key) => `      ${dim.render('·')} ${this.label(find(key), width)}`)
     ]
+  }
+
+  column(people) {
+    return Math.max(...people.map(({ name }) => this.short(name).length))
   }
 
   short(name) {
@@ -320,7 +323,7 @@ export class App {
 
   footer() {
     const lines = []
-    if (this.busy) lines.push(`  ${this.spinner.view()} ${dim.render(`${this.busy}…`)}`)
+    if (this.busy) lines.push(`  ${ice.render(this.spinner.view())} ${dim.render(`${this.busy}…`)}`)
     if (this.error) lines.push(`  ${red.render(this.error)}`)
     if (this.notice) lines.push(`  ${dim.render(this.notice)}`)
     lines.push(...(LOCKED.includes(this.busy) ? [keys('do not close')] : this.ask()))
