@@ -32,3 +32,25 @@ test('sign: a signature made while the owner is closed arrives when they reopen'
   t.is(row.signature, 'sig')
   t.is(row.id, `src/${bob.me.id}`)
 })
+
+test('name: is kept, and a change reaches the others', async (t) => {
+  const { testnet, rooms } = await makeRooms(t, 'bob')
+  const [alice, bob] = rooms
+  await bob.addKey('kb')
+  await waitFor(() => alice.keys[0]?.name === 'bob')
+  const { id } = bob.room
+  await bob.close()
+  const renamed = await makeRoom(t, testnet, null, bob.dir)
+  t.is(renamed.name, 'bob')
+  await renamed.setName(' Luis\x1b ')
+  await renamed.close()
+  const again = await makeRoom(t, testnet, null, bob.dir)
+  await again.enter({ id })
+  await waitFor(() => alice.keys[0].name === 'Luis')
+  t.is(again.name, 'Luis')
+})
+
+test('name: a new computer has none yet', async (t) => {
+  const { testnet } = await makeRooms(t)
+  t.is((await makeRoom(t, testnet)).name, null)
+})

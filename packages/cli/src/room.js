@@ -1,5 +1,4 @@
 import fs from 'bare-fs'
-import os from 'bare-os'
 import path from 'bare-path'
 import { cero } from '@cero-base/cero'
 
@@ -10,13 +9,7 @@ const PLAIN = /\p{Cc}/gu
 const KEY = /^[a-z0-9]+$/
 
 export class Room {
-  constructor({
-    dir,
-    name = os.hostname().replace(/\.local$/, ''),
-    onchange = noop,
-    me = null,
-    ...opts
-  }) {
+  constructor({ dir, name = null, onchange = noop, me = null, ...opts }) {
     this.dir = dir
     this.name = name
     this.onchange = onchange
@@ -31,7 +24,13 @@ export class Room {
   async ready() {
     if (this.shared) return
     fs.mkdirSync(this.dir, { recursive: true })
-    this.me = await cero(path.join(this.dir, 'data'), spec, { name: this.name, ...this.opts })
+    this.me = await cero(path.join(this.dir, 'data'), spec, this.opts)
+    if (this.name) await this.setName(this.name)
+    else this.name = (await cero.get(this.me.profile)).data?.name || null
+  }
+
+  async setName(name) {
+    this.name = plain(name).trim().slice(0, 40)
     await cero.set(this.me.profile, { name: this.name })
   }
 
