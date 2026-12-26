@@ -347,7 +347,7 @@ export class App {
         keys(`enter next${total > 1 ? ` · 1-${total} leave out` : ''} · esc back`)
       ]
     }
-    if (step === 'key') return ['  Sign on this computer?', keys(`enter yes${end}`)]
+    if (step === 'key') return ['  Create your signing key', keys(`enter create${end}`)]
     if (step === 'setup' && owner) return [keys(`enter next${end}`)]
     if (step === 'build') return [keys(`enter build${end}`)]
     if (step === 'sign' && signer && !signed) return [keys(`enter sign${end}`)]

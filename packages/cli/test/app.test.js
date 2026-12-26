@@ -38,7 +38,7 @@ function press(app, key) {
 }
 
 const HINTS = [
-  ['key', {}, 'enter yes'],
+  ['key', {}, 'enter create'],
   ['setup', {}, 'enter next'],
   ['build', {}, 'enter build'],
   ['sign', {}, 'enter sign'],
