@@ -4,7 +4,7 @@ import { wait } from './screen.js'
 const JOIN = { text: 'Join an app' }
 const SETTINGS = { text: 'Settings' }
 const LOST = 'It cannot be recovered'
-const BACKUP = 'Back up ~/.pear, your key cannot be replaced'
+const BACKUP = 'Keep a copy of ~/.pear. Without it you cannot sign'
 
 export class Home {
   constructor({ stage, apps, home, keys, computer, version }) {
@@ -144,7 +144,7 @@ export class Home {
       const after = await this.twice({ text: 'New password', note: LOST })
       if (!after) return
       await wait(this.keys.change(before, after), 'Changing your password')
-      this.notice = 'Password changed. Back up ~/.pear again'
+      this.notice = 'Password changed. Keep a new copy of ~/.pear'
       return
     }
   }

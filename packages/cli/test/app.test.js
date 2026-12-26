@@ -77,7 +77,7 @@ test('key: asks for a password twice, and makes the key', async (t) => {
   write(app, 'quick')
   app.update(await write(app, 'quick')())
   t.alike(made, ['quick'])
-  t.ok(app.view().includes('Back up'))
+  t.ok(app.view().includes('Keep a copy'))
 })
 
 test('key: a key this computer has needs no password', async (t) => {

@@ -199,7 +199,7 @@ export class App {
     }
     return this.run('Making your key', async () => {
       await this.session.room.addKey(await this.keys.create(first))
-      this.notice = 'Back up ~/.pear, your key cannot be replaced'
+      this.notice = 'Keep a copy of ~/.pear. Without it you cannot sign'
     })
   }
 
