@@ -51,6 +51,7 @@ export class Session {
   }
 
   get shown() {
+    if (!this.room.config) return ''
     const { publicKeys, namespace, quorum, next } = this.room.config
     return JSON.stringify([publicKeys, namespace, quorum, next])
   }

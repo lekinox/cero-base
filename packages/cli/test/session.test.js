@@ -1,5 +1,6 @@
 import test from 'brittle'
 
+import { App } from '../src/app.js'
 import { read } from '../src/files.js'
 import { Project } from '../src/project.js'
 import {
@@ -44,6 +45,19 @@ async function makeRelease(t) {
   for (const session of sessions) await reach(session, 'sign')
   return { pear, sessions }
 }
+
+test('session: enter sets up an app that has no signers yet', async (t) => {
+  const { sessions } = await makeSessions(t)
+  const [session] = sessions
+  session.key = 'key0'
+  await session.room.addKey(session.key)
+  await reach(session, 'setup')
+  const app = new App({ session })
+  const cmd = app.update({ type: 'key', is: (...names) => names.includes('enter') })[1]
+  app.update(await cmd())
+  t.is(app.error, '')
+  t.is(session.step, 'build')
+})
 
 test('session: an owner and two guests release an app', async (t) => {
   const { sessions } = await makeSessions(t)
