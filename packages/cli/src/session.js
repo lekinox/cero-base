@@ -7,19 +7,23 @@ import { Signing, linkOf, toLink } from './signing.js'
 const LINK = /^pear:\/\/[a-z0-9]{52}$/
 
 export class Session {
-  constructor({ room, project = null, pear, seeds, dir }) {
+  constructor({ room, project = null, pear, keys = null, seeds, dir }) {
     this.room = room
     this.project = project
     this.pear = pear
+    this.keys = keys
     this.seeds = seeds
     this.dir = dir
     this.signing = null
     this.next = null
     this.opened = ''
     this.signatures = []
-    this.key = null
     this.syncing = null
     this.stale = false
+  }
+
+  get key() {
+    return this.keys?.key || null
   }
 
   get owner() {
@@ -81,6 +85,41 @@ export class Session {
 
   mine(id) {
     return id.split('/').pop() === this.room.me.id
+  }
+
+  get status() {
+    const { release, step, live } = this
+    if (!this.signing) return { text: 'not set up yet' }
+    if (step === 'request') return { text: `copying ${release.version}` }
+    if (step === 'sign' && this.signer && !this.signed) {
+      return { text: 'your signature is needed', mine: true }
+    }
+    if (step === 'sign') return { text: this.waiting }
+    if (step === 'publish') return { text: 'ready to publish', mine: this.room.owner }
+    return { text: live ? `${live.version} is live` : 'no release yet' }
+  }
+
+  get waiting() {
+    const { quorum, room, signatures } = this
+    const signed = room.signatures(this.release).map(({ id }) => id.split('/').pop())
+    const left = room.keys.filter(
+      ({ id, key }) => room.config.publicKeys.includes(key) && !signed.includes(id)
+    )
+    if (left.length === quorum - signatures.length) {
+      return `waiting for ${left.map(({ name }) => name).join(', ')}`
+    }
+    return `${signatures.length} of ${quorum} signed`
+  }
+
+  async attach(project) {
+    this.project = project
+    this.opened = ''
+    try {
+      await this.ready()
+    } catch (err) {
+      this.project = null
+      throw err
+    }
   }
 
   async ready() {

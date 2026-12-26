@@ -19,12 +19,12 @@ belongs to someone else.
 
 ## Set up once
 
-1. In your app's folder, run `cero`, type your name, and choose a password for your signing key.
-   `cero name` changes the name later.
+1. Run `cero` in your app's folder. Type your name and choose a password for your signing key, once
+   for each computer. Then choose "Set up" your app.
 2. Back up `~/.pear/default` and `~/.pear/default.public`. Without them nobody can replace your key.
 3. Press `i` to see the invite, then `c` to copy it. Nothing is copied before you press `c`.
-4. Each person runs it, or `cero join <code>`. Those who sign choose a password too; press Ctrl-C to
-   skip it.
+4. Each person runs it, or opens `cero` and chooses "Join an app". Esc skips the password for those
+   who only keep the app online.
 5. Press Enter, check each person's code with them, and choose how many must sign. One is fine to
    start.
 6. Commit `pear.json` and `package.json`. The setup wrote the app's link in them.
@@ -36,8 +36,9 @@ too: run `cero join <code>` there once for each app, then `cero`.
 Every signer's computer must reach two others. If a strict network stops that, open `cero` on one more
 computer.
 
-After joining, signers run `cero` from any folder. In the folder of another project, press Esc when it
-asks to release that one. With several apps, it asks which one. Signing works on macOS and Linux.
+After that, run `cero` in any folder. It lists your apps, shows which one needs you, and remembers the
+folder of each one you release. In the folder of an app, it opens that app. Settings has your name and
+password. Signing is tested on macOS and Linux.
 
 ## Each release
 
@@ -77,7 +78,8 @@ new one too: it is `upgrade` in `package.json`.
 
 ## Security
 
-- Private keys and passwords stay in Pear on each computer. The room carries public keys, signing
+- Private keys stay in `~/.pear` on each computer, in the format Pear uses. `cero` asks for the
+  password to sign, and never saves or sends it. The room carries public keys, signing
   requests and signatures, with the app's name, people's names, versions and release links.
 - The link itself fixes who signs and how many must. Taking over on another computer, or being in the
   room, does not let anyone publish without those signatures.

@@ -1,22 +1,25 @@
 import tui from 'bare-tui'
 
 import { copy } from './clipboard.js'
-import { bold, dim, field, fit, header, ice, keys, page, red } from './screen.js'
+import { bold, clean, dim, field, fit, header, ice, keys, page, red, typed } from './screen.js'
 
-const { spinner, textinput, batch, quit, tick } = tui
+const { spinner, batch, quit, tick } = tui
 const RETRY = 5000
 const LOCKED = ['Publishing']
 
 export class App {
-  constructor({ session, keypair, signature, retry = RETRY, notice = '' }) {
+  constructor({ session, keys, retry = RETRY, notice = '' }) {
     this.session = session
-    this.keypair = keypair
-    this.signature = signature
+    this.keys = keys
     this.retry = retry
     this.notice = notice
     this.width = 60
     this.spinner = spinner.create({ frames: spinner.dots })
     this.input = null
+    this.asking = null
+    this.signing = null
+    this.back = false
+    this.quit = false
     this.invite = null
     this.copied = false
     this.choices = null
@@ -31,11 +34,8 @@ export class App {
   }
 
   init() {
-    return batch(this.spinner.init(), this.busy ? null : this.start())
-  }
-
-  start() {
-    return this.session.step === 'key' ? this.makeKey() : this.next()
+    this.back = false
+    return batch(this.spinner.init(), this.busy ? null : this.next())
   }
 
   update(msg) {
@@ -66,6 +66,7 @@ export class App {
   }
 
   next() {
+    if (this.asking) return null
     const { owner, step } = this.session
     if (owner && step === 'request') {
       return this.run('Waiting for 2 other computers', () => this.session.request())
@@ -78,14 +79,16 @@ export class App {
     if (error && waiting) return tick(this.retry, () => this.attempt(() => this.session.request()))
     this.busy = ''
     this.error = error ? error.message : ''
+    if (error?.code === 'WRONG_PASSWORD') return this.sign(this.signing)
     if (error) this.auto.clear()
     return error ? null : this.next()
   }
 
   press(msg) {
     if (this.invite) return this.sharing(msg)
-    if (this.left && msg.is('esc', 'alt+escape')) return this.stop()
-    if (msg.is('ctrl+c', 'esc', 'alt+escape', 'q')) return LOCKED.includes(this.busy) ? null : quit
+    if (msg.is('ctrl+c')) return this.leaveAll()
+    if (msg.is('esc', 'alt+escape')) return this.goBack()
+    if (this.asking) return msg.is('enter') ? this.answer() : this.type(msg)
     if (msg.is('i') && !this.left && this.session.owner) return this.share()
     if (this.busy) return null
     if (msg.is('enter')) return this.enter()
@@ -94,6 +97,44 @@ export class App {
     else if (msg.is('s') && this.changeable) this.pick()
     else if (msg.is('k') && this.session.joinable) return this.makeKey()
     return null
+  }
+
+  leaveAll() {
+    if (LOCKED.includes(this.busy)) return null
+    this.quit = true
+    return quit
+  }
+
+  goBack() {
+    if (this.asking) {
+      this.asking = null
+      return this.next()
+    }
+    if (this.left) return this.stop()
+    if (this.busy) return null
+    this.back = true
+    return quit
+  }
+
+  type(msg) {
+    this.input.update(msg)
+    return null
+  }
+
+  prompt(text, done, note = '') {
+    this.input = typed({ secret: true })
+    this.asking = { text, done, note }
+    return null
+  }
+
+  answer() {
+    const { value } = this.input
+    if (!value) return null
+    const { done } = this.asking
+    this.asking = null
+    this.input = null
+    this.error = ''
+    return done(value)
   }
 
   enter() {
@@ -131,14 +172,34 @@ export class App {
   }
 
   sign(release) {
-    return this.outside('Signing', async () => {
-      await this.session.sign(await this.signature(release.request), release)
-    })
+    this.busy = ''
+    this.signing = release
+    return this.prompt(`Password to sign ${clean(release.version)}`, (password) =>
+      this.run('Signing', async () => {
+        const signature = await this.keys.sign(release.request, password)
+        await this.session.sign(signature, release)
+      })
+    )
   }
 
   makeKey() {
-    return this.outside('Making your key', async () => {
-      if (await this.keypair()) this.notice = 'Back up ~/.pear, your key cannot be replaced'
+    const { key } = this.keys
+    if (key) return this.run('Adding your key', () => this.session.room.addKey(key))
+    return this.prompt(
+      'Choose a password to sign with',
+      (first) => this.prompt('Type it again', (again) => this.createKey(first, again)),
+      'It cannot be recovered'
+    )
+  }
+
+  createKey(first, again) {
+    if (first !== again) {
+      this.error = 'They are not the same'
+      return this.makeKey()
+    }
+    return this.run('Making your key', async () => {
+      await this.session.room.addKey(await this.keys.create(first))
+      this.notice = 'Back up ~/.pear, your key cannot be replaced'
     })
   }
 
@@ -175,7 +236,7 @@ export class App {
     if (!total) return null
     if (!this.choosing && total > 1) {
       this.choosing = true
-      this.input = numberInput(Math.floor(total / 2) + 1)
+      this.input = typed({ placeholder: String(Math.floor(total / 2) + 1) })
       return null
     }
     const quorum = total > 1 ? Number(this.input.value || this.input.placeholder) : 1
@@ -198,7 +259,7 @@ export class App {
   }
 
   sharing(msg) {
-    if (msg.is('ctrl+c')) return quit
+    if (msg.is('ctrl+c')) return this.leaveAll()
     if (msg.is('esc', 'alt+escape', 'enter')) this.invite = null
     if (!msg.is('c')) return null
     return async () => ({ type: 'copied', ok: await copy(command(this.invite)) })
@@ -246,7 +307,7 @@ export class App {
   }
 
   view() {
-    if (this.pending) return ''
+    if (this.pending || this.back) return ''
     const { title, owner, project, release } = this.session
     const version = owner ? project.pkg.version : release?.version || ''
     const top = header(this.width, `${title} ${clean(version)}`)
@@ -342,12 +403,18 @@ export class App {
   }
 
   ask() {
-    const { step, owner, signer, signed, joinable, project } = this.session
+    const { step, owner, signer, signed, joinable, project, room } = this.session
     const invite = owner ? ' · i invite' : ''
     const change = this.changeable ? ' · s signers' : ''
     const become = joinable ? ' · k sign too' : ''
-    const end = `${change}${become}${invite} · esc quit`
-    if (this.busy) return [keys(end.slice(3))]
+    const actions = `${change}${become}${invite}`
+    const end = `${actions} · esc back`
+    if (this.busy) return [keys(`${actions} · ctrl-c quit`.slice(3))]
+    if (this.asking) {
+      const { text, note } = this.asking
+      const lines = [`  ${text}`, field(this.width, this.input), keys('enter ok · esc back')]
+      return note ? lines.toSpliced(2, 0, `  ${dim.render(note)}`) : lines
+    }
     if (this.choosing) {
       return ['  How many must sign?', field(this.width, this.input), keys('enter ok · esc back')]
     }
@@ -364,20 +431,14 @@ export class App {
     if (step === 'sign' && signer && !signed) return [keys(`enter sign${end}`)]
     if (step === 'publish' && owner) return [keys(`enter publish${end}`)]
     if (step === 'live' && owner) return [keys(`enter release ${this.version}${end}`)]
-    return [keys(`keep open${end}`)]
+    const away = room.owner && !owner
+    const elsewhere = `  ${dim.render('To release, open cero in the folder of this app')}`
+    return [...(away ? [elsewhere] : []), keys(`keep open${end}`)]
   }
-}
-
-function numberInput(value) {
-  return textinput.create({ prompt: '› ', placeholder: String(value) }).focus()
 }
 
 function command(invite) {
   return `npx @cero-base/cli join ${invite}`
-}
-
-function clean(text) {
-  return String(text).replace(/\p{C}/gu, '')
 }
 
 function noop() {}

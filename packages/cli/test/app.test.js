@@ -14,7 +14,8 @@ function makeApp({ keys = ['ka', 'kb'], rows = [], ...session } = {}, opts) {
     keys: keys.map((key, i) => ({ id: `m${i}`, key, name: `member ${i}` })),
     config: { publicKeys: keys },
     signatures: () => rows,
-    invite: async () => 'code'
+    invite: async () => 'code',
+    addKey: async () => {}
   }
   const stub = {
     room,
@@ -30,7 +31,7 @@ function makeApp({ keys = ['ka', 'kb'], rows = [], ...session } = {}, opts) {
     project: { pkg: { version: '1.0.0' }, next: () => '1.0.1' },
     ...session
   }
-  return new App({ session: { title: 'Chat', ...stub }, retry: 1, ...opts })
+  return new App({ session: { title: 'Chat', ...stub }, keys: { key: null }, retry: 1, ...opts })
 }
 
 function press(app, key) {
@@ -58,19 +59,57 @@ for (const [step, session, hint] of HINTS) {
   })
 }
 
-test('key: everyone goes straight to the password, once', async (t) => {
-  for (const session of [{}, { owner: false, project: null }]) {
-    let asked = 0
-    const app = makeApp(session, { keypair: async () => void asked++ })
-    app.init()
-    const result = await app.leave()
-    app.init()
-    app.update(result)
-    t.absent(app.leave())
-    t.is(asked, 1)
-    t.absent(app.notice || app.error)
-    t.ok(app.view().includes('enter create key'))
+function write(app, text) {
+  for (const sequence of text) app.update({ type: 'key', sequence, is: () => false })
+  return press(app, 'enter')
+}
+
+test('key: asks for a password twice, and makes the key', async (t) => {
+  const made = []
+  const keys = { key: null, create: async (password) => made.push(password) }
+  const app = makeApp({}, { keys })
+  press(app, 'enter')
+  t.ok(app.view().includes('Choose a password'))
+  t.absent(write(app, 'quick'))
+  t.absent(app.view().includes('quick'))
+  t.absent(write(app, 'other'))
+  t.ok(app.view().includes('They are not the same'))
+  write(app, 'quick')
+  app.update(await write(app, 'quick')())
+  t.alike(made, ['quick'])
+  t.ok(app.view().includes('Back up'))
+})
+
+test('key: a key this computer has needs no password', async (t) => {
+  const added = []
+  const app = makeApp({}, { keys: { key: 'mine' } })
+  app.session.room.addKey = async (key) => added.push(key)
+  await press(app, 'enter')()
+  t.alike(added, ['mine'])
+})
+
+test('sign: a wrong password is asked again, and esc cancels', async (t) => {
+  const signed = []
+  const sign = async (request, password) => {
+    if (password === 'bad') {
+      throw Object.assign(new Error('Wrong password'), { code: 'WRONG_PASSWORD' })
+    }
+    return 'sig'
   }
+  const session = { step: 'sign', check: async () => {}, sign: async (sig) => signed.push(sig) }
+  const app = makeApp(session, { keys: { key: 'ka', sign } })
+  app.update(await press(app, 'enter')())
+  t.ok(app.view().includes('Password to sign 1.0.0'))
+  app.update(await write(app, 'bad')())
+  t.ok(app.view().includes('Wrong password'))
+  t.ok(app.view().includes('Password to sign'))
+  await write(app, 'good')()
+  t.alike(signed, ['sig'])
+  app.update({ type: 'finished' })
+  app.update(await press(app, 'enter')())
+  press(app, 'esc')
+  t.absent(app.back)
+  t.ok(app.view().includes('enter sign'))
 })
 
 function makeRelease(opts = {}) {
@@ -89,13 +128,14 @@ function makeRelease(opts = {}) {
       sign: work('sign', opts.alone ? 'publish' : 'sign'),
       publish: work('publish', 'live')
     },
-    { signature: async () => 'sig' }
+    { keys: { key: 'ka', sign: async () => 'sig' } }
   )
   app.session.project.build = work('build', 'build')
   const drain = async (cmd) => {
     while (cmd) {
-      const msg = cmd === tui.quit ? await app.leave() : await cmd()
+      const msg = await cmd()
       cmd = msg && app.update(msg)[1]
+      if (app.asking) cmd = write(app, 'secret')
     }
   }
   return { app, calls, drain }
@@ -139,20 +179,21 @@ test('release: signs only with the signers seen at enter', async (t) => {
 
 test('release: opening cero does not publish by itself', (t) => {
   const app = makeApp({ step: 'publish' })
-  t.absent(app.start())
+  app.init()
+  t.absent(app.busy)
   t.absent(app.synced())
 })
 
 test('view: the owner has nothing to press while it is copied', (t) => {
   const view = makeApp({ step: 'request' }).view()
-  t.ok(view.includes('i invite · esc quit'))
+  t.ok(view.includes('i invite · esc back'))
   t.absent(view.includes('enter'))
 })
 
 test('view: a guest who cannot act is only offered to quit', (t) => {
   for (const step of ['setup', 'request', 'publish', 'live']) {
     const view = makeApp({ step, owner: false, project: null }).view()
-    t.ok(view.includes('esc quit'), step)
+    t.ok(view.includes('esc back'), step)
     t.absent(/enter|invite/.test(view), step)
   }
 })
@@ -163,7 +204,6 @@ test('view: someone who signed is not asked again', (t) => {
 
 test('press: esc does nothing while publishing', (t) => {
   const app = makeApp({ step: 'publish' })
-  t.is(typeof press(app, 'esc'), 'function')
   press(app, 'enter')
   t.is(app.busy, 'Publishing')
   t.is(press(app, 'esc'), null)

@@ -2,47 +2,87 @@ import test from 'brittle'
 import fs from 'bare-fs'
 import os from 'bare-os'
 import path from 'bare-path'
-import hid from 'hypercore-id-encoding'
+import lib from 'hypercore-sign-lib'
+import request from 'hypercore-signing-request'
+import z32 from 'z32'
 
-import { createKey, createSignature, publicKey } from '../src/keys.js'
-import { makeTools } from './helpers/index.js'
+import { Keys } from '../src/keys.js'
 
-const skip = os.platform() === 'win32'
-const bytes = new Array(32).fill(7)
-const encoded = hid.encode(new Uint8Array(bytes))
+async function makeRequest(keys) {
+  const signer = {
+    signature: 'ed25519',
+    namespace: Buffer.alloc(32, 1),
+    publicKey: fs.readFileSync(keys.public)
+  }
+  const core = {
+    opened: true,
+    core: { compat: false },
+    manifest: { version: 1, hash: 'blake2b', quorum: 1, signers: [signer] },
+    length: 1,
+    fork: 0,
+    treeHash: async () => Buffer.alloc(32, 3)
+  }
+  return z32.encode(await request.generate(core))
+}
 
-const list = (...keys) => `echo '${JSON.stringify({ tag: 'list', data: { keys } })}'`
-const mine = { name: 'default', owned: true, publicKey: bytes }
+async function makeKeys(t) {
+  const keys = new Keys(path.join(await t.tmp(), '.pear'))
+  await keys.create('before')
+  return keys
+}
 
-test('publicKey: takes only the default key this computer owns', { skip }, async (t) => {
-  await makeTools(t, { pear: list({ ...mine, owned: false }, { ...mine, name: 'other' }) })
-  t.is(await publicKey(), null)
-  await makeTools(t, { pear: list(mine) })
-  t.is(await publicKey(), encoded)
+test('keys: makes one key, and never replaces it', async (t) => {
+  const keys = new Keys(path.join(await t.tmp(), '.pear'))
+  t.is(keys.key, null)
+  const key = await keys.create('secret')
+  t.is(keys.key, key)
+  if (os.platform() !== 'win32') t.is(fs.statSync(keys.secret).mode & 0o777, 0o600)
+  await t.exception(keys.create('other'), /already a key/)
+  t.is(keys.key, key)
 })
 
-test('createKey: makes a key when there is none', { skip }, async (t) => {
-  const made = path.join(await t.tmp(), 'made')
-  await makeTools(t, {
-    pear: `[ "$3" = get ] && touch ${made}\n[ -f ${made} ] && ${list(mine)} || ${list()}`
-  })
-  t.is(await createKey(), encoded)
-  t.ok(fs.existsSync(made))
+test('keys: does not own a key without its secret', async (t) => {
+  const keys = await makeKeys(t)
+  fs.rmSync(keys.secret)
+  t.is(keys.key, null)
+  await t.exception(keys.create('secret'), /already a key/)
 })
 
-test('createKey: can be skipped', { skip }, async (t) => {
-  await makeTools(t, { pear: list() })
-  t.is(await createKey(), null)
+test('keys: signs only with the right password', { timeout: 120000 }, async (t) => {
+  const keys = await makeKeys(t)
+  const code = await makeRequest(keys)
+  const response = z32.decode(await keys.sign(code, 'before'))
+  t.ok(lib.verify(response, z32.decode(code), fs.readFileSync(keys.public)))
+  await t.exception(keys.sign(code, 'wrong'), /Wrong password/)
 })
 
-test('createSignature: gives the signature pear printed', { skip }, async (t) => {
-  await makeTools(t, {
-    pear: `echo "{\\"tag\\":\\"final\\",\\"data\\":{\\"response\\":\\"$4by$5\\"}}"`
-  })
-  t.is(await createSignature('request1'), 'request1bydefault')
+test('keys: a new password opens the same key', { timeout: 120000 }, async (t) => {
+  const keys = await makeKeys(t)
+  const { key } = keys
+  const code = await makeRequest(keys)
+  await keys.change('before', 'pässword 🔑')
+  t.is(keys.key, key)
+  const response = z32.decode(await keys.sign(code, 'pässword 🔑'))
+  t.ok(lib.verify(response, z32.decode(code), fs.readFileSync(keys.public)))
+  await t.exception(keys.check('before'), /Wrong password/)
+  t.alike(fs.readdirSync(keys.dir).sort(), ['default', 'default.public'])
 })
 
-test('createSignature: gives the reason pear printed', { skip }, async (t) => {
-  await makeTools(t, { pear: `echo '{"tag":"error","data":{"message":"Wrong password"}}'` })
-  await t.exception(createSignature('request1'), /Wrong password/)
+test('keys: a wrong old password changes nothing', { timeout: 120000 }, async (t) => {
+  const keys = await makeKeys(t)
+  const bytes = fs.readFileSync(keys.secret)
+  await t.exception(keys.change('wrong', 'after'), /Wrong password/)
+  await t.exception(keys.change('before', ''), /password is needed/)
+  t.alike(fs.readFileSync(keys.secret), bytes)
+  await t.execution(keys.check('before'))
 })
+
+test(
+  'keys: refuses to change files that do not belong together',
+  { timeout: 120000 },
+  async (t) => {
+    const keys = await makeKeys(t)
+    fs.writeFileSync(keys.public, Buffer.alloc(32, 9))
+    await t.exception(keys.change('before', 'after'), /do not belong together/)
+  }
+)

@@ -189,3 +189,8 @@ function* walk(dir) {
     else if (entry.isDirectory()) yield* walk(file)
   }
 }
+
+export function findProject({ dir, home, pear }) {
+  const pkg = read(path.join(dir, 'package.json'))
+  return pkg && (pkg.productName || pkg.name) ? new Project({ dir, home, pear }) : null
+}

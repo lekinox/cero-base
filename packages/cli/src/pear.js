@@ -1,4 +1,3 @@
-import process from 'bare-process'
 import { spawn } from 'bare-subprocess'
 
 const INSTALL = 'curl https://install.pears.com/pear.sh | sh'
@@ -39,15 +38,6 @@ export function follow(command, args = [], { cwd, onevent = noop } = {}) {
 export async function pear(command, args, opts) {
   const events = await follow(command, args, opts).done
   return (tag) => events.find((event) => event.tag === tag)?.data
-}
-
-export function terminal(file, args) {
-  process.on('SIGINT', noop)
-  return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { stdio: 'inherit' })
-    child.on('error', reject)
-    child.on('exit', resolve)
-  }).finally(() => process.off('SIGINT', noop))
 }
 
 export async function checkVersion() {

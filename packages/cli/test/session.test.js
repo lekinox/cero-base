@@ -31,7 +31,7 @@ async function makeRelease(t) {
   const { pear, sessions } = await makeSessions(t)
   const [alice] = sessions
   for (const [i, session] of sessions.entries()) {
-    session.key = `key${i}`
+    session.keys = { key: `key${i}` }
     await session.room.addKey(session.key)
   }
   await waitFor(() => alice.room.keys.length === 3)
@@ -49,7 +49,7 @@ async function makeRelease(t) {
 test('session: enter sets up an app that has no signers yet', async (t) => {
   const { sessions } = await makeSessions(t)
   const [session] = sessions
-  session.key = 'key0'
+  session.keys = { key: 'key0' }
   await session.room.addKey(session.key)
   await reach(session, 'setup')
   const app = new App({ session })
@@ -65,7 +65,7 @@ test('session: an owner and two guests release an app', async (t) => {
   for (const session of sessions) t.is(session.step, 'key')
 
   for (const [i, session] of sessions.entries()) {
-    session.key = `key${i}`
+    session.keys = { key: `key${i}` }
     await session.room.addKey(session.key)
     await reach(session, 'setup')
   }

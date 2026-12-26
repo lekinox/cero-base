@@ -7,6 +7,8 @@ import tui from 'bare-tui'
 const { style, spinner, textinput, quit } = tui
 const WIDTH = 60
 
+export const QUIT = new Error('Closed')
+
 const ICE = 81
 const STEEL = 31
 const SLATE = 67
@@ -26,7 +28,20 @@ export function header(width, title = '') {
 }
 
 export function field(width, input) {
-  return lit.width(width).render(input.view())
+  const room = width - 8
+  const { value } = input
+  const long = value.length > room
+  const shown = long ? typed({ secret: isSecret(input), value: value.slice(-room) }) : input
+  return lit.width(width).render(shown.view())
+}
+
+export function typed({ value = '', placeholder = '', secret = false } = {}) {
+  const echoMode = secret ? 'password' : 'normal'
+  return textinput.create({ prompt: '› ', value, placeholder, echoMode }).focus()
+}
+
+export function clean(text) {
+  return String(text).replace(/\p{C}/gu, '')
 }
 
 export function keys(text) {
@@ -44,33 +59,43 @@ export function page(...parts) {
 }
 
 export class Ask {
-  constructor({ title, text, note, value, items, hint }) {
+  constructor({ title, text, note, error, value, items, write, secret, hint }) {
     this.title = title
     this.text = text
     this.note = note
+    this.error = error
     this.items = items
     this.hint = hint
-    this.input = value ? textinput.create({ prompt: '› ', placeholder: value }).focus() : null
+    this.secret = secret
+    this.input = write || secret || value ? typed({ placeholder: value, secret }) : null
     this.value = value
     this.at = 0
     this.width = WIDTH
     this.closed = false
+    this.quit = false
     this.answer = null
   }
 
   update(msg) {
     if (msg.type === 'resize') this.width = fit(msg.width)
+    if (msg.type === 'notice') this.note = msg.text
     if (msg.type !== 'key') return [this, null]
+    if (msg.is('ctrl+c')) this.quit = true
     if (msg.is('ctrl+c', 'esc', 'alt+escape')) return [this, this.close(null)]
-    if (msg.is('enter')) return [this, this.close(this.picked)]
+    if (msg.is('enter')) return [this, this.picked === '' ? null : this.close(this.picked)]
     if (this.input) this.input.update(msg)
     else if (this.items && msg.is('up')) this.at = Math.max(0, this.at - 1)
-    else if (this.items && msg.is('down')) this.at = Math.min(this.items.length - 1, this.at + 1)
+    else if (this.items && msg.is('down')) this.at = Math.min(this.rows.length - 1, this.at + 1)
     return [this, null]
   }
 
+  get rows() {
+    return typeof this.items === 'function' ? this.items() : this.items
+  }
+
   get picked() {
-    if (this.input) return this.input.value.trim() || this.value
+    if (this.secret) return this.input.value
+    if (this.input) return this.input.value.trim() || this.value || ''
     return this.items ? this.at : true
   }
 
@@ -82,20 +107,33 @@ export class Ask {
 
   view() {
     if (this.closed) return ''
-    const lines = [`  ${this.text}`]
-    if (this.note) lines.push(`  ${dim.render(this.note)}`)
+    const lines = []
+    if (this.text) lines.push(`  ${clean(this.text)}`)
     if (this.input) lines.push(field(this.width, this.input))
-    if (this.items) lines.push('', ...this.items.map((item, i) => this.item(item, i)))
-    return page(header(this.width, this.title), lines.join('\n'), keys(this.hint))
+    if (this.items) lines.push(...this.list())
+    const notes = []
+    if (this.error) notes.push(`  ${red.render(this.error)}`)
+    if (this.note) notes.push(`  ${dim.render(this.note)}`)
+    const top = header(this.width, clean(this.title || ''))
+    return page(top, lines.join('\n'), notes.join('\n'), keys(this.hint))
   }
 
-  item(item, i) {
-    return i === this.at ? `  ${ice.render('›')} ${bold.render(item)}` : `    ${item}`
+  list() {
+    const half = Math.floor(this.width / 2)
+    const rows = this.rows.map((row) => ({ ...row, text: clean(row.text).slice(0, half) }))
+    const width = Math.max(...rows.map(({ text }) => text.length))
+    return rows.map(({ text, detail = '', mine }, i) => {
+      const label = text.padEnd(width)
+      const about = clean(detail).slice(0, this.width - width - 7)
+      const start = i === this.at ? `${ice.render('›')} ${bold.render(label)}` : `  ${label}`
+      return `  ${start}   ${(mine ? ice : dim).render(about)}`.trimEnd()
+    })
   }
 }
 
 class Wait {
-  constructor() {
+  constructor(text) {
+    this.text = text
     this.spinner = spinner.create({ frames: spinner.dots })
     this.width = WIDTH
     this.closed = false
@@ -118,20 +156,47 @@ class Wait {
     if (this.closed || this.stopped) return ''
     return page(
       header(this.width),
-      `  ${ice.render(this.spinner.view())} ${dim.render('Opening…')}`
+      `  ${ice.render(this.spinner.view())} ${dim.render(`${this.text}…`)}`
     )
   }
 }
 
-export async function ask(question) {
-  const model = new Ask(question)
-  await show(model)
-  return model.answer
+export class Stage {
+  constructor() {
+    this.program = null
+    this.closed = false
+  }
+
+  async show(model, first = null) {
+    if (this.closed) throw QUIT
+    await show(model, (program) => {
+      this.program = program
+      program.send(first)
+    })
+    this.program = null
+    if (this.closed || model.quit) throw QUIT
+  }
+
+  async ask(question) {
+    const model = new Ask(question)
+    await this.show(model)
+    return model.answer
+  }
+
+  send(msg) {
+    this.program?.send(msg)
+  }
+
+  close() {
+    if (!this.program) process.exit(0)
+    this.closed = true
+    this.program.quit()
+  }
 }
 
-export async function wait(work) {
+export async function wait(work, text = 'Opening') {
   if (!tty.isTTY(0) || !tty.isTTY(1)) return work
-  const model = new Wait()
+  const model = new Wait(text)
   let program = null
   const shown = show(model, (opened) => (program = opened))
   shown.then(() => model.stopped && process.exit(0))
@@ -143,7 +208,7 @@ export async function wait(work) {
   }
 }
 
-export async function show(model, onopen = noop) {
+async function show(model, onopen = noop) {
   const program = new tui.Program(model, { altScreen: false, ...terminal() })
   onopen(program)
   try {
@@ -152,6 +217,10 @@ export async function show(model, onopen = noop) {
     program.input?.destroy()
     program.output?.destroy()
   }
+}
+
+function isSecret({ echoMode }) {
+  return echoMode === 'password'
 }
 
 function terminal() {

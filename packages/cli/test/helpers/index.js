@@ -49,7 +49,7 @@ export async function makeRooms(t, ...guests) {
 export async function makeSession(t, { room, project = null, pear, key = null }) {
   const seeds = new Seeds(follow)
   const session = new Session({ room, project, pear, seeds, dir: room.dir })
-  session.key = key
+  session.keys = { key: key }
   t.teardown(() => seeds.close())
   await session.ready()
   return session
