@@ -38,9 +38,9 @@ function press(app, key) {
 }
 
 const HINTS = [
-  ['key', {}, 'enter create'],
+  ['key', {}, 'enter create key'],
   ['setup', {}, 'enter next'],
-  ['build', {}, 'enter build'],
+  ['build', {}, 'enter release 1.0.0'],
   ['sign', {}, 'enter sign'],
   ['publish', {}, 'enter publish'],
   ['live', {}, 'enter release 1.0.1'],
@@ -57,6 +57,91 @@ for (const [step, session, hint] of HINTS) {
     )
   })
 }
+
+test('key: everyone goes straight to the password, once', async (t) => {
+  for (const session of [{}, { owner: false, project: null }]) {
+    let asked = 0
+    const app = makeApp(session, { keypair: async () => void asked++ })
+    app.init()
+    const result = await app.leave()
+    app.init()
+    app.update(result)
+    t.absent(app.leave())
+    t.is(asked, 1)
+    t.absent(app.notice || app.error)
+    t.ok(app.view().includes('enter create key'))
+  }
+})
+
+function makeRelease(opts = {}) {
+  const calls = []
+  const work = (name, step) => async () => {
+    calls.push(name)
+    if (opts.fails === name) throw new Error('Failed')
+    app.session.step = step
+  }
+  const app = makeApp(
+    {
+      step: 'build',
+      upload: work('upload', 'request'),
+      request: work('request', 'sign'),
+      check: async () => {},
+      sign: work('sign', opts.alone ? 'publish' : 'sign'),
+      publish: work('publish', 'live')
+    },
+    { signature: async () => 'sig' }
+  )
+  app.session.project.build = work('build', 'build')
+  const drain = async (cmd) => {
+    while (cmd) {
+      const msg = cmd === tui.quit ? await app.leave() : await cmd()
+      cmd = msg && app.update(msg)[1]
+    }
+  }
+  return { app, calls, drain }
+}
+
+test('release: one enter goes all the way with one signer', async (t) => {
+  const { app, calls, drain } = makeRelease({ alone: true })
+  await drain(press(app, 'enter'))
+  t.alike(calls, ['build', 'upload', 'request', 'sign', 'publish'])
+})
+
+test('release: publishes when the others have signed, and asks once', async (t) => {
+  const { app, calls, drain } = makeRelease()
+  await drain(press(app, 'enter'))
+  await drain(app.synced())
+  t.alike(calls, ['build', 'upload', 'request', 'sign'])
+  app.session.step = 'publish'
+  await drain(app.synced())
+  t.is(calls.at(-1), 'publish')
+})
+
+test('release: after a failure nothing goes on by itself', async (t) => {
+  const { app, calls, drain } = makeRelease({ fails: 'sign' })
+  await drain(press(app, 'enter'))
+  app.session.step = 'publish'
+  await drain(app.synced())
+  t.is(calls.at(-1), 'sign')
+  t.ok(app.view().includes('enter publish'))
+})
+
+test('release: signs only with the signers seen at enter', async (t) => {
+  const { app, drain } = makeRelease({ alone: true })
+  const seen = []
+  app.session.check = async (release, shown) => seen.push(shown)
+  app.session.shown = 'before'
+  const cmd = press(app, 'enter')
+  app.session.shown = 'after'
+  await drain(cmd)
+  t.alike(seen, ['before'])
+})
+
+test('release: opening cero does not publish by itself', (t) => {
+  const app = makeApp({ step: 'publish' })
+  t.absent(app.start())
+  t.absent(app.synced())
+})
 
 test('view: the owner has nothing to press while it is copied', (t) => {
   const view = makeApp({ step: 'request' }).view()

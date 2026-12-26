@@ -19,11 +19,12 @@ belongs to someone else.
 
 ## Set up once
 
-1. In your app's folder, run `cero`, type your name, and press Enter to make your signing key. You
-   choose its password. `cero name` changes the name later.
+1. In your app's folder, run `cero`, type your name, and choose a password for your signing key.
+   `cero name` changes the name later.
 2. Back up `~/.pear/default` and `~/.pear/default.public`. Without them nobody can replace your key.
 3. Press `i` to see the invite, then `c` to copy it. Nothing is copied before you press `c`.
-4. Each person runs it, or `cero join <code>`. Those who sign make their own key.
+4. Each person runs it, or `cero join <code>`. Those who sign choose a password too; press Ctrl-C to
+   skip it.
 5. Press Enter, check each person's code with them, and choose how many must sign. One is fine to
    start.
 6. Commit `pear.json` and `package.json`. The setup wrote the app's link in them.
@@ -42,8 +43,9 @@ asks to release that one. With several apps, it asks which one. Signing works on
 
 1. Run `cero` in the app's folder and press Enter. It raises the version, builds and uploads. For
    another version, change `package.json` first.
-2. Enough signers open `cero`, press Enter and type their password.
-3. Press Enter to publish. Keep `cero` open until it finishes.
+2. Type your password when it asks. The other signers open `cero`, press Enter and type theirs.
+3. Keep `cero` open. It publishes when enough people have signed. If you closed it, open it again and
+   press Enter.
 
 ## Change who signs
 

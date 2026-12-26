@@ -130,7 +130,8 @@ async function start({ code } = {}) {
     others().catch(noop)
     const keypair = async () => {
       session.key = await createKey()
-      await room.addKey(session.key)
+      if (session.key) await room.addKey(session.key)
+      return session.key
     }
     const app = new App({ session, keypair, signature: createSignature })
     const send = (msg) => program?.send(msg)

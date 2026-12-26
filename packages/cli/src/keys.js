@@ -17,11 +17,9 @@ export async function publicKey() {
 export async function createKey() {
   const key = await publicKey()
   if (key) return key
-  console.log('\n  Choose a password. It cannot be recovered.\n')
+  console.log('\n  Choose a password to sign with. It cannot be recovered.\n  ctrl-c to skip\n')
   await terminal('pear', ['multisig', 'keys', 'get', NAME])
-  const created = await publicKey()
-  if (!created) throw new Error('No key was made')
-  return created
+  return publicKey()
 }
 
 export async function createSignature(request) {

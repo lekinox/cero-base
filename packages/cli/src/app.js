@@ -24,12 +24,18 @@ export class App {
     this.choosing = false
     this.pending = null
     this.running = null
+    this.auto = new Set()
+    this.seen = ''
     this.busy = ''
     this.error = ''
   }
 
   init() {
-    return batch(this.spinner.init(), this.busy ? null : this.next())
+    return batch(this.spinner.init(), this.busy ? null : this.start())
+  }
+
+  start() {
+    return this.session.step === 'key' ? this.makeKey() : this.next()
   }
 
   update(msg) {
@@ -64,7 +70,7 @@ export class App {
     if (owner && step === 'request') {
       return this.run('Waiting for 2 other computers', () => this.session.request())
     }
-    return null
+    return this.auto.delete(step) ? this.act() : null
   }
 
   finish(error) {
@@ -72,6 +78,7 @@ export class App {
     if (error && waiting) return tick(this.retry, () => this.attempt(() => this.session.request()))
     this.busy = ''
     this.error = error ? error.message : ''
+    if (error) this.auto.clear()
     return error ? null : this.next()
   }
 
@@ -92,12 +99,17 @@ export class App {
   enter() {
     this.error = ''
     this.notice = ''
+    this.seen = this.session.shown
+    return this.left ? this.choose() : this.act()
+  }
+
+  act() {
     const { session } = this
-    if (this.left) return this.choose()
     if (session.step === 'key') return this.makeKey()
     if (session.step === 'setup' && session.owner) return this.pick()
     if (session.step === 'live' && session.owner) session.project.raise(this.version)
     if (session.step === 'build' && session.owner) {
+      this.auto = new Set(['sign', 'publish'])
       return this.run('Building', async () => {
         await session.project.build()
         this.busy = 'Uploading'
@@ -106,9 +118,9 @@ export class App {
     }
     if (session.step === 'sign' && session.signer && !session.signed) {
       this.busy = 'Checking the release'
-      const { release, shown } = session
+      const { release } = session
       return async () => {
-        const result = await this.attempt(() => session.check(release, shown))
+        const result = await this.attempt(() => session.check(release, this.seen))
         return result.error ? result : { type: 'checked', release }
       }
     }
@@ -126,8 +138,7 @@ export class App {
 
   makeKey() {
     return this.outside('Making your key', async () => {
-      await this.keypair()
-      this.notice = 'Back up ~/.pear, your key cannot be replaced'
+      if (await this.keypair()) this.notice = 'Back up ~/.pear, your key cannot be replaced'
     })
   }
 
@@ -331,7 +342,7 @@ export class App {
   }
 
   ask() {
-    const { step, owner, signer, signed, joinable } = this.session
+    const { step, owner, signer, signed, joinable, project } = this.session
     const invite = owner ? ' · i invite' : ''
     const change = this.changeable ? ' · s signers' : ''
     const become = joinable ? ' · k sign too' : ''
@@ -347,9 +358,9 @@ export class App {
         keys(`enter next${total > 1 ? ` · 1-${total} leave out` : ''} · esc back`)
       ]
     }
-    if (step === 'key') return ['  Create your signing key', keys(`enter create${end}`)]
+    if (step === 'key') return ['  No signing key yet', keys(`enter create key${end}`)]
     if (step === 'setup' && owner) return [keys(`enter next${end}`)]
-    if (step === 'build') return [keys(`enter build${end}`)]
+    if (step === 'build') return [keys(`enter release ${clean(project.pkg.version)}${end}`)]
     if (step === 'sign' && signer && !signed) return [keys(`enter sign${end}`)]
     if (step === 'publish' && owner) return [keys(`enter publish${end}`)]
     if (step === 'live' && owner) return [keys(`enter release ${this.version}${end}`)]

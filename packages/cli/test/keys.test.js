@@ -30,9 +30,9 @@ test('createKey: makes a key when there is none', { skip }, async (t) => {
   t.ok(fs.existsSync(made))
 })
 
-test('createKey: fails when no key was made', { skip }, async (t) => {
+test('createKey: can be skipped', { skip }, async (t) => {
   await makeTools(t, { pear: list() })
-  await t.exception(createKey(), /No key/)
+  t.is(await createKey(), null)
 })
 
 test('createSignature: gives the signature pear printed', { skip }, async (t) => {
