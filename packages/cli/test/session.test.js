@@ -53,13 +53,13 @@ test('session: enter sets up an app that has no signers yet', async (t) => {
   await session.room.addKey(session.key)
   await reach(session, 'setup')
   const app = new App({ session })
-  app.current = 'signers'
+  session.project.build = async () => makeApp(session.project.dir, 'darwin-arm64')
   const enter = { type: 'key', is: (...names) => names.includes('enter') }
   app.update(enter)
   const cmd = app.update(enter)[1]
   app.update(await cmd())
   t.is(app.error, '')
-  t.is(session.step, 'build')
+  t.is(session.step, 'request')
 })
 
 test('session: an owner and two guests release an app', async (t) => {
@@ -104,7 +104,13 @@ test('session: an owner and two guests release an app', async (t) => {
     t.ok(guest.signed)
     if (guest === bob) t.is(bob.status.text, '1/2 signed')
   }
-  for (const session of sessions) await reach(session, 'publish')
+  for (const guest of [bob, carol]) await reach(guest, 'publish')
+  await waitFor(() => alice.sync().then(() => alice.signatures.length === 2))
+  t.is(alice.step, 'sign', 'who has not signed signs first')
+  t.is(alice.status.text, 'sign now')
+  await t.exception(alice.publish(), /Sign it before/)
+  await alice.sign(`${alice.release.request}by${alice.key}`)
+  t.is(alice.step, 'publish')
   t.is(alice.status.text, 'publish now')
 
   await alice.publish()
@@ -391,18 +397,18 @@ test('status: the owner sees how many members are missing', async (t) => {
   alice.keys = { key: 'key0' }
   await alice.room.addKey('key0')
   await waitFor(() => alice.room.others.length === 2)
-  t.is(alice.status.text, 'ready to release')
+  t.is(alice.status.text, '')
   await alice.room.remove(carol.room.me.id)
-  t.is(alice.status.text, 'needs 1 more member to release')
+  t.is(alice.status.text, 'needs 1 more member')
   await alice.room.remove(bob.room.me.id)
-  t.is(alice.status.text, 'needs 2 more members to release')
+  t.is(alice.status.text, 'needs 2 more members')
 })
 
 test('publish: any signer can, and everyone sees it', async (t) => {
   const { pear, sessions } = await makeRelease(t)
   const [alice, bob, carol] = sessions
   for (const guest of [bob, carol]) await guest.sign(`${guest.release.request}by${guest.key}`)
-  for (const session of sessions) await reach(session, 'publish')
+  for (const guest of [bob, carol]) await reach(guest, 'publish')
   await bob.publish()
   t.is(pear.commits.length, 1)
   t.is(bob.step, 'live')
@@ -431,7 +437,7 @@ test('publish: saying it is live does not make it so', async (t) => {
 test('publish: two at the same time is fine', async (t) => {
   const { pear, sessions } = await makeRelease(t)
   const [alice, bob, carol] = sessions
-  for (const guest of [bob, carol]) await guest.sign(`${guest.release.request}by${guest.key}`)
+  for (const guest of sessions) await guest.sign(`${guest.release.request}by${guest.key}`)
   for (const session of sessions) await reach(session, 'publish')
   const commit = pear.commands['multisig commit']
   bob.signing.pear = async (command, args) => {

@@ -36,6 +36,9 @@ function makeApp({ keys = ['ka', 'kb'], rows = [], ...session } = {}, opts) {
     quorum: 2,
     peers: 3,
     signatures: [],
+    get count() {
+      return `${this.signatures.length}/${this.quorum}`
+    },
     live: { version: '1.0.0' },
     release,
     project: { pkg: { version: '1.0.0' }, next: () => '1.0.1', raise: () => {}, dir: '/work/chat' },
@@ -51,8 +54,8 @@ function press(app, key) {
 
 const MENUS = [
   ['key', {}, ['Create your signing key', 'Invite someone']],
-  ['setup', {}, ['Release 1.0.0', 'Choose who signs', 'Invite someone', 'Remove someone']],
-  ['setup', { keys: ['ka'] }, ['Release 1.0.0', 'Choose who signs', 'Invite someone']],
+  ['setup', {}, ['Release 1.0.0', 'Invite someone', 'Remove someone']],
+  ['setup', { keys: ['ka'] }, ['Release 1.0.0', 'Invite someone']],
   ['build', {}, ['Release 1.0.0', 'Change who signs', 'Invite someone', 'Remove someone']],
   ['request', {}, ['Invite someone']],
   ['request', { keys: ['ka', 'kb', 'kc'] }, []],
@@ -60,6 +63,7 @@ const MENUS = [
   ['sign', { owner: false, project: null, signer: false, joinable: true, waiting: '' }, []],
   ['sign', {}, ['Sign 1.0.0']],
   ['publish', {}, ['Publish 1.0.0']],
+  ['publish', { signer: false }, []],
   ['publish', { owner: false, project: null }, ['Publish 1.0.0']],
   ['publish', { owner: false, project: null, signer: false }, []],
   ['live', {}, ['Release 1.0.1', 'Change who signs', 'Invite someone', 'Remove someone']],
@@ -142,7 +146,7 @@ test('sign: a wrong password is asked again, and esc cancels', async (t) => {
   const session = { step: 'sign', check: async () => {}, sign: async (sig) => signed.push(sig) }
   const app = makeApp(session, { keys: { key: 'ka', sign } })
   t.is(press(app, 'enter'), null)
-  t.ok(app.view().includes('Sign 1.0.0?'))
+  t.ok(app.view().includes('Are you sure you want to sign 1.0.0?'))
   app.update(await press(app, 'enter')())
   t.ok(app.view().includes('Password to sign 1.0.0'))
   app.update(await write(app, 'bad')())
@@ -163,6 +167,7 @@ function makeRelease(opts = {}) {
   const work = (name, step) => async () => {
     calls.push(name)
     if (opts.fails === name) throw new Error('Failed')
+    if (name === 'sign') app.session.signed = true
     app.session.step = step
   }
   const app = makeApp(
@@ -193,7 +198,7 @@ test('release: one enter goes up to publishing, which asks first', async (t) => 
   await drain(press(app, 'enter'))
   t.alike(calls, ['build', 'upload', 'request', 'sign'])
   t.is(press(app, 'enter'), null)
-  t.ok(app.view().includes('Publish 1.0.0?'))
+  t.ok(app.view().includes('Are you sure you want to publish 1.0.0?'))
   await drain(press(app, 'enter'))
   t.is(calls.at(-1), 'publish')
 })
@@ -250,9 +255,11 @@ test('release: opening cero does not publish by itself', (t) => {
 })
 
 test('view: the owner has nothing to press while it is copied', (t) => {
-  const view = makeApp({ step: 'request' }).view()
-  t.ok(view.includes('Invite someone'))
-  t.absent(/Release|Sign |Publish /.test(view))
+  const app = makeApp({ step: 'request' })
+  t.alike(
+    app.menu.map(({ name }) => name),
+    ['invite']
+  )
 })
 
 test('view: a guest who cannot act is only offered to quit', (t) => {
@@ -303,7 +310,7 @@ test(
     t.ok(app.view().includes('Copied'))
     t.is(fs.readFileSync(out, 'utf8'), 'npx @cero-base/cli join code')
     press(app, 'esc')
-    t.ok(app.view().includes('Choose who signs'))
+    t.ok(app.view().includes('Release 1.0.0'))
   }
 )
 
@@ -373,7 +380,7 @@ test('view: signers see who signs after a move', (t) => {
     next: { publicKeys: ['ka', 'stranger'], quorum: 2 }
   }
   const view = app.view()
-  t.ok(view.includes('Next time'))
+  t.ok(view.includes('From the next release'))
   t.ok(view.includes('stranger'))
 })
 
@@ -433,27 +440,28 @@ test('signers: a wrong number is asked again', (t) => {
 test('setup: one person is not asked how many', async (t) => {
   const calls = []
   const app = makeApp({ step: 'setup', keys: ['ka'], setup: async (...args) => calls.push(args) })
-  select(app, 'signers')
+  press(app, 'enter')
   await press(app, 'enter')()
   t.alike(calls, [[['ka'], 1]])
 })
 
-test('view: every signer shows its code, whatever the name', (t) => {
-  for (const step of ['setup', 'sign']) {
-    for (const width of [30, 80]) {
-      const app = makeApp({ step, keys: ['abcdefghijkl', 'mnopqrstuvwx'] })
-      app.session.room.keys[1].name = '\u202e' + 'Ana '.repeat(30)
-      app.update({ type: 'resize', width })
-      const rows = app
-        .view()
-        .replace(/\x1b\[[0-9;]*m/g, '')
-        .split('\n')
-      for (const key of app.session.room.config.publicKeys) {
-        const row = rows.find((line) => line.includes(key))
-        t.ok(row && row.length <= Math.max(30, width - 4), `${step} at ${width}`)
-      }
-      t.absent(app.view().includes('\u202e'))
+test('view: codes show only when choosing who signs', (t) => {
+  for (const width of [30, 80]) {
+    const app = makeApp({ step: 'live', keys: ['abcdefghijkl', 'mnopqrstuvwx'] })
+    app.session.room.keys[1].name = '\u202e' + 'Ana '.repeat(30)
+    app.update({ type: 'resize', width })
+    const { publicKeys } = app.session.room.config
+    for (const key of publicKeys) t.absent(app.view().includes(key))
+    select(app, 'signers')
+    const rows = app
+      .view()
+      .replace(/\x1b\[[0-9;]*m/g, '')
+      .split('\n')
+    for (const key of publicKeys) {
+      const row = rows.find((line) => line.includes(key))
+      t.ok(row && row.length <= Math.max(30, width - 4), `at ${width}`)
     }
+    t.absent(app.view().includes('\u202e'))
   }
 })
 
@@ -461,11 +469,11 @@ test('view: a project shows its status, folder and members', (t) => {
   const app = makeApp({ step: 'live' })
   app.session.room.keys.push({ id: 'm2', key: 'kc', name: 'Ana' })
   const view = app.view().replace(/\x1b\[[0-9;]*m/g, '')
-  for (const text of ['ready', '1.0.0 is live', '/work/chat', 'Members · 2 must sign']) {
+  for (const text of ['ready', '1.0.0', '/work/chat', 'Members']) {
     t.ok(view.includes(text), text)
   }
-  t.ok(/member 0 +ka +signer/.test(view))
-  t.absent(/Ana +kc +signer/.test(view), 'joined, but does not sign')
+  t.ok(/member 0 +signer/.test(view))
+  t.absent(/Ana +signer/.test(view), 'joined, but does not sign')
 })
 
 test('remove: asks first, and esc keeps the person', async (t) => {
@@ -476,7 +484,7 @@ test('remove: asks first, and esc keeps the person', async (t) => {
   select(app, 'remove')
   press(app, 'down')
   t.is(press(app, 'enter'), null)
-  t.ok(app.view().includes('Remove Ana?'))
+  t.ok(app.view().includes('Are you sure you want to remove Ana?'))
   press(app, 'up')
   press(app, 'esc')
   press(app, 'esc')
@@ -519,7 +527,7 @@ test('members: someone who copies a key is shown beside its owner, and can go', 
   select(app, 'remove')
   press(app, 'down')
   press(app, 'enter')
-  t.ok(app.view().includes('Remove Mallory?'))
+  t.ok(app.view().includes('Are you sure you want to remove Mallory?'))
   await press(app, 'enter')()
   t.alike(gone, ['m2'])
 })
@@ -543,23 +551,22 @@ test('release: the first one asks who signs, then goes on by itself', async (t) 
   const seen = []
   app.session.check = async (release, shown) => seen.push(shown)
   press(app, 'enter')
-  t.ok(app.view().includes('First, who signs?'))
+  t.ok(app.view().includes('Who signs?'))
   press(app, 'enter')
   await drain(press(app, 'enter'))
   t.alike(calls, ['setup', 'build', 'upload', 'request', 'sign'])
   t.alike(seen, ['chosen'])
 })
 
-test('release: esc while choosing who signs releases nothing later', async (t) => {
+test('release: esc while choosing who signs goes back', async (t) => {
   const { app, calls, drain } = makeRelease()
   app.session.step = 'setup'
-  app.session.setup = async () => calls.push('setup')
   press(app, 'enter')
   press(app, 'esc')
-  select(app, 'signers')
-  press(app, 'enter')
-  await drain(press(app, 'enter'))
-  t.alike(calls, ['setup'])
+  t.absent(app.onward || app.back)
+  app.session.step = 'build'
+  await drain(app.synced())
+  t.alike(calls, [])
 })
 
 test('view: says when nothing was released yet', (t) => {
@@ -570,8 +577,8 @@ test('view: shows who signed and who has not', (t) => {
   const rows = [{ id: 'src/m0', signature: 'sig' }]
   const app = makeApp({ step: 'sign', rows, signatures: ['sig'] })
   const view = () => app.view().replace(/\x1b\[[0-9;]*m/g, '')
-  t.ok(/✎ member 0 +ka +signed/.test(view()))
-  t.ok(/○ member 1 +kb +waiting/.test(view()))
+  t.ok(/✔ member 0 +signed/.test(view()))
+  t.ok(/○ member 1 +waiting/.test(view()))
   app.session.step = 'publish'
   t.absent(/waiting|member 1/.test(view()), 'enough have signed')
 })
@@ -592,11 +599,79 @@ test('view: a step reads as done only when it is', (t) => {
     const app = makeApp({ step, signatures: ['a', 'b'] })
     return app.view().replace(/\x1b\[[0-9;]*m/g, '')
   }
-  t.ok(/○ Sign\n/.test(plain('request')))
-  t.ok(/○ Publish\n/.test(plain('sign')))
+  t.ok(/○ Sign 1.0.0\n/.test(plain('request')))
+  t.ok(/○ Publish 1.0.0\n/.test(plain('sign')), 'shown but not yet possible')
   t.ok(/✔ Signed 2\/2/.test(plain('publish')))
   t.is(plain('publish').split('Publish').length, 2, 'the next step is said once')
   t.ok(/› Publish 1.0.0/.test(plain('publish')))
   t.ok(/› Sign 1.0.0/.test(plain('sign')))
   for (const step of ['request', 'sign', 'publish']) t.absent(plain(step).includes('Published'))
+})
+
+test('chaos: random keys never act without a yes', async (t) => {
+  const steps = ['key', 'setup', 'build', 'request', 'sign', 'publish', 'live']
+  const keys = ['up', 'down', 'space', 'esc', 'c', 'x', 'enter', 'enter', 'enter']
+  const random = (list) => list[Math.floor(Math.random() * list.length)]
+  const wrong = []
+  let shown = ''
+  const allow = (name, text) => async () => {
+    if (!shown.includes(text)) wrong.push(`${name} after: ${shown}`)
+  }
+  const app = makeApp(
+    {
+      keys: ['ka', 'kb', 'kc'],
+      waiting: 'Ana',
+      setup: allow('setup', 'sign'),
+      request: async () => {},
+      check: allow('check', 'Are you sure you want to sign'),
+      sign: async () => {
+        await allow('sign', 'Password to sign')()
+        app.session.signed = true
+      },
+      publish: allow('publish', 'want to publish'),
+      upload: async () => {}
+    },
+    { keys: { key: 'ka', sign: async () => 'sig' } }
+  )
+  app.session.project.build = async () => {}
+  app.session.room.remove = allow('remove', 'Are you sure you want to remove')
+  app.session.room.keys.push({ id: 'm9', key: '', name: 'Guest' })
+  const follow = async (cmd) => {
+    if (cmd === tui.quit || typeof cmd !== 'function') return
+    const msg = await cmd()
+    if (msg) await follow(app.update(msg)[1])
+  }
+  for (let i = 0; i < 5000; i++) {
+    if (Math.random() < 0.1) app.session.step = random(steps)
+    if (Math.random() < 0.1) app.session.signed = !app.session.signed
+    if (Math.random() < 0.1) app.session.owner = !app.session.owner
+    if (Math.random() < 0.05) app.update({ type: 'resize', width: random([30, 44, 80]) })
+    const key = random(keys)
+    shown = app.view().replace(/\x1b\[[0-9;]*m/g, '')
+    const msg = { type: 'key', sequence: key, is: (...names) => names.includes(key) }
+    const [, cmd] = app.update(msg)
+    if (app.pending) app.pending = null
+    app.back = false
+    app.busy ||= ''
+    if (app.session.step !== 'request') await follow(cmd)
+  }
+  t.alike(wrong, [])
+  for (let i = 0; i < 5 && !app.back; i++) press(app, 'esc')
+  t.ok(app.back || app.busy, 'esc always leads out')
+})
+
+test('stress: with 60 members the selected one and the menu are on screen', (t) => {
+  const keys = Array.from({ length: 60 }, (_, i) => `k${i}`)
+  const app = makeApp({ step: 'live', keys })
+  const lines = () => app.view().split('\n').length
+  t.ok(lines() <= 24)
+  select(app, 'signers')
+  for (let i = 0; i < 40; i++) press(app, 'down')
+  t.ok(app.view().includes('member 40'))
+  t.ok(lines() <= 24)
+  press(app, 'esc')
+  select(app, 'remove')
+  for (let i = 0; i < 40; i++) press(app, 'down')
+  t.ok(app.view().includes('member 41'))
+  t.ok(lines() <= 24)
 })

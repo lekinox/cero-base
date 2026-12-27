@@ -110,3 +110,11 @@ test('run: esc does not wait long, and arrows still work', async (t) => {
   await running
   t.is(ask.answer, 1)
 })
+
+test('stress: with 60 projects the selected one is on screen', (t) => {
+  const items = Array.from({ length: 60 }, (_, i) => ({ text: `Project ${i}` }))
+  const ask = new Ask({ items, hint: '' })
+  for (let i = 0; i < 45; i++) press(ask, 'down')
+  t.ok(ask.view().includes('Project 45'))
+  t.ok(ask.view().split('\n').length <= 24)
+})

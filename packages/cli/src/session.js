@@ -54,6 +54,10 @@ export class Session {
     return this.room.config?.quorum || 0
   }
 
+  get count() {
+    return `${Math.min(this.signatures.length, this.quorum)}/${this.quorum}`
+  }
+
   get peers() {
     return this.release ? this.seeds.peers(toLink(this.release.source)) : 0
   }
@@ -87,8 +91,8 @@ export class Session {
     const current = release && (!owner || release.version === this.project.pkg.version)
     if (!current || this.done) return owner && !current ? 'build' : 'live'
     if (!release.request) return 'request'
-    if (this.signatures.length >= this.quorum) return 'publish'
-    return 'sign'
+    const enough = this.signatures.length >= this.quorum
+    return enough && (this.signed || !this.signer) ? 'publish' : 'sign'
   }
 
   mine(id) {
@@ -96,24 +100,24 @@ export class Session {
   }
 
   get status() {
-    const { release, step, live } = this
+    const { step } = this
     if (this.room.removed) return { text: 'removed', mine: true }
     if (step === 'key') return { text: 'no signing key yet' }
     if (step === 'setup' && !this.owner) return { text: 'waiting for the owner' }
     if (step === 'request') return { text: 'copying', pending: true }
-    if (step === 'publish' && (this.owner || this.signer)) {
+    if (step === 'publish' && this.signer) {
       return { text: 'publish now', mine: true }
     }
     if (step === 'sign' && this.signer && !this.signed) return { text: 'sign now', mine: true }
     if (step === 'sign' || step === 'publish') {
-      return { text: `${this.signatures.length}/${this.quorum} signed`, pending: true }
+      return { text: `${this.count} signed`, pending: true }
     }
     if (this.owner) {
       const missing = COPIES - this.room.others.length
-      if (missing < 1) return { text: 'ready to release' }
-      return { text: `needs ${missing} more ${missing === 1 ? 'member' : 'members'} to release` }
+      if (missing < 1) return { text: '' }
+      return { text: `needs ${missing} more ${missing === 1 ? 'member' : 'members'}` }
     }
-    return { text: live ? 'up to date' : 'waiting for the first release' }
+    return { text: '' }
   }
 
   get waiting() {
@@ -279,6 +283,7 @@ export class Session {
   async publish() {
     await this.settle()
     if (this.done) return
+    if (!this.signed) throw new Error('Sign it before you publish')
     const { release, signatures, quorum } = this
     try {
       await this.signing.publish(release, signatures.slice(0, quorum), quorum)

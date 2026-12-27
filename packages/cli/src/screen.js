@@ -124,7 +124,7 @@ export class Ask {
     const half = Math.floor(this.width / 2)
     const rows = this.rows.map((row) => ({ ...row, text: clean(row.text).slice(0, half) }))
     const width = Math.max(...rows.map(({ text }) => text.length))
-    return rows.flatMap(({ text, detail = '', mine, heading }, i) => {
+    const lines = rows.map(({ text, detail = '', mine, heading }, i) => {
       const label = text.padEnd(width)
       const about = clean(detail).slice(0, this.width - width - 7)
       const start = i === this.at ? `${ice.render('›')} ${bold.render(label)}` : `  ${label}`
@@ -133,6 +133,7 @@ export class Ask {
       const title = `  ${dim.render(heading)}`
       return i ? ['', title, row] : [title, row]
     })
+    return around(lines, this.at).flat()
   }
 }
 
@@ -228,6 +229,11 @@ async function show(model, onopen = noop) {
     program.input?.destroy()
     program.output?.destroy()
   }
+}
+
+export function around(rows, at, most = 10) {
+  const start = Math.max(0, Math.min(rows.length - most, at - Math.floor(most / 2)))
+  return rows.slice(start, start + most)
 }
 
 export function place(dir, width) {

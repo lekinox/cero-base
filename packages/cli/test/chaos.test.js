@@ -75,8 +75,8 @@ async function complete(world, people) {
     await waitFor(() => person.session.sync().then(() => person.session.release?.request === code))
     await sign(person)
   }
-  await reach(alice.session, 'publish')
-  await alice.session.publish()
+  await reach(able[0].session, 'publish')
+  await able[0].session.publish()
   for (const { session } of people) {
     await waitFor(() => session.sync().then(() => session.live?.version === version))
   }

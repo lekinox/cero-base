@@ -46,7 +46,8 @@ password are in the same list. Signing is tested on macOS and Linux.
    another version, change `package.json` first.
 2. Type your password when it asks. The other signers open the app in
    `cero`, choose "Sign" and type theirs.
-3. When enough people have signed, any signer chooses "Publish". It cannot be undone, so it asks first.
+3. When enough people have signed, anyone who signed chooses "Publish". Sign first to be able to
+   publish. It cannot be undone, so it asks first.
 
 ## Change who signs
 

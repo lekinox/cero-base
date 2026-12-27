@@ -3,6 +3,7 @@ import tui from 'bare-tui'
 import { copy } from './clipboard.js'
 import { explain } from './errors.js'
 import {
+  around,
   bold,
   clean,
   dim,
@@ -22,10 +23,6 @@ const { spinner, batch, quit, tick } = tui
 const RETRY = 5000
 const LOCKED = ['Publishing']
 const WORKING = ['Building', 'Uploading']
-const CONFIRM = {
-  sign: ['Sign', 'You approve this release for everyone who has the app'],
-  publish: ['Publish', 'Everyone who has the app gets it. This cannot be undone']
-}
 
 export class App {
   constructor({ session, keys, retry = RETRY, notice = '' }) {
@@ -207,7 +204,7 @@ export class App {
       items.push({ name: 'sign', text: `Sign ${clean(release.version)}` })
     }
     if (joinable && !this.releasing) items.push({ name: 'key', text: 'Become a signer' })
-    if (step === 'publish' && (owner || signer)) {
+    if (step === 'publish' && signer) {
       items.push({ name: 'publish', text: `Publish ${clean(release.version)}` })
     }
     if (!owner) return items
@@ -216,7 +213,7 @@ export class App {
     const version = step === 'live' ? this.version : project.pkg.version
     return [
       { name: 'release', text: `Release ${clean(version)}` },
-      { name: 'signers', text: step === 'setup' ? 'Choose who signs' : 'Change who signs' },
+      ...(step === 'setup' ? [] : [{ name: 'signers', text: 'Change who signs' }]),
       ...items,
       invite,
       ...remove
@@ -238,7 +235,11 @@ export class App {
     this.confirming = null
     if (!this.offers(name)) return null
     if (name === 'sign') return this.look()
-    return this.run('Publishing', () => this.session.publish())
+    const version = clean(this.session.release.version)
+    return this.run('Publishing', async () => {
+      await this.session.publish()
+      this.notice = `${version} is live`
+    })
   }
 
   release() {
@@ -456,9 +457,8 @@ export class App {
 
   view() {
     if (this.pending || this.back) return ''
-    const { title, owner, project, release } = this.session
-    const version = owner ? project.pkg.version : release?.version || ''
-    const top = header(this.width, this.releasing ? `${title} ${clean(version)}` : title)
+    const { title } = this.session
+    const top = header(this.width, this.releasing ? `${title} ${this.target}` : title)
     if (!this.invite) return page(top, this.body(), this.actions(), this.footer())
     const start = command(this.invite).slice(0, this.width - 6)
     const hint = this.copied ? ice.render('✔ Copied') : dim.render('c copy')
@@ -471,6 +471,11 @@ export class App {
     return this.releasing ? this.steps() : `${this.details()}\n\n${this.members()}`
   }
 
+  get target() {
+    const { owner, project, release } = this.session
+    return clean(owner ? project.pkg.version : release?.version || '')
+  }
+
   get releasing() {
     const { step } = this.session
     return WORKING.includes(this.busy) || ['request', 'sign', 'publish'].includes(step)
@@ -479,65 +484,56 @@ export class App {
   details() {
     const { project, status, live } = this.session
     const row = (name, text) => `  ${dim.render(name.padEnd(12))}  ${text}`
-    const rows = [
-      row('Status', clean(status.text)),
-      row('Last release', live ? `${clean(live.version)} is live` : 'none yet')
-    ]
+    const rows = [row('Last release', live ? clean(live.version) : 'none yet')]
+    if (status.text) rows.unshift(row('Status', clean(status.text)))
     if (project) rows.push(row('Folder', place(project.dir, this.width - 18)))
     return rows.join('\n')
   }
 
   members() {
-    const { room, quorum } = this.session
+    const { room } = this.session
     const now = room.config?.publicKeys || []
     const away = now.filter((key) => !room.people.some((person) => person.key === key))
     const everyone = [...away.map((key) => this.find(key)), ...room.people]
     const width = this.column(everyone)
     const rows = everyone.map((person) => {
       const note = now.includes(person.key) ? this.note('signer') : ''
-      return `  ${dim.render('·')} ${this.label(person, width)}${note}`
+      return `  ${dim.render('·')} ${this.short(person.name).padEnd(width)}${note}`
     })
-    const needed = quorum ? ` · ${quorum} must sign` : ''
-    return [`  ${dim.render(`Members${needed}`)}`, ...rows, ...this.later(width)].join('\n')
+    return [`  ${dim.render('Members')}`, ...few(rows), ...this.later(width)].join('\n')
   }
 
   leavers() {
     const { people } = this.removing
     const width = this.column(people)
-    return people
-      .map((person, i) => {
-        const label = this.label(person, width)
-        return i === this.at ? `  ${ice.render('›')} ${label}` : `    ${label}`
-      })
-      .join('\n')
+    const rows = people.map((person, i) => {
+      const label = this.label(person, width)
+      return i === this.at ? `  ${ice.render('›')} ${label}` : `    ${label}`
+    })
+    return around(rows, this.at).join('\n')
   }
 
   people() {
     const width = this.column(this.choices)
-    return this.choices
-      .map((person, i) => {
-        const box = this.chosen.has(person.key) ? ice.render('[✔]') : dim.render('[ ]')
-        return `  ${i === this.at ? ice.render('›') : ' '} ${box} ${this.label(person, width)}`
-      })
-      .join('\n')
+    const rows = this.choices.map((person, i) => {
+      const box = this.chosen.has(person.key) ? ice.render('[✔]') : dim.render('[ ]')
+      return `  ${i === this.at ? ice.render('›') : ' '} ${box} ${this.label(person, width)}`
+    })
+    return around(rows, this.at).join('\n')
   }
 
   steps() {
     const { session } = this
-    const { step, peers, signatures, quorum, owner, release, signer, signed } = session
+    const { step, peers, count, signer, signed } = session
     const order = ['build', 'request', 'sign', 'publish']
     const at = order.indexOf(step)
-    const version = clean(release?.version || '')
+    const version = this.target
     const waiting = step === 'sign' ? `Waiting for ${clean(session.waiting)}` : ''
     const labels = {
       build: ['Build', 'Building', 'Built'],
       request: ['Copy', `Copying ${Math.min(peers, 2)}/2`, 'Copied'],
-      sign: [
-        'Sign',
-        signer && !signed ? `Sign ${version}` : waiting,
-        `Signed ${signatures.length}/${quorum}`
-      ],
-      publish: ['Publish', owner || signer ? `Publish ${version}` : 'Waiting to be published']
+      sign: [`Sign ${version}`, signer && !signed ? `Sign ${version}` : waiting, `Signed ${count}`],
+      publish: [`Publish ${version}`, signer ? `Publish ${version}` : 'Waiting to be published']
     }
     return order
       .flatMap((name, i) => {
@@ -566,18 +562,18 @@ export class App {
     const rows = publicKeys.flatMap((key) => {
       const done = room.keys.some((row) => row.key === key && signed.has(row.id))
       if (!done && step === 'publish') return []
-      const mark = done ? ice.render('✎') : dim.render('○')
+      const mark = done ? ice.render('✔') : dim.render('○')
       const note = done ? this.note('signed', ice) : this.note('waiting')
-      return `      ${mark} ${this.label(this.find(key), width)}${note}`
+      return `      ${mark} ${this.short(room.holders(key)).padEnd(width)}${note}`
     })
-    return [...rows, ...this.later(width)]
+    return [...few(rows), ...this.later(width)]
   }
 
   later(width) {
     const { next } = this.session.room.config || {}
     if (!next) return []
     return [
-      `  ${dim.render('Next time')} ${Number(next.quorum)}/${next.publicKeys.length}`,
+      `  ${dim.render(`From the next release, ${Number(next.quorum)} of these sign`)}`,
       ...next.publicKeys.map(
         (key) => `      ${dim.render('·')} ${this.label(this.find(key), width)}`
       )
@@ -617,13 +613,8 @@ export class App {
     }
     if (this.choosing) return `  How many must sign?\n${field(this.width, this.input)}`
     if (this.removing) return this.question()
-    if (this.confirming) {
-      const [verb, note] = CONFIRM[this.confirming]
-      const version = clean(this.session.release.version)
-      return `  ${bold.render(`${verb} ${version}?`)}\n  ${dim.render(note)}`
-    }
-    const who = this.onward ? 'First, who' : 'Who'
-    if (this.chosen) return `  ${who} signs? Check each code with its person`
+    if (this.confirming) return `  ${areYouSure(this.confirming, this.session.release.version)}`
+    if (this.chosen) return '  Who signs? Check each code with its person'
     const { selected } = this
     if (this.releasing && this.offers(this.session.step)) return ''
     return this.menu
@@ -636,9 +627,7 @@ export class App {
   question() {
     const { people, sure } = this.removing
     if (!sure) return '  Remove who?'
-    const name = this.short(people[this.at].name)
-    const note = 'They see nothing new. To come back, they need an invite'
-    return `  ${red.render(`Remove ${name}?`)}\n  ${dim.render(note)}`
+    return `  ${red.render(areYouSure('remove', this.short(people[this.at].name)))}`
   }
 
   footer() {
@@ -658,15 +647,22 @@ export class App {
   get hint() {
     if (LOCKED.includes(this.busy)) return 'do not close'
     if (this.asking || this.choosing) return 'enter ok · esc back'
-    if (this.removing?.sure) return 'enter remove · esc no'
-    if (this.confirming) return `enter ${this.confirming} · esc no`
+    if (this.removing?.sure || this.confirming) return 'enter yes · esc no'
     if (this.removing) return 'enter select · ↑↓ move · esc back'
     if (this.chosen) return 'enter next · ↑↓ move · space check · esc back'
-    if (this.session.room.removed) return 'esc back'
     const end = this.busy ? 'ctrl-c quit' : 'esc back'
-    if (!this.menu.length) return `keep open · ${end}`
+    if (!this.menu.length) return end
     return `enter select${this.menu.length > 1 ? ' · ↑↓ move' : ''} · ${end}`
   }
+}
+
+function areYouSure(action, what) {
+  return `Are you sure you want to ${action} ${clean(what)}?`
+}
+
+function few(rows, most = 5) {
+  if (rows.length <= most) return rows
+  return [...rows.slice(0, most), `    ${dim.render(`${rows.length - most} more`)}`]
 }
 
 function shift(msg, at, total) {
