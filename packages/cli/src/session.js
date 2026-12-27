@@ -94,7 +94,7 @@ export class Session {
     if (step === 'setup' && !this.owner) return { text: 'waiting for the owner' }
     if (step === 'setup') {
       const alone = this.room.keys.length === 1
-      return { text: alone ? 'invite the people who sign' : 'choose who signs', mine: true }
+      return { text: alone ? 'invite others, or release alone' : 'ready to release', mine: true }
     }
     if (step === 'request') return { text: `copying ${release.version}` }
     if (step === 'sign' && this.signer && !this.signed) {
@@ -102,7 +102,8 @@ export class Session {
     }
     if (step === 'sign') return { text: this.waiting }
     if (step === 'publish') return { text: 'ready to publish', mine: this.room.owner }
-    return { text: live ? `${live.version} is live` : 'no release yet' }
+    if (this.owner) return { text: 'ready to release' }
+    return { text: live ? 'up to date' : 'waiting for the first release' }
   }
 
   get waiting() {

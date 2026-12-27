@@ -54,7 +54,9 @@ test('session: enter sets up an app that has no signers yet', async (t) => {
   await reach(session, 'setup')
   const app = new App({ session })
   app.current = 'signers'
-  const cmd = app.update({ type: 'key', is: (...names) => names.includes('enter') })[1]
+  const enter = { type: 'key', is: (...names) => names.includes('enter') }
+  app.update(enter)
+  const cmd = app.update(enter)[1]
   app.update(await cmd())
   t.is(app.error, '')
   t.is(session.step, 'build')

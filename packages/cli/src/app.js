@@ -42,6 +42,7 @@ export class App {
     this.at = 0
     this.current = null
     this.choosing = false
+    this.onward = false
     this.pending = null
     this.running = null
     this.auto = new Set()
@@ -191,19 +192,16 @@ export class App {
     }
     if (joinable) items.push({ name: 'key', text: 'Become a signer' })
     if (!owner) return items
-    if (step === 'setup' && room.keys.length === 1) {
-      return [invite, { name: 'signers', text: 'Only I sign' }, ...remove]
-    }
-    if (step === 'setup') items.push({ name: 'signers', text: 'Choose who signs' })
     if (step === 'publish') items.push({ name: 'publish', text: `Publish ${release.version}` })
-    if (step === 'build' || step === 'live') {
-      const version = step === 'live' ? this.version : project.pkg.version
-      items.push({ name: 'release', text: `Release ${clean(version)}` })
-      items.push({ name: 'signers', text: 'Change who signs' })
-    }
-    return ['setup', 'build', 'live'].includes(step)
-      ? [...items, invite, ...remove]
-      : [...items, invite]
+    if (!['setup', 'build', 'live'].includes(step)) return [...items, invite]
+    const version = step === 'live' ? this.version : project.pkg.version
+    return [
+      { name: 'release', text: `Release ${clean(version)}` },
+      { name: 'signers', text: step === 'setup' ? 'Choose who signs' : 'Change who signs' },
+      ...items,
+      invite,
+      ...remove
+    ]
   }
 
   start(name) {
@@ -218,13 +216,21 @@ export class App {
 
   release() {
     const { session } = this
+    if (session.step === 'setup') {
+      this.onward = true
+      return this.pick()
+    }
     if (session.step === 'live') session.project.raise(this.version)
     this.auto = new Set(['sign', 'publish'])
-    return this.run('Building', async () => {
-      await session.project.build()
-      this.busy = 'Uploading'
-      await session.upload()
-    })
+    return this.run('Building', () => this.build())
+  }
+
+  async build() {
+    const { project } = this.session
+    this.busy = 'Building'
+    await project.build()
+    this.busy = 'Uploading'
+    await this.session.upload()
   }
 
   look() {
@@ -314,13 +320,12 @@ export class App {
     this.choices = this.session.room.keys
     this.chosen = new Set(this.choices.map(({ key }) => key))
     this.at = 0
-    const alone = this.session.step === 'setup' && this.choices.length === 1
-    return alone ? this.choose() : null
+    return null
   }
 
   stop() {
     this.choices = this.chosen = null
-    this.choosing = false
+    this.choosing = this.onward = false
     return null
   }
 
@@ -354,8 +359,14 @@ export class App {
       this.error = `From 1 to ${total}`
       return null
     }
+    const { onward, session } = this
     this.stop()
-    return this.run('Setting up', () => this.session.setup(keys, quorum))
+    if (onward) this.auto = new Set(['sign', 'publish'])
+    return this.run('Setting up', async () => {
+      await session.setup(keys, quorum)
+      this.seen = session.shown
+      if (onward) await this.build()
+    })
   }
 
   share() {
@@ -420,7 +431,7 @@ export class App {
     if (this.pending || this.back) return ''
     const { title, owner, project, release } = this.session
     const version = owner ? project.pkg.version : release?.version || ''
-    const top = header(this.width, `${title} ${clean(version)}`)
+    const top = header(this.width, this.releasing ? `${title} ${clean(version)}` : title)
     if (!this.invite) return page(top, this.body(), this.actions(), this.footer())
     const start = command(this.invite).slice(0, this.width - 6)
     const hint = this.copied ? ice.render('✔ Copied') : dim.render('c copy')
@@ -430,15 +441,22 @@ export class App {
   body() {
     if (this.chosen) return this.people()
     if (this.removing) return this.leavers()
+    return this.releasing ? this.steps() : `${this.details()}\n\n${this.members()}`
+  }
+
+  get releasing() {
     const { step } = this.session
-    const releasing = WORKING.includes(this.busy) || ['request', 'sign', 'publish'].includes(step)
-    return releasing ? this.steps() : `${this.details()}\n\n${this.members()}`
+    return WORKING.includes(this.busy) || ['request', 'sign', 'publish'].includes(step)
   }
 
   details() {
-    const { project, status } = this.session
-    const rows = [`  ${dim.render('Status')}  ${clean(status.text)}`]
-    if (project) rows.push(`  ${dim.render('Folder')}  ${place(project.dir, this.width - 12)}`)
+    const { project, status, live } = this.session
+    const row = (name, text) => `  ${dim.render(name.padEnd(12))}  ${text}`
+    const rows = [
+      row('Status', clean(status.text)),
+      row('Last release', live ? `${clean(live.version)} is live` : 'none yet')
+    ]
+    if (project) rows.push(row('Folder', place(project.dir, this.width - 18)))
     return rows.join('\n')
   }
 
@@ -556,7 +574,8 @@ export class App {
     }
     if (this.choosing) return `  How many must sign?\n${field(this.width, this.input)}`
     if (this.removing) return this.question()
-    if (this.chosen) return '  Who signs? Check each code with its person'
+    const who = this.onward ? 'First, who' : 'Who'
+    if (this.chosen) return `  ${who} signs? Check each code with its person`
     const { selected } = this
     return this.menu
       .map(({ name, text }) => {

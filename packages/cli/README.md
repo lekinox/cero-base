@@ -25,8 +25,8 @@ belongs to someone else.
 3. Choose "Invite someone", then press `c` to copy the invite. Nothing is copied before you press `c`.
 4. Each person runs it, or opens `cero` and chooses "Join a project". Esc skips the password for those
    who only keep the app online.
-5. Choose "Choose who signs", check each person's code with them, and say how many must sign. One is
-   fine to start: "Only I sign".
+5. Choose "Release". The first time it asks who signs: check each person's code with them, and say how
+   many must sign. One is fine to start. Then it goes on with the release.
 6. Commit `pear.json` and `package.json`. The setup wrote the app's link in them.
 
 Two other computers must stay on with `cero` open. Pear needs them to hold a copy of each release,

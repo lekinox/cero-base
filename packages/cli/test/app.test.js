@@ -51,8 +51,8 @@ function press(app, key) {
 
 const MENUS = [
   ['key', {}, ['Create your signing key', 'Invite someone']],
-  ['setup', {}, ['Choose who signs', 'Invite someone', 'Remove someone']],
-  ['setup', { keys: ['ka'] }, ['Invite someone', 'Only I sign']],
+  ['setup', {}, ['Release 1.0.0', 'Choose who signs', 'Invite someone', 'Remove someone']],
+  ['setup', { keys: ['ka'] }, ['Release 1.0.0', 'Choose who signs', 'Invite someone']],
   ['build', {}, ['Release 1.0.0', 'Change who signs', 'Invite someone', 'Remove someone']],
   ['request', {}, ['Invite someone']],
   ['sign', {}, ['Sign 1.0.0', 'Invite someone']],
@@ -400,10 +400,11 @@ test('signers: a wrong number is asked again', (t) => {
   t.ok(app.view().includes('How many must sign'))
 })
 
-test('setup: one person goes straight on', async (t) => {
+test('setup: one person is not asked how many', async (t) => {
   const calls = []
   const app = makeApp({ step: 'setup', keys: ['ka'], setup: async (...args) => calls.push(args) })
-  await select(app, 'signers')()
+  select(app, 'signers')
+  await press(app, 'enter')()
   t.alike(calls, [[['ka'], 1]])
 })
 
@@ -430,7 +431,7 @@ test('view: a project shows its status, folder and members', (t) => {
   const app = makeApp({ step: 'live' })
   app.session.room.keys.push({ id: 'm2', key: 'kc', name: 'Ana' })
   const view = app.view().replace(/\x1b\[[0-9;]*m/g, '')
-  for (const text of ['Status  ready', '/work/chat', 'Members · 2 must sign']) {
+  for (const text of ['ready', '1.0.0 is live', '/work/chat', 'Members · 2 must sign']) {
     t.ok(view.includes(text), text)
   }
   t.ok(/✔ member 0/.test(view))
@@ -499,4 +500,38 @@ test('menu: a project opens at the top again', (t) => {
   press(app, 'esc')
   app.init()
   t.is(app.selected.name, 'release')
+})
+
+test('release: the first one asks who signs, then goes on by itself', async (t) => {
+  const { app, calls, drain } = makeRelease({ alone: true })
+  app.session.step = 'setup'
+  app.session.setup = async () => {
+    calls.push('setup')
+    app.session.step = 'build'
+    app.session.shown = 'chosen'
+  }
+  const seen = []
+  app.session.check = async (release, shown) => seen.push(shown)
+  press(app, 'enter')
+  t.ok(app.view().includes('First, who signs?'))
+  press(app, 'enter')
+  await drain(press(app, 'enter'))
+  t.alike(calls, ['setup', 'build', 'upload', 'request', 'sign', 'publish'])
+  t.alike(seen, ['chosen'])
+})
+
+test('release: esc while choosing who signs releases nothing later', async (t) => {
+  const { app, calls, drain } = makeRelease()
+  app.session.step = 'setup'
+  app.session.setup = async () => calls.push('setup')
+  press(app, 'enter')
+  press(app, 'esc')
+  select(app, 'signers')
+  press(app, 'enter')
+  await drain(press(app, 'enter'))
+  t.alike(calls, ['setup'])
+})
+
+test('view: says when nothing was released yet', (t) => {
+  t.ok(makeApp({ step: 'build', live: null }).view().includes('none yet'))
 })
