@@ -113,13 +113,30 @@ export class Room {
   }
 
   get keys() {
-    const names = new Map(this.data.members.map(({ id, name }) => [id, plain(name)]))
-    const keys = new Map(this.data.keys.filter(isKey).map((row) => [row.key, row]))
-    return [...keys.values()].map(({ id, key }) => ({
-      id,
-      key,
-      name: names.get(id) || 'Someone'
-    }))
+    const names = new Map(this.data.members.map(({ id, name }) => [id, plain(name) || 'Someone']))
+    const valid = this.data.keys.filter((row) => isKey(row) && names.has(row.id))
+    const keys = new Map(valid.map((row) => [row.key, row]))
+    return [...keys.values()].map(({ id, key }) => ({ id, key, name: names.get(id) }))
+  }
+
+  get people() {
+    const keys = new Map(this.keys.map((person) => [person.id, person]))
+    return this.data.members.map(({ id, name }) => {
+      return keys.get(id) || { id, key: '', name: plain(name) || 'Someone' }
+    })
+  }
+
+  get others() {
+    return this.people.filter(({ id }) => id !== this.me.id)
+  }
+
+  get removed() {
+    return !this.data.members.some(({ id }) => id === this.me.id)
+  }
+
+  async remove(id) {
+    await cero.del(this.room.members, id)
+    await this.read()
   }
 
   has(key) {

@@ -38,6 +38,7 @@ export class App {
     this.copied = false
     this.choices = null
     this.chosen = null
+    this.removing = null
     this.at = 0
     this.current = null
     this.choosing = false
@@ -109,6 +110,7 @@ export class App {
     if (msg.is('enter')) return this.enter()
     if (this.choosing) this.input.update(msg)
     else if (this.chosen) this.mark(msg)
+    else if (this.removing) this.leaver(msg)
     else this.move(msg)
     return null
   }
@@ -125,6 +127,7 @@ export class App {
       return this.next()
     }
     if (this.chosen) return this.stop()
+    if (this.removing) return this.keep()
     if (this.busy) return null
     this.back = true
     return quit
@@ -154,11 +157,11 @@ export class App {
   move(msg) {
     const names = this.menu.map(({ name }) => name)
     const at = names.indexOf(this.selected?.name)
-    if (msg.is('up')) this.current = names[Math.max(0, at - 1)]
-    if (msg.is('down')) this.current = names[Math.min(names.length - 1, at + 1)]
+    if (names.length) this.current = names[shift(msg, at, names.length)]
   }
 
   enter() {
+    if (this.removing) return this.remove()
     if (this.chosen) return this.choose()
     const { selected } = this
     if (!selected) return null
@@ -177,8 +180,10 @@ export class App {
   get menu() {
     const { step, owner, signer, signed, joinable, project, release, room } = this.session
     const invite = { name: 'invite', text: 'Invite someone' }
+    const remove = room.others.length ? [{ name: 'remove', text: 'Remove someone' }] : []
     if (this.busy) return owner && !LOCKED.includes(this.busy) ? [invite] : []
     const items = []
+    if (room.removed) return items
     if (step === 'key') items.push({ name: 'key', text: 'Create your signing key' })
     if (step === 'sign' && signer && !signed) {
       items.push({ name: 'sign', text: `Sign ${clean(release.version)}` })
@@ -186,7 +191,7 @@ export class App {
     if (joinable) items.push({ name: 'key', text: 'Become a signer' })
     if (!owner) return items
     if (step === 'setup' && room.keys.length === 1) {
-      return [invite, { name: 'signers', text: 'Only I sign' }]
+      return [invite, { name: 'signers', text: 'Only I sign' }, ...remove]
     }
     if (step === 'setup') items.push({ name: 'signers', text: 'Choose who signs' })
     if (step === 'publish') items.push({ name: 'publish', text: `Publish ${release.version}` })
@@ -195,13 +200,16 @@ export class App {
       items.push({ name: 'release', text: `Release ${clean(version)}` })
       items.push({ name: 'signers', text: 'Change who signs' })
     }
-    return [...items, invite]
+    return ['setup', 'build', 'live'].includes(step)
+      ? [...items, invite, ...remove]
+      : [...items, invite]
   }
 
   start(name) {
     if (name === 'key') return this.makeKey()
     if (name === 'signers') return this.pick()
     if (name === 'invite') return this.share()
+    if (name === 'remove') return this.leaveOut()
     if (name === 'release') return this.release()
     if (name === 'sign') return this.look()
     return this.run('Publishing', () => this.session.publish())
@@ -260,6 +268,46 @@ export class App {
     })
   }
 
+  leaver(msg) {
+    if (!this.removing.sure) this.at = shift(msg, this.at, this.removing.people.length)
+  }
+
+  leaveOut() {
+    this.removing = { people: this.session.room.others, sure: false }
+    this.at = 0
+    return null
+  }
+
+  keep() {
+    this.error = ''
+    if (this.removing.sure) this.removing.sure = false
+    else this.removing = null
+    return null
+  }
+
+  remove() {
+    const { people, sure } = this.removing
+    const { id, key, name } = people[this.at]
+    this.error = ''
+    if (this.signs(key)) {
+      this.error = `${this.short(name)} signs. Change who signs and release first`
+    } else if (sure) {
+      this.removing = null
+      return this.run('Removing', async () => {
+        await this.session.room.remove(id)
+        this.notice = `${this.short(name)} was removed`
+      })
+    } else {
+      this.removing.sure = true
+    }
+    return null
+  }
+
+  signs(key) {
+    const { publicKeys = [], next } = this.session.room.config || {}
+    return [...publicKeys, ...(next?.publicKeys || [])].includes(key)
+  }
+
   pick() {
     this.choices = this.session.room.keys
     this.chosen = new Set(this.choices.map(({ key }) => key))
@@ -275,8 +323,7 @@ export class App {
   }
 
   mark(msg) {
-    if (msg.is('up')) this.at = Math.max(0, this.at - 1)
-    if (msg.is('down')) this.at = Math.min(this.choices.length - 1, this.at + 1)
+    this.at = shift(msg, this.at, this.choices.length)
     if (!msg.is('space')) return
     this.error = ''
     const { key } = this.choices[this.at]
@@ -380,6 +427,7 @@ export class App {
 
   body() {
     if (this.chosen) return this.people()
+    if (this.removing) return this.leavers()
     const { step } = this.session
     const releasing = WORKING.includes(this.busy) || ['request', 'sign', 'publish'].includes(step)
     return releasing ? this.steps() : `${this.details()}\n\n${this.members()}`
@@ -395,13 +443,26 @@ export class App {
   members() {
     const { room, quorum } = this.session
     const now = room.config?.publicKeys || []
-    const width = this.column(this.everyone)
-    const rows = this.everyone.map((person) => {
+    const rest = room.people.filter(({ key }) => !key)
+    const everyone = [...this.everyone, ...rest]
+    const width = this.column(everyone)
+    const rows = everyone.map((person) => {
       const mark = now.includes(person.key) ? ice.render('✔') : dim.render('·')
       return `  ${mark} ${this.label(person, width)}`
     })
     const needed = quorum ? ` · ${quorum} must sign` : ''
     return [`  ${dim.render(`Members${needed}`)}`, ...rows, ...this.later(width)].join('\n')
+  }
+
+  leavers() {
+    const { people } = this.removing
+    const width = this.column(people)
+    return people
+      .map((person, i) => {
+        const label = this.label(person, width)
+        return i === this.at ? `  ${ice.render('›')} ${label}` : `    ${label}`
+      })
+      .join('\n')
   }
 
   people() {
@@ -482,7 +543,7 @@ export class App {
   }
 
   label({ name, key }, width = 0) {
-    return `${this.short(name).padEnd(width)}  ${dim.render(clean(key).slice(0, 12))}`
+    return `${this.short(name).padEnd(width)}  ${dim.render(clean(key).slice(0, 12) || 'no key')}`
   }
 
   actions() {
@@ -492,6 +553,7 @@ export class App {
       return [...lines, ...(note ? [`  ${dim.render(note)}`] : [])].join('\n')
     }
     if (this.choosing) return `  How many must sign?\n${field(this.width, this.input)}`
+    if (this.removing) return this.question()
     if (this.chosen) return '  Who signs? Check each code with its person'
     const { selected } = this
     return this.menu
@@ -499,6 +561,14 @@ export class App {
         return name === selected.name ? `  ${ice.render('›')} ${bold.render(text)}` : `    ${text}`
       })
       .join('\n')
+  }
+
+  question() {
+    const { people, sure } = this.removing
+    if (!sure) return '  Remove who?'
+    const name = this.short(people[this.at].name)
+    const note = 'They see nothing new. To come back, they need an invite'
+    return `  ${red.render(`Remove ${name}?`)}\n  ${dim.render(note)}`
   }
 
   footer() {
@@ -516,10 +586,18 @@ export class App {
   get hint() {
     if (LOCKED.includes(this.busy)) return 'do not close'
     if (this.asking || this.choosing) return 'enter ok · esc back'
-    if (this.chosen) return 'enter next · space check · esc back'
+    if (this.removing?.sure) return 'enter remove · esc no'
+    if (this.removing) return 'enter select · ↑↓ move · esc back'
+    if (this.chosen) return 'enter next · ↑↓ move · space check · esc back'
+    if (this.session.room.removed) return 'esc back'
     const end = this.busy ? 'ctrl-c quit' : 'esc back'
-    return this.menu.length ? `enter select · ${end}` : `keep open · ${end}`
+    return this.menu.length ? `enter select · ↑↓ move · ${end}` : `keep open · ${end}`
   }
+}
+
+function shift(msg, at, total) {
+  const by = msg.is('down') ? 1 : msg.is('up') ? -1 : 0
+  return Math.max(0, Math.min(total - 1, at + by))
 }
 
 function command(invite) {

@@ -12,6 +12,12 @@ const release = { version: '1.0.0', source: 'src', request: 'req' }
 function makeApp({ keys = ['ka', 'kb'], rows = [], ...session } = {}, opts) {
   const room = {
     keys: keys.map((key, i) => ({ id: `m${i}`, key, name: `member ${i}` })),
+    get people() {
+      return this.keys
+    },
+    get others() {
+      return this.keys.slice(1)
+    },
     config: { publicKeys: keys },
     signatures: () => rows,
     invite: async () => 'code',
@@ -41,13 +47,13 @@ function press(app, key) {
 
 const MENUS = [
   ['key', {}, ['Create your signing key', 'Invite someone']],
-  ['setup', {}, ['Choose who signs', 'Invite someone']],
+  ['setup', {}, ['Choose who signs', 'Invite someone', 'Remove someone']],
   ['setup', { keys: ['ka'] }, ['Invite someone', 'Only I sign']],
-  ['build', {}, ['Release 1.0.0', 'Change who signs', 'Invite someone']],
+  ['build', {}, ['Release 1.0.0', 'Change who signs', 'Invite someone', 'Remove someone']],
   ['request', {}, ['Invite someone']],
   ['sign', {}, ['Sign 1.0.0', 'Invite someone']],
   ['publish', {}, ['Publish 1.0.0', 'Invite someone']],
-  ['live', {}, ['Release 1.0.1', 'Change who signs', 'Invite someone']],
+  ['live', {}, ['Release 1.0.1', 'Change who signs', 'Invite someone', 'Remove someone']],
   ['live', { owner: false, project: null, joinable: true }, ['Become a signer']],
   ['sign', { owner: false, project: null }, ['Sign 1.0.0']]
 ]
@@ -77,7 +83,7 @@ test('menu: moves inside its ends, and enter runs the selected one', (t) => {
   t.ok(app.view().includes('Who signs?'))
   press(app, 'esc')
   for (let i = 0; i < 5; i++) press(app, 'down')
-  t.is(app.selected.name, 'invite')
+  t.is(app.selected.name, 'remove')
 })
 
 test('menu: the selected one stays when others appear', (t) => {
@@ -425,4 +431,43 @@ test('view: a project shows its status, folder and members', (t) => {
   }
   t.ok(/✔ member 0/.test(view))
   t.ok(/· Ana/.test(view), 'joined, but does not sign')
+})
+
+test('remove: asks first, and esc keeps the person', async (t) => {
+  const app = makeApp({ step: 'live', keys: ['ka', 'kb'] })
+  const gone = []
+  app.session.room.remove = async (id) => gone.push(id)
+  app.session.room.keys.push({ id: 'm2', key: '', name: 'Ana' })
+  select(app, 'remove')
+  press(app, 'down')
+  t.is(press(app, 'enter'), null)
+  t.ok(app.view().includes('Remove Ana?'))
+  press(app, 'up')
+  press(app, 'esc')
+  press(app, 'esc')
+  t.absent(app.removing)
+  t.alike(gone, [])
+  select(app, 'remove')
+  press(app, 'down')
+  press(app, 'enter')
+  await press(app, 'enter')()
+  t.alike(gone, ['m2'])
+  t.is(app.notice, 'Ana was removed')
+})
+
+test('remove: someone who signs cannot be removed', (t) => {
+  const app = makeApp({ step: 'live' })
+  app.session.room.remove = () => t.fail()
+  select(app, 'remove')
+  press(app, 'enter')
+  press(app, 'enter')
+  t.ok(app.view().includes('member 1 signs'))
+  t.absent(app.removing.sure)
+})
+
+test('view: someone who was removed can only go back', (t) => {
+  const app = makeApp({ step: 'live', owner: false, project: null })
+  app.session.room.removed = true
+  t.alike(app.menu, [])
+  t.absent(app.view().includes('keep open'))
 })

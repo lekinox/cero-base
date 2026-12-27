@@ -54,3 +54,23 @@ test('name: a new computer has none yet', async (t) => {
   const { testnet } = await makeRooms(t)
   t.is((await makeRoom(t, testnet)).name, null)
 })
+
+test('remove: the person is out on both sides, and needs a new invite', async (t) => {
+  const { rooms } = await makeRooms(t, 'bob', 'carol')
+  const [alice, bob, carol] = rooms
+  const old = await alice.invite()
+  await bob.addKey('kb')
+  await waitFor(() => alice.keys.length === 1 && alice.others.length === 2)
+  t.is(alice.others.find(({ name }) => name === 'carol').key, '')
+  await t.exception(carol.remove(bob.me.id), /REFUSED/)
+  await alice.remove(bob.me.id)
+  t.alike(alice.keys, [])
+  t.alike(
+    alice.others.map(({ name }) => name),
+    ['carol']
+  )
+  await waitFor(() => bob.removed)
+  t.absent(alice.removed || carol.removed)
+  t.not(await alice.invite(), old)
+  await t.exception(bob.addKey('kc'))
+})

@@ -55,6 +55,9 @@ New people join with an invite and choose "Become a signer". Then choose "Change
 many must. The next release is still signed by the people before, and moves every app that installs it
 to a new link. After that, the new people sign.
 
+To take someone out of the project, choose "Remove someone". A signer must stop signing first. After
+that they see nothing new, and the invites from before stop working.
+
 The old link stays online for those who update late. To cancel, choose the same people
 again before you publish. An app that carries its link elsewhere, such as a phone build, needs the
 new one too: it is `upgrade` in `package.json`.

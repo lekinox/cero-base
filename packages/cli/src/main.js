@@ -122,7 +122,12 @@ async function open({ apps, keys, code, project }) {
   const visit = async (session, project) => {
     await wait(apps.attach(session, project))
     const { room } = session
-    if (keys.key && !room.has(keys.key) && (session.step === 'key' || session.signer)) {
+    if (
+      keys.key &&
+      !room.removed &&
+      !room.has(keys.key) &&
+      (session.step === 'key' || session.signer)
+    ) {
       await room.addKey(keys.key)
     }
     if (!running.has(session)) {

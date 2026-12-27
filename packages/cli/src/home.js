@@ -44,7 +44,7 @@ export class Home {
         ),
         error,
         note,
-        hint: 'enter select · esc quit'
+        hint: 'enter select · ↑↓ move · esc quit'
       })
       if (at === null) return null
       const { id } = rows[at]
