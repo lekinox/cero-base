@@ -1,5 +1,6 @@
 import fs from 'bare-fs'
 import os from 'bare-os'
+import path from 'bare-path'
 import process from 'bare-process'
 import tty from 'bare-tty'
 import tui from 'bare-tui'
@@ -122,11 +123,12 @@ export class Ask {
     const half = Math.floor(this.width / 2)
     const rows = this.rows.map((row) => ({ ...row, text: clean(row.text).slice(0, half) }))
     const width = Math.max(...rows.map(({ text }) => text.length))
-    return rows.map(({ text, detail = '', mine }, i) => {
+    return rows.flatMap(({ text, detail = '', mine, dir }, i) => {
       const label = text.padEnd(width)
       const about = clean(detail).slice(0, this.width - width - 7)
       const start = i === this.at ? `${ice.render('›')} ${bold.render(label)}` : `  ${label}`
-      return `  ${start}   ${(mine ? ice : dim).render(about)}`.trimEnd()
+      const row = `  ${start}   ${(mine ? ice : dim).render(about)}`.trimEnd()
+      return dir ? [row, `    ${dim.render(place(dir, this.width - 4))}`] : row
     })
   }
 }
@@ -217,6 +219,12 @@ async function show(model, onopen = noop) {
     program.input?.destroy()
     program.output?.destroy()
   }
+}
+
+function place(dir, width) {
+  const home = os.homedir()
+  const text = clean(dir.startsWith(home + path.sep) ? `~${dir.slice(home.length)}` : dir)
+  return text.length > width ? `…${text.slice(1 - width)}` : text
 }
 
 function isSecret({ echoMode }) {

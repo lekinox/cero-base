@@ -13,7 +13,8 @@ export class Apps {
     this.keys = keys
     this.seeds = seeds
     this.onchange = onchange
-    this.folders = path.join(dir, 'folders.json')
+    this.file = path.join(dir, 'folders.json')
+    this.folders = {}
     this.list = []
     this.opening = new Map()
     this.sessions = new Map()
@@ -21,6 +22,7 @@ export class Apps {
 
   async refresh() {
     this.list = await this.home.list()
+    this.folders = read(this.file) || {}
   }
 
   open(id) {
@@ -80,7 +82,7 @@ export class Apps {
 
   async attach(session, project) {
     const { id } = session.room.room
-    const folders = read(this.folders) || {}
+    const folders = read(this.file) || {}
     if (!project && session.room.owner && folders[id]) {
       const { name } = this.list.find((app) => app.id === id)
       project = findProject({ dir: folders[id], home: this.dir, pear })
@@ -88,7 +90,8 @@ export class Apps {
     }
     if (!project) return
     await session.attach(project)
-    write(this.folders, { ...folders, [id]: project.dir })
+    this.folders = { ...folders, [id]: project.dir }
+    write(this.file, this.folders)
   }
 
   async close() {

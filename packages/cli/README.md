@@ -22,11 +22,11 @@ belongs to someone else.
 1. Run `cero` in your app's folder. Type your name and choose a password for your signing key, once
    for each computer. Then choose "Set up" your app.
 2. Back up `~/.pear/default` and `~/.pear/default.public`. Without them nobody can replace your key.
-3. Press `i` to see the invite, then `c` to copy it. Nothing is copied before you press `c`.
+3. Choose "Invite someone", then press `c` to copy the invite. Nothing is copied before you press `c`.
 4. Each person runs it, or opens `cero` and chooses "Join an app". Esc skips the password for those
    who only keep the app online.
-5. Press Enter, check each person's code with them, and choose how many must sign. One is fine to
-   start.
+5. Choose "Choose who signs", check each person's code with them, and say how many must sign. One is
+   fine to start: "Only I sign".
 6. Commit `pear.json` and `package.json`. The setup wrote the app's link in them.
 
 Two other computers must stay on with `cero` open. Pear needs them to hold a copy of each release,
@@ -36,25 +36,26 @@ too: run `cero join <code>` there once for each app, then `cero`.
 Every signer's computer must reach two others. If a strict network stops that, open `cero` on one more
 computer.
 
-After that, run `cero` in any folder. It lists your apps, shows which one needs you, and remembers the
-folder of each one you release. In the folder of an app, it opens that app. Settings has your name and
-password. Signing is tested on macOS and Linux.
+After that, run `cero` in any folder. It lists your apps, shows which one needs you, and where each
+project you release is. It keeps those folders in `~/.cero/folders.json`. In the folder of an app, it
+opens that app. Settings has your name and password. Signing is tested on macOS and Linux.
 
 ## Each release
 
-1. Run `cero` in the app's folder and press Enter. It raises the version, builds and uploads. For
+1. Run `cero` in the app's folder and choose "Release". It raises the version, builds and uploads. For
    another version, change `package.json` first.
-2. Type your password when it asks. The other signers open `cero`, press Enter and type theirs.
+2. Type your password when it asks. The other signers open the app in
+   `cero`, choose "Sign" and type theirs.
 3. Keep `cero` open. It publishes when enough people have signed. If you closed it, open it again and
-   press Enter.
+   choose "Publish".
 
 ## Change who signs
 
-New people join with an invite and press `k` to make a key. Then press `s`, choose who signs and how
+New people join with an invite and choose "Become a signer". Then choose "Change who signs", and how
 many must. The next release is still signed by the people before, and moves every app that installs it
 to a new link. After that, the new people sign.
 
-The old link stays online for those who update late. To cancel, press `s` and choose the same people
+The old link stays online for those who update late. To cancel, choose the same people
 again before you publish. An app that carries its link elsewhere, such as a phone build, needs the
 new one too: it is `upgrade` in `package.json`.
 
@@ -71,7 +72,7 @@ new one too: it is `upgrade` in `package.json`.
 
 - **Your computer is gone.** On another one, bring back the two key files and the app's folder, then run
   `cero` there and say yes. It releases on the same link. Everyone joins again with a new invite.
-- **A key is lost.** Press `s` and leave that person out, while enough of the others can still sign.
+- **A key is lost.** Choose "Change who signs" and uncheck that person, while enough of the others can still sign.
 - **`cero` does not work.** Run `cero manual` in the app's folder. It prints the steps to release with
   Pear alone, and does not use Cero.
 - **It stopped halfway.** Open it again. It goes on from where it was.

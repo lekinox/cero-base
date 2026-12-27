@@ -51,7 +51,11 @@ test(`chaos: CHAOS_SEED=${SEED} CHAOS_ROUNDS=${ROUNDS}`, { timeout: 0 }, async (
 
   const [alice] = people
   await complete(world, people)
-  await alice.session.setup(keysOf(alice).slice(1), QUORUM)
+  const [gone] = alice.room.config.publicKeys
+  await alice.session.setup(
+    keysOf(alice).filter((key) => key !== gone),
+    QUORUM
+  )
   const { next } = alice.session
   await complete(world, people)
   t.is(alice.session.signing.link, next, 'moved')

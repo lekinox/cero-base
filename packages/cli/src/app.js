@@ -25,6 +25,7 @@ export class App {
     this.choices = null
     this.chosen = null
     this.at = 0
+    this.current = null
     this.choosing = false
     this.pending = null
     this.running = null
@@ -72,7 +73,8 @@ export class App {
     if (owner && step === 'request') {
       return this.run('Waiting for 2 other computers', () => this.session.request())
     }
-    return this.auto.delete(step) ? this.act() : null
+    const ready = this.auto.delete(step) && this.menu.some(({ name }) => name === step)
+    return ready ? this.start(step) : null
   }
 
   finish(error) {
@@ -90,13 +92,10 @@ export class App {
     if (msg.is('ctrl+c')) return this.leaveAll()
     if (msg.is('esc', 'alt+escape')) return this.goBack()
     if (this.asking) return msg.is('enter') ? this.answer() : this.type(msg)
-    if (msg.is('i') && !this.chosen && this.session.owner) return this.share()
-    if (this.busy) return null
     if (msg.is('enter')) return this.enter()
     if (this.choosing) this.input.update(msg)
     else if (this.chosen) this.mark(msg)
-    else if (msg.is('s') && this.changeable) this.pick()
-    else if (msg.is('k') && this.session.joinable) return this.makeKey()
+    else this.move(msg)
     return null
   }
 
@@ -138,38 +137,81 @@ export class App {
     return done(value)
   }
 
-  enter() {
-    this.error = ''
-    this.notice = ''
-    this.seen = this.session.shown
-    return this.chosen ? this.choose() : this.act()
+  move(msg) {
+    const names = this.menu.map(({ name }) => name)
+    const at = names.indexOf(this.selected?.name)
+    if (msg.is('up')) this.current = names[Math.max(0, at - 1)]
+    if (msg.is('down')) this.current = names[Math.min(names.length - 1, at + 1)]
   }
 
-  act() {
+  enter() {
+    if (this.chosen) return this.choose()
+    const { selected } = this
+    if (!selected) return null
+    this.error = ''
+    this.notice = ''
+    this.current = null
+    this.seen = this.session.shown
+    return this.start(selected.name)
+  }
+
+  get selected() {
+    const { menu } = this
+    return menu.find(({ name }) => name === this.current) || menu[0]
+  }
+
+  get menu() {
+    const { step, owner, signer, signed, joinable, project, release, room } = this.session
+    const invite = { name: 'invite', text: 'Invite someone' }
+    if (this.busy) return owner && !LOCKED.includes(this.busy) ? [invite] : []
+    const items = []
+    if (step === 'key') items.push({ name: 'key', text: 'Create your signing key' })
+    if (step === 'sign' && signer && !signed) {
+      items.push({ name: 'sign', text: `Sign ${clean(release.version)}` })
+    }
+    if (joinable) items.push({ name: 'key', text: 'Become a signer' })
+    if (!owner) return items
+    if (step === 'setup' && room.keys.length === 1) {
+      return [invite, { name: 'signers', text: 'Only I sign' }]
+    }
+    if (step === 'setup') items.push({ name: 'signers', text: 'Choose who signs' })
+    if (step === 'publish') items.push({ name: 'publish', text: `Publish ${release.version}` })
+    if (step === 'build' || step === 'live') {
+      const version = step === 'live' ? this.version : project.pkg.version
+      items.push({ name: 'release', text: `Release ${clean(version)}` })
+      items.push({ name: 'signers', text: 'Change who signs' })
+    }
+    return [...items, invite]
+  }
+
+  start(name) {
+    if (name === 'key') return this.makeKey()
+    if (name === 'signers') return this.pick()
+    if (name === 'invite') return this.share()
+    if (name === 'release') return this.release()
+    if (name === 'sign') return this.look()
+    return this.run('Publishing', () => this.session.publish())
+  }
+
+  release() {
     const { session } = this
-    if (session.step === 'key') return this.makeKey()
-    if (session.step === 'setup' && session.owner) return this.pick()
-    if (session.step === 'live' && session.owner) session.project.raise(this.version)
-    if (session.step === 'build' && session.owner) {
-      this.auto = new Set(['sign', 'publish'])
-      return this.run('Building', async () => {
-        await session.project.build()
-        this.busy = 'Uploading'
-        await session.upload()
-      })
+    if (session.step === 'live') session.project.raise(this.version)
+    this.auto = new Set(['sign', 'publish'])
+    return this.run('Building', async () => {
+      await session.project.build()
+      this.busy = 'Uploading'
+      await session.upload()
+    })
+  }
+
+  look() {
+    const { session } = this
+    const { release } = session
+    this.busy = 'Checking the release'
+    return async () => {
+      const result = await this.attempt(() => session.check(release, this.seen))
+      return result.error ? result : { type: 'checked', release }
     }
-    if (session.step === 'sign' && session.signer && !session.signed) {
-      this.busy = 'Checking the release'
-      const { release } = session
-      return async () => {
-        const result = await this.attempt(() => session.check(release, this.seen))
-        return result.error ? result : { type: 'checked', release }
-      }
-    }
-    if (session.step === 'publish' && session.owner) {
-      return this.run('Publishing', () => session.publish())
-    }
-    return null
   }
 
   sign(release) {
@@ -204,10 +246,6 @@ export class App {
     })
   }
 
-  get changeable() {
-    return !this.busy && this.session.owner && ['build', 'live'].includes(this.session.step)
-  }
-
   pick() {
     this.choices = this.session.room.keys
     this.chosen = new Set(this.choices.map(({ key }) => key))
@@ -236,6 +274,7 @@ export class App {
   }
 
   choose() {
+    this.error = ''
     const keys = this.picked
     const total = keys.length
     if (!total) {
@@ -319,7 +358,7 @@ export class App {
     const { title, owner, project, release } = this.session
     const version = owner ? project.pkg.version : release?.version || ''
     const top = header(this.width, `${title} ${clean(version)}`)
-    if (!this.invite) return page(top, this.body(), this.footer())
+    if (!this.invite) return page(top, this.body(), this.actions(), this.footer())
     const start = command(this.invite).slice(0, this.width - 6)
     const hint = this.copied ? ice.render('✔ Copied') : dim.render('c copy')
     return page(top, `  ${start}…`, `  ${hint}${dim.render(' · esc back')}`)
@@ -346,7 +385,8 @@ export class App {
   steps() {
     const { step, peers, signatures, quorum, owner, live } = this.session
     if (step === 'live') {
-      return live ? `  ${ice.render('✔')} ${clean(live.version)} is live` : '  No release yet'
+      const text = live ? `${ice.render('✔')} ${clean(live.version)} is live` : 'No release yet'
+      return [`  ${text}`, ...this.signers()].join('\n')
     }
     const order = ['build', 'request', 'sign', 'publish']
     const at = order.indexOf(step)
@@ -368,7 +408,7 @@ export class App {
   }
 
   signers() {
-    const { room, release, signatures } = this.session
+    const { room, release, signatures, step } = this.session
     const signed = new Set(
       room.signatures(release).flatMap(({ id, signature }) => {
         return signatures.includes(signature) ? id.split('/').pop() : []
@@ -380,7 +420,8 @@ export class App {
     const width = this.column([...publicKeys, ...(next?.publicKeys || [])].map(find))
     const now = publicKeys.map((key) => {
       const person = find(key)
-      const mark = signed.has(person.id) ? ice.render('✔') : dim.render('○')
+      const waiting = dim.render(step === 'live' ? '·' : '○')
+      const mark = signed.has(person.id) ? ice.render('✔') : waiting
       return `      ${mark} ${this.label(person, width)}`
     })
     if (!next) return now
@@ -403,46 +444,40 @@ export class App {
     return `${this.short(name).padEnd(width)}  ${dim.render(clean(key).slice(0, 12))}`
   }
 
+  actions() {
+    if (this.asking) {
+      const { text, note } = this.asking
+      const lines = [`  ${text}`, field(this.width, this.input)]
+      return [...lines, ...(note ? [`  ${dim.render(note)}`] : [])].join('\n')
+    }
+    if (this.choosing) return `  How many must sign?\n${field(this.width, this.input)}`
+    if (this.chosen) return '  Who signs? Check each code with its person'
+    const { selected } = this
+    return this.menu
+      .map(({ name, text }) => {
+        return name === selected.name ? `  ${ice.render('›')} ${bold.render(text)}` : `    ${text}`
+      })
+      .join('\n')
+  }
+
   footer() {
+    const { room, owner } = this.session
     const lines = []
     if (this.busy) lines.push(`  ${ice.render(this.spinner.view())} ${dim.render(`${this.busy}…`)}`)
     if (this.error) lines.push(`  ${red.render(this.error)}`)
     if (this.notice) lines.push(`  ${dim.render(this.notice)}`)
-    lines.push(...(LOCKED.includes(this.busy) ? [keys('do not close')] : this.ask()))
-    return lines.join('\n')
+    if (room.owner && !owner) {
+      lines.push(`  ${dim.render('To release, open cero in the folder of this app')}`)
+    }
+    return [...lines, keys(this.hint)].join('\n')
   }
 
-  ask() {
-    const { step, owner, signer, signed, joinable, project, room } = this.session
-    const invite = owner ? ' · i invite' : ''
-    const change = this.changeable ? ' · s signers' : ''
-    const become = joinable ? ' · k sign too' : ''
-    const actions = `${change}${become}${invite}`
-    const end = `${actions} · esc back`
-    if (this.busy) return [keys(`${actions} · ctrl-c quit`.slice(3))]
-    if (this.asking) {
-      const { text, note } = this.asking
-      const lines = [`  ${text}`, field(this.width, this.input), keys('enter ok · esc back')]
-      return note ? lines.toSpliced(2, 0, `  ${dim.render(note)}`) : lines
-    }
-    if (this.choosing) {
-      return ['  How many must sign?', field(this.width, this.input), keys('enter ok · esc back')]
-    }
-    if (this.chosen) {
-      return [
-        '  Who signs? Check each code with its person',
-        keys('enter next · space check · esc back')
-      ]
-    }
-    if (step === 'key') return ['  No signing key yet', keys(`enter create key${end}`)]
-    if (step === 'setup' && owner) return [keys(`enter next${end}`)]
-    if (step === 'build') return [keys(`enter release ${clean(project.pkg.version)}${end}`)]
-    if (step === 'sign' && signer && !signed) return [keys(`enter sign${end}`)]
-    if (step === 'publish' && owner) return [keys(`enter publish${end}`)]
-    if (step === 'live' && owner) return [keys(`enter release ${this.version}${end}`)]
-    const away = room.owner && !owner
-    const elsewhere = `  ${dim.render('To release, open cero in the folder of this app')}`
-    return [...(away ? [elsewhere] : []), keys(`keep open${end}`)]
+  get hint() {
+    if (LOCKED.includes(this.busy)) return 'do not close'
+    if (this.asking || this.choosing) return 'enter ok · esc back'
+    if (this.chosen) return 'enter next · space check · esc back'
+    const end = this.busy ? 'ctrl-c quit' : 'esc back'
+    return this.menu.length ? `enter select · ${end}` : `keep open · ${end}`
   }
 }
 

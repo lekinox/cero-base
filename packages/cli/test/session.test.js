@@ -53,6 +53,7 @@ test('session: enter sets up an app that has no signers yet', async (t) => {
   await session.room.addKey(session.key)
   await reach(session, 'setup')
   const app = new App({ session })
+  app.current = 'signers'
   const cmd = app.update({ type: 'key', is: (...names) => names.includes('enter') })[1]
   app.update(await cmd())
   t.is(app.error, '')

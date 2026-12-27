@@ -63,11 +63,16 @@ export class Home {
     const rows = this.apps.list.map(({ id, name }) => {
       const session = this.apps.sessions.get(id)
       const { text, mine } = session?.status || { text: '…' }
-      return { text: session?.title || name || 'New app', detail: text, mine }
+      return {
+        text: session?.title || name || 'New app',
+        detail: text,
+        mine,
+        dir: this.apps.folders[id]
+      }
     })
     if (project) {
       const text = `${project.multisig ? 'Take over' : 'Set up'} ${project.name}`
-      rows.push({ text, detail: 'this folder', mine: true })
+      rows.push({ text, detail: 'this folder', mine: true, dir: project.dir })
     }
     if (rows.length) return [...rows, JOIN, SETTINGS]
     return [

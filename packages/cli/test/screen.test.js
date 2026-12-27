@@ -1,4 +1,6 @@
 import test from 'brittle'
+import os from 'bare-os'
+import path from 'bare-path'
 
 import { Ask } from '../src/screen.js'
 
@@ -72,4 +74,18 @@ test('ask: a row cannot write to the terminal, and what needs you follows change
   t.absent(ask.view().includes('\x1b[2J'))
   detail = 'your signature is needed'
   t.ok(ask.view().includes(detail))
+})
+
+test('ask: shows where each project is, short enough to fit', (t) => {
+  const items = [
+    { text: 'Chat', detail: 'live', dir: path.join(os.homedir(), 'work', 'chat') },
+    { text: 'Deep', dir: path.join(path.sep, 'x'.repeat(90), 'deep') }
+  ]
+  const rows = new Ask({ items, hint: 'enter open' })
+    .view()
+    .replace(/\x1b\[[0-9;]*m/g, '')
+    .split('\n')
+  t.ok(rows.some((row) => row.trim() === path.join('~', 'work', 'chat')))
+  const deep = rows.find((row) => row.includes('…'))
+  t.ok(deep.endsWith('deep') && deep.length <= 60)
 })

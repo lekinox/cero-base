@@ -2,7 +2,7 @@ import test from 'brittle'
 
 import { Home } from '../src/home.js'
 
-function makeHome(answers, { name = null, key = null, apps = [], check } = {}) {
+function makeHome(answers, { name = null, key = null, apps = [], folders = {}, check } = {}) {
   const asked = []
   const calls = []
   const stage = {
@@ -29,7 +29,7 @@ function makeHome(answers, { name = null, key = null, apps = [], check } = {}) {
   const sessions = new Map(apps.map(({ id, title, status }) => [id, status && { title, status }]))
   const home = new Home({
     stage,
-    apps: { list, sessions },
+    apps: { list, sessions, folders },
     home: person,
     keys,
     computer: 'laptop',
@@ -69,12 +69,12 @@ test('choose: shows every app and what needs you', async (t) => {
     { id: 'b', name: 'Chat' },
     { id: 'c', name: '', title: 'Joined', status: { text: '1.0.0 is live' } }
   ]
-  const { home, asked } = makeHome(['Chat'], { apps })
+  const { home, asked } = makeHome(['Chat'], { apps, folders: { a: '/work/gatelink' } })
   t.alike(await home.choose(null), { id: 'b' })
   t.alike(asked[0].items, [
-    { text: 'GateLink', detail: 'your signature is needed', mine: true },
-    { text: 'Chat', detail: '…', mine: undefined },
-    { text: 'Joined', detail: '1.0.0 is live', mine: undefined },
+    { text: 'GateLink', detail: 'your signature is needed', mine: true, dir: '/work/gatelink' },
+    { text: 'Chat', detail: '…', mine: undefined, dir: undefined },
+    { text: 'Joined', detail: '1.0.0 is live', mine: undefined, dir: undefined },
     { text: 'Join an app' },
     { text: 'Settings' }
   ])
