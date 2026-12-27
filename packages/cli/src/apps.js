@@ -16,6 +16,7 @@ export class Apps {
     this.file = path.join(dir, 'folders.json')
     this.folders = {}
     this.list = []
+    this.stream = null
     this.opening = new Map()
     this.sessions = new Map()
   }
@@ -23,6 +24,17 @@ export class Apps {
   async refresh() {
     this.list = await this.home.list()
     this.folders = read(this.file) || {}
+  }
+
+  follow() {
+    this.stream?.destroy()
+    this.stream = this.home.projects(() => this.update().catch(noop))
+  }
+
+  async update() {
+    await this.refresh()
+    this.onchange(null)
+    await this.openAll()
   }
 
   open(id) {
@@ -95,6 +107,7 @@ export class Apps {
   }
 
   async close() {
+    this.stream?.destroy()
     await Promise.all([...this.sessions.values()].map(({ room }) => room.close()))
   }
 }

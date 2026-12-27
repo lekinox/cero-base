@@ -22,6 +22,9 @@ function makeApp({ keys = ['ka', 'kb'], rows = [], ...session } = {}, opts) {
     get others() {
       return this.keys.slice(1)
     },
+    get copies() {
+      return this.others.length
+    },
     config: { publicKeys: keys },
     signatures: () => rows,
     invite: async () => 'code',

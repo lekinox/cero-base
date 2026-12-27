@@ -4,7 +4,7 @@
 import { IndexEncoder, c, b4a } from 'hyperdb/runtime'
 import { version, getEncoding, setVersion } from './messages.js'
 
-const versions = { schema: version, db: 1 }
+const versions = { schema: version, db: 2 }
 
 // '@cero/members' collection key
 const collection0_key = new IndexEncoder([
@@ -1039,6 +1039,119 @@ const index15 = {
 }
 collection3.indexes.push(index15)
 
+// '@cero/handovers' collection key
+const collection16_key = new IndexEncoder([
+  IndexEncoder.STRING
+], { prefix: 16 })
+
+function collection16_indexify (record) {
+  const a = record.id
+  return a === undefined ? [] : [a]
+}
+
+// '@cero/handovers' value encoding
+const collection16_enc = getEncoding('@cero/handovers/hyperdb#16')
+
+// '@cero/handovers' reconstruction function
+function collection16_reconstruct (schemaVersion, keyBuf, valueBuf) {
+  const key = collection16_key.decode(keyBuf)
+  setVersion(schemaVersion)
+  const state = { start: 0, end: valueBuf.byteLength, buffer: valueBuf }
+  const type = c.uint.decode(state)
+  if (type !== 0) throw new Error('Unknown collection type: ' + type)
+  collection16.decodedVersion = c.uint.decode(state)
+  const record = collection16_enc.decode(state)
+  record.id = key[0]
+  return record
+}
+// '@cero/handovers' key reconstruction function
+function collection16_reconstruct_key (keyBuf) {
+  const key = collection16_key.decode(keyBuf)
+  return {
+    id: key[0]
+  }
+}
+
+// '@cero/handovers'
+const collection16 = {
+  name: '@cero/handovers',
+  id: 16,
+  version: 2,
+  encodeKey (record) {
+    const key = [record.id]
+    return collection16_key.encode(key)
+  },
+  encodeKeyRange ({ gt, lt, gte, lte } = {}) {
+    return collection16_key.encodeRange({
+      gt: gt ? collection16_indexify(gt) : null,
+      lt: lt ? collection16_indexify(lt) : null,
+      gte: gte ? collection16_indexify(gte) : null,
+      lte: lte ? collection16_indexify(lte) : null
+    })
+  },
+  encodeValue (schemaVersion, collectionVersion, record) {
+    setVersion(schemaVersion)
+    const state = { start: 0, end: 2, buffer: null }
+    collection16_enc.preencode(state, record)
+    state.buffer = b4a.allocUnsafe(state.end)
+    state.buffer[state.start++] = 0
+    state.buffer[state.start++] = collectionVersion
+    collection16_enc.encode(state, record)
+    return state.buffer
+  },
+  trigger: null,
+  reconstruct: collection16_reconstruct,
+  reconstructKey: collection16_reconstruct_key,
+  indexes: [],
+  decodedVersion: 0
+}
+
+// '@cero/handovers-index' collection key
+const index17_key = new IndexEncoder([
+  IndexEncoder.UINT,
+  IndexEncoder.STRING
+], { prefix: 17 })
+
+function index17_indexify (record) {
+  const arr = []
+
+  const a0 = record.index
+  if (a0 === undefined) return arr
+  arr.push(a0)
+
+  const a1 = record.id
+  if (a1 === undefined) return arr
+  arr.push(a1)
+
+  return arr
+}
+
+// '@cero/handovers-index'
+const index17 = {
+  name: '@cero/handovers-index',
+  version: 2,
+  id: 17,
+  encodeKey (record) {
+    return index17_key.encode(index17_indexify(record))
+  },
+  encodeKeyRange ({ gt, lt, gte, lte } = {}) {
+    return index17_key.encodeRange({
+      gt: gt ? index17_indexify(gt) : null,
+      lt: lt ? index17_indexify(lt) : null,
+      gte: gte ? index17_indexify(gte) : null,
+      lte: lte ? index17_indexify(lte) : null
+    })
+  },
+  encodeValue: (record) => index17.collection.encodeKey(record),
+  encodeIndexKeys (record, context) {
+    return [index17_key.encode([record.index, record.id])]
+  },
+  reconstruct: (keyBuf, valueBuf) => valueBuf,
+  offset: collection16.indexes.length,
+  collection: collection16
+}
+collection16.indexes.push(index17)
+
 const collections = [
   collection0,
   collection1,
@@ -1053,12 +1166,14 @@ const collections = [
   collection10,
   collection11,
   collection12,
-  collection13
+  collection13,
+  collection16
 ]
 
 const indexes = [
   index14,
-  index15
+  index15,
+  index17
 ]
 
 export default { versions, collections, indexes, resolveCollection, resolveIndex }
@@ -1079,6 +1194,7 @@ function resolveCollection (name) {
     case '@cero/owed': return collection11
     case '@cero/seats': return collection12
     case '@cero/profile': return collection13
+    case '@cero/handovers': return collection16
     default: return null
   }
 }
@@ -1087,6 +1203,7 @@ function resolveIndex (name) {
   switch (name) {
     case '@cero/handles-status': return index14
     case '@cero/handles-type': return index15
+    case '@cero/handovers-index': return index17
     default: return null
   }
 }

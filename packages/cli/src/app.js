@@ -6,6 +6,7 @@ import {
   around,
   bold,
   clean,
+  command,
   dim,
   field,
   fit,
@@ -196,7 +197,7 @@ export class App {
     const { step, owner, signer, signed, joinable, project, release, room } = this.session
     const invite = { name: 'invite', text: 'Invite someone' }
     const remove = room.others.length ? [{ name: 'remove', text: 'Remove someone' }] : []
-    if (step === 'request' && owner && room.others.length < COPIES) return [invite]
+    if (step === 'request' && owner && room.copies < COPIES) return [invite]
     const items = []
     if (this.busy || room.removed) return items
     if (step === 'key') items.push({ name: 'key', text: 'Create your signing key' })
@@ -644,7 +645,7 @@ export class App {
   }
 
   footer() {
-    const { room, owner } = this.session
+    const { room, owner, behind } = this.session
     const lines = []
     if (this.busy && !this.releasing) {
       lines.push(`  ${ice.render(this.spinner.view())} ${dim.render(`${this.busy}…`)}`)
@@ -652,7 +653,10 @@ export class App {
     if (this.error) lines.push(`  ${red.render(this.error)}`)
     if (this.notice) lines.push(`  ${dim.render(this.notice)}`)
     if (room.owner && !owner) {
-      lines.push(`  ${dim.render('To release, open cero in the folder of this project')}`)
+      const how = behind
+        ? 'This folder is old. Run git pull to release from here'
+        : 'To release, open cero in the folder of this project'
+      lines.push(`  ${dim.render(how)}`)
     }
     return [...lines, keys(this.hint)].join('\n')
   }
@@ -681,10 +685,6 @@ function few(rows, most = 5) {
 function shift(msg, at, total) {
   const by = msg.is('down') ? 1 : msg.is('up') ? -1 : 0
   return Math.max(0, Math.min(total - 1, at + by))
-}
-
-function command(invite) {
-  return `npx @cero-base/cli join ${invite}`
 }
 
 function noop() {}

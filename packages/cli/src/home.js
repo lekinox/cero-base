@@ -1,3 +1,4 @@
+import { Adding, short } from './adding.js'
 import { explain } from './errors.js'
 import { wait } from './screen.js'
 
@@ -6,11 +7,13 @@ const LOST = 'It cannot be recovered'
 const BACKUP = 'Keep a copy of ~/.pear. Without it you cannot sign'
 
 export class Home {
-  constructor({ stage, apps, home, keys, computer, version }) {
+  constructor({ stage, apps, home, keys, devices, computer, version }) {
     this.stage = stage
     this.apps = apps
     this.home = home
     this.keys = keys
+    this.devices = devices
+    this.count = 1
     this.computer = computer
     this.version = version
     this.error = ''
@@ -29,6 +32,7 @@ export class Home {
 
   async choose(project) {
     for (;;) {
+      this.count = (await this.devices.list()).length
       const rows = this.rows(project)
       const { error } = this
       const alone = !this.apps.list.length && !project
@@ -51,6 +55,7 @@ export class Home {
       this.selected = id
       if (id === 'name') await this.rename('esc back')
       else if (id === 'password') await this.secure()
+      else if (id === 'devices') await this.manage()
       else if (id === 'join') {
         const session = await this.join()
         if (session) return { id: session.room.room.id }
@@ -90,8 +95,76 @@ export class Home {
     return [
       ...rows,
       { id: 'name', text: 'Name', detail: this.home.name, heading: 'Settings' },
-      { id: 'password', text: 'Password', detail: password }
+      { id: 'password', text: 'Password', detail: password },
+      { id: 'devices', text: 'Devices', detail: String(this.count) }
     ]
+  }
+
+  async manage() {
+    let error = ''
+    for (;;) {
+      const list = await this.devices.list()
+      const at = await this.stage.ask({
+        title: 'Devices',
+        items: [
+          ...list.map(({ name, here }) => ({ text: name, detail: here ? 'this one' : 'remove' })),
+          { text: 'Add a device' }
+        ],
+        at: list.length,
+        error,
+        note: this.takeNotice(),
+        hint: 'enter select · ↑↓ move · esc back'
+      })
+      if (at === null) return
+      error = ''
+      try {
+        if (at === list.length) await this.add()
+        else if (!list[at].here) await this.removes(list[at])
+      } catch (err) {
+        error = explain(err)
+      }
+    }
+  }
+
+  async add() {
+    const adding = new Adding({ code: await this.devices.invite() })
+    const stop = this.devices.requests((request) => this.stage.send({ type: 'request', request }))
+    try {
+      await this.stage.show(adding)
+    } finally {
+      stop()
+    }
+    const { request, answer } = adding
+    if (!request) return
+    if (!answer) return this.devices.decline(request)
+    await wait(this.devices.accept(request), 'Adding your device')
+    this.notice = 'Your device was added'
+  }
+
+  async removes({ id, name }) {
+    const sure = await this.stage.ask({
+      title: 'Devices',
+      text: `Are you sure you want to remove ${name}?`,
+      hint: 'enter yes · esc no'
+    })
+    if (!sure) return
+    await wait(this.devices.remove(id), 'Removing')
+    this.notice = `${name} was removed. If you lost it, change your signing key too`
+  }
+
+  async link(code) {
+    if (this.apps.list.length) throw new Error('This device already has projects of its own')
+    const waiting = (say) =>
+      this.devices.link(code, (id) =>
+        say(`Your other device should show ${short(id)}. Say yes there`)
+      )
+    try {
+      await wait(waiting, 'Looking for your other device')
+      this.notice = `You are ${this.home.name} on this device too`
+    } finally {
+      await this.apps.refresh()
+      this.apps.follow()
+    }
   }
 
   async agrees(project) {
@@ -115,8 +188,10 @@ export class Home {
         hint: 'enter join · esc back'
       })
       if (!invite) return null
+      const code = invite.trim().split(/\s+/).pop()
       try {
-        return await wait(this.apps.add({ invite: invite.split(/\s+/).pop() }), 'Joining')
+        if (this.devices.owns(code)) return void (await this.link(code))
+        return await wait(this.apps.add({ invite: code }), 'Joining')
       } catch (err) {
         error = explain(err)
       }

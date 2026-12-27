@@ -31,7 +31,14 @@ export class Session {
   }
 
   get owner() {
-    return !!this.project && this.room.owner
+    return !!this.project && this.room.owner && !this.behind
+  }
+
+  get behind() {
+    if (!this.project || !this.room.owner || !this.room.config) return false
+    if (this.outdated && !this.project.edited) return true
+    const newer = this.release && compare(this.project.pkg.version, this.release.version) < 0
+    return !!newer && !this.done
   }
 
   get live() {
@@ -113,7 +120,7 @@ export class Session {
       return { text: `${this.count} signed`, pending: true }
     }
     if (this.owner) {
-      const missing = COPIES - this.room.others.length
+      const missing = COPIES - this.room.copies
       if (missing < 1) return { text: '' }
       return { text: `needs ${missing} more ${missing === 1 ? 'member' : 'members'}` }
     }
@@ -177,13 +184,20 @@ export class Session {
   }
 
   async refresh() {
+    try {
+      await this.load()
+    } finally {
+      this.seed()
+    }
+  }
+
+  async load() {
     if (this.owner && this.project.multisig && this.outdated) await this.configure()
     if (this.room.config) await this.open()
     const release = this.release
     if (!release?.request || release.live) this.signatures = []
     else this.signatures = await this.signing.collect(release, this.room.signatures(release))
     await this.look()
-    this.seed()
   }
 
   async look() {
@@ -222,6 +236,7 @@ export class Session {
   }
 
   get outdated() {
+    if (!this.project.multisig) return !!this.room.config
     const wanted = this.settings
     return Object.keys(wanted).some(
       (name) => JSON.stringify(wanted[name]) !== JSON.stringify(this.room.config?.[name] ?? null)
@@ -234,8 +249,9 @@ export class Session {
     return { publicKeys, namespace, quorum, next: moving, previous }
   }
 
-  configure() {
-    return this.room.setConfig(this.settings)
+  async configure() {
+    await this.room.setConfig(this.settings)
+    this.project.mark(false)
   }
 
   async setup(keys, quorum) {

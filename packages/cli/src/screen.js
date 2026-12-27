@@ -52,6 +52,10 @@ export function keys(text) {
   return `  ${ice.render(first)}${dim.render(rest.map((key) => ` · ${key}`).join(''))}`
 }
 
+export function command(code) {
+  return `npx @cero-base/cli join ${code}`
+}
+
 export function fit(width) {
   return Math.max(30, Math.min(WIDTH, width - 4))
 }
@@ -153,6 +157,7 @@ class Wait {
   update(msg) {
     if (msg.type === 'resize') this.width = fit(msg.width)
     if (msg.type === 'spinner.tick') return [this, this.spinner.update(msg)[1]]
+    if (msg.type === 'text') this.text = msg.text
     if (msg.type === 'closed') this.closed = true
     if (msg.type === 'key' && msg.is('ctrl+c', 'esc', 'alt+escape')) this.stopped = true
     return [this, this.closed || this.stopped ? quit : null]
@@ -201,9 +206,11 @@ export class Stage {
 }
 
 export async function wait(work, text = 'Opening') {
+  const say = (text) => program?.send({ type: 'text', text })
+  let program = null
+  if (typeof work === 'function') work = work(say)
   if (!tty.isTTY(0) || !tty.isTTY(1)) return work
   const model = new Wait(text)
-  let program = null
   const shown = show(model, (opened) => (program = opened))
   shown.then(() => model.stopped && process.exit(0))
   try {

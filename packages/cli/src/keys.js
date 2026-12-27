@@ -35,6 +35,23 @@ export class Keys {
     return this.key
   }
 
+  pack() {
+    const [secret, key] = [this.secret, this.public].map((file) => fs.readFileSync(file))
+    return Buffer.concat([key, secret])
+  }
+
+  unpack(bytes) {
+    const [key, secret] = [bytes.subarray(0, PUBLIC_KEY), bytes.subarray(PUBLIC_KEY)]
+    if (this.key === hid.encode(key)) return
+    if (fs.existsSync(this.secret) || fs.existsSync(this.public)) {
+      throw new Error(`This device already has another key in ${this.dir}`)
+    }
+    lib.getKeyInfo(secret)
+    fs.mkdirSync(this.dir, { recursive: true })
+    fs.writeFileSync(this.secret, secret, { flag: 'wx', mode: 0o600 })
+    fs.writeFileSync(this.public, key, { flag: 'wx' })
+  }
+
   async sign(request, password) {
     const [secret, key] = [this.secret, this.public].map((file) => fs.readFileSync(file))
     try {

@@ -2,6 +2,7 @@ import { t } from '@cero-base/cero'
 
 export const schema = {
   profile: t.single({ name: t.string }),
+  handovers: t.collection({ box: t.string, sealed: t.string }),
   app: {
     profile: t.single({ name: t.string }),
     config: t.single({

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "offset": 0,
   "schema": [
     {
@@ -205,6 +205,24 @@
       "name": "@cero/del-profile",
       "requestType": "@cero/del-by-id",
       "version": 1
+    },
+    {
+      "id": 34,
+      "name": "@cero/add-handovers",
+      "requestType": "@cero/handovers",
+      "version": 2
+    },
+    {
+      "id": 35,
+      "name": "@cero/set-handovers",
+      "requestType": "@cero/handovers",
+      "version": 2
+    },
+    {
+      "id": 36,
+      "name": "@cero/del-handovers",
+      "requestType": "@cero/del-by-id",
+      "version": 2
     }
   ]
 }

@@ -11,15 +11,16 @@ const KEY = /^[a-z0-9]+$/
 const TRIES = 30
 
 export class Room {
-  constructor({ dir, name = null, onchange = noop, me = null, ...opts }) {
+  constructor({ dir, name = null, device = null, onchange = noop, me = null, ...opts }) {
     this.dir = dir
     this.name = name
     this.onchange = onchange
-    this.opts = opts
+    this.opts = { ...opts, name: device }
     this.me = me
     this.shared = !!me
     this.room = null
     this.data = null
+    this.devices = 1
     this.streams = []
     this.stale = false
     this.reading = null
@@ -30,7 +31,11 @@ export class Room {
     fs.mkdirSync(this.dir, { recursive: true })
     this.me = await this.unlocked()
     if (this.name) await this.setName(this.name)
-    else this.name = (await cero.get(this.me.profile)).data?.name || null
+    else await this.named()
+  }
+
+  async named() {
+    this.name = (await cero.get(this.me.profile)).data?.name || null
   }
 
   async unlocked() {
@@ -52,6 +57,12 @@ export class Room {
   async list() {
     const { data } = await cero.get(this.me.app)
     return data.map(({ id, name }) => ({ id, name: plain(name) }))
+  }
+
+  projects(onchange) {
+    const stream = cero.watch(this.me.app)
+    stream.on('data', onchange)
+    return stream
   }
 
   create(name) {
@@ -81,6 +92,7 @@ export class Room {
       this.stale = false
       const rows = await Promise.all(REFS.map((ref) => cero.get(this.room[ref])))
       this.data = Object.fromEntries(REFS.map((ref, i) => [ref, rows[i].data]))
+      this.devices = (await cero.get(this.me.devices)).data.length
     }
     this.onchange()
   }
@@ -169,6 +181,10 @@ export class Room {
     return this.people.filter(({ id }) => id !== this.me.id)
   }
 
+  get copies() {
+    return this.others.length + this.devices - 1
+  }
+
   get removed() {
     return !this.data.members.some(({ id }) => id === this.me.id)
   }
@@ -176,6 +192,10 @@ export class Room {
   async remove(id) {
     await cero.del(this.room.members, id)
     await this.read()
+  }
+
+  get keyed() {
+    return this.data.keys.some(({ id }) => id === this.me.id)
   }
 
   has(key) {

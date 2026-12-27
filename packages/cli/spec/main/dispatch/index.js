@@ -42,8 +42,11 @@ class Router {
     this._handler31 = null
     this._handler32 = null
     this._handler33 = null
+    this._handler34 = null
+    this._handler35 = null
+    this._handler36 = null
 
-    this._missing = 34
+    this._missing = 37
   }
 
   add (name, handler) {
@@ -150,6 +153,15 @@ class Router {
       case '@cero/del-profile':
         this._handler33 = handler
         break
+      case '@cero/add-handovers':
+        this._handler34 = handler
+        break
+      case '@cero/set-handovers':
+        this._handler35 = handler
+        break
+      case '@cero/del-handovers':
+        this._handler36 = handler
+        break
       default:
         throw DispatchError.NONEXISTENT_ROUTE(name)
     }
@@ -191,6 +203,9 @@ class Router {
     assert(this._handler31 !== null, 'Missing handler for "@cero/del-pass"')
     assert(this._handler32 !== null, 'Missing handler for "@cero/set-profile"')
     assert(this._handler33 !== null, 'Missing handler for "@cero/del-profile"')
+    assert(this._handler34 !== null, 'Missing handler for "@cero/add-handovers"')
+    assert(this._handler35 !== null, 'Missing handler for "@cero/set-handovers"')
+    assert(this._handler36 !== null, 'Missing handler for "@cero/del-handovers"')
   }
 
   async dispatch (message, context) {
@@ -271,6 +286,12 @@ class Router {
         return this._handler32(op.value, context)
       case 33:
         return this._handler33(op.value, context)
+      case 34:
+        return this._handler34(op.value, context)
+      case 35:
+        return this._handler35(op.value, context)
+      case 36:
+        return this._handler36(op.value, context)
       default:
         throw DispatchError.HANDLER_NOT_FOUND_BY_ID(op.id)
     }
@@ -508,6 +529,24 @@ const route33 = {
   enc: getEncoding('@cero/del-by-id')
 }
 
+const route34 = {
+  name: '@cero/add-handovers',
+  id: 34,
+  enc: getEncoding('@cero/handovers')
+}
+
+const route35 = {
+  name: '@cero/set-handovers',
+  id: 35,
+  enc: getEncoding('@cero/handovers')
+}
+
+const route36 = {
+  name: '@cero/del-handovers',
+  id: 36,
+  enc: getEncoding('@cero/del-by-id')
+}
+
 function getRouteByName (name) {
   switch (name) {
     case '@cero/add-writer':
@@ -578,6 +617,12 @@ function getRouteByName (name) {
       return route32
     case '@cero/del-profile':
       return route33
+    case '@cero/add-handovers':
+      return route34
+    case '@cero/set-handovers':
+      return route35
+    case '@cero/del-handovers':
+      return route36
     default:
       throw DispatchError.ROUTE_NOT_FOUND_BY_NAME(name)
   }
@@ -653,6 +698,12 @@ function getRouteById (id) {
       return route32
     case 33:
       return route33
+    case 34:
+      return route34
+    case 35:
+      return route35
+    case 36:
+      return route36
     default:
       throw DispatchError.HANDLER_NOT_FOUND_BY_ID(id)
   }

@@ -2,7 +2,7 @@ import test from 'brittle'
 
 import { Home } from '../src/home.js'
 
-function makeHome(answers, { name = null, key = null, apps = [], check } = {}) {
+function makeHome(answers, { name = null, key = null, apps = [], check, others = [] } = {}) {
   const asked = []
   const calls = []
   const stage = {
@@ -27,9 +27,20 @@ function makeHome(answers, { name = null, key = null, apps = [], check } = {}) {
   }
   const list = apps.map(({ id, name }) => ({ id, name }))
   const sessions = new Map(apps.map(({ id, title, status }) => [id, status && { title, status }]))
+  const devices = {
+    owned: [{ id: 'd0', name: 'laptop', here: true }, ...others],
+    list: async () => devices.owned.slice(),
+    owns: (code) => code.startsWith('device-'),
+    remove: async (id) => {
+      calls.push(['remove', id])
+      devices.owned = devices.owned.filter((device) => device.id !== id)
+    },
+    link: async (code) => calls.push(['link', code])
+  }
   const home = new Home({
     stage,
-    apps: { list, sessions },
+    devices,
+    apps: { list, sessions, refresh: async () => {}, follow: () => {} },
     home: person,
     keys,
     computer: 'laptop',
@@ -83,7 +94,8 @@ test('choose: shows every app and what needs you', async (t) => {
     { id: 'c', text: 'Joined', detail: '', mine: undefined },
     { id: 'join', text: 'Join a project' },
     { id: 'name', text: 'Name', detail: 'JB', heading: 'Settings' },
-    { id: 'password', text: 'Password', detail: 'create' }
+    { id: 'password', text: 'Password', detail: 'create' },
+    { id: 'devices', text: 'Devices', detail: '1' }
   ])
 })
 
@@ -121,4 +133,26 @@ test('choose: opens on the project of this folder', async (t) => {
   home.selected = 'gone'
   await home.choose(null)
   t.is(asked[1].at, 0)
+})
+
+test('devices: another one is removed after a yes, this one never', async (t) => {
+  const others = [{ id: 'd1', name: 'desktop' }]
+  const answers = ['Devices', 'laptop', 'desktop', null, 'desktop', true, null, null]
+  const { home, asked, calls } = makeHome(answers, { name: 'JB', others })
+  await home.choose(null)
+  t.alike(calls, [['remove', 'd1']])
+  t.is(asked.at(-1).items.at(-1).detail, '1')
+})
+
+test('join: the code of your own device links it', async (t) => {
+  const code = 'npx @cero-base/cli join device-abc'
+  const { home, calls } = makeHome(['Join a project', code, null], { name: 'JB' })
+  await home.choose(null)
+  t.alike(calls, [['link', 'device-abc']])
+})
+
+test('link: refused where there are projects already', async (t) => {
+  const { home, calls } = makeHome([], { name: 'JB', apps: [{ id: 'a', name: 'Chat' }] })
+  await t.exception(home.link('device-abc'), /already has projects/)
+  t.alike(calls, [])
 })

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "schema": [
     {
       "name": "del-by-id",
@@ -1304,6 +1304,62 @@
           "required": false,
           "type": "json",
           "version": 1
+        }
+      ]
+    },
+    {
+      "name": "handovers",
+      "namespace": "cero",
+      "compact": false,
+      "flagsPosition": 1,
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string",
+          "version": 2
+        },
+        {
+          "name": "index",
+          "required": false,
+          "type": "uint",
+          "version": 2
+        },
+        {
+          "name": "createdAt",
+          "required": false,
+          "type": "int",
+          "version": 2
+        },
+        {
+          "name": "updatedAt",
+          "required": false,
+          "type": "int",
+          "version": 2
+        },
+        {
+          "name": "createdBy",
+          "required": false,
+          "type": "string",
+          "version": 2
+        },
+        {
+          "name": "updatedBy",
+          "required": false,
+          "type": "string",
+          "version": 2
+        },
+        {
+          "name": "box",
+          "required": false,
+          "type": "string",
+          "version": 2
+        },
+        {
+          "name": "sealed",
+          "required": false,
+          "type": "string",
+          "version": 2
         }
       ]
     }

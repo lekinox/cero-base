@@ -55,6 +55,25 @@ export async function makeSession(t, { room, project = null, pear, key = null })
   return session
 }
 
+export async function link(main, other) {
+  const code = await main.devices.invite()
+  if (!main.devices.owns(code)) throw new Error(code)
+  let shown = null
+  const linked = other.devices.link(code, (id) => (shown = id))
+  linked.catch(() => {})
+  const request = await asking(main)
+  await waitFor(() => shown)
+  if (shown !== request.id) throw new Error(`${shown} is not ${request.id}`)
+  await Promise.all([main.devices.accept(request), linked])
+}
+
+export async function asking({ devices }) {
+  let stop = null
+  const request = await new Promise((resolve) => (stop = devices.requests(resolve)))
+  stop()
+  return request
+}
+
 export function reach(session, step) {
   return waitFor(async () => {
     await session.sync()

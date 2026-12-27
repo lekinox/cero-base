@@ -87,7 +87,7 @@ async function load() {
   const { Keys } = await lazy('keys')
   const { Room } = await lazy('room')
   const { Seeds } = await lazy('seeds')
-  const home = new Room({ dir })
+  const home = new Room({ dir, device: COMPUTER })
   const seeds = new Seeds(follow)
   const keys = new Keys()
   const apps = new Apps({ dir, home, keys, seeds })
@@ -118,30 +118,41 @@ async function start({ code } = {}) {
 
 async function open({ apps, keys, code, project }) {
   const { App } = await lazy('app')
+  const { Devices } = await lazy('devices')
   const { Home } = await lazy('home')
   const stage = new Stage()
   const { home } = apps
-  const menu = new Home({ stage, apps, home, keys, computer: COMPUTER, version: installed() })
+  const devices = new Devices({ home, keys })
+  const menu = new Home({
+    stage,
+    apps,
+    home,
+    keys,
+    devices,
+    computer: COMPUTER,
+    version: installed()
+  })
   const running = new Map()
   let active = null
   apps.onchange = (session) => {
-    if (session === active) return stage.send({ type: 'changed' })
+    if (session && session === active) return stage.send({ type: 'changed' })
     const redraw = () => stage.send({ type: 'redraw' })
+    if (!session) return redraw()
     session.sync().then(redraw, redraw)
   }
   for (const signal of SIGNALS) process.on(signal, () => stage.close())
   refresh(stage)
+  if (code && devices.owns(code)) {
+    await menu.link(code)
+    code = null
+    project = here()
+  }
   await menu.welcome()
 
   const visit = async (session, project) => {
     await wait(apps.attach(session, project))
     const { room } = session
-    if (
-      keys.key &&
-      !room.removed &&
-      !room.has(keys.key) &&
-      (session.step === 'key' || session.signer)
-    ) {
+    if (keys.key && !room.removed && !room.keyed && (session.step === 'key' || session.signer)) {
       await room.addKey(keys.key)
     }
     if (!running.has(session)) {
@@ -165,7 +176,7 @@ async function open({ apps, keys, code, project }) {
   const mine = async () => (project ? wait(apps.find(project)) : null)
   let session = code ? await wait(apps.add({ invite: code }), 'Joining') : null
   let folder = null
-  apps.openAll().catch(noop)
+  apps.follow()
   for (;;) {
     try {
       if (session) await visit(session, folder && here())

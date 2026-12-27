@@ -38,7 +38,22 @@ computer.
 
 After that, run `cero` in any folder. It lists your projects and shows which one needs you. Open one
 to see its status, folder and members. The folders are kept in `~/.cero/folders.json`. Your name and
-password are in the same list. Signing is tested on macOS and Linux.
+password and devices are in the same list. Signing is tested on macOS and Linux.
+
+## Your other devices
+
+Choose "Devices", then "Add a device", and run the command it shows on the other one. Say yes when both
+show the same code. The other device is then you: the same name, projects and signing key. You count as
+one signer, whichever you sign on, and either can release from the project's folder.
+
+- The key travels straight between your two devices, still locked with your password and sealed for the
+  new one only. A device that already has projects cannot be added, and one that has another key keeps it.
+- After a release or a change of signers from one device, run `git pull` on the other. Until then its
+  old folder can sign and publish, but not start a release.
+- A new password is only for the device you change it on.
+- **Lost one?** Remove it in "Devices" on another. It still holds your key, locked with your password, so
+  replace that key too: move the two `~/.pear/default` files away, choose "Become a signer", then
+  "Change who signs". The others must be enough to sign that release.
 
 ## Each release
 
@@ -73,7 +88,7 @@ new one too: it is `upgrade` in `package.json`.
 
 ## If something goes wrong
 
-- **Your computer is gone.** On another one, bring back the two key files and the app's folder, then run
+- **Your computer is gone.** Go on from another of your devices. If you have none, on a new one bring back the two key files and the app's folder, then run
   `cero` there and say yes. It releases on the same link. Everyone joins again with a new invite.
 - **A key is lost.** Choose "Change who signs" and uncheck that person, while enough of the others can still sign.
 - **`cero` does not work.** Run `cero manual` in the app's folder. It prints the steps to release with
@@ -82,7 +97,7 @@ new one too: it is `upgrade` in `package.json`.
 
 ## Security
 
-- Private keys stay in `~/.pear` on each computer, in the format Pear uses. `cero` asks for the
+- Private keys stay in `~/.pear`, in the format Pear uses, and leave it only for a device you add. `cero` asks for the
   password to sign, and never saves or sends it. The room carries public keys, signing
   requests and signatures, with the app's name, people's names, versions and release links.
 - The link itself fixes who signs and how many must. Taking over on another computer, or being in the

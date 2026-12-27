@@ -197,6 +197,26 @@ export const meta = {
       ],
       "since": 0
     },
+    "handovers": {
+      "kind": "collection",
+      "path": [
+        "handovers"
+      ],
+      "schema": "@cero/handovers",
+      "fields": [
+        "id",
+        "index",
+        "createdAt",
+        "updatedAt",
+        "createdBy",
+        "updatedBy",
+        "box",
+        "sealed"
+      ],
+      "authored": true,
+      "orderIndex": true,
+      "since": 2
+    },
     "app": {
       "kind": "handle",
       "type": "app",
@@ -232,10 +252,10 @@ export const meta = {
       "since": 0
     }
   },
-  "version": 1,
+  "version": 2,
   "rules": 11,
   "start": 1,
-  "target": 1,
+  "target": 2,
   "since": {
     "routes": {
       "@cero/add-writer": 0,
@@ -271,7 +291,10 @@ export const meta = {
       "@cero/add-pass": 0,
       "@cero/del-pass": 0,
       "@cero/set-profile": 0,
-      "@cero/del-profile": 0
+      "@cero/del-profile": 0,
+      "@cero/add-handovers": 2,
+      "@cero/set-handovers": 2,
+      "@cero/del-handovers": 2
     },
     "types": {
       "@cero/del-by-id": {
@@ -432,11 +455,22 @@ export const meta = {
       },
       "@cero/profile": {
         "name": 0
+      },
+      "@cero/handovers": {
+        "id": 2,
+        "index": 2,
+        "createdAt": 2,
+        "updatedAt": 2,
+        "createdBy": 2,
+        "updatedBy": 2,
+        "box": 2,
+        "sealed": 2
       }
     }
   },
   "encoding": {
-    "1": 1
+    "1": 1,
+    "2": 2
   },
   "local": {
     "ns": "cero",
@@ -840,10 +874,10 @@ export const meta = {
         }
       },
       "type": "app",
-      "version": 1,
+      "version": 2,
       "rules": 11,
       "start": 1,
-      "target": 1,
+      "target": 2,
       "since": {
         "routes": {
           "@cero/add-writer": 0,
@@ -1093,11 +1127,12 @@ export const meta = {
         }
       },
       "encoding": {
-        "1": 1
+        "1": 1,
+        "2": 1
       }
     }
   },
-  "signature": "7aa099235aec707145ed28f41cec73db1ae5d0720c601a613e8fb0adc4a812dc"
+  "signature": "af0f3e1d5782009f86904d1903ef35516b6384d1c4797da05613b7451ffed782"
 }
 
 export const spec = {

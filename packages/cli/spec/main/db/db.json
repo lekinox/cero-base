@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "offset": 0,
   "schema": [
     {
@@ -238,6 +238,36 @@
       "key": [
         "type",
         "status",
+        "index"
+      ]
+    },
+    {
+      "name": "handovers",
+      "namespace": "cero",
+      "id": 16,
+      "type": 1,
+      "version": 2,
+      "versionField": null,
+      "indexes": [
+        "@cero/handovers-index"
+      ],
+      "schema": "@cero/handovers",
+      "derived": false,
+      "key": [
+        "id"
+      ],
+      "trigger": null
+    },
+    {
+      "name": "handovers-index",
+      "namespace": "cero",
+      "id": 17,
+      "type": 2,
+      "version": 2,
+      "collection": "@cero/handovers",
+      "unique": false,
+      "deprecated": false,
+      "key": [
         "index"
       ]
     }

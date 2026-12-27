@@ -18,6 +18,7 @@ export class Project {
     this.pear = pear
     this.manifest = path.join(dir, 'package.json')
     this.file = path.join(dir, 'pear.json')
+    this.edits = path.join(home, 'edits.json')
     this.pkg = read(this.manifest)
     this.config = read(this.file) || {}
   }
@@ -83,7 +84,16 @@ export class Project {
     return { publicKeys, namespace, quorum }
   }
 
+  get edited() {
+    return !!read(this.edits)?.[this.dir]
+  }
+
+  mark(edited) {
+    if (edited !== this.edited) write(this.edits, { ...read(this.edits), [this.dir]: edited })
+  }
+
   save({ upgrade, ...config }) {
+    this.mark(true)
     this.config = { ...this.config, ...config }
     write(this.file, this.config)
     this.pkg = { ...read(this.manifest), upgrade }
