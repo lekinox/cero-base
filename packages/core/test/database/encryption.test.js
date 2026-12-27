@@ -2142,8 +2142,13 @@ test('rotate: a remover demoted while away removes and rotates: the removal is r
   t.ok((await a.db.get('members', kept.identity.id)).data, 'her removal is refused')
   const rows = await epochRows(a.db)
   t.ok(rows.length === 1 && rows[0].aside, 'her rotation is set aside')
+  for (const db of [kept.db, back]) {
+    await waitFor(async () => {
+      const got = await epochRows(db)
+      return got.length === 1 && got[0].aside
+    })
+  }
   t.alike(await epochRows(kept.db), rows, 'the same rows on every device')
-  await waitFor(async () => (await epochRows(back)).every((r) => r.aside))
   t.alike(await epochRows(back), rows)
   await a.db._replica._rebuild()
   await waitFor(async () => (await epochRows(a.db)).length === 1)
