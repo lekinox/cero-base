@@ -7,6 +7,7 @@ import tui from 'bare-tui'
 
 const { style, spinner, textinput, quit } = tui
 const WIDTH = 60
+const ESCAPE = 50
 
 export const QUIT = new Error('Closed')
 
@@ -212,11 +213,17 @@ export async function wait(work, text = 'Opening') {
   }
 }
 
+export function run(program) {
+  const running = program.run()
+  if (program._decoder) program._decoder._escapeDelay = ESCAPE
+  return running
+}
+
 async function show(model, onopen = noop) {
   const program = new tui.Program(model, { altScreen: false, ...terminal() })
   onopen(program)
   try {
-    await program.run()
+    await run(program)
   } finally {
     program.input?.destroy()
     program.output?.destroy()

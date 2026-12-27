@@ -1,8 +1,9 @@
 import test from 'brittle'
 import os from 'bare-os'
 import path from 'bare-path'
+import tui from 'bare-tui'
 
-import { Ask, place } from '../src/screen.js'
+import { Ask, place, run } from '../src/screen.js'
 
 function press(ask, key, sequence = key) {
   ask.update({ type: 'key', sequence, name: key, is: (...names) => names.includes(key) })
@@ -94,4 +95,18 @@ test('place: short enough to fit, with ~ for home', (t) => {
   t.is(place(path.join(os.homedir(), 'chat'), 40), path.join('~', 'chat'))
   const deep = place(path.join(path.sep, 'x'.repeat(90), 'deep'), 40)
   t.ok(deep.startsWith('…') && deep.endsWith('deep') && deep.length === 40)
+})
+
+test('run: esc does not wait long, and arrows still work', async (t) => {
+  let feed = null
+  const input = { on: (name, fn) => (feed = fn), removeListener() {} }
+  const output = { write() {} }
+  const ask = new Ask({ items: [{ text: 'One' }, { text: 'Two' }], hint: '' })
+  const program = new tui.Program(ask, { input, output, altScreen: false })
+  const running = run(program)
+  t.is(program._decoder._escapeDelay, 50)
+  feed(Buffer.from('\x1b[B'))
+  feed(Buffer.from('\r'))
+  await running
+  t.is(ask.answer, 1)
 })

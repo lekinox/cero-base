@@ -129,6 +129,7 @@ export class App {
     if (this.chosen) return this.stop()
     if (this.removing) return this.keep()
     if (this.busy) return null
+    this.current = null
     this.back = true
     return quit
   }

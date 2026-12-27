@@ -492,3 +492,11 @@ test('members: someone who copies a key is shown beside its owner, and can go', 
   await press(app, 'enter')()
   t.alike(gone, ['m2'])
 })
+
+test('menu: a project opens at the top again', (t) => {
+  const app = makeApp({ step: 'live' })
+  press(app, 'down')
+  press(app, 'esc')
+  app.init()
+  t.is(app.selected.name, 'release')
+})
