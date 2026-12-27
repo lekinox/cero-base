@@ -86,6 +86,17 @@ export class Room {
     await this.read()
   }
 
+  async announce({ source }) {
+    const release = `live/${source}`
+    const row = { id: `${release}/${this.me.id}`, release, signature: 'live' }
+    await cero.put(this.room.signatures, row)
+    await this.read()
+  }
+
+  announced({ source }) {
+    return this.data.signatures.some((row) => row.release === `live/${source}`)
+  }
+
   get config() {
     const config = this.data?.config
     const valid = isSigners(config) && (!config.next || isSigners(config.next))

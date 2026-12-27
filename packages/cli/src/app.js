@@ -15,6 +15,7 @@ import {
   red,
   typed
 } from './screen.js'
+import { COPIES } from './session.js'
 
 const { spinner, batch, quit, tick } = tui
 const RETRY = 5000
@@ -183,17 +184,20 @@ export class App {
     const { step, owner, signer, signed, joinable, project, release, room } = this.session
     const invite = { name: 'invite', text: 'Invite someone' }
     const remove = room.others.length ? [{ name: 'remove', text: 'Remove someone' }] : []
-    if (this.busy) return owner && !LOCKED.includes(this.busy) ? [invite] : []
+    if (step === 'request' && owner && room.others.length < COPIES) return [invite]
     const items = []
-    if (room.removed) return items
+    if (this.busy || room.removed) return items
     if (step === 'key') items.push({ name: 'key', text: 'Create your signing key' })
     if (step === 'sign' && signer && !signed) {
       items.push({ name: 'sign', text: `Sign ${clean(release.version)}` })
     }
-    if (joinable) items.push({ name: 'key', text: 'Become a signer' })
+    if (joinable && !this.releasing) items.push({ name: 'key', text: 'Become a signer' })
+    if (step === 'publish' && (owner || signer)) {
+      items.push({ name: 'publish', text: `Publish ${clean(release.version)}` })
+    }
     if (!owner) return items
-    if (step === 'publish') items.push({ name: 'publish', text: `Publish ${release.version}` })
-    if (!['setup', 'build', 'live'].includes(step)) return [...items, invite]
+    if (step === 'key') return [...items, invite]
+    if (this.releasing) return items
     const version = step === 'live' ? this.version : project.pkg.version
     return [
       { name: 'release', text: `Release ${clean(version)}` },
@@ -467,8 +471,8 @@ export class App {
     const everyone = [...away.map((key) => this.find(key)), ...room.people]
     const width = this.column(everyone)
     const rows = everyone.map((person) => {
-      const mark = now.includes(person.key) ? ice.render('✔') : dim.render('·')
-      return `  ${mark} ${this.label(person, width)}`
+      const note = now.includes(person.key) ? this.note('signer') : ''
+      return `  ${dim.render('·')} ${this.label(person, width)}${note}`
     })
     const needed = quorum ? ` · ${quorum} must sign` : ''
     return [`  ${dim.render(`Members${needed}`)}`, ...rows, ...this.later(width)].join('\n')
@@ -517,7 +521,7 @@ export class App {
   }
 
   signers() {
-    const { room, release, signatures } = this.session
+    const { room, release, signatures, step } = this.session
     const signed = new Set(
       room.signatures(release).flatMap(({ id, signature }) => {
         return signatures.includes(signature) ? id.split('/').pop() : []
@@ -528,8 +532,9 @@ export class App {
     const rows = publicKeys.map((key) => {
       const person = this.find(key)
       const done = room.keys.some((row) => row.key === key && signed.has(row.id))
-      const mark = done ? ice.render('✔') : dim.render('○')
-      return `      ${mark} ${this.label(person, width)}`
+      const mark = done ? ice.render('✎') : dim.render('○')
+      const note = done ? this.note('signed', ice) : step === 'sign' ? this.note('waiting') : ''
+      return `      ${mark} ${this.label(person, width)}${note}`
     })
     return [...rows, ...this.later(width)]
   }
@@ -562,6 +567,10 @@ export class App {
     return clean(name).slice(0, Math.max(6, Math.floor(this.width / 2) - 12))
   }
 
+  note(text, color = dim) {
+    return this.width < 45 ? '' : `  ${color.render(text)}`
+  }
+
   label({ name, key }, width = 0) {
     return `${this.short(name).padEnd(width)}  ${dim.render(clean(key).slice(0, 12) || 'no key')}`
   }
@@ -576,7 +585,10 @@ export class App {
     if (this.removing) return this.question()
     const who = this.onward ? 'First, who' : 'Who'
     if (this.chosen) return `  ${who} signs? Check each code with its person`
-    const { selected } = this
+    const { selected, session } = this
+    if (!selected && !this.busy && session.step === 'sign') {
+      return `  Waiting for ${clean(session.waiting)}`
+    }
     return this.menu
       .map(({ name, text }) => {
         return name === selected.name ? `  ${ice.render('›')} ${bold.render(text)}` : `    ${text}`

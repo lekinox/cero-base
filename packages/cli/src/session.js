@@ -4,7 +4,8 @@ import { write } from './files.js'
 import { compare } from './pear.js'
 import { Signing, linkOf, toLink } from './signing.js'
 
-const COPIES = 2
+export const COPIES = 2
+const RETRY = 5000
 const LINK = /^pear:\/\/[a-z0-9]{52}$/
 
 export class Session {
@@ -21,6 +22,8 @@ export class Session {
     this.signatures = []
     this.syncing = null
     this.stale = false
+    this.landed = ''
+    this.retry = null
   }
 
   get key() {
@@ -32,7 +35,7 @@ export class Session {
   }
 
   get live() {
-    return this.room.live
+    return this.done ? this.release : this.room.live
   }
 
   get title() {
@@ -41,6 +44,10 @@ export class Session {
 
   get release() {
     return this.room.latest
+  }
+
+  get done() {
+    return !!this.release && (this.release.live || this.release.source === this.landed)
   }
 
   get quorum() {
@@ -78,7 +85,7 @@ export class Session {
     const { release, live, owner } = this
     if (owner && live && compare(this.project.pkg.version, live.version) <= 0) return 'live'
     const current = release && (!owner || release.version === this.project.pkg.version)
-    if (!current || release.live) return owner && !current ? 'build' : 'live'
+    if (!current || this.done) return owner && !current ? 'build' : 'live'
     if (!release.request) return 'request'
     if (this.signatures.length >= this.quorum) return 'publish'
     return 'sign'
@@ -90,15 +97,17 @@ export class Session {
 
   get status() {
     const { release, step, live } = this
-    if (this.room.removed) return { text: 'you were removed', mine: true }
+    if (this.room.removed) return { text: 'removed', mine: true }
     if (step === 'key') return { text: 'no signing key yet' }
     if (step === 'setup' && !this.owner) return { text: 'waiting for the owner' }
-    if (step === 'request') return { text: `copying ${release.version}` }
-    if (step === 'sign' && this.signer && !this.signed) {
-      return { text: 'your signature is needed', mine: true }
+    if (step === 'request') return { text: 'copying', pending: true }
+    if (step === 'publish' && (this.owner || this.signer)) {
+      return { text: 'publish now', mine: true }
     }
-    if (step === 'sign') return { text: this.waiting }
-    if (step === 'publish') return { text: 'ready to publish', mine: this.room.owner }
+    if (step === 'sign' && this.signer && !this.signed) return { text: 'sign now', mine: true }
+    if (step === 'sign' || step === 'publish') {
+      return { text: `${this.signatures.length}/${this.quorum} signed`, pending: true }
+    }
     if (this.owner) {
       const missing = COPIES - this.room.others.length
       if (missing < 1) return { text: 'ready to release' }
@@ -113,9 +122,10 @@ export class Session {
     const signed = room.keys.filter(({ id }) => by.includes(id)).map(({ key }) => key)
     const left = room.config.publicKeys.filter((key) => !signed.includes(key))
     if (left.length === quorum - signatures.length) {
-      return `waiting for ${left.map((key) => room.holders(key)).join(', ')}`
+      return left.map((key) => room.holders(key)).join(', ')
     }
-    return `${signatures.length} of ${quorum} signed`
+    const missing = quorum - signatures.length
+    return `${missing} more ${missing === 1 ? 'signature' : 'signatures'}`
   }
 
   async attach(project) {
@@ -137,8 +147,11 @@ export class Session {
   async settle() {
     if (!this.owner || !this.signing) return
     const app = await this.signing.fresh()
-    if (app && compare(app.version, this.live?.version || '0.0.0') > 0) {
-      await this.room.release({ version: app.version, source: app.verlink, live: true })
+    if (app && compare(app.version, this.room.live?.version || '0.0.0') > 0) {
+      const { version, verlink } = app
+      const known = this.release?.version === version ? this.release : { source: verlink }
+      const { source, request } = known
+      await this.room.release({ version, source, request, live: true })
     }
     if (!this.project.moving || !this.next || app?.upgrade !== this.next) return
     this.project.moved(this.signing.link)
@@ -165,7 +178,27 @@ export class Session {
     const release = this.release
     if (!release?.request || release.live) this.signatures = []
     else this.signatures = await this.signing.collect(release, this.room.signatures(release))
+    await this.look()
     this.seed()
+  }
+
+  async look() {
+    const { release } = this
+    if (!release || this.done || !this.signing || !this.room.announced(release)) return
+    if (await this.reached(release)) {
+      this.landed = release.source
+      this.settle().catch(noop)
+    } else {
+      this.retry ||= setTimeout(() => {
+        this.retry = null
+        this.room.onchange()
+      }, RETRY)
+    }
+  }
+
+  async reached({ version }) {
+    const app = await this.signing.fresh().catch(noop)
+    return app?.version === version
   }
 
   async open() {
@@ -245,9 +278,16 @@ export class Session {
 
   async publish() {
     await this.settle()
-    if (this.release.live) return
-    const { version, source, request } = this.release
-    await this.signing.publish(this.release, this.signatures.slice(0, this.quorum), this.quorum)
+    if (this.done) return
+    const { release, signatures, quorum } = this
+    try {
+      await this.signing.publish(release, signatures.slice(0, quorum), quorum)
+    } catch (err) {
+      if (!(await this.reached(release))) throw err
+    }
+    this.landed = release.source
+    if (!this.owner) return this.room.announce(release)
+    const { version, source, request } = release
     await this.room.release({ version, source, request, live: true })
     await this.settle()
   }

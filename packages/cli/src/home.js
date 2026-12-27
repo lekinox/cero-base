@@ -72,8 +72,13 @@ export class Home {
   rows(project) {
     const rows = this.apps.list.map(({ id, name }) => {
       const session = this.apps.sessions.get(id)
-      const { text, mine } = session?.status || {}
-      return { id, text: session?.title || name || 'New project', detail: mine ? text : '', mine }
+      const { text, mine, pending } = session?.status || {}
+      return {
+        id,
+        text: session?.title || name || 'New project',
+        detail: mine || pending ? text : '',
+        mine
+      }
     })
     if (project) {
       const text = `${project.multisig ? 'Take over' : 'Set up'} ${project.name}`

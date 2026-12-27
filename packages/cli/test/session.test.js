@@ -87,22 +87,27 @@ test('session: an owner and two guests release an app', async (t) => {
   await alice.upload()
   t.is(alice.step, 'request')
   await reach(bob, 'request')
+  t.alike(bob.status, { text: 'copying', pending: true })
 
   await alice.request()
   for (const session of sessions) await reach(session, 'sign')
 
+  t.ok(bob.status.mine)
   for (const guest of [bob, carol]) {
     await guest.check()
     await guest.sign(`${guest.release.request}by${guest.key}`)
     t.ok(guest.signed)
+    if (guest === bob) t.is(bob.status.text, '1/2 signed')
   }
   for (const session of sessions) await reach(session, 'publish')
+  t.is(alice.status.text, 'publish now')
 
   await alice.publish()
   t.is(alice.step, 'live')
   t.is(alice.live.version, '1.0.0')
   for (const guest of [bob, carol]) await reach(guest, 'live')
   t.ok(bob.release.live)
+  t.absent(alice.status.pending || bob.status.pending)
 })
 
 test('sync: counts a signature that arrives while another is checked', async (t) => {
@@ -386,4 +391,51 @@ test('status: the owner sees how many members are missing', async (t) => {
   t.is(alice.status.text, 'needs 1 more member to release')
   await alice.room.remove(bob.room.me.id)
   t.is(alice.status.text, 'needs 2 more members to release')
+})
+
+test('publish: any signer can, and everyone sees it', async (t) => {
+  const { pear, sessions } = await makeRelease(t)
+  const [alice, bob, carol] = sessions
+  for (const guest of [bob, carol]) await guest.sign(`${guest.release.request}by${guest.key}`)
+  for (const session of sessions) await reach(session, 'publish')
+  await bob.publish()
+  t.is(pear.commits.length, 1)
+  t.is(bob.step, 'live')
+  for (const session of [alice, carol]) await reach(session, 'live')
+  t.is(carol.live.version, '1.0.0')
+  const { source } = bob.release
+  await waitFor(() => bob.room.latest.live)
+  t.is(bob.room.latest.source, source)
+  await alice.publish()
+  t.is(pear.commits.length, 1)
+})
+
+test('publish: saying it is live does not make it so', async (t) => {
+  const { sessions } = await makeRelease(t)
+  const [alice, bob] = sessions
+  await bob.room.announce(bob.release)
+  await waitFor(() => alice.room.announced(alice.release))
+  for (const session of [alice, bob]) {
+    await session.sync()
+    t.is(session.step, 'sign')
+    clearTimeout(session.retry)
+  }
+  t.absent(alice.room.latest.live)
+})
+
+test('publish: two at the same time is fine', async (t) => {
+  const { pear, sessions } = await makeRelease(t)
+  const [alice, bob, carol] = sessions
+  for (const guest of [bob, carol]) await guest.sign(`${guest.release.request}by${guest.key}`)
+  for (const session of sessions) await reach(session, 'publish')
+  const commit = pear.commands['multisig commit']
+  bob.signing.pear = async (command, args) => {
+    if (command === 'multisig commit') {
+      commit(args)
+      throw new Error('Already published')
+    }
+    return pear(command, args)
+  }
+  await Promise.all([alice.publish(), bob.publish()])
+  for (const session of sessions) await reach(session, 'live')
 })

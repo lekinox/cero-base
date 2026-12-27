@@ -65,8 +65,8 @@ test('welcome: two different passwords are asked again', async (t) => {
 
 test('choose: shows every app and what needs you', async (t) => {
   const apps = [
-    { id: 'a', name: 'GateLink', status: { text: 'your signature is needed', mine: true } },
-    { id: 'b', name: 'Chat' },
+    { id: 'a', name: 'GateLink', status: { text: 'sign now', mine: true } },
+    { id: 'b', name: 'Chat', status: { text: '1/2 signed', pending: true } },
     { id: 'c', name: '', title: 'Joined', status: { text: '1.0.0 is live' } }
   ]
   const { home, asked } = makeHome(['Chat'], { name: 'JB', apps })
@@ -75,11 +75,11 @@ test('choose: shows every app and what needs you', async (t) => {
     {
       id: 'a',
       text: 'GateLink',
-      detail: 'your signature is needed',
+      detail: 'sign now',
       mine: true,
       heading: 'Projects'
     },
-    { id: 'b', text: 'Chat', detail: '', mine: undefined },
+    { id: 'b', text: 'Chat', detail: '1/2 signed', mine: undefined },
     { id: 'c', text: 'Joined', detail: '', mine: undefined },
     { id: 'join', text: 'Join a project' },
     { id: 'name', text: 'Name', detail: 'JB', heading: 'Settings' },

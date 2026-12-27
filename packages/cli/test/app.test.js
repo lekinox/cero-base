@@ -55,15 +55,20 @@ const MENUS = [
   ['setup', { keys: ['ka'] }, ['Release 1.0.0', 'Choose who signs', 'Invite someone']],
   ['build', {}, ['Release 1.0.0', 'Change who signs', 'Invite someone', 'Remove someone']],
   ['request', {}, ['Invite someone']],
-  ['sign', {}, ['Sign 1.0.0', 'Invite someone']],
-  ['publish', {}, ['Publish 1.0.0', 'Invite someone']],
+  ['request', { keys: ['ka', 'kb', 'kc'] }, []],
+  ['sign', { signed: true, waiting: 'Ana' }, []],
+  ['sign', { owner: false, project: null, signer: false, joinable: true, waiting: '' }, []],
+  ['sign', {}, ['Sign 1.0.0']],
+  ['publish', {}, ['Publish 1.0.0']],
+  ['publish', { owner: false, project: null }, ['Publish 1.0.0']],
+  ['publish', { owner: false, project: null, signer: false }, []],
   ['live', {}, ['Release 1.0.1', 'Change who signs', 'Invite someone', 'Remove someone']],
   ['live', { owner: false, project: null, joinable: true }, ['Become a signer']],
   ['sign', { owner: false, project: null }, ['Sign 1.0.0']]
 ]
 
 for (const [step, session, menu] of MENUS) {
-  test(`menu: ${step} offers ${menu.join(', ')}`, (t) => {
+  test(`menu: ${step} offers ${menu.join(', ') || 'nothing'} ${JSON.stringify(session)}`, (t) => {
     const app = makeApp({ step, ...session })
     t.alike(
       app.menu.map(({ text }) => text),
@@ -91,7 +96,7 @@ test('menu: moves inside its ends, and enter runs the selected one', (t) => {
 })
 
 test('menu: the selected one stays when others appear', (t) => {
-  const app = makeApp({ step: 'publish' })
+  const app = makeApp({ step: 'key' })
   press(app, 'down')
   app.session.step = 'live'
   t.is(app.selected.name, 'invite')
@@ -230,14 +235,16 @@ test('view: the owner has nothing to press while it is copied', (t) => {
 
 test('view: a guest who cannot act is only offered to quit', (t) => {
   for (const step of ['setup', 'request', 'publish', 'live']) {
-    const view = makeApp({ step, owner: false, project: null }).view()
+    const view = makeApp({ step, owner: false, signer: false, project: null }).view()
     t.ok(view.includes('esc back'), step)
     t.absent(/enter|invite/.test(view), step)
   }
 })
 
-test('view: someone who signed is not asked again', (t) => {
-  t.absent(makeApp({ step: 'sign', signed: true }).view().includes('Sign 1.0.0'))
+test('view: someone who signed sees who is missing', (t) => {
+  const app = makeApp({ step: 'sign', signed: true, waiting: 'Ana' })
+  t.ok(app.view().includes('Waiting for Ana'))
+  t.absent(app.view().includes('Sign 1.0.0'))
 })
 
 test('press: esc does nothing while publishing', (t) => {
@@ -434,8 +441,8 @@ test('view: a project shows its status, folder and members', (t) => {
   for (const text of ['ready', '1.0.0 is live', '/work/chat', 'Members · 2 must sign']) {
     t.ok(view.includes(text), text)
   }
-  t.ok(/✔ member 0/.test(view))
-  t.ok(/· Ana/.test(view), 'joined, but does not sign')
+  t.ok(/member 0 +ka +signer/.test(view))
+  t.absent(/Ana +kc +signer/.test(view), 'joined, but does not sign')
 })
 
 test('remove: asks first, and esc keeps the person', async (t) => {
@@ -534,4 +541,14 @@ test('release: esc while choosing who signs releases nothing later', async (t) =
 
 test('view: says when nothing was released yet', (t) => {
   t.ok(makeApp({ step: 'build', live: null }).view().includes('none yet'))
+})
+
+test('view: shows who signed and who has not', (t) => {
+  const rows = [{ id: 'src/m0', signature: 'sig' }]
+  const app = makeApp({ step: 'sign', rows, signatures: ['sig'] })
+  const view = () => app.view().replace(/\x1b\[[0-9;]*m/g, '')
+  t.ok(/✎ member 0 +ka +signed/.test(view()))
+  t.ok(/○ member 1 +kb +waiting/.test(view()))
+  app.session.step = 'publish'
+  t.absent(view().includes('waiting'), 'enough have signed')
 })
