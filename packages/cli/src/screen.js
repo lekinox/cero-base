@@ -5,11 +5,15 @@ import process from 'bare-process'
 import tty from 'bare-tty'
 import tui from 'bare-tui'
 
+import { LOGO } from './logo.js'
+
 const { style, spinner, textinput, quit } = tui
 const WIDTH = 60
 const ENTER = '\x1b[?1049h'
 const LEAVE = '\x1b[?1049l'
 const ESCAPE = 15
+const HEIGHT = 24
+const ROOMY = 46
 
 export const QUIT = new Error('Closed')
 
@@ -62,12 +66,24 @@ export function fit(width) {
   return Math.max(30, Math.min(WIDTH, width - 4))
 }
 
+function resize(model, { width, height }) {
+  model.width = fit(width)
+  model.height = height
+}
+
 export function page(...parts) {
   return '\n' + parts.filter(Boolean).join('\n\n') + '\n'
 }
 
+export function welcome({ width, height }, version, ...parts) {
+  const full = page(`${LOGO}     ${dim.render(version)}`, ...parts)
+  if (width >= ROOMY && full.split('\n').length <= height) return full
+  return page(header(width, version), ...parts)
+}
+
 export class Ask {
-  constructor({ title, text, note, error, value, items, write, secret, hint, at = 0 }) {
+  constructor({ logo, title, text, note, error, value, items, write, secret, hint, at = 0 }) {
+    this.logo = logo
     this.title = title
     this.text = text
     this.note = note
@@ -79,13 +95,14 @@ export class Ask {
     this.value = value
     this.at = at
     this.width = WIDTH
+    this.height = HEIGHT
     this.closed = false
     this.quit = false
     this.answer = null
   }
 
   update(msg) {
-    if (msg.type === 'resize') this.width = fit(msg.width)
+    if (msg.type === 'resize') resize(this, msg)
     if (msg.type === 'notice') this.note = msg.text
     if (msg.type !== 'key') return [this, null]
     if (msg.is('ctrl+c')) this.quit = true
@@ -122,8 +139,9 @@ export class Ask {
     const notes = []
     if (this.error) notes.push(`  ${red.render(this.error)}`)
     if (this.note) notes.push(`  ${dim.render(this.note)}`)
-    const top = header(this.width, clean(this.title || ''))
-    return page(top, lines.join('\n'), notes.join('\n'), keys(this.hint))
+    const parts = [lines.join('\n'), notes.join('\n'), keys(this.hint)]
+    if (this.logo) return welcome(this, this.logo, ...parts)
+    return page(header(this.width, clean(this.title || '')), ...parts)
   }
 
   list() {
@@ -144,10 +162,12 @@ export class Ask {
 }
 
 class Wait {
-  constructor(text) {
+  constructor(text, logo) {
     this.text = text
+    this.logo = logo
     this.spinner = spinner.create({ frames: spinner.dots })
     this.width = WIDTH
+    this.height = HEIGHT
     this.closed = false
     this.stopped = false
   }
@@ -157,7 +177,7 @@ class Wait {
   }
 
   update(msg) {
-    if (msg.type === 'resize') this.width = fit(msg.width)
+    if (msg.type === 'resize') resize(this, msg)
     if (msg.type === 'spinner.tick') return [this, this.spinner.update(msg)[1]]
     if (msg.type === 'text') this.text = msg.text
     if (msg.type === 'closed') this.closed = true
@@ -167,10 +187,8 @@ class Wait {
 
   view() {
     if (this.closed || this.stopped) return ''
-    return page(
-      header(this.width),
-      `  ${ice.render(this.spinner.view())} ${dim.render(`${this.text}…`)}`
-    )
+    const doing = `  ${ice.render(this.spinner.view())} ${dim.render(`${this.text}…`)}`
+    return this.logo ? welcome(this, this.logo, doing) : page(header(this.width), doing)
   }
 }
 
@@ -207,12 +225,12 @@ export class Stage {
   }
 }
 
-export async function wait(work, text = 'Opening') {
+export async function wait(work, text = 'Opening', logo = '') {
   const say = (text) => program?.send({ type: 'text', text })
   let program = null
   if (typeof work === 'function') work = work(say)
   if (!tty.isTTY(0) || !tty.isTTY(1)) return work
-  const model = new Wait(text)
+  const model = new Wait(text, logo)
   const shown = show(model, (opened) => (program = opened))
   shown.then(() => model.stopped && process.exit(0))
   try {

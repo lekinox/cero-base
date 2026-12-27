@@ -107,7 +107,7 @@ async function load() {
 async function start({ code } = {}) {
   const screen = tty.isTTY(0) && tty.isTTY(1)
   if (!screen) console.log('\n  Opening…')
-  const { home, seeds, keys, apps } = await wait(load())
+  const { home, seeds, keys, apps } = await wait(load(), 'Opening', installed())
   try {
     if (!screen) return await serve(apps, code)
     await open({ apps, keys, code, project: code ? null : here() })

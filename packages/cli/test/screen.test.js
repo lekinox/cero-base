@@ -77,6 +77,22 @@ test('ask: a row cannot write to the terminal, and what needs you follows change
   t.ok(ask.view().includes(detail))
 })
 
+test('ask: the logo shows where it fits, and the small one where it does not', (t) => {
+  const ask = new Ask({ logo: '4.2.1', items: [{ text: 'Chat' }], hint: '' })
+  const shown = (width, height) => {
+    ask.update({ type: 'resize', width, height })
+    const view = ask.view()
+    t.ok(view.includes('4.2.1') && view.includes('Chat'), `${width}x${height}`)
+    const lines = view.replace(/\x1b\[[0-9;]*m/g, '').split('\n')
+    t.ok(lines.every((line) => line.length <= width) && lines.length <= height)
+    return view.includes('▟█▛')
+  }
+  t.ok(shown(80, 24))
+  t.ok(shown(50, 24))
+  t.absent(shown(49, 24))
+  t.absent(shown(80, 10))
+})
+
 test('ask: headings are not something to select', (t) => {
   const items = [
     { text: 'Chat', heading: 'Projects' },

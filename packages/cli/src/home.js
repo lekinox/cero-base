@@ -40,7 +40,7 @@ export class Home {
         this.takeNotice() || (alone && 'To release your own project, open cero in its folder')
       this.error = ''
       const at = await this.stage.ask({
-        title: this.version,
+        logo: this.version,
         items: () => this.rows(project),
         at: Math.max(
           0,
