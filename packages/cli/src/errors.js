@@ -3,5 +3,6 @@ export function explain(err) {
   if (err.code === 'TIMEOUT') return 'Nobody answered. Ask them to keep cero open, then try again.'
   if (err.code === 'INVALID_INVITE') return 'That code is not right'
   if (/could not be locked/.test(err.message)) return 'cero is already open on this computer'
-  return err.message
+  if (err.code === 'ENOSPC' || /ENOSPC|no space left/i.test(err.message)) return 'Your disk is full'
+  return err.message || err.code || 'Something went wrong. Try again'
 }

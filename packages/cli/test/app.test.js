@@ -141,6 +141,8 @@ test('sign: a wrong password is asked again, and esc cancels', async (t) => {
   }
   const session = { step: 'sign', check: async () => {}, sign: async (sig) => signed.push(sig) }
   const app = makeApp(session, { keys: { key: 'ka', sign } })
+  t.is(press(app, 'enter'), null)
+  t.ok(app.view().includes('Sign 1.0.0?'))
   app.update(await press(app, 'enter')())
   t.ok(app.view().includes('Password to sign 1.0.0'))
   app.update(await write(app, 'bad')())
@@ -149,6 +151,7 @@ test('sign: a wrong password is asked again, and esc cancels', async (t) => {
   await write(app, 'good')()
   t.alike(signed, ['sig'])
   app.update({ type: 'finished' })
+  press(app, 'enter')
   app.update(await press(app, 'enter')())
   press(app, 'esc')
   t.absent(app.back)
@@ -178,26 +181,45 @@ function makeRelease(opts = {}) {
     while (cmd) {
       const msg = await cmd()
       cmd = msg && app.update(msg)[1]
+      if (app.confirming === 'sign') cmd = press(app, 'enter')
       if (app.asking) cmd = write(app, 'secret')
     }
   }
   return { app, calls, drain }
 }
 
-test('release: one enter goes all the way with one signer', async (t) => {
+test('release: one enter goes up to publishing, which asks first', async (t) => {
   const { app, calls, drain } = makeRelease({ alone: true })
   await drain(press(app, 'enter'))
-  t.alike(calls, ['build', 'upload', 'request', 'sign', 'publish'])
+  t.alike(calls, ['build', 'upload', 'request', 'sign'])
+  t.is(press(app, 'enter'), null)
+  t.ok(app.view().includes('Publish 1.0.0?'))
+  await drain(press(app, 'enter'))
+  t.is(calls.at(-1), 'publish')
 })
 
-test('release: publishes when the others have signed, and asks once', async (t) => {
+test('release: does not publish by itself when the others have signed', async (t) => {
   const { app, calls, drain } = makeRelease()
   await drain(press(app, 'enter'))
-  await drain(app.synced())
-  t.alike(calls, ['build', 'upload', 'request', 'sign'])
   app.session.step = 'publish'
   await drain(app.synced())
-  t.is(calls.at(-1), 'publish')
+  t.alike(calls, ['build', 'upload', 'request', 'sign'])
+  t.ok(app.view().includes('Publish 1.0.0'))
+})
+
+test('publish: esc says no, and the question goes when someone else did it', (t) => {
+  const app = makeApp({ step: 'publish', publish: () => t.fail() })
+  press(app, 'enter')
+  press(app, 'esc')
+  t.absent(app.confirming || app.back)
+  press(app, 'enter')
+  app.session.step = 'live'
+  t.is(press(app, 'enter'), null)
+  app.session.step = 'publish'
+  press(app, 'enter')
+  app.session.step = 'live'
+  app.synced()
+  t.absent(app.confirming)
 })
 
 test('release: after a failure nothing goes on by itself', async (t) => {
@@ -249,6 +271,7 @@ test('view: someone who signed sees who is missing', (t) => {
 
 test('press: esc does nothing while publishing', (t) => {
   const app = makeApp({ step: 'publish' })
+  press(app, 'enter')
   press(app, 'enter')
   t.is(app.busy, 'Publishing')
   t.is(press(app, 'esc'), null)
@@ -523,7 +546,7 @@ test('release: the first one asks who signs, then goes on by itself', async (t) 
   t.ok(app.view().includes('First, who signs?'))
   press(app, 'enter')
   await drain(press(app, 'enter'))
-  t.alike(calls, ['setup', 'build', 'upload', 'request', 'sign', 'publish'])
+  t.alike(calls, ['setup', 'build', 'upload', 'request', 'sign'])
   t.alike(seen, ['chosen'])
 })
 
@@ -551,4 +574,15 @@ test('view: shows who signed and who has not', (t) => {
   t.ok(/○ member 1 +kb +waiting/.test(view()))
   app.session.step = 'publish'
   t.absent(view().includes('waiting'), 'enough have signed')
+})
+
+test('finish: a failure always says something', (t) => {
+  const app = makeApp({ step: 'build' })
+  const fail = (error) => {
+    app.update({ type: 'finished', error })
+    return app.view()
+  }
+  t.ok(fail(new Error('')).includes('Something went wrong'))
+  t.ok(fail(Object.assign(new Error(''), { code: 'EIO' })).includes('EIO'))
+  t.ok(fail(new Error('ENOSPC: no space left on device')).includes('Your disk is full'))
 })

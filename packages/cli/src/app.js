@@ -1,6 +1,7 @@
 import tui from 'bare-tui'
 
 import { copy } from './clipboard.js'
+import { explain } from './errors.js'
 import {
   bold,
   clean,
@@ -21,6 +22,10 @@ const { spinner, batch, quit, tick } = tui
 const RETRY = 5000
 const LOCKED = ['Publishing']
 const WORKING = ['Building', 'Uploading']
+const CONFIRM = {
+  sign: ['Sign', 'You approve this release for everyone who has the app'],
+  publish: ['Publish', 'Everyone who has the app gets it. This cannot be undone']
+}
 
 export class App {
   constructor({ session, keys, retry = RETRY, notice = '' }) {
@@ -40,6 +45,7 @@ export class App {
     this.choices = null
     this.chosen = null
     this.removing = null
+    this.confirming = null
     this.at = 0
     this.current = null
     this.choosing = false
@@ -80,6 +86,7 @@ export class App {
   }
 
   synced() {
+    if (!this.offers(this.confirming)) this.confirming = null
     if (this.session.unchecked) return tick(this.retry, () => ({ type: 'changed' }))
     return this.busy ? null : this.next()
   }
@@ -90,15 +97,18 @@ export class App {
     if (owner && step === 'request') {
       return this.run('Waiting for 2 other computers', () => this.session.request())
     }
-    const ready = this.auto.delete(step) && this.menu.some(({ name }) => name === step)
-    return ready ? this.start(step) : null
+    return this.auto.delete(step) && this.offers(step) ? this.start(step) : null
+  }
+
+  offers(step) {
+    return this.menu.some(({ name }) => name === step)
   }
 
   finish(error) {
     const waiting = this.session.owner && this.session.step === 'request'
     if (error && waiting) return tick(this.retry, () => this.attempt(() => this.session.request()))
     this.busy = ''
-    this.error = error ? error.message : ''
+    this.error = error ? explain(error) : ''
     if (error?.code === 'WRONG_PASSWORD') return this.sign(this.signing)
     if (error) this.auto.clear()
     return error ? null : this.next()
@@ -113,7 +123,7 @@ export class App {
     if (this.choosing) this.input.update(msg)
     else if (this.chosen) this.mark(msg)
     else if (this.removing) this.leaver(msg)
-    else this.move(msg)
+    else if (!this.confirming) this.move(msg)
     return null
   }
 
@@ -130,6 +140,10 @@ export class App {
     }
     if (this.chosen) return this.stop()
     if (this.removing) return this.keep()
+    if (this.confirming) {
+      this.confirming = null
+      return null
+    }
     if (this.busy) return null
     this.current = null
     this.back = true
@@ -166,6 +180,7 @@ export class App {
   enter() {
     if (this.removing) return this.remove()
     if (this.chosen) return this.choose()
+    if (this.confirming) return this.confirm()
     const { selected } = this
     if (!selected) return null
     this.error = ''
@@ -214,6 +229,14 @@ export class App {
     if (name === 'invite') return this.share()
     if (name === 'remove') return this.leaveOut()
     if (name === 'release') return this.release()
+    this.confirming = name
+    return null
+  }
+
+  confirm() {
+    const name = this.confirming
+    this.confirming = null
+    if (!this.offers(name)) return null
     if (name === 'sign') return this.look()
     return this.run('Publishing', () => this.session.publish())
   }
@@ -225,7 +248,7 @@ export class App {
       return this.pick()
     }
     if (session.step === 'live') session.project.raise(this.version)
-    this.auto = new Set(['sign', 'publish'])
+    this.auto = new Set(['sign'])
     return this.run('Building', () => this.build())
   }
 
@@ -365,7 +388,7 @@ export class App {
     }
     const { onward, session } = this
     this.stop()
-    if (onward) this.auto = new Set(['sign', 'publish'])
+    if (onward) this.auto = new Set(['sign'])
     return this.run('Setting up', async () => {
       await session.setup(keys, quorum)
       this.seen = session.shown
@@ -583,6 +606,11 @@ export class App {
     }
     if (this.choosing) return `  How many must sign?\n${field(this.width, this.input)}`
     if (this.removing) return this.question()
+    if (this.confirming) {
+      const [verb, note] = CONFIRM[this.confirming]
+      const version = clean(this.session.release.version)
+      return `  ${bold.render(`${verb} ${version}?`)}\n  ${dim.render(note)}`
+    }
     const who = this.onward ? 'First, who' : 'Who'
     if (this.chosen) return `  ${who} signs? Check each code with its person`
     const { selected, session } = this
@@ -620,6 +648,7 @@ export class App {
     if (LOCKED.includes(this.busy)) return 'do not close'
     if (this.asking || this.choosing) return 'enter ok · esc back'
     if (this.removing?.sure) return 'enter remove · esc no'
+    if (this.confirming) return `enter ${this.confirming} · esc no`
     if (this.removing) return 'enter select · ↑↓ move · esc back'
     if (this.chosen) return 'enter next · ↑↓ move · space check · esc back'
     if (this.session.room.removed) return 'esc back'
