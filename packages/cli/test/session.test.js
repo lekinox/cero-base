@@ -281,6 +281,29 @@ test('signers: finishes the move after it stopped right after publishing', async
   t.is(read(alice.project.file).cero.next, undefined)
 })
 
+test('signers: a release started while the move finishes waits for it', async (t) => {
+  const { sessions, alice } = await makeLive(t)
+  await alice.setup(['key0', 'key1'], 1)
+  await upload(alice)
+  const { settle } = alice
+  const { next } = alice
+  alice.settle = async () => {}
+  await release(sessions)
+  alice.settle = settle
+  const { room } = alice
+  const setConfig = room.setConfig
+  room.setConfig = async (config) => {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    return setConfig.call(room, config)
+  }
+  const moving = alice.settle()
+  await waitFor(() => !alice.project.moving)
+  alice.project.raise('1.0.2')
+  await t.execution(upload(alice))
+  t.is(alice.signing.link, next)
+  await moving
+})
+
 test('signers: choosing the same ones again cancels the move', async (t) => {
   const { alice } = await makeLive(t)
   const before = alice.project.pkg.upgrade

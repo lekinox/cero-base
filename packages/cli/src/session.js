@@ -21,6 +21,7 @@ export class Session {
     this.opened = ''
     this.signatures = []
     this.syncing = null
+    this.settling = Promise.resolve()
     this.stale = false
     this.landed = ''
     this.retry = null
@@ -155,7 +156,12 @@ export class Session {
     this.settle().catch(noop)
   }
 
-  async settle() {
+  settle() {
+    this.settling = this.settling.catch(noop).then(() => this.finish())
+    return this.settling
+  }
+
+  async finish() {
     if (!this.owner || !this.signing) return
     const app = await this.signing.fresh()
     if (app && compare(app.version, this.room.live?.version || '0.0.0') > 0) {

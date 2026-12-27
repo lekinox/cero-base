@@ -58,7 +58,8 @@ test(`chaos: CHAOS_SEED=${SEED} CHAOS_ROUNDS=${ROUNDS}`, { timeout: 0 }, async (
   )
   const { next } = alice.session
   await complete(world, people)
-  t.is(alice.session.signing.link, next, 'moved')
+  await waitFor(() => alice.session.signing.link === next)
+  t.pass('moved')
   await complete(world, people)
   t.alike(await check(world, people), [])
   t.is(world.pear.commits.at(-1).dst, next)
