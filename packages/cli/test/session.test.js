@@ -374,3 +374,16 @@ test('config: signers that are not keys are ignored', async (t) => {
     t.is(alice.room.config, null)
   }
 })
+
+test('status: the owner sees how many members are missing', async (t) => {
+  const { sessions } = await makeSessions(t)
+  const [alice, bob, carol] = sessions
+  alice.keys = { key: 'key0' }
+  await alice.room.addKey('key0')
+  await waitFor(() => alice.room.others.length === 2)
+  t.is(alice.status.text, 'ready to release')
+  await alice.room.remove(carol.room.me.id)
+  t.is(alice.status.text, 'needs 1 more member to release')
+  await alice.room.remove(bob.room.me.id)
+  t.is(alice.status.text, 'needs 2 more members to release')
+})

@@ -4,6 +4,7 @@ import { write } from './files.js'
 import { compare } from './pear.js'
 import { Signing, linkOf, toLink } from './signing.js'
 
+const COPIES = 2
 const LINK = /^pear:\/\/[a-z0-9]{52}$/
 
 export class Session {
@@ -92,17 +93,17 @@ export class Session {
     if (this.room.removed) return { text: 'you were removed', mine: true }
     if (step === 'key') return { text: 'no signing key yet' }
     if (step === 'setup' && !this.owner) return { text: 'waiting for the owner' }
-    if (step === 'setup') {
-      const alone = this.room.keys.length === 1
-      return { text: alone ? 'invite others, or release alone' : 'ready to release', mine: true }
-    }
     if (step === 'request') return { text: `copying ${release.version}` }
     if (step === 'sign' && this.signer && !this.signed) {
       return { text: 'your signature is needed', mine: true }
     }
     if (step === 'sign') return { text: this.waiting }
     if (step === 'publish') return { text: 'ready to publish', mine: this.room.owner }
-    if (this.owner) return { text: 'ready to release' }
+    if (this.owner) {
+      const missing = COPIES - this.room.others.length
+      if (missing < 1) return { text: 'ready to release' }
+      return { text: `needs ${missing} more ${missing === 1 ? 'member' : 'members'} to release` }
+    }
     return { text: live ? 'up to date' : 'waiting for the first release' }
   }
 
