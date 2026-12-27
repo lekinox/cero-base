@@ -146,9 +146,12 @@ test('devices: another one is removed after a yes, this one never', async (t) =>
 
 test('join: the code of your own device links it', async (t) => {
   const code = 'npx @cero-base/cli join device-abc'
-  const { home, calls } = makeHome(['Join a project', code, null], { name: 'JB' })
+  const { home, calls } = makeHome(['Join a project', code, true, null], { name: 'JB' })
   await home.choose(null)
   t.alike(calls, [['link', 'device-abc']])
+  const other = makeHome(['Join a project', code, null, null], { name: 'JB' })
+  await other.home.choose(null)
+  t.alike(other.calls, [], 'only after a yes')
 })
 
 test('link: refused where there are projects already', async (t) => {

@@ -154,6 +154,13 @@ export class Home {
 
   async link(code) {
     if (this.apps.list.length) throw new Error('This device already has projects of its own')
+    const sure = await this.stage.ask({
+      title: 'Add this device',
+      text: 'Are you sure this code is from your own device?',
+      note: 'This one will be the same person as the one that made it',
+      hint: 'enter yes · esc no'
+    })
+    if (!sure) return
     const waiting = (say) =>
       this.devices.link(code, (id) =>
         say(`Your other device should show ${short(id)}. Say yes there`)

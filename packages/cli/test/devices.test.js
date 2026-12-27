@@ -91,6 +91,18 @@ test('link: the key is sent sealed, and nothing of it stays', async (t) => {
   t.absent(sent.some((bytes) => Buffer.from(bytes).includes(secret.subarray(40, 80))))
 })
 
+test('accept: the key only goes to the device that was asked about', async (t) => {
+  const { main, other } = await makeDevices(t)
+  const { me } = main.home
+  const mallory = z32.encode(Buffer.alloc(32, 1))
+  await cero.put(me.handovers, { id: 'mallory', box: mallory })
+  await link(main, other)
+  t.is(other.keys.key, main.keys.key)
+  const { data } = await cero.get(me.handovers, 'mallory')
+  t.is(data.box, mallory, 'never answered')
+  t.absent(data.sealed)
+})
+
 test('folder: an old one never changes who signs, and still signs', async (t) => {
   const { main, other } = await makeDevices(t)
   await link(main, other)

@@ -43,9 +43,8 @@ export class Devices {
 
   async accept(request) {
     const { me } = this.home
-    const before = new Set((await this.list()).map(({ id }) => id))
     await cero.accept(me, request)
-    const row = await this.row(({ id, box }) => box && !before.has(id))
+    const row = await this.row(({ id, box }) => box && id === request.id)
     const sealed = this.keys.key ? seal(this.keys.pack(), z32.decode(row.box)) : ''
     await cero.put(me.handovers, { id: row.id, sealed })
   }
