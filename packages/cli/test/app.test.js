@@ -573,7 +573,7 @@ test('view: shows who signed and who has not', (t) => {
   t.ok(/✎ member 0 +ka +signed/.test(view()))
   t.ok(/○ member 1 +kb +waiting/.test(view()))
   app.session.step = 'publish'
-  t.absent(view().includes('waiting'), 'enough have signed')
+  t.absent(/waiting|member 1/.test(view()), 'enough have signed')
 })
 
 test('finish: a failure always says something', (t) => {
@@ -585,4 +585,18 @@ test('finish: a failure always says something', (t) => {
   t.ok(fail(new Error('')).includes('Something went wrong'))
   t.ok(fail(Object.assign(new Error(''), { code: 'EIO' })).includes('EIO'))
   t.ok(fail(new Error('ENOSPC: no space left on device')).includes('Your disk is full'))
+})
+
+test('view: a step reads as done only when it is', (t) => {
+  const plain = (step) => {
+    const app = makeApp({ step, signatures: ['a', 'b'] })
+    return app.view().replace(/\x1b\[[0-9;]*m/g, '')
+  }
+  t.ok(/○ Sign\n/.test(plain('request')))
+  t.ok(/○ Publish\n/.test(plain('sign')))
+  t.ok(/✔ Signed 2\/2/.test(plain('publish')))
+  t.is(plain('publish').split('Publish').length, 2, 'the next step is said once')
+  t.ok(/› Publish 1.0.0/.test(plain('publish')))
+  t.ok(/› Sign 1.0.0/.test(plain('sign')))
+  for (const step of ['request', 'sign', 'publish']) t.absent(plain(step).includes('Published'))
 })

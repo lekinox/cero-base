@@ -83,6 +83,11 @@ test('session: an owner and two guests release an app', async (t) => {
   t.ok(bob.signer && carol.signer)
   t.is(bob.signing.link, alice.signing.link)
 
+  const app = new App({ session: alice, keys: alice.keys })
+  app.busy = 'Building'
+  t.ok(app.view().includes('○'))
+  t.is(app.view().split('Building').length, 2)
+
   makeApp(alice.project.dir, 'darwin-arm64')
   await alice.upload()
   t.is(alice.step, 'request')

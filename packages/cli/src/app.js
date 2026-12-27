@@ -523,22 +523,33 @@ export class App {
   }
 
   steps() {
-    const { step, peers, signatures, quorum, owner } = this.session
+    const { session } = this
+    const { step, peers, signatures, quorum, owner, release, signer, signed } = session
     const order = ['build', 'request', 'sign', 'publish']
     const at = order.indexOf(step)
+    const version = clean(release?.version || '')
+    const waiting = step === 'sign' ? `Waiting for ${clean(session.waiting)}` : ''
     const labels = {
-      build: owner && step === 'build' ? 'Build' : 'Built',
-      request: step === 'request' ? `Copied ${Math.min(peers, 2)}/2` : 'Copied',
-      sign: at >= 2 ? `Signatures ${signatures.length}/${quorum}` : 'Signatures',
-      publish: 'Published'
+      build: ['Build', 'Building', 'Built'],
+      request: ['Copy', `Copying ${Math.min(peers, 2)}/2`, 'Copied'],
+      sign: [
+        'Sign',
+        signer && !signed ? `Sign ${version}` : waiting,
+        `Signed ${signatures.length}/${quorum}`
+      ],
+      publish: ['Publish', owner || signer ? `Publish ${version}` : 'Waiting to be published']
     }
     return order
       .flatMap((name, i) => {
-        if (i > at) return `  ${dim.render(`○ ${labels[name]}`)}`
-        const mark = ice.render(this.busy ? this.spinner.view() : '●')
+        const [later, now, done] = labels[name]
+        if (i > at) return `  ${dim.render(`○ ${later}`)}`
+        const next = this.offers(name) ? '›' : '●'
+        const mark = ice.render(this.busy ? this.spinner.view() : next)
         const row =
-          i < at ? `  ${ice.render('✔')} ${labels[name]}` : `  ${mark} ${bold.render(labels[name])}`
-        return name === 'sign' ? [row, ...this.signers()] : row
+          i < at
+            ? `  ${ice.render('✔')} ${done}`
+            : `  ${mark} ${bold.render(name === 'request' ? now : this.busy || now)}`
+        return name === 'sign' && i <= at ? [row, ...this.signers()] : row
       })
       .join('\n')
   }
@@ -552,12 +563,12 @@ export class App {
     )
     const { publicKeys } = room.config
     const width = this.column(this.listed)
-    const rows = publicKeys.map((key) => {
-      const person = this.find(key)
+    const rows = publicKeys.flatMap((key) => {
       const done = room.keys.some((row) => row.key === key && signed.has(row.id))
+      if (!done && step === 'publish') return []
       const mark = done ? ice.render('✎') : dim.render('○')
-      const note = done ? this.note('signed', ice) : step === 'sign' ? this.note('waiting') : ''
-      return `      ${mark} ${this.label(person, width)}${note}`
+      const note = done ? this.note('signed', ice) : this.note('waiting')
+      return `      ${mark} ${this.label(this.find(key), width)}${note}`
     })
     return [...rows, ...this.later(width)]
   }
@@ -613,10 +624,8 @@ export class App {
     }
     const who = this.onward ? 'First, who' : 'Who'
     if (this.chosen) return `  ${who} signs? Check each code with its person`
-    const { selected, session } = this
-    if (!selected && !this.busy && session.step === 'sign') {
-      return `  Waiting for ${clean(session.waiting)}`
-    }
+    const { selected } = this
+    if (this.releasing && this.offers(this.session.step)) return ''
     return this.menu
       .map(({ name, text }) => {
         return name === selected.name ? `  ${ice.render('›')} ${bold.render(text)}` : `    ${text}`
@@ -635,7 +644,9 @@ export class App {
   footer() {
     const { room, owner } = this.session
     const lines = []
-    if (this.busy) lines.push(`  ${ice.render(this.spinner.view())} ${dim.render(`${this.busy}…`)}`)
+    if (this.busy && !this.releasing) {
+      lines.push(`  ${ice.render(this.spinner.view())} ${dim.render(`${this.busy}…`)}`)
+    }
     if (this.error) lines.push(`  ${red.render(this.error)}`)
     if (this.notice) lines.push(`  ${dim.render(this.notice)}`)
     if (room.owner && !owner) {
@@ -653,7 +664,8 @@ export class App {
     if (this.chosen) return 'enter next · ↑↓ move · space check · esc back'
     if (this.session.room.removed) return 'esc back'
     const end = this.busy ? 'ctrl-c quit' : 'esc back'
-    return this.menu.length ? `enter select · ↑↓ move · ${end}` : `keep open · ${end}`
+    if (!this.menu.length) return `keep open · ${end}`
+    return `enter select${this.menu.length > 1 ? ' · ↑↓ move' : ''} · ${end}`
   }
 }
 
