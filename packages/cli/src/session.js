@@ -107,12 +107,11 @@ export class Session {
 
   get waiting() {
     const { quorum, room, signatures } = this
-    const signed = room.signatures(this.release).map(({ id }) => id.split('/').pop())
-    const left = room.keys.filter(
-      ({ id, key }) => room.config.publicKeys.includes(key) && !signed.includes(id)
-    )
+    const by = room.signatures(this.release).map(({ id }) => id.split('/').pop())
+    const signed = room.keys.filter(({ id }) => by.includes(id)).map(({ key }) => key)
+    const left = room.config.publicKeys.filter((key) => !signed.includes(key))
     if (left.length === quorum - signatures.length) {
-      return `waiting for ${left.map(({ name }) => name).join(', ')}`
+      return `waiting for ${left.map((key) => room.holders(key)).join(', ')}`
     }
     return `${signatures.length} of ${quorum} signed`
   }

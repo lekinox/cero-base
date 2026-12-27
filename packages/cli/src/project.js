@@ -75,10 +75,12 @@ export class Project {
   }
 
   signers(keys, quorum, namespace) {
-    if (!Number.isInteger(quorum) || quorum < 1 || quorum > keys.length) {
-      throw new Error(`Choose from 1 to ${keys.length}`)
+    const publicKeys = [...new Set(keys)].sort()
+    const total = publicKeys.length
+    if (!Number.isInteger(quorum) || quorum < 1 || quorum > total) {
+      throw new Error(`Choose from 1 to ${total}`)
     }
-    return { publicKeys: keys.toSorted(), namespace, quorum }
+    return { publicKeys, namespace, quorum }
   }
 
   save({ upgrade, ...config }) {

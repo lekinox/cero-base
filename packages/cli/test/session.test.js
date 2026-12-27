@@ -333,7 +333,11 @@ test('keys: one key in two places is one signer', async (t) => {
   await bob.room.addKey('same')
   await carol.room.addKey('same')
   await waitFor(() => alice.room.data.keys.length === 3)
-  t.alike(alice.room.keys.map(({ key }) => key).sort(), ['key0', 'same'])
+  const keys = alice.room.keys.map(({ key }) => key)
+  t.alike(keys.toSorted(), ['key0', 'same', 'same'])
+  await t.exception(alice.setup(keys, 3), /Choose from 1 to 2/)
+  await alice.setup(keys, 2)
+  t.alike(alice.room.config.publicKeys, ['key0', 'same'])
   t.ok(bob.room.has('same') && carol.room.has('same'))
 })
 

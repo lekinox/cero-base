@@ -115,8 +115,12 @@ export class Room {
   get keys() {
     const names = new Map(this.data.members.map(({ id, name }) => [id, plain(name) || 'Someone']))
     const valid = this.data.keys.filter((row) => isKey(row) && names.has(row.id))
-    const keys = new Map(valid.map((row) => [row.key, row]))
-    return [...keys.values()].map(({ id, key }) => ({ id, key, name: names.get(id) }))
+    return valid.map(({ id, key }) => ({ id, key, name: names.get(id) }))
+  }
+
+  holders(key) {
+    const names = this.keys.filter((person) => person.key === key).map(({ name }) => name)
+    return names.join(' + ') || 'Not here'
   }
 
   get people() {

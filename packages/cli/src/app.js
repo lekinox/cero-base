@@ -304,8 +304,9 @@ export class App {
   }
 
   signs(key) {
-    const { publicKeys = [], next } = this.session.room.config || {}
-    return [...publicKeys, ...(next?.publicKeys || [])].includes(key)
+    const { keys, config } = this.session.room
+    if (keys.filter((person) => person.key === key).length > 1) return false
+    return [...(config?.publicKeys || []), ...(config?.next?.publicKeys || [])].includes(key)
   }
 
   pick() {
@@ -331,7 +332,7 @@ export class App {
   }
 
   get picked() {
-    return this.choices.map(({ key }) => key).filter((key) => this.chosen.has(key))
+    return [...new Set(this.choices.map(({ key }) => key))].filter((key) => this.chosen.has(key))
   }
 
   choose() {
@@ -443,8 +444,8 @@ export class App {
   members() {
     const { room, quorum } = this.session
     const now = room.config?.publicKeys || []
-    const rest = room.people.filter(({ key }) => !key)
-    const everyone = [...this.everyone, ...rest]
+    const away = now.filter((key) => !room.people.some((person) => person.key === key))
+    const everyone = [...away.map((key) => this.find(key)), ...room.people]
     const width = this.column(everyone)
     const rows = everyone.map((person) => {
       const mark = now.includes(person.key) ? ice.render('✔') : dim.render('·')
@@ -504,10 +505,11 @@ export class App {
       })
     )
     const { publicKeys } = room.config
-    const width = this.column(this.everyone)
+    const width = this.column(this.listed)
     const rows = publicKeys.map((key) => {
       const person = this.find(key)
-      const mark = signed.has(person.id) ? ice.render('✔') : dim.render('○')
+      const done = room.keys.some((row) => row.key === key && signed.has(row.id))
+      const mark = done ? ice.render('✔') : dim.render('○')
       return `      ${mark} ${this.label(person, width)}`
     })
     return [...rows, ...this.later(width)]
@@ -525,13 +527,12 @@ export class App {
   }
 
   find(key) {
-    return this.session.room.keys.find((person) => person.key === key) || { key, name: 'Not here' }
+    return { key, name: this.session.room.holders(key) }
   }
 
-  get everyone() {
-    const { keys, config } = this.session.room
-    const listed = [...(config?.publicKeys || []), ...(config?.next?.publicKeys || [])]
-    return [...new Set([...listed, ...keys.map(({ key }) => key)])].map((key) => this.find(key))
+  get listed() {
+    const { publicKeys, next } = this.session.room.config
+    return [...publicKeys, ...(next?.publicKeys || [])].map((key) => this.find(key))
   }
 
   column(people) {

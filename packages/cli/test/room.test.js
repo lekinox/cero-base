@@ -74,3 +74,16 @@ test('remove: the person is out on both sides, and needs a new invite', async (t
   t.not(await alice.invite(), old)
   await t.exception(bob.addKey('kc'))
 })
+
+test('keys: a copied key does not hide its owner', async (t) => {
+  const { rooms } = await makeRooms(t, 'bob', 'mallory')
+  const [alice, bob, mallory] = rooms
+  await bob.addKey('kb')
+  await waitFor(() => mallory.keys.length === 1)
+  await mallory.addKey('kb')
+  await waitFor(() => alice.keys.length === 2 && !alice.holders('kb').includes('Someone'))
+  t.alike(alice.keys.map(({ name }) => name).sort(), ['bob', 'mallory'])
+  t.is(alice.holders('kb').split(' + ').length, 2)
+  await alice.remove(mallory.me.id)
+  t.is(alice.holders('kb'), 'bob')
+})

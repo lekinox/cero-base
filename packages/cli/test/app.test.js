@@ -15,6 +15,10 @@ function makeApp({ keys = ['ka', 'kb'], rows = [], ...session } = {}, opts) {
     get people() {
       return this.keys
     },
+    holders(key) {
+      const names = this.keys.filter((person) => person.key === key).map(({ name }) => name)
+      return names.join(' + ') || 'Not here'
+    },
     get others() {
       return this.keys.slice(1)
     },
@@ -470,4 +474,21 @@ test('view: someone who was removed can only go back', (t) => {
   app.session.room.removed = true
   t.alike(app.menu, [])
   t.absent(app.view().includes('keep open'))
+})
+
+test('members: someone who copies a key is shown beside its owner, and can go', async (t) => {
+  const gone = []
+  const app = makeApp({ step: 'live', keys: ['ka', 'kb'] })
+  app.session.room.keys.push({ id: 'm2', key: 'kb', name: 'Mallory' })
+  app.session.room.remove = async (id) => gone.push(id)
+  for (const name of ['member 1', 'Mallory']) t.ok(app.view().includes(name))
+  select(app, 'signers')
+  t.alike(app.picked, ['ka', 'kb'])
+  press(app, 'esc')
+  select(app, 'remove')
+  press(app, 'down')
+  press(app, 'enter')
+  t.ok(app.view().includes('Remove Mallory?'))
+  await press(app, 'enter')()
+  t.alike(gone, ['m2'])
 })
