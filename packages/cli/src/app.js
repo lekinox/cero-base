@@ -23,7 +23,8 @@ export class App {
     this.invite = null
     this.copied = false
     this.choices = null
-    this.left = null
+    this.chosen = null
+    this.at = 0
     this.choosing = false
     this.pending = null
     this.running = null
@@ -89,11 +90,11 @@ export class App {
     if (msg.is('ctrl+c')) return this.leaveAll()
     if (msg.is('esc', 'alt+escape')) return this.goBack()
     if (this.asking) return msg.is('enter') ? this.answer() : this.type(msg)
-    if (msg.is('i') && !this.left && this.session.owner) return this.share()
+    if (msg.is('i') && !this.chosen && this.session.owner) return this.share()
     if (this.busy) return null
     if (msg.is('enter')) return this.enter()
     if (this.choosing) this.input.update(msg)
-    else if (this.left) this.toggle(msg)
+    else if (this.chosen) this.mark(msg)
     else if (msg.is('s') && this.changeable) this.pick()
     else if (msg.is('k') && this.session.joinable) return this.makeKey()
     return null
@@ -110,7 +111,7 @@ export class App {
       this.asking = null
       return this.next()
     }
-    if (this.left) return this.stop()
+    if (this.chosen) return this.stop()
     if (this.busy) return null
     this.back = true
     return quit
@@ -141,7 +142,7 @@ export class App {
     this.error = ''
     this.notice = ''
     this.seen = this.session.shown
-    return this.left ? this.choose() : this.act()
+    return this.chosen ? this.choose() : this.act()
   }
 
   act() {
@@ -209,31 +210,38 @@ export class App {
 
   pick() {
     this.choices = this.session.room.keys
-    this.left = new Set()
+    this.chosen = new Set(this.choices.map(({ key }) => key))
+    this.at = 0
     const alone = this.session.step === 'setup' && this.choices.length === 1
     return alone ? this.choose() : null
   }
 
   stop() {
-    this.choices = this.left = null
+    this.choices = this.chosen = null
     this.choosing = false
     return null
   }
 
-  toggle(msg) {
-    this.choices.forEach(({ key }, i) => {
-      if (msg.is(String(i + 1)) && !this.left.delete(key)) this.left.add(key)
-    })
+  mark(msg) {
+    if (msg.is('up')) this.at = Math.max(0, this.at - 1)
+    if (msg.is('down')) this.at = Math.min(this.choices.length - 1, this.at + 1)
+    if (!msg.is('space')) return
+    this.error = ''
+    const { key } = this.choices[this.at]
+    if (!this.chosen.delete(key)) this.chosen.add(key)
   }
 
   get picked() {
-    return this.choices.map(({ key }) => key).filter((key) => !this.left.has(key))
+    return this.choices.map(({ key }) => key).filter((key) => this.chosen.has(key))
   }
 
   choose() {
     const keys = this.picked
     const total = keys.length
-    if (!total) return null
+    if (!total) {
+      this.error = 'Choose at least one'
+      return null
+    }
     if (!this.choosing && total > 1) {
       this.choosing = true
       this.input = typed({ placeholder: String(Math.floor(total / 2) + 1) })
@@ -319,7 +327,7 @@ export class App {
 
   body() {
     const { step } = this.session
-    return this.left || step === 'key' || step === 'setup' ? this.people() : this.steps()
+    return this.chosen || step === 'key' || step === 'setup' ? this.people() : this.steps()
   }
 
   people() {
@@ -327,8 +335,10 @@ export class App {
     const width = this.column(people)
     return people
       .map((person, i) => {
-        const mark = this.left?.has(person.key) ? dim.render('○') : ice.render('✔')
-        return `  ${this.left ? `${i + 1} ` : ''}${mark} ${this.label(person, width)}`
+        const label = this.label(person, width)
+        if (!this.chosen) return `  ${ice.render('✔')} ${label}`
+        const box = this.chosen.has(person.key) ? ice.render('[✔]') : dim.render('[ ]')
+        return `  ${i === this.at ? ice.render('›') : ' '} ${box} ${label}`
       })
       .join('\n')
   }
@@ -418,11 +428,10 @@ export class App {
     if (this.choosing) {
       return ['  How many must sign?', field(this.width, this.input), keys('enter ok · esc back')]
     }
-    if (this.left) {
-      const total = this.choices.length
+    if (this.chosen) {
       return [
         '  Who signs? Check each code with its person',
-        keys(`enter next${total > 1 ? ` · 1-${total} leave out` : ''} · esc back`)
+        keys('enter next · space check · esc back')
       ]
     }
     if (step === 'key') return ['  No signing key yet', keys(`enter create key${end}`)]

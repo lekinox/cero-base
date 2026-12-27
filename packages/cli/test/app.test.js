@@ -282,9 +282,10 @@ test('signers: a person can be left out, and esc goes back', async (t) => {
   t.ok(app.view().includes('Check each code'))
   t.ok(app.view().includes('kb'), 'shows the key')
   t.is(press(app, 'esc'), null)
-  t.absent(app.left)
+  t.absent(app.chosen)
   press(app, 's')
-  press(app, '2')
+  press(app, 'down')
+  press(app, 'space')
   press(app, 'enter')
   t.ok(app.view().includes('How many must sign'))
   await press(app, 'enter')()
@@ -294,7 +295,7 @@ test('signers: a person can be left out, and esc goes back', async (t) => {
 test('signers: cannot change while a release is being signed', (t) => {
   const app = makeApp({ step: 'sign' })
   press(app, 's')
-  t.absent(app.left)
+  t.absent(app.chosen)
 })
 
 test('view: signers see who signs after a move', (t) => {
@@ -330,9 +331,26 @@ test('signers: one person is not asked how many must sign', async (t) => {
   const calls = []
   const app = makeApp({ step: 'live', setup: async (...args) => calls.push(args) })
   press(app, 's')
-  press(app, '2')
+  press(app, 'down')
+  press(app, 'space')
   await press(app, 'enter')()
   t.alike(calls, [[['ka'], 1]])
+})
+
+test('signers: space checks and unchecks, and one is needed', (t) => {
+  const app = makeApp({ step: 'live', setup: async () => t.fail() })
+  press(app, 's')
+  press(app, 'up')
+  press(app, 'space')
+  t.alike(app.picked, ['kb'])
+  press(app, 'down')
+  press(app, 'down')
+  press(app, 'space')
+  t.absent(press(app, 'enter'))
+  t.ok(app.view().includes('Choose at least one'))
+  press(app, 'space')
+  t.absent(app.view().includes('Choose at least one'))
+  t.alike(app.picked, ['kb'])
 })
 
 test('signers: a wrong number is asked again', (t) => {
