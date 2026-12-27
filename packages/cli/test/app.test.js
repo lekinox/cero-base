@@ -28,7 +28,8 @@ function makeApp({ keys = ['ka', 'kb'], rows = [], ...session } = {}, opts) {
     signatures: [],
     live: { version: '1.0.0' },
     release,
-    project: { pkg: { version: '1.0.0' }, next: () => '1.0.1', raise: () => {} },
+    project: { pkg: { version: '1.0.0' }, next: () => '1.0.1', raise: () => {}, dir: '/work/chat' },
+    status: { text: 'ready' },
     ...session
   }
   return new App({ session: { title: 'Chat', ...stub }, keys: { key: null }, retry: 1, ...opts })
@@ -413,4 +414,15 @@ test('view: every signer shows its code, whatever the name', (t) => {
       t.absent(app.view().includes('\u202e'))
     }
   }
+})
+
+test('view: a project shows its status, folder and members', (t) => {
+  const app = makeApp({ step: 'live' })
+  app.session.room.keys.push({ id: 'm2', key: 'kc', name: 'Ana' })
+  const view = app.view().replace(/\x1b\[[0-9;]*m/g, '')
+  for (const text of ['Status  ready', '/work/chat', 'Members · 2 must sign']) {
+    t.ok(view.includes(text), text)
+  }
+  t.ok(/✔ member 0/.test(view))
+  t.ok(/· Ana/.test(view), 'joined, but does not sign')
 })

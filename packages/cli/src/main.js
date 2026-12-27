@@ -130,6 +130,7 @@ async function open({ apps, keys, code, project }) {
     }
     const app = running.get(session)
     active = session
+    menu.selected = room.room.id
     try {
       let result = null
       do {
@@ -143,13 +144,14 @@ async function open({ apps, keys, code, project }) {
   }
 
   const mine = async () => (project ? wait(apps.find(project)) : null)
-  let session = code ? await wait(apps.add({ invite: code }), 'Joining') : await mine()
-  let folder = code ? null : project
+  let session = code ? await wait(apps.add({ invite: code }), 'Joining') : null
+  let folder = null
   apps.openAll().catch(noop)
   for (;;) {
     try {
       if (session) await visit(session, folder && here())
       const owned = await mine().catch((err) => void (menu.error = explain(err)))
+      menu.selected ||= owned?.room.room.id || 'folder'
       const picked = await menu.choose(owned === null ? project : null)
       if (!picked) return
       session = await wait(picked.id ? apps.open(picked.id) : apps.add({ name: project.name }))
@@ -165,10 +167,10 @@ async function open({ apps, keys, code, project }) {
 async function serve(apps, code) {
   if (!apps.home.name) await apps.home.setName(COMPUTER)
   if (code) await apps.add({ invite: code })
-  if (!apps.list.length) throw new Error('Join an app first: cero join <code>')
+  if (!apps.list.length) throw new Error('Join a project first: cero join <code>')
   apps.onchange = (session) => session.sync().catch(noop)
   await apps.openAll()
-  console.log(`\n  Keeping your apps online`)
+  console.log(`\n  Keeping your projects online`)
   await new Promise((resolve) => {
     for (const signal of ['SIGINT', ...SIGNALS]) process.once(signal, resolve)
   })

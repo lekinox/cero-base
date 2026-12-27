@@ -2,7 +2,7 @@ import test from 'brittle'
 import os from 'bare-os'
 import path from 'bare-path'
 
-import { Ask } from '../src/screen.js'
+import { Ask, place } from '../src/screen.js'
 
 function press(ask, key, sequence = key) {
   ask.update({ type: 'key', sequence, name: key, is: (...names) => names.includes(key) })
@@ -76,16 +76,22 @@ test('ask: a row cannot write to the terminal, and what needs you follows change
   t.ok(ask.view().includes(detail))
 })
 
-test('ask: shows where each project is, short enough to fit', (t) => {
+test('ask: headings are not something to select', (t) => {
   const items = [
-    { text: 'Chat', detail: 'live', dir: path.join(os.homedir(), 'work', 'chat') },
-    { text: 'Deep', dir: path.join(path.sep, 'x'.repeat(90), 'deep') }
+    { text: 'Chat', heading: 'Projects' },
+    { text: 'Name', heading: 'Settings' }
   ]
-  const rows = new Ask({ items, hint: 'enter open' })
-    .view()
-    .replace(/\x1b\[[0-9;]*m/g, '')
-    .split('\n')
-  t.ok(rows.some((row) => row.trim() === path.join('~', 'work', 'chat')))
-  const deep = rows.find((row) => row.includes('…'))
-  t.ok(deep.endsWith('deep') && deep.length <= 60)
+  const ask = new Ask({ items, hint: '' })
+  const rows = ask.view().split('\n')
+  const at = (text) => rows.findIndex((row) => row.includes(text))
+  t.ok(at('Projects') < at('Chat') && at('Chat') < at('Settings') && at('Settings') < at('Name'))
+  press(ask, 'down')
+  press(ask, 'enter')
+  t.is(ask.answer, 1)
+})
+
+test('place: short enough to fit, with ~ for home', (t) => {
+  t.is(place(path.join(os.homedir(), 'chat'), 40), path.join('~', 'chat'))
+  const deep = place(path.join(path.sep, 'x'.repeat(90), 'deep'), 40)
+  t.ok(deep.startsWith('…') && deep.endsWith('deep') && deep.length === 40)
 })

@@ -89,7 +89,12 @@ export class Session {
 
   get status() {
     const { release, step, live } = this
-    if (!this.signing) return { text: 'not set up yet' }
+    if (step === 'key') return { text: 'no signing key yet' }
+    if (step === 'setup' && !this.owner) return { text: 'waiting for the owner' }
+    if (step === 'setup') {
+      const alone = this.room.keys.length === 1
+      return { text: alone ? 'invite who signs' : 'choose who signs', mine: true }
+    }
     if (step === 'request') return { text: `copying ${release.version}` }
     if (step === 'sign' && this.signer && !this.signed) {
       return { text: 'your signature is needed', mine: true }

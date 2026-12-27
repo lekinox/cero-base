@@ -1,8 +1,7 @@
 import { explain } from './errors.js'
 import { wait } from './screen.js'
 
-const JOIN = { text: 'Join an app' }
-const SETTINGS = { text: 'Settings' }
+const JOIN = 'Join a project'
 const LOST = 'It cannot be recovered'
 const BACKUP = 'Keep a copy of ~/.pear. Without it you cannot sign'
 
@@ -16,6 +15,7 @@ export class Home {
     this.version = version
     this.error = ''
     this.notice = ''
+    this.selected = null
   }
 
   async welcome() {
@@ -29,28 +29,38 @@ export class Home {
 
   async choose(project) {
     for (;;) {
-      const answers = this.apps.list.map(({ id }) => ({ id }))
-      if (project) answers.push({ project })
-      const bare = !answers.length
+      const rows = this.rows(project)
       const { error } = this
-      const note = this.takeNotice() || (bare && 'To release your own app, open cero in its folder')
+      const alone = !this.apps.list.length && !project
+      const note =
+        this.takeNotice() || (alone && 'To release your own project, open cero in its folder')
       this.error = ''
       const at = await this.stage.ask({
+        title: this.version,
         items: () => this.rows(project),
+        at: Math.max(
+          0,
+          rows.findIndex(({ id }) => id === this.selected)
+        ),
         error,
         note,
-        hint: 'enter open · esc quit'
+        hint: 'enter select · esc quit'
       })
       if (at === null) return null
-      const answer = answers[at]
-      if (answer?.id) return answer
-      if (answer && (await this.agrees(project))) return answer
-      if (at === answers.length) {
+      const { id } = rows[at]
+      this.selected = id
+      if (id === 'name') await this.rename('esc back')
+      else if (id === 'password') await this.secure()
+      else if (id === 'join') {
         const session = await this.join()
         if (session) return { id: session.room.room.id }
-      }
-      if (at === answers.length + 1) await this.settings()
+      } else if (id !== 'folder') return { id }
+      else if (await this.agrees(project)) return { project }
     }
+  }
+
+  secure() {
+    return this.keys.key ? this.change() : this.password('Choose a password', 'esc back')
   }
 
   takeNotice() {
@@ -62,22 +72,20 @@ export class Home {
   rows(project) {
     const rows = this.apps.list.map(({ id, name }) => {
       const session = this.apps.sessions.get(id)
-      const { text, mine } = session?.status || { text: '…' }
-      return {
-        text: session?.title || name || 'New app',
-        detail: text,
-        mine,
-        dir: this.apps.folders[id]
-      }
+      const { text, mine } = session?.status || {}
+      return { id, text: session?.title || name || 'New project', detail: mine ? text : '', mine }
     })
     if (project) {
       const text = `${project.multisig ? 'Take over' : 'Set up'} ${project.name}`
-      rows.push({ text, detail: 'this folder', mine: true, dir: project.dir })
+      rows.push({ id: 'folder', text, detail: 'this folder', mine: true })
     }
-    if (rows.length) return [...rows, JOIN, SETTINGS]
+    rows.push({ id: 'join', text: JOIN })
+    rows[0].heading = 'Projects'
+    const password = this.keys.key ? 'change' : 'create'
     return [
-      { ...JOIN, detail: 'paste an invite' },
-      { ...SETTINGS, detail: 'name, password' }
+      ...rows,
+      { id: 'name', text: 'Name', detail: this.home.name, heading: 'Settings' },
+      { id: 'password', text: 'Password', detail: password }
     ]
   }
 
@@ -95,7 +103,7 @@ export class Home {
     let error = ''
     for (;;) {
       const invite = await this.stage.ask({
-        title: JOIN.text,
+        title: JOIN,
         text: 'Paste the invite',
         write: true,
         error,
@@ -107,25 +115,6 @@ export class Home {
       } catch (err) {
         error = explain(err)
       }
-    }
-  }
-
-  async settings() {
-    for (;;) {
-      const { key } = this.keys
-      const at = await this.stage.ask({
-        title: SETTINGS.text,
-        items: [
-          { text: 'Name', detail: this.home.name },
-          { text: 'Password', detail: key ? 'change' : 'create' },
-          { text: 'Version', detail: this.version }
-        ],
-        note: this.takeNotice(),
-        hint: 'enter change · esc back'
-      })
-      if (at === null) return
-      if (at === 0) await this.rename('esc back')
-      if (at === 1) await (key ? this.change() : this.password('Choose a password', 'esc back'))
     }
   }
 

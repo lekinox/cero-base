@@ -60,7 +60,7 @@ export function page(...parts) {
 }
 
 export class Ask {
-  constructor({ title, text, note, error, value, items, write, secret, hint }) {
+  constructor({ title, text, note, error, value, items, write, secret, hint, at = 0 }) {
     this.title = title
     this.text = text
     this.note = note
@@ -70,7 +70,7 @@ export class Ask {
     this.secret = secret
     this.input = write || secret || value ? typed({ placeholder: value, secret }) : null
     this.value = value
-    this.at = 0
+    this.at = at
     this.width = WIDTH
     this.closed = false
     this.quit = false
@@ -123,12 +123,14 @@ export class Ask {
     const half = Math.floor(this.width / 2)
     const rows = this.rows.map((row) => ({ ...row, text: clean(row.text).slice(0, half) }))
     const width = Math.max(...rows.map(({ text }) => text.length))
-    return rows.flatMap(({ text, detail = '', mine, dir }, i) => {
+    return rows.flatMap(({ text, detail = '', mine, heading }, i) => {
       const label = text.padEnd(width)
       const about = clean(detail).slice(0, this.width - width - 7)
       const start = i === this.at ? `${ice.render('›')} ${bold.render(label)}` : `  ${label}`
       const row = `  ${start}   ${(mine ? ice : dim).render(about)}`.trimEnd()
-      return dir ? [row, `    ${dim.render(place(dir, this.width - 4))}`] : row
+      if (!heading) return row
+      const title = `  ${dim.render(heading)}`
+      return i ? ['', title, row] : [title, row]
     })
   }
 }
@@ -221,7 +223,7 @@ async function show(model, onopen = noop) {
   }
 }
 
-function place(dir, width) {
+export function place(dir, width) {
   const home = os.homedir()
   const text = clean(dir.startsWith(home + path.sep) ? `~${dir.slice(home.length)}` : dir)
   return text.length > width ? `…${text.slice(1 - width)}` : text

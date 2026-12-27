@@ -23,7 +23,7 @@ belongs to someone else.
    for each computer. Then choose "Set up" your app.
 2. Back up `~/.pear/default` and `~/.pear/default.public`. Without them nobody can replace your key.
 3. Choose "Invite someone", then press `c` to copy the invite. Nothing is copied before you press `c`.
-4. Each person runs it, or opens `cero` and chooses "Join an app". Esc skips the password for those
+4. Each person runs it, or opens `cero` and chooses "Join a project". Esc skips the password for those
    who only keep the app online.
 5. Choose "Choose who signs", check each person's code with them, and say how many must sign. One is
    fine to start: "Only I sign".
@@ -36,9 +36,9 @@ too: run `cero join <code>` there once for each app, then `cero`.
 Every signer's computer must reach two others. If a strict network stops that, open `cero` on one more
 computer.
 
-After that, run `cero` in any folder. It lists your apps, shows which one needs you, and where each
-project you release is. It keeps those folders in `~/.cero/folders.json`. In the folder of an app, it
-opens that app. Settings has your name and password. Signing is tested on macOS and Linux.
+After that, run `cero` in any folder. It lists your projects and shows which one needs you. Open one
+to see its status, folder and members. The folders are kept in `~/.cero/folders.json`. Your name and
+password are in the same list. Signing is tested on macOS and Linux.
 
 ## Each release
 

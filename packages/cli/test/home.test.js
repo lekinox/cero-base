@@ -2,7 +2,7 @@ import test from 'brittle'
 
 import { Home } from '../src/home.js'
 
-function makeHome(answers, { name = null, key = null, apps = [], folders = {}, check } = {}) {
+function makeHome(answers, { name = null, key = null, apps = [], check } = {}) {
   const asked = []
   const calls = []
   const stage = {
@@ -29,7 +29,7 @@ function makeHome(answers, { name = null, key = null, apps = [], folders = {}, c
   const sessions = new Map(apps.map(({ id, title, status }) => [id, status && { title, status }]))
   const home = new Home({
     stage,
-    apps: { list, sessions, folders },
+    apps: { list, sessions },
     home: person,
     keys,
     computer: 'laptop',
@@ -69,14 +69,21 @@ test('choose: shows every app and what needs you', async (t) => {
     { id: 'b', name: 'Chat' },
     { id: 'c', name: '', title: 'Joined', status: { text: '1.0.0 is live' } }
   ]
-  const { home, asked } = makeHome(['Chat'], { apps, folders: { a: '/work/gatelink' } })
+  const { home, asked } = makeHome(['Chat'], { name: 'JB', apps })
   t.alike(await home.choose(null), { id: 'b' })
   t.alike(asked[0].items, [
-    { text: 'GateLink', detail: 'your signature is needed', mine: true, dir: '/work/gatelink' },
-    { text: 'Chat', detail: '…', mine: undefined, dir: undefined },
-    { text: 'Joined', detail: '1.0.0 is live', mine: undefined, dir: undefined },
-    { text: 'Join an app' },
-    { text: 'Settings' }
+    {
+      id: 'a',
+      text: 'GateLink',
+      detail: 'your signature is needed',
+      mine: true,
+      heading: 'Projects'
+    },
+    { id: 'b', text: 'Chat', detail: '', mine: undefined },
+    { id: 'c', text: 'Joined', detail: '', mine: undefined },
+    { id: 'join', text: 'Join a project' },
+    { id: 'name', text: 'Name', detail: 'JB', heading: 'Settings' },
+    { id: 'password', text: 'Password', detail: 'create' }
   ])
 })
 
@@ -96,8 +103,22 @@ test('settings: the old password comes first', async (t) => {
   }
   const answers = ['Password', 'bad', 'old', 'new', 'new', null]
   const { home, asked, calls } = makeHome(answers, { name: 'JB', key: 'key', check })
-  await home.settings()
+  t.is(await home.choose(null), null)
   t.is(asked[2].error, 'Wrong password')
   t.alike(calls, [['change', 'old', 'new']])
   t.ok(asked.at(-1).note.includes('Password changed'))
+})
+
+test('choose: opens on the project of this folder', async (t) => {
+  const apps = [
+    { id: 'a', name: 'GateLink' },
+    { id: 'b', name: 'Chat' }
+  ]
+  const { home, asked } = makeHome([null, null], { apps })
+  home.selected = 'b'
+  await home.choose(null)
+  t.is(asked[0].at, 1)
+  home.selected = 'gone'
+  await home.choose(null)
+  t.is(asked[1].at, 0)
 })

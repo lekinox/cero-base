@@ -1,11 +1,25 @@
 import tui from 'bare-tui'
 
 import { copy } from './clipboard.js'
-import { bold, clean, dim, field, fit, header, ice, keys, page, red, typed } from './screen.js'
+import {
+  bold,
+  clean,
+  dim,
+  field,
+  fit,
+  header,
+  ice,
+  keys,
+  page,
+  place,
+  red,
+  typed
+} from './screen.js'
 
 const { spinner, batch, quit, tick } = tui
 const RETRY = 5000
 const LOCKED = ['Publishing']
+const WORKING = ['Building', 'Uploading']
 
 export class App {
   constructor({ session, keys, retry = RETRY, notice = '' }) {
@@ -365,29 +379,43 @@ export class App {
   }
 
   body() {
+    if (this.chosen) return this.people()
     const { step } = this.session
-    return this.chosen || step === 'key' || step === 'setup' ? this.people() : this.steps()
+    const releasing = WORKING.includes(this.busy) || ['request', 'sign', 'publish'].includes(step)
+    return releasing ? this.steps() : `${this.details()}\n\n${this.members()}`
+  }
+
+  details() {
+    const { project, status } = this.session
+    const rows = [`  ${dim.render('Status')}  ${clean(status.text)}`]
+    if (project) rows.push(`  ${dim.render('Folder')}  ${place(project.dir, this.width - 12)}`)
+    return rows.join('\n')
+  }
+
+  members() {
+    const { room, quorum } = this.session
+    const now = room.config?.publicKeys || []
+    const width = this.column(this.everyone)
+    const rows = this.everyone.map((person) => {
+      const mark = now.includes(person.key) ? ice.render('✔') : dim.render('·')
+      return `  ${mark} ${this.label(person, width)}`
+    })
+    const needed = quorum ? ` · ${quorum} must sign` : ''
+    return [`  ${dim.render(`Members${needed}`)}`, ...rows, ...this.later(width)].join('\n')
   }
 
   people() {
-    const people = this.choices || this.session.room.keys
-    const width = this.column(people)
-    return people
+    const width = this.column(this.choices)
+    return this.choices
       .map((person, i) => {
-        const label = this.label(person, width)
-        if (!this.chosen) return `  ${ice.render('✔')} ${label}`
         const box = this.chosen.has(person.key) ? ice.render('[✔]') : dim.render('[ ]')
-        return `  ${i === this.at ? ice.render('›') : ' '} ${box} ${label}`
+        return `  ${i === this.at ? ice.render('›') : ' '} ${box} ${this.label(person, width)}`
       })
       .join('\n')
   }
 
   steps() {
-    const { step, peers, signatures, quorum, owner, live } = this.session
-    if (step === 'live') {
-      const text = live ? `${ice.render('✔')} ${clean(live.version)} is live` : 'No release yet'
-      return [`  ${text}`, ...this.signers()].join('\n')
-    }
+    const { step, peers, signatures, quorum, owner } = this.session
     const order = ['build', 'request', 'sign', 'publish']
     const at = order.indexOf(step)
     const labels = {
@@ -408,28 +436,41 @@ export class App {
   }
 
   signers() {
-    const { room, release, signatures, step } = this.session
+    const { room, release, signatures } = this.session
     const signed = new Set(
       room.signatures(release).flatMap(({ id, signature }) => {
         return signatures.includes(signature) ? id.split('/').pop() : []
       })
     )
-    const people = new Map(room.keys.map((person) => [person.key, person]))
-    const find = (key) => people.get(key) || { key, name: 'Not here' }
-    const { publicKeys, next } = room.config
-    const width = this.column([...publicKeys, ...(next?.publicKeys || [])].map(find))
-    const now = publicKeys.map((key) => {
-      const person = find(key)
-      const waiting = dim.render(step === 'live' ? '·' : '○')
-      const mark = signed.has(person.id) ? ice.render('✔') : waiting
+    const { publicKeys } = room.config
+    const width = this.column(this.everyone)
+    const rows = publicKeys.map((key) => {
+      const person = this.find(key)
+      const mark = signed.has(person.id) ? ice.render('✔') : dim.render('○')
       return `      ${mark} ${this.label(person, width)}`
     })
-    if (!next) return now
+    return [...rows, ...this.later(width)]
+  }
+
+  later(width) {
+    const { next } = this.session.room.config || {}
+    if (!next) return []
     return [
-      ...now,
       `  ${dim.render('Next time')} ${Number(next.quorum)}/${next.publicKeys.length}`,
-      ...next.publicKeys.map((key) => `      ${dim.render('·')} ${this.label(find(key), width)}`)
+      ...next.publicKeys.map(
+        (key) => `      ${dim.render('·')} ${this.label(this.find(key), width)}`
+      )
     ]
+  }
+
+  find(key) {
+    return this.session.room.keys.find((person) => person.key === key) || { key, name: 'Not here' }
+  }
+
+  get everyone() {
+    const { keys, config } = this.session.room
+    const listed = [...(config?.publicKeys || []), ...(config?.next?.publicKeys || [])]
+    return [...new Set([...listed, ...keys.map(({ key }) => key)])].map((key) => this.find(key))
   }
 
   column(people) {
@@ -467,7 +508,7 @@ export class App {
     if (this.error) lines.push(`  ${red.render(this.error)}`)
     if (this.notice) lines.push(`  ${dim.render(this.notice)}`)
     if (room.owner && !owner) {
-      lines.push(`  ${dim.render('To release, open cero in the folder of this app')}`)
+      lines.push(`  ${dim.render('To release, open cero in the folder of this project')}`)
     }
     return [...lines, keys(this.hint)].join('\n')
   }
