@@ -10,7 +10,7 @@ import { read } from './files.js'
 import { manual } from './manual.js'
 import { checkVersion, follow, pear } from './pear.js'
 import { findProject } from './project.js'
-import { QUIT, Stage, wait } from './screen.js'
+import { QUIT, Stage, leave, wait } from './screen.js'
 import { linkOf } from './signing.js'
 
 const HELP = `
@@ -43,6 +43,7 @@ try {
   if (!run) throw new Error(`Unknown command: ${command}\n${HELP}`)
   await run(...args)
 } catch (err) {
+  leave()
   if (err !== QUIT) {
     console.error(`\n  ${explain(err)}\n`)
     process.exitCode = 1
@@ -73,8 +74,10 @@ async function rename(...words) {
     name ||= await new Stage().ask({ text: 'Your name', value, hint: 'enter ok · esc quit' })
     if (!name) return
     await home.setName(name)
+    leave()
     console.log(`\n  You are ${home.name}\n`)
   } finally {
+    leave()
     await home.close()
   }
 }
@@ -109,6 +112,7 @@ async function start({ code } = {}) {
     if (!screen) return await serve(apps, code)
     await open({ apps, keys, code, project: code ? null : here() })
   } finally {
+    leave()
     if (process.env.CERO_LEFT) fs.writeSync(3, 'left')
     seeds.close()
     await apps.close()

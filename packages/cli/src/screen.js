@@ -7,6 +7,8 @@ import tui from 'bare-tui'
 
 const { style, spinner, textinput, quit } = tui
 const WIDTH = 60
+const ENTER = '\x1b[?1049h'
+const LEAVE = '\x1b[?1049l'
 const ESCAPE = 15
 
 export const QUIT = new Error('Closed')
@@ -221,6 +223,22 @@ export async function wait(work, text = 'Opening') {
   }
 }
 
+let full = false
+
+function enter() {
+  if (full || !tty.isTTY(1)) return
+  full = true
+  fs.writeSync(1, ENTER)
+}
+
+export function leave() {
+  if (!full) return
+  full = false
+  fs.writeSync(1, LEAVE)
+}
+
+process.on('exit', leave)
+
 export function run(program) {
   const running = program.run()
   if (program._decoder) program._decoder._escapeDelay = ESCAPE
@@ -228,6 +246,7 @@ export function run(program) {
 }
 
 async function show(model, onopen = noop) {
+  enter()
   const program = new tui.Program(model, { altScreen: false, fps: 0, ...terminal() })
   onopen(program)
   try {

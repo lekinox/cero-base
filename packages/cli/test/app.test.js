@@ -323,6 +323,7 @@ test('share: prints the whole invite when it cannot be copied', async (t) => {
   const [, cmd] = app.update({ type: 'copied', ok: false })
   t.is(cmd, tui.quit)
   t.is((await app.leave()).type, 'finished')
+  t.ok(app.view().includes('Quit to see it whole'))
 })
 
 test('press: a guest cannot invite', (t) => {

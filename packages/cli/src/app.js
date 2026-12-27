@@ -13,6 +13,7 @@ import {
   header,
   ice,
   keys,
+  leave,
   page,
   place,
   red,
@@ -40,6 +41,7 @@ export class App {
     this.quit = false
     this.invite = null
     this.copied = false
+    this.printed = false
     this.choices = null
     this.chosen = null
     this.removing = null
@@ -68,7 +70,10 @@ export class App {
     if (msg.type === 'changed') return [this, this.sync()]
     if (msg.type === 'synced') return [this, this.synced()]
     if (msg.type === 'checked') return [this, this.sign(msg.release)]
-    if (msg.type === 'invite') this.invite = msg.text
+    if (msg.type === 'invite') {
+      this.invite = msg.text
+      this.printed = false
+    }
     if (msg.type === 'copied') return [this, this.shared(msg.ok)]
     if (msg.type === 'uncopied') this.copied = false
     if (msg.type === 'finished') return [this, this.finish(msg.error)]
@@ -419,7 +424,11 @@ export class App {
     this.copied = ok
     if (ok) return tick(this.retry, () => ({ type: 'uncopied' }))
     const text = command(this.invite)
-    return this.outside('Printing the invite', async () => console.log(`\n${text}\n`))
+    return this.outside('Printing the invite', async () => {
+      leave()
+      this.printed = true
+      console.log(`\n${text}\n`)
+    })
   }
 
   outside(busy, work) {
@@ -462,7 +471,8 @@ export class App {
     const top = header(this.width, this.releasing ? `${title} ${this.target}` : title)
     if (!this.invite) return page(top, this.body(), this.actions(), this.footer())
     const start = command(this.invite).slice(0, this.width - 6)
-    const hint = this.copied ? ice.render('✔ Copied') : dim.render('c copy')
+    const copying = this.printed ? 'Quit to see it whole' : 'c copy'
+    const hint = this.copied ? ice.render('✔ Copied') : dim.render(copying)
     return page(top, `  ${start}…`, `  ${hint}${dim.render(' · esc back')}`)
   }
 
