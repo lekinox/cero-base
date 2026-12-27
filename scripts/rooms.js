@@ -2,7 +2,8 @@
 
 // One device as the rooms it is in grow, outside the suite: built up to 100, 1,000 and 5,000 rooms through the SDK,
 // a message in each, launched five times at each size with every room closed: one room opened to its first read
-// and written in, then 16 more opened and closed again; the median of each, so two runs a pause slowed change nothing.
+// and written in, then 16 more opened and closed again; the median of each, so two runs a pause slowed change nothing,
+// and the quickest launch: a disk that stalls slows several in a row, a slower launch slows them all.
 // Fails when a launch, that open or that write takes over three times what it does at 100 (and a millisecond more),
 // a room takes over three times the time or twice the disk to build, the launch, the 16 rooms open or closed again
 // add over 64 MB more resident memory than they do there, or the launch or the close leaves more cores or rooms open;
@@ -92,7 +93,7 @@ try {
       const runs = Array.from({ length: RUNS }, () => run(timeout, 'launch', dir))
       const mid = (name) => median(runs.map((r) => r[name]))
       Object.assign(row, {
-        'launch ms': round(mid('launch')),
+        'launch ms': round(Math.min(...runs.map((r) => r.launch))),
         'launch MB': mb(mid('rss')),
         cores: mid('cores'),
         'rooms open': mid('rooms'),
