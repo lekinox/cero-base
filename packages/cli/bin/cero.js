@@ -7,9 +7,11 @@ const main = fileURLToPath(new URL('../src/main.js', import.meta.url))
 
 const child = spawn({
   args: [main, ...process.argv.slice(2)],
-  stdio: 'inherit',
+  stdio: ['inherit', 'inherit', 'inherit', 'pipe'],
+  env: { ...process.env, CERO_LEFT: '1' },
   suppressSignals: true,
   forwardExitCode: true
 })
 
 for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
+child.stdio[3].once('data', () => process.exit())

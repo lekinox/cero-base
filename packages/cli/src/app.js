@@ -491,14 +491,12 @@ export class App {
   }
 
   members() {
-    const { room } = this.session
-    const now = room.config?.publicKeys || []
-    const away = now.filter((key) => !room.people.some((person) => person.key === key))
-    const everyone = [...away.map((key) => this.find(key)), ...room.people]
+    const now = this.session.room.config?.publicKeys || []
+    const { everyone } = this
     const width = this.column(everyone)
     const rows = everyone.map((person) => {
       const note = now.includes(person.key) ? this.note('signer') : ''
-      return `  ${dim.render('·')} ${this.short(person.name).padEnd(width)}${note}`
+      return `  ${dim.render('·')} ${this.called(person, width)}${note}`
     })
     return [`  ${dim.render('Members')}`, ...few(rows), ...this.later(width)].join('\n')
   }
@@ -564,9 +562,9 @@ export class App {
       if (!done && step === 'publish') return []
       const mark = done ? ice.render('✔') : dim.render('○')
       const note = done ? this.note('signed', ice) : this.note('waiting')
-      return `      ${mark} ${this.short(room.holders(key)).padEnd(width)}${note}`
+      return `      ${mark} ${this.called(this.find(key), width)}${note}`
     })
-    return [...few(rows), ...this.later(width)]
+    return [...few(rows, 10), ...this.later(width)]
   }
 
   later(width) {
@@ -601,6 +599,19 @@ export class App {
     return this.width < 45 ? '' : `  ${color.render(text)}`
   }
 
+  get everyone() {
+    const { room } = this.session
+    const keys = room.config?.publicKeys || []
+    const away = keys.filter((key) => !room.people.some((person) => person.key === key))
+    return [...away.map((key) => this.find(key)), ...room.people]
+  }
+
+  called(person, width) {
+    const name = this.short(person.name)
+    const same = this.everyone.filter((other) => this.short(other.name) === name)
+    return same.length > 1 ? this.label(person, width) : name.padEnd(width)
+  }
+
   label({ name, key }, width = 0) {
     return `${this.short(name).padEnd(width)}  ${dim.render(clean(key).slice(0, 12) || 'no key')}`
   }
@@ -611,7 +622,9 @@ export class App {
       const lines = [`  ${text}`, field(this.width, this.input)]
       return [...lines, ...(note ? [`  ${dim.render(note)}`] : [])].join('\n')
     }
-    if (this.choosing) return `  How many must sign?\n${field(this.width, this.input)}`
+    if (this.choosing) {
+      return `  How many of ${this.picked.length} must sign?\n${field(this.width, this.input)}`
+    }
     if (this.removing) return this.question()
     if (this.confirming) return `  ${areYouSure(this.confirming, this.session.release.version)}`
     if (this.chosen) return '  Who signs? Check each code with its person'

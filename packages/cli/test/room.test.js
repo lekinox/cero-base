@@ -87,3 +87,12 @@ test('keys: a copied key does not hide its owner', async (t) => {
   await alice.remove(mallory.me.id)
   t.is(alice.holders('kb'), 'bob')
 })
+
+test('open: waits for the last cero to finish closing', async (t) => {
+  const { testnet, rooms } = await makeRooms(t, 'bob')
+  const [, bob] = rooms
+  const reopened = makeRoom(t, testnet, null, bob.dir)
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  await bob.close()
+  t.is((await reopened).name, 'bob')
+})

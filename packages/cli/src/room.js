@@ -3,10 +3,12 @@ import path from 'bare-path'
 import { cero } from '@cero-base/cero'
 
 import { spec } from '../spec/index.js'
+import { isLocked } from './errors.js'
 
 const REFS = ['profile', 'config', 'keys', 'releases', 'signatures', 'members']
 const PLAIN = /\p{C}/gu
 const KEY = /^[a-z0-9]+$/
+const TRIES = 30
 
 export class Room {
   constructor({ dir, name = null, onchange = noop, me = null, ...opts }) {
@@ -19,14 +21,27 @@ export class Room {
     this.room = null
     this.data = null
     this.streams = []
+    this.stale = false
+    this.reading = null
   }
 
   async ready() {
     if (this.shared) return
     fs.mkdirSync(this.dir, { recursive: true })
-    this.me = await cero(path.join(this.dir, 'data'), spec, this.opts)
+    this.me = await this.unlocked()
     if (this.name) await this.setName(this.name)
     else this.name = (await cero.get(this.me.profile)).data?.name || null
+  }
+
+  async unlocked() {
+    for (let left = TRIES; ; left--) {
+      try {
+        return await cero(path.join(this.dir, 'data'), spec, this.opts)
+      } catch (err) {
+        if (!left || !isLocked(err)) throw err
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+    }
   }
 
   async setName(name) {
@@ -55,9 +70,18 @@ export class Room {
     for (const stream of this.streams) stream.on('data', () => this.read().catch(noop))
   }
 
-  async read() {
-    const rows = await Promise.all(REFS.map((ref) => cero.get(this.room[ref])))
-    this.data = Object.fromEntries(REFS.map((ref, i) => [ref, rows[i].data]))
+  read() {
+    this.stale = true
+    this.reading ||= this.drain().finally(() => (this.reading = null))
+    return this.reading
+  }
+
+  async drain() {
+    while (this.stale) {
+      this.stale = false
+      const rows = await Promise.all(REFS.map((ref) => cero.get(this.room[ref])))
+      this.data = Object.fromEntries(REFS.map((ref, i) => [ref, rows[i].data]))
+    }
     this.onchange()
   }
 

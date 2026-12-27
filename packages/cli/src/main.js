@@ -1,3 +1,4 @@
+import fs from 'bare-fs'
 import os from 'bare-os'
 import path from 'bare-path'
 import process from 'bare-process'
@@ -64,7 +65,7 @@ async function join(code) {
 async function rename(...words) {
   let name = words.join(' ')
   if (!name && !tty.isTTY(0)) throw new Error('Run this in a terminal')
-  const { Room } = await import('./room.js')
+  const { Room } = await lazy('room')
   const home = new Room({ dir })
   try {
     await wait(home.ready())
@@ -78,24 +79,37 @@ async function rename(...words) {
   }
 }
 
-async function start({ code } = {}) {
+async function load() {
+  await new Promise((resolve) => setTimeout(resolve))
   const checked = checkVersion()
-  const { Apps } = await import('./apps.js')
-  const { Keys } = await import('./keys.js')
-  const { Room } = await import('./room.js')
-  const { Seeds } = await import('./seeds.js')
+  checked.catch(noop)
+  const { Apps } = await lazy('apps')
+  const { Keys } = await lazy('keys')
+  const { Room } = await lazy('room')
+  const { Seeds } = await lazy('seeds')
   const home = new Room({ dir })
   const seeds = new Seeds(follow)
   const keys = new Keys()
   const apps = new Apps({ dir, home, keys, seeds })
-  const screen = tty.isTTY(0) && tty.isTTY(1)
   try {
-    if (!screen) console.log('\n  Opening…')
-    await wait(Promise.all([checked, home.ready()]))
+    await Promise.all([checked, home.ready()])
     await apps.refresh()
+  } catch (err) {
+    await home.close()
+    throw err
+  }
+  return { home, seeds, keys, apps }
+}
+
+async function start({ code } = {}) {
+  const screen = tty.isTTY(0) && tty.isTTY(1)
+  if (!screen) console.log('\n  Opening…')
+  const { home, seeds, keys, apps } = await wait(load())
+  try {
     if (!screen) return await serve(apps, code)
     await open({ apps, keys, code, project: code ? null : here() })
   } finally {
+    if (process.env.CERO_LEFT) fs.writeSync(3, 'left')
     seeds.close()
     await apps.close()
     await home.close()
@@ -103,8 +117,8 @@ async function start({ code } = {}) {
 }
 
 async function open({ apps, keys, code, project }) {
-  const { App } = await import('./app.js')
-  const { Home } = await import('./home.js')
+  const { App } = await lazy('app')
+  const { Home } = await lazy('home')
   const stage = new Stage()
   const { home } = apps
   const menu = new Home({ stage, apps, home, keys, computer: COMPUTER, version: installed() })
@@ -182,7 +196,7 @@ async function serve(apps, code) {
 }
 
 async function refresh(stage) {
-  const { update } = await import('./update.js')
+  const { update } = await lazy('update')
   const latest = await update(installed()).catch(() => null)
   if (latest) stage.send({ type: 'notice', text: `Updated to ${latest}. It opens next time.` })
 }
@@ -193,6 +207,11 @@ function here() {
 
 function installed() {
   return read(fileURLToPath(new URL('../package.json', import.meta.url))).version
+}
+
+// Bare loads a literal import() at start, so the name is put together here.
+function lazy(name) {
+  return import(`./${name}.js`)
 }
 
 function noop() {}

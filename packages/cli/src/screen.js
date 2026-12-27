@@ -7,7 +7,7 @@ import tui from 'bare-tui'
 
 const { style, spinner, textinput, quit } = tui
 const WIDTH = 60
-const ESCAPE = 50
+const ESCAPE = 15
 
 export const QUIT = new Error('Closed')
 
@@ -221,7 +221,7 @@ export function run(program) {
 }
 
 async function show(model, onopen = noop) {
-  const program = new tui.Program(model, { altScreen: false, ...terminal() })
+  const program = new tui.Program(model, { altScreen: false, fps: 0, ...terminal() })
   onopen(program)
   try {
     await run(program)
@@ -233,7 +233,11 @@ async function show(model, onopen = noop) {
 
 export function around(rows, at, most = 10) {
   const start = Math.max(0, Math.min(rows.length - most, at - Math.floor(most / 2)))
-  return rows.slice(start, start + most)
+  const below = rows.length - start - most
+  const shown = rows.slice(start, start + most)
+  if (start > 0) shown.unshift(`    ${dim.render(`↑ ${start} more`)}`)
+  if (below > 0) shown.push(`    ${dim.render(`↓ ${below} more`)}`)
+  return shown
 }
 
 export function place(dir, width) {

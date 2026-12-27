@@ -362,7 +362,7 @@ test('signers: a person can be left out, and esc goes back', async (t) => {
   press(app, 'down')
   press(app, 'space')
   press(app, 'enter')
-  t.ok(app.view().includes('How many must sign'))
+  t.ok(app.view().includes('must sign?'))
   await press(app, 'enter')()
   t.alike(chosen, [[['ka', 'kc'], 2]])
 })
@@ -434,7 +434,7 @@ test('signers: a wrong number is asked again', (t) => {
   app.input.setValue('5')
   t.absent(press(app, 'enter'))
   t.ok(app.view().includes('From 1 to 2'))
-  t.ok(app.view().includes('How many must sign'))
+  t.ok(app.view().includes('must sign?'))
 })
 
 test('setup: one person is not asked how many', async (t) => {
@@ -674,4 +674,23 @@ test('stress: with 60 members the selected one and the menu are on screen', (t) 
   for (let i = 0; i < 40; i++) press(app, 'down')
   t.ok(app.view().includes('member 41'))
   t.ok(lines() <= 24)
+})
+
+test('view: two people with the same name show their codes', (t) => {
+  const app = makeApp({ step: 'sign', keys: ['ka', 'kb', 'kc'] })
+  const { keys, config } = app.session.room
+  config.publicKeys = ['ka']
+  t.absent(app.view().includes('ka'))
+  keys[1].name = keys[0].name
+  t.ok(app.view().includes('ka'), 'also when only one of them signs')
+})
+
+test('signers: a long list says what is out of view and how many are chosen', (t) => {
+  const app = makeApp({ step: 'live', keys: Array.from({ length: 14 }, (_, i) => `k${i}`) })
+  select(app, 'signers')
+  t.ok(app.view().includes('↓ 4 more'))
+  for (let i = 0; i < 13; i++) press(app, 'down')
+  t.ok(app.view().includes('↑ 4 more'))
+  press(app, 'enter')
+  t.ok(app.view().includes('How many of 14 must sign?'))
 })

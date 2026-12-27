@@ -104,7 +104,7 @@ test('run: esc does not wait long, and arrows still work', async (t) => {
   const ask = new Ask({ items: [{ text: 'One' }, { text: 'Two' }], hint: '' })
   const program = new tui.Program(ask, { input, output, altScreen: false })
   const running = run(program)
-  t.is(program._decoder._escapeDelay, 50)
+  t.is(program._decoder._escapeDelay, 15)
   feed(Buffer.from('\x1b[B'))
   feed(Buffer.from('\r'))
   await running

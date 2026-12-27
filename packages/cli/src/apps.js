@@ -37,9 +37,9 @@ export class Apps {
   }
 
   async openAll() {
-    let failed = null
-    for (const { id } of this.list) await this.open(id).catch((err) => (failed = err))
-    if (failed && !this.sessions.size) throw failed
+    const opened = await Promise.allSettled(this.list.map(({ id }) => this.open(id)))
+    const failed = opened.find(({ status }) => status === 'rejected')
+    if (failed && !this.sessions.size) throw failed.reason
   }
 
   async add(target) {
@@ -95,7 +95,7 @@ export class Apps {
   }
 
   async close() {
-    for (const { room } of this.sessions.values()) await room.close()
+    await Promise.all([...this.sessions.values()].map(({ room }) => room.close()))
   }
 }
 
