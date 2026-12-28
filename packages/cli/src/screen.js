@@ -252,7 +252,11 @@ function enter() {
 export function leave() {
   if (!full) return
   full = false
-  fs.writeSync(1, LEAVE)
+  try {
+    fs.writeSync(1, LEAVE)
+  } catch {
+    // the terminal was closed
+  }
 }
 
 process.on('exit', leave)
