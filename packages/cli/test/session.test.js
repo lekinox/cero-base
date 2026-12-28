@@ -3,6 +3,7 @@ import test from 'brittle'
 import { App } from '../src/app.js'
 import { read } from '../src/files.js'
 import { Project } from '../src/project.js'
+import { Session } from '../src/session.js'
 import {
   makeApp,
   makePear,
@@ -147,6 +148,33 @@ test('sync: counts a signature that arrives while another is checked', async (t)
   t.is(alice.signatures.length, 2)
 })
 
+test('ready: opens at once while the signatures are still being checked', async (t) => {
+  const { pear, sessions } = await makeRelease(t)
+  const [alice, bob] = sessions
+  await reach(bob, 'sign')
+  await bob.sign(`${bob.release.request}by${bob.key}`)
+  await waitFor(() => alice.room.signatures(alice.release).length === 1)
+  let answer = null
+  const slow = new Promise((resolve) => (answer = resolve))
+  const later = new Session({
+    room: alice.room,
+    pear: async (command, args) => {
+      if (command === 'multisig verify') await slow
+      return pear(command, args)
+    },
+    seeds: alice.seeds,
+    dir: alice.dir
+  })
+  await later.ready()
+  t.ok(later.checking)
+  t.is(later.status.text, 'checking')
+  t.is(later.signatures.length, 0)
+  answer()
+  await later.loading
+  t.absent(later.checking)
+  t.is(later.signatures.length, 1)
+})
+
 test('sync: tries a signature again when pear could not check it', async (t) => {
   const { pear, sessions } = await makeRelease(t)
   const [alice, bob] = sessions
@@ -277,6 +305,7 @@ test('signers: finishes the move after it stopped right after publishing', async
   t.not(alice.signing.link, upgrade)
   alice.settle = settle
   await alice.ready()
+  await alice.loading
   await waitFor(() => alice.signing.link === upgrade)
   t.is(read(alice.project.file).cero.next, undefined)
 })

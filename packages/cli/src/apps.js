@@ -75,6 +75,7 @@ export class Apps {
     room.onchange = () => this.onchange(session)
     try {
       await session.ready()
+      session.loading?.then(() => this.onchange(null))
     } catch (err) {
       this.sessions.delete(id)
       await room.close()

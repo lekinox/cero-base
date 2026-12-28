@@ -326,6 +326,16 @@ test('share: prints the whole invite when it cannot be copied', async (t) => {
   t.ok(app.view().includes('Quit to see it whole'))
 })
 
+test('view: a signature that is still being checked says so', (t) => {
+  const rows = [{ id: '1.0.1/m1', signature: 'one' }]
+  const app = makeApp({ step: 'sign', signed: true, checking: true, waiting: 'x', rows })
+  const view = app.view()
+  t.ok(view.includes('Checking signatures'))
+  t.absent(view.includes('Waiting for'))
+  t.ok(/member 1.*checking/.test(view))
+  t.ok(/member 0.*waiting/.test(view))
+})
+
 test('press: a guest cannot invite', (t) => {
   t.is(press(makeApp({ step: 'live', owner: false, project: null }), 'enter'), null)
 })

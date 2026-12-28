@@ -52,6 +52,7 @@ export async function makeSession(t, { room, project = null, pear, key = null })
   session.keys = { key: key }
   t.teardown(() => seeds.close())
   await session.ready()
+  await session.loading
   return session
 }
 

@@ -60,7 +60,11 @@ export class App {
 
   init() {
     this.back = false
-    return batch(this.spinner.init(), this.busy ? null : this.next())
+    const loaded = async () => {
+      await this.session.loading
+      return { type: 'synced' }
+    }
+    return batch(this.spinner.init(), this.busy ? null : this.next(), loaded)
   }
 
   update(msg) {
@@ -537,7 +541,8 @@ export class App {
     const order = ['build', 'request', 'sign', 'publish']
     const at = order.indexOf(step)
     const version = this.target
-    const waiting = step === 'sign' ? `Waiting for ${clean(session.waiting)}` : ''
+    const missing = step === 'sign' ? `Waiting for ${clean(session.waiting)}` : ''
+    const waiting = session.checking ? 'Checking signatures' : missing
     const labels = {
       build: ['Build', 'Building', 'Built'],
       request: ['Copy', `Copying ${Math.min(peers, 2)}/2`, 'Copied'],
@@ -560,7 +565,8 @@ export class App {
   }
 
   signers() {
-    const { room, release, signatures, step } = this.session
+    const { room, release, signatures, step, checking } = this.session
+    const sent = room.signatures(release).map(({ id }) => id.split('/').pop())
     const signed = new Set(
       room.signatures(release).flatMap(({ id, signature }) => {
         return signatures.includes(signature) ? id.split('/').pop() : []
@@ -572,7 +578,8 @@ export class App {
       const done = room.keys.some((row) => row.key === key && signed.has(row.id))
       if (!done && step === 'publish') return []
       const mark = done ? ice.render('✔') : dim.render('○')
-      const note = done ? this.note('signed', ice) : this.note('waiting')
+      const here = checking && room.keys.some((row) => row.key === key && sent.includes(row.id))
+      const note = done ? this.note('signed', ice) : this.note(here ? 'checking' : 'waiting')
       return `      ${mark} ${this.called(this.find(key), width)}${note}`
     })
     return [...few(rows, 10), ...this.later(width)]

@@ -23,6 +23,7 @@ export class Session {
     this.syncing = null
     this.settling = Promise.resolve()
     this.stale = false
+    this.loading = null
     this.landed = ''
     this.retry = null
   }
@@ -88,6 +89,11 @@ export class Session {
     return !!this.signing?.unsure
   }
 
+  get checking() {
+    if (!this.release?.request || this.done || !(this.loading || this.unchecked)) return false
+    return this.room.signatures(this.release).length > this.signatures.length
+  }
+
   get signed() {
     return !!this.release && this.room.signatures(this.release).some(({ id }) => this.mine(id))
   }
@@ -117,6 +123,7 @@ export class Session {
       return { text: 'publish now', mine: true }
     }
     if (step === 'sign' && this.signer && !this.signed) return { text: 'sign now', mine: true }
+    if (this.checking) return { text: 'checking', pending: true }
     if (step === 'sign' || step === 'publish') {
       return { text: `${this.count} signed`, pending: true }
     }
@@ -152,8 +159,13 @@ export class Session {
   }
 
   async ready() {
-    await this.sync()
-    this.settle().catch(noop)
+    await this.prepare()
+    const loading = this.sync().catch(noop)
+    this.loading = loading
+    loading.then(() => {
+      if (this.loading === loading) this.loading = null
+      return this.settle().catch(noop)
+    })
   }
 
   settle() {
@@ -197,9 +209,13 @@ export class Session {
     }
   }
 
-  async load() {
+  async prepare() {
     if (this.owner && this.project.multisig && this.outdated) await this.configure()
     if (this.room.config) await this.open()
+  }
+
+  async load() {
+    await this.prepare()
     const release = this.release
     if (!release?.request || release.live) this.signatures = []
     else this.signatures = await this.signing.collect(release, this.room.signatures(release))
